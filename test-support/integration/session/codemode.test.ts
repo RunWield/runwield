@@ -13,7 +13,7 @@ import {
 import { buildAgentSession } from "@runwield/session-runtime/host/native-session";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { mcpFixtureHost } from "../../../src/shared/mcp/integration-fixture.ts";
+import { mcpFixtureHost } from "../pi-ai/mcp/integration-fixture.ts";
 
 async function script(fixture: RuntimeCommandFixture, session: AgentSession, code: string) {
     const id = crypto.randomUUID();
@@ -231,7 +231,7 @@ test("codemode calls the real MCP connection and follows root replacement withou
                 {
                     name: "fixture",
                     command: process.execPath,
-                    args: [fileURLToPath(new URL("../../../src/shared/mcp/fixture-server.ts", import.meta.url))],
+                    args: [fileURLToPath(new URL("../pi-ai/mcp/fixture-server.ts", import.meta.url))],
                     env: { RUNWIELD_MCP_FIXTURE_LOG: log, RUNWIELD_MCP_FIXTURE_TOOLS_PATH: toolsPath },
                     source: "request",
                 },

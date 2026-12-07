@@ -1,10 +1,10 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertExists } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists } from "../../assertions.ts";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture, readTranscriptEvidence } from "../session-runtime/testing/managed-session-fixture.ts";
 import { tuiSessionSidebarProjection } from "../../../apps/tui/session-sidebar.ts";
 
 for (const planState of ["verified", "implemented", "missing", "different-id"] as const) {

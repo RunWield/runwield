@@ -1,5 +1,5 @@
-import { assertEquals } from "../src/testing/assertions.ts";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { assertEquals } from "../test-support/assertions.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";

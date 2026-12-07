@@ -1,4 +1,4 @@
-import { decodeTextStream } from "../../../../../src/testing/decode-text-stream.ts";
+import { decodeTextStream } from "../../../../../test-support/decode-text-stream.ts";
 /** Newline-delimited private process reports. */
 export function processLines(stream: ReadableStream<Uint8Array>) {
     let pending = "";

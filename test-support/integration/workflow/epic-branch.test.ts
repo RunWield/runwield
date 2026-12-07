@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { dirname, join } from "node:path";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 
 type PlanFixtureAttribute = string | number | string[];

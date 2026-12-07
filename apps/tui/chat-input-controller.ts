@@ -13,7 +13,7 @@ import type { UiAPI } from "./api.ts";
 import type { TutorialContext } from "@runwield/session-runtime/events";
 import { agentRegistry } from "@runwield/agents";
 import { ClaudeCliBackendError } from "@runwield/session-runtime/host/claude-cli";
-import { resourceExhaustionMessage } from "../../src/shared/resource-exhaustion.ts";
+import { resourceExhaustionMessage } from "@runwield/resources/resource-exhaustion";
 
 type ThinkingLevel = Parameters<typeof persistThinkingLevel>[0];
 

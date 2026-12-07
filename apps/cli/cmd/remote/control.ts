@@ -9,7 +9,7 @@ import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
 import type { SettingsUpdate } from "@runwield/pi-ai/settings/remote";
-import { systemClipboard } from "../../../../src/shared/clipboard.ts";
+import { systemClipboard } from "@runwield/resources/clipboard";
 import { validateClipboardImage } from "./clipboard-bridge.ts";
 import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
 import {

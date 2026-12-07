@@ -1,8 +1,8 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -15,11 +15,11 @@ import {
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

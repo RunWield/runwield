@@ -6,8 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
 import { build, stop } from "esbuild";
 import { fileURLToPath } from "node:url";
-import { importTestBundle } from "../../src/testing/import-test-bundle.ts";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { importTestBundle } from "../../test-support/import-test-bundle.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { UsageSettings } from "./react/UsageSettings.tsx";
 import type { UsageSettingsView } from "./server/owner-usage-settings.ts";
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { field, map, type Check, type HostObservation, type JsonMap } from "./evidence.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { extractYaml } from "../../../../src/shared/front-matter.ts";
+import { extractYaml } from "@runwield/parsing/front-matter";
 
 export interface CollectedEvidence {
     observations: HostObservation[];

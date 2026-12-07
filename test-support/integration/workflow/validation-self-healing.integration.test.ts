@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";

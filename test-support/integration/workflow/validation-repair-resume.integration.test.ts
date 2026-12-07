@@ -1,11 +1,11 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { readFile as fsReadFile, stat as fsStat, utimes as fsUtimes, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { getLockHostname } from "@runwield/resources/locks";
 import { validationAttempt } from "@runwield/workflow/validation-attempt";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 

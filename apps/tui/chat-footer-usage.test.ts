@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import { type RuntimeUsage } from "@runwield/session-runtime/events";

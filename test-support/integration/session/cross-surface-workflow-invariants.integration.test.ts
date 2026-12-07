@@ -1,12 +1,12 @@
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../assertions.ts";
 import { join } from "node:path";
 import {
     appendTranscriptEntry,
     makeManagedSessionFixture,
     readTranscriptEvidence,
-} from "../../../src/testing/managed-session-fixture.ts";
+} from "../session-runtime/testing/managed-session-fixture.ts";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { projectCommittedTranscript } from "@runwield/session-runtime/transcript";
 

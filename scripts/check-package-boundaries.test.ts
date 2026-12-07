@@ -718,10 +718,10 @@ for (const domain of [
             [`${directory}/index.ts`]: "export {};",
             [testFile]: [
                 'import "../../src/testing/lock.ts";',
-                'const childModule = import.meta.resolve("../../src/constants.ts");',
+                'const childModule = import.meta.resolve("../../src/child.ts");',
             ].join("\n"),
             "src/testing/lock.ts": "export {};",
-            "src/constants.ts": "export {};",
+            "src/child.ts": "export {};",
         });
         assert.deepEqual(lintRepository(), [
             {
@@ -732,7 +732,7 @@ for (const domain of [
             {
                 file: testFile,
                 line: 2,
-                message: `@runwield/${domain} depends on root src/: ${testFile} -> src/constants.ts.`,
+                message: `@runwield/${domain} depends on root src/: ${testFile} -> src/child.ts.`,
             },
         ]);
     });

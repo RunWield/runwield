@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import {
     ATTACHED_OPERATIONS,

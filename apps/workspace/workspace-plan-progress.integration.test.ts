@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -12,15 +12,15 @@ import {
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createPublicationAttempt, recordPublicationFailure } from "@runwield/workflow/publication";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../src/testing/managed-session-fixture.ts";
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { makeManagedSessionFixture, readTranscriptEvidence } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 
 const publicationFixture = defineCommittedGitFixture({ "README.md": "Before publication\n" });
 
@@ -188,7 +188,7 @@ test("Workspace progress uses the authoritative execution Plan and never mutates
             createdAt: "2026-01-01T00:00:00.000Z",
             updatedAt: "2026-01-01T00:00:01.000Z",
         });
-        const { seedPlanController } = await import("../../src/shared/testing/plan-state-fixture.ts");
+        const { seedPlanController } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
         await seedPlanController(
             projectRoot,
             { planName: "feature-a", planId: "feature-a-id" },
@@ -318,8 +318,8 @@ test("Workspace progress retains saved publication proof after cleanup and inval
     const projectRoot = await publicationFixture.checkout();
     return await withRetainedPlanFixture(projectRoot, async () => {
         try {
-            const { seedPlanController } = await import("../../src/shared/testing/plan-state-fixture.ts");
-            const { recordPlanEvent } = await import("../../src/shared/testing/plan-state-fixture.ts");
+            const { seedPlanController } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
+            const { recordPlanEvent } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
             await seedPlan(projectRoot, "receipt", "# Saved publication", {
                 planId: "receipt-id",
                 classification: "PLANNED_CHANGE",

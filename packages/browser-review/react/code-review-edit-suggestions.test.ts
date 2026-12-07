@@ -1,7 +1,7 @@
 import { test } from "node:test";
-import { importTestBundle } from "../../../src/testing/import-test-bundle.ts";
+import { importTestBundle } from "../../../test-support/import-test-bundle.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { editHunksToAnnotations, editorCommentToAnnotation } from "./code-review-edit-suggestions.ts";
 import { build, stop } from "esbuild";
 import { fileURLToPath as fromFileUrl } from "node:url";

@@ -3,10 +3,10 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { delimiter, join } from "node:path";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
+import { withWorkflowMetricsFixture } from "../../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import { captureForegroundProcess, spawnForegroundProcess } from "@runwield/resources/process";
-import { writeRuntimeExecutableFixture } from "../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../test-support/runtime-executable-fixture.ts";
 
 // A compiled parent must not dispatch its private commands to a different installed wld.
 test("compiled review jobs use their owning executable instead of wld on PATH", async () => {

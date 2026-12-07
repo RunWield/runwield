@@ -1,9 +1,9 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { DENO_CONFIG_PATH, EVIDENCE } from "./attached-test-fixture.ts";
@@ -19,7 +19,7 @@ test("a network-denied fresh Attached coordinator process validates without star
         const moduleUrl = new URL("../../../../packages/connect/index.ts", import.meta.url).href;
         await fsWriteFile(
             entry,
-            `import { denyNetwork } from ${JSON.stringify(new URL("../../../../src/testing/deny-network.ts", import.meta.url).href)};
+            `import { denyNetwork } from ${JSON.stringify(new URL("../../../../test-support/deny-network.ts", import.meta.url).href)};
 denyNetwork();
 const { runAttachedOperation } = await import(${JSON.stringify(moduleUrl)});\n` +
                 `const result = await runAttachedOperation("start_validation", ${JSON.stringify(fixture.root)}, ${JSON.stringify(

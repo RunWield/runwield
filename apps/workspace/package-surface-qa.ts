@@ -3,13 +3,13 @@ import { workRecordCollections } from "@runwield/plans/project-store-collections
 import { projects } from "@runwield/projects";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { defineCommittedGitFixture } from "../../src/shared/git-test-fixture.ts";
-import { packageFixture, create } from "../../src/shared/testing/plan-package-fixture.ts";
+import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
+import { packageFixture, create } from "../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { recordAttrs, recordBody } from "../../src/shared/work-records/test-fixtures/package-records.ts";
+import { recordAttrs, recordBody } from "../../test-support/integration/work-records/test-fixtures/package-records.ts";
 import {
     prepareSequenceReviewPresentation,
     prepareSequenceReviewVersion,

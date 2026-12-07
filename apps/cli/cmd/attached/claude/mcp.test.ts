@@ -1,15 +1,15 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
 import { readReviewPagePayload } from "../../../../../test-support/browser-review/scripted-review-browser.ts";
 
-import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { rm as fsRm, mkdtemp as fsMkdtemp, mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import {

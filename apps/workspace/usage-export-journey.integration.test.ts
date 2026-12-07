@@ -1,5 +1,5 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import process from "node:process";
 import { test } from "node:test";
 import { setSystemTime } from "bun:test";
@@ -7,10 +7,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { runInstallCommand } from "../cli/cmd/install/index.ts";
-import { resolveApprovedMetricsExporters } from "../../src/shared/extensions/metrics-exporter.ts";
+import { resolveApprovedMetricsExporters } from "@runwield/workflow/metrics-exporters";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { grantMetricsExportDestination } from "../cli/metrics-export/metrics-export-grants.ts";
@@ -37,9 +37,9 @@ import {
     runJourneyCli,
     recordJourneyHistoricalAgyUsage,
     runJourneyGuide,
-} from "../../src/testing/usage-export-journey-fixture.ts";
+} from "../../test-support/integration/workflow/testing/usage-export-journey-fixture.ts";
 import { makePublicationOutcomeFixture } from "../../test-support/integration/workflow/testing/publication-outcome-fixture.ts";
-import { runJourneyPublication, runJourneyRecovery } from "../../src/testing/usage-export-journey-workflows.ts";
+import { runJourneyPublication, runJourneyRecovery } from "../../test-support/integration/workflow/testing/usage-export-journey-workflows.ts";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
 
 interface IdFilter {
@@ -151,7 +151,7 @@ test("collected producer evidence agrees with the owner report and Langfuse acro
                         const driver = join(home, "restart-journey.ts");
                         await writeFile(
                             driver,
-                            `import {readJourneyReport} from ${JSON.stringify(new URL("../../src/testing/usage-export-journey-fixture.ts", import.meta.url).href)};
+                            `import {readJourneyReport} from ${JSON.stringify(new URL("../../test-support/integration/workflow/testing/usage-export-journey-fixture.ts", import.meta.url).href)};
 import {runMetricsExportCycle} from ${JSON.stringify(new URL("../cli/metrics-export/metrics-export-scheduler.ts", import.meta.url).href)};
 await runMetricsExportCycle({deadlineMs:5000});
 console.log("JOURNEY_RESULT:"+JSON.stringify(await readJourneyReport(${JSON.stringify(home)},${JSON.stringify(root)})));`,

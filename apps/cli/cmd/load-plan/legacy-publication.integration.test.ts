@@ -1,6 +1,6 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     realpath as fsRealpath,
@@ -14,11 +14,11 @@ import {
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import {

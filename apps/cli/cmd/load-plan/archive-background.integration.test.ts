@@ -1,17 +1,17 @@
 import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { holdPlanFixtureCatalogLock } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan, seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { holdPlanFixtureCatalogLock } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import type { UiAPI } from "../../../tui/api.ts";
-import { createTestWorktreeAttempt, git } from "../../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, git } from "../../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { ok, rejects } from "node:assert/strict";
 

@@ -1,6 +1,6 @@
 import process from "node:process";
 import { relative } from "node:path";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { importPlans, importedPlanCopyChoice, PlanImportRefusedError } from "@runwield/plans/plan-import";
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
 

@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, readFile, readdir, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { platform } from "node:process";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { chmod as fsChmod, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import type { ArtifactMetadata } from "../../../../scripts/build-metadata.ts";
 import { sha256Bytes, verifyBuildArtifact } from "../../../../scripts/build-metadata.ts";
 

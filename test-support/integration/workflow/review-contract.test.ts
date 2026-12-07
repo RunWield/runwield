@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { makeToolProjectFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { makeToolProjectFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { hostedValidationAgents, sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
@@ -16,7 +16,7 @@ import {
 } from "@runwield/workflow/state";
 import { buildSemanticReviewAttempt, reviewFindingMetrics } from "@runwield/workflow/validation-semantic";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 
 const ROOT = makeToolProjectFixture("review-contract-");
 type CoreToolExecute<Params, Result> = (id: string, params: Params) => Result;

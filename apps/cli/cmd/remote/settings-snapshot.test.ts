@@ -3,7 +3,7 @@ import { workflowExecutionPreferences as executionPreferences } from "@runwield/
 import { fileURLToPath } from "node:url";
 import { copyFile, readFile, rename } from "node:fs/promises";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { serveHttp } from "@runwield/resources/http-server";
 import process from "node:process";
 import {
@@ -16,9 +16,9 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     __resetSettingsForTests,
     setCustomSetting,

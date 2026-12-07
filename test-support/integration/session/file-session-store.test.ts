@@ -2,12 +2,12 @@ import { projects } from "@runwield/projects";
 import { projectPath, lockPath, manifestPath } from "@runwield/session-files";
 import { platform } from "node:process";
 import { readdirSync, readFileSync } from "node:fs";
-import { openNativeFileLock } from "../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertFalse, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertFalse, assertThrows } from "../../assertions.ts";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { classifyRootSessionLocator, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
@@ -54,8 +54,8 @@ test(
     "local Session creation and reconnect use the same admitted Project across login HOME spellings",
     { skip: platform === "win32" },
     async () => {
-        const { withProcessGlobalTestLock } = await import("../../../src/testing/process-global-lock.ts");
-        const { packageFixture } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+        const { withProcessGlobalTestLock } = await import("../../process-global-lock.ts");
+        const { packageFixture } = await import("../plans/testing/plan-package-fixture.ts");
         await withProcessGlobalTestLock(async () => {
             const base = await realpath(await mkdtemp(join(tmpdir(), "session-home-alias-")));
             const physical = join(base, "physical");

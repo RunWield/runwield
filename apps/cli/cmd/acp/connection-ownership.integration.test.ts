@@ -19,8 +19,8 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { startRemoteControlService } from "../remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
-import { makeManagedSessionFixture } from "../../../../src/testing/managed-session-fixture.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { makeManagedSessionFixture } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 
 function connect(options: Pick<AcpServerOptions, "runtime">) {
     const toServer = new TransformStream<Uint8Array>();
@@ -91,7 +91,7 @@ test("closing one ACP connection releases only the Sessions it opened on the sup
 
 test("ACP shutdown waits for a Session opening through MCP and closes it", async () => {
     await withRuntimeCommandFixture("acp-open-shutdown-", async ({ projectRoot }) => {
-        const mcpFixture = fileURLToPath(new URL("../../../../src/shared/mcp/fixture-server.ts", import.meta.url));
+        const mcpFixture = fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url));
         const logPath = join(projectRoot, "mcp.log");
         const releasePath = join(projectRoot, "mcp.release");
         await writeFile(logPath, "");

@@ -1,10 +1,10 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { Type } from "typebox";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { sessionMcpTurn } from "@runwield/session-runtime/mcp/turn";
 

@@ -5,7 +5,7 @@
 
 import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { modelPreferences, type ModelPreset } from "@runwield/pi-ai/model-presets";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {
     isMascotEnabled,

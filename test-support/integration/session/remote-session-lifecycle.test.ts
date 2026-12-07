@@ -1,12 +1,12 @@
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
-import { decodeTextStream } from "../../../src/testing/decode-text-stream.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { decodeTextStream } from "../../decode-text-stream.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd, getHomeDir } from "../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { test } from "node:test";
 import { Buffer } from "node:buffer";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { assertEquals, assertRejects, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../assertions.ts";
 import {
     customEntry,
     makeSessionFixture,
@@ -16,7 +16,7 @@ import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-r
 import { HostedSession } from "@runwield/session-runtime/host";
 import { readCommittedRemoteLineage } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { dirname, join } from "node:path";
 import { lockPath, manifestPath } from "@runwield/session-files";
 import { writeJsonAtomically, writeTextAtomically } from "@runwield/resources/fs";

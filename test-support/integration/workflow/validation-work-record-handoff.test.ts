@@ -1,5 +1,5 @@
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, type FauxResponseFactory, fauxToolCall } from "@earendil-works/pi-ai";
@@ -12,7 +12,7 @@ import {
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";

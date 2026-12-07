@@ -1,11 +1,11 @@
 import { ok } from "node:assert/strict";
-import { recorderSubmitting } from "../../../src/shared/work-records/test-fixtures/recording.ts";
+import { recorderSubmitting } from "../work-records/test-fixtures/recording.ts";
 import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -21,10 +21,10 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createPlanDeviationTool } from "@runwield/session-runtime/host/native-tools/plan-deviation";
 
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import { runValidationPhase } from "@runwield/session-runtime/host/validation";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { findWorkRecordById } from "@runwield/plans/work-record-store";
 
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";

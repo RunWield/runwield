@@ -1,4 +1,4 @@
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { assertEquals } from "../../assertions.ts";
 import { mkdtemp as fsMkdtemp, rm } from "node:fs/promises";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
@@ -13,8 +13,8 @@ import {
     PENDING_SEGMENT_CONTINUATION_CUSTOM_TYPE,
     recordPendingSegmentContinuation,
 } from "@runwield/session-runtime/transcript";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { test } from "node:test";
 import { join } from "node:path";

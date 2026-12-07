@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { connectAcpClient } from "@runwield/acp/client";
 import { PROTOCOL_VERSION } from "@runwield/acp/protocol";

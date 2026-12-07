@@ -1,5 +1,5 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../plans/testing/retained-plan-fixture.ts";
 import { readdir as fsReaddir, rmdir as fsRmdir } from "node:fs/promises";
 import { readFile as fsReadFile } from "node:fs/promises";
 import {
@@ -17,7 +17,7 @@ import { mergeFrontMatterText } from "@runwield/plans/format";
 import { workRecords } from "@runwield/plans/work-records";
 
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 import { addEntry, updatePublication } from "@runwield/project-runtime/test-fixtures";
 import { advancePublicationAttempt, type PublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";

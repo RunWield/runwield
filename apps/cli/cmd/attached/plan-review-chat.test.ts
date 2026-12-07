@@ -1,12 +1,12 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { readAttachedAction } from "@runwield/connect";
 import { test } from "node:test";
 import type { AttachedJsonObject } from "@runwield/workflow/attached-operations";
 import { ok as assert } from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
 import {
     EVIDENCE,

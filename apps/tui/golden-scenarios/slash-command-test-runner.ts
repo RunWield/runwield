@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import { test } from "node:test";
 
 type SlashCommandScenario = { name: string; timeoutMs?: number; initDone?: boolean; initArtifact?: boolean };

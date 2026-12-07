@@ -1,8 +1,8 @@
 import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { hostname } from "node:os";
@@ -26,14 +26,14 @@ import { assertEquals, assertExists, assertRejects, assertStringIncludes } from 
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { parsePlanFrontMatter } from "@runwield/plans/format";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { readCheckoutWorktree, readCheckoutWorktreeForPlan } from "@runwield/project-runtime/retained-worktrees";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
-import { createTestWorktreeAttempt, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { runPublicationPhase } from "@runwield/workflow/validation-publication";

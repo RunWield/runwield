@@ -12,12 +12,12 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { ReviewDecisionValue, ReviewServerOutput } from "@runwield/session-runtime/interactions";
-import { defineCommittedGitFixture } from "../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";

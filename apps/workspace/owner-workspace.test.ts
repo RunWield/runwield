@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import {
     preparePlanReviewVersion,
     prepareSequenceReviewPresentation,
@@ -23,7 +23,7 @@ import {
     assertRejects,
     assertStringIncludes,
     assertThrows,
-} from "../../src/testing/assertions.ts";
+} from "../../test-support/assertions.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { createOwnerWorkspaceApp, startWorkspaceServer } from "./server.ts";
@@ -797,7 +797,7 @@ test("owner Workspace keeps read-only Project Plan progress API and removes prog
 });
 
 test("owner add and relink expose redacted confirmation before writes and keep auth", async () => {
-    const { getHomeDir } = await import("../../src/constants.ts");
+    const { getHomeDir } = await import("@runwield/resources/home");
     const dir = await fsMkdtemp(join(tmpdir(), "owner-consent-"));
     const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
     const pairing = store.createPairingRequest({ codeFactory: () => "HOME12", proofFactory: () => "home-proof" });

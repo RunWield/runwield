@@ -19,7 +19,7 @@ This is a source and documentation review, not a runtime comparison. No browser 
 
 ### Current RunWield use
 
-RunWield's [browser Skill](../../src/skills/agent-browser/SKILL.md) asks Agents to use worktree-specific browser
+RunWield's [browser Skill](../../packages/bundled-assets/skills/agent-browser/SKILL.md) asks Agents to use worktree-specific browser
 sessions, keep headed windows available during active work, test desktop and mobile views, save screenshots, and check
 console, page errors, and network failures. Its [installer](../../install.sh) provisions Agent Browser outside the
 target Project. A replacement must preserve these outcomes, not just navigation and form entry.

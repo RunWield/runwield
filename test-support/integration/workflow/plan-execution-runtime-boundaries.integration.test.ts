@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
@@ -29,7 +29,7 @@ import {
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";

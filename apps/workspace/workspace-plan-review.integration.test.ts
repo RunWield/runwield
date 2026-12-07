@@ -26,19 +26,19 @@ import {
 } from "@runwield/plans/retained-plan-review";
 import { getPlanReviewOperationReference } from "@runwield/plans/retained-plan-review";
 
-import { configureFixtureIdentity, git } from "../../src/shared/git-test-fixture.ts";
+import { configureFixtureIdentity, git } from "../../test-support/git-test-fixture.ts";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { makeManagedSessionFixture } from "../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { seedPlan as savePlan, seedPlanController } from "../../src/shared/testing/plan-state-fixture.ts";
-import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { seedPlan as savePlan, seedPlanController } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
-import { packageFixture } from "../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture } from "../../test-support/integration/plans/testing/plan-package-fixture.ts";
 
 // Real owner Session, HTTP routes and Plan reads; only the model turn waits at its boundary.
 test("Workspace Plan review carries revision history, returns feedback to Core, and settles into Plan home", async () => {
@@ -260,7 +260,7 @@ test("owner Plan review refuses approval after real status evidence changes", as
             },
             async ({ service, reference, response, root }) => {
                 const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-                const { recordPlanEvent } = await import("../../src/shared/testing/plan-state-fixture.ts");
+                const { recordPlanEvent } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
 
                 const plan = await checkoutPlanDocuments.open(root).load("stale");
                 if (!plan) throw new Error("missing review fixture");
@@ -674,7 +674,7 @@ test("owner Workspace edits the original document of an unfinished imported Plan
 });
 
 test("owner requests retain admitted document identity and reject stale saves without changing metadata", async () => {
-    const { packageFixture, create, read } = await import("../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create, read } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { openOwnerCoordinationStore } = await import("@runwield/owner-coordination");
     const { createOwnerWorkspaceApp } = await import("./server.ts");
@@ -749,8 +749,8 @@ test("owner requests retain admitted document identity and reject stale saves wi
         const page = await handler(new Request(`${origin}/projects/${project.projectId}/plans/plan-one`, { headers }));
         equal(page.status, 200);
         assert((await page.text()).includes("Edited in another tab"));
-        const { defineCommittedGitFixture } = await import("../../src/shared/git-test-fixture.ts");
-        const { tree } = await import("../../src/shared/testing/plan-package-fixture.ts");
+        const { defineCommittedGitFixture } = await import("../../test-support/git-test-fixture.ts");
+        const { tree } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
         const emptyRoot = await defineCommittedGitFixture({ "README.md": "Unimported\n" }).checkout();
         const empty = store.projects.register({ root: emptyRoot, displayName: "Unimported" });
         const beforeEmpty = await tree(emptyRoot);
@@ -804,7 +804,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
         await assert.rejects(() => otherCatalog.read("plan-one"), /inactive/i);
         store.projects.setStatus(empty.projectId, "active");
         const { operatePlanFile } = await import("@runwield/plans/agent-files");
-        const { recordPlanEvent } = await import("../../src/shared/testing/plan-state-fixture.ts");
+        const { recordPlanEvent } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
         await checkoutPlanAccess.withWorkflow(f.root, "one", async () => {
             await recordPlanEvent({ cwd: f.root, planName: "one", event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({
@@ -856,7 +856,7 @@ test("owner requests retain admitted document identity and reject stale saves wi
 });
 
 test("document and review reads keep the revision paired with the displayed bytes during external edits", async () => {
-    const { packageFixture, create } = await import("../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { writeFile, rename } = await import("node:fs/promises");
     const { join } = await import("node:path");
@@ -913,7 +913,7 @@ test("document and review reads keep the revision paired with the displayed byte
 });
 
 test("review companions match the displayed generation during atomic package edits", async () => {
-    const { packageFixture, create } = await import("../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { savePlanFileBatch } = await import("@runwield/plans/agent-files");
     const f = await packageFixture();

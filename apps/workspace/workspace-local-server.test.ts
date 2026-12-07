@@ -5,7 +5,7 @@ import {
     seedPlanController,
     seedPlanState,
     seedPlan,
-} from "../../src/shared/testing/plan-state-fixture.ts";
+} from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -17,7 +17,7 @@ import {
 import { test } from "node:test";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -31,14 +31,14 @@ import { PlanBoardToolbar } from "./components/PlanBoardToolbar.tsx";
 import { PlanDetail } from "./components/PlanDetail.tsx";
 
 import { createWorkspaceApp } from "./server.ts";
-import { createWorkRecordMnemotecaFixture } from "../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { createWorkRecordMnemotecaFixture } from "../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import {
     importUnfinishedPlanFixture,
     withRetainedPlanFixture,
     withRetainedPlanReadFixture,
-} from "../../src/shared/testing/retained-plan-fixture.ts";
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+} from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 
 const importedPlanRepo = defineCommittedGitFixture({ "README.md": "Imported Plan repository\n" });
 

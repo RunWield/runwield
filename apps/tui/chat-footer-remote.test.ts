@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { rename as fsRename } from "node:fs/promises";
-import { assertStringIncludes, assertThrows } from "../../src/testing/assertions.ts";
+import { assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
 import { join } from "node:path";
-import { getHomeDir } from "../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { configureRemotePersonalResources, PersonalResourcePathError } from "../cli/cmd/remote/personal-resources.ts";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { createChatFooterController } from "./chat-footer.ts";

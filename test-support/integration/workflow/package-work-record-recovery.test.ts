@@ -3,8 +3,8 @@ import { openPublication } from "@runwield/workflow/publication-runtime";
 import {
     backfillRecordingFixture,
     recorderSubmitting,
-} from "../../../src/shared/work-records/test-fixtures/recording.ts";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+} from "../work-records/test-fixtures/recording.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { workRecords } from "@runwield/plans/work-records";
@@ -13,11 +13,11 @@ import { deepEqual, equal, match, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
-import { read } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { read } from "../plans/testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 
 test("canonical package cleanup keeps proven delivery available when Work Record indexing needs a retry", async () => {
     const f = await recordingFixture();
@@ -137,7 +137,7 @@ test("pending records require proof and no-copy recovery survives execution clea
                     record.body + "\nEditor note.\n",
                 ),
             );
-            const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+            const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
             await recordPlanEvent({
                 cwd: f.root,
                 planName: "one",

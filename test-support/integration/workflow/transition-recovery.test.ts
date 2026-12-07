@@ -1,5 +1,5 @@
-import { planFixtureJournalPath } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { planFixtureJournalPath } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -23,10 +23,10 @@ import process from "node:process";
 
 import { join } from "node:path";
 import { getPlanRevisionForText } from "@runwield/plans/format";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
 type TransitionJournal = Awaited<ReturnType<typeof transitionRecovery.list>>[number];

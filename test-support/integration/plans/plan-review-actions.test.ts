@@ -5,13 +5,13 @@ import {
     recordPlanEvent,
     legacyPlanFixturePath,
     seedPlanController,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "./testing/plan-state-fixture.ts";
+import { seedPlan } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 
 import {
@@ -25,7 +25,7 @@ import {
     addEntry as addRegistryEntry,
     findById as findRegistryEntryById,
 } from "@runwield/project-runtime/test-fixtures";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";

@@ -5,7 +5,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { plans } from "@runwield/plans";
-import { assertPlanFixtureInput, capturePlanFixtureInput } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { assertPlanFixtureInput, capturePlanFixtureInput } from "./testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
 import { operatePlanFile } from "@runwield/plans/agent-files";
@@ -15,14 +15,14 @@ import {
     listFixturePlanHistory,
     readFixtureMilestone,
     restoreFixtureMilestone,
-} from "../../../src/shared/testing/plan-query-fixture.ts";
-import { recordPlanEvent, seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "./testing/plan-query-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "./testing/plan-state-fixture.ts";
 import {
     create as createPackageFixture,
     driver,
     packageFixture,
     tree,
-} from "../../../src/shared/testing/plan-package-fixture.ts";
+} from "./testing/plan-package-fixture.ts";
 
 test("competing authoring commands preserve one complete context and validation generation", async () => {
     const fixture = await packageFixture();
@@ -762,7 +762,7 @@ test("Epic publication keeps only the Markdown retained by its integration gate"
 });
 
 test("another review can reconcile the journal only after its live owner releases the Plan", async () => {
-    const { create, startDriver } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+    const { create, startDriver } = await import("./testing/plan-package-fixture.ts");
     const { planPackageJournalDirectory } = await import("@runwield/plans/package-storage");
     const fs = await import("node:fs/promises");
     const f = await packageFixture();

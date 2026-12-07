@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";

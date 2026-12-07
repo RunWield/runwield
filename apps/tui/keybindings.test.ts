@@ -1,7 +1,7 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 

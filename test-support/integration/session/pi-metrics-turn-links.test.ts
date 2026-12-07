@@ -1,5 +1,5 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";

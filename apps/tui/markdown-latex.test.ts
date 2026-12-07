@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertStringIncludes } from "../../test-support/assertions.ts";
 import stripAnsi from "strip-ansi";
 import { getMarkdownTheme, initRunWieldTheme } from "@runwield/terminal-theme";
 import { MermaidMarkdown } from "./mermaid-markdown.ts";

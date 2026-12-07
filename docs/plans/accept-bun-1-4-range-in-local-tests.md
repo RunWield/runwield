@@ -7,7 +7,7 @@ affectedPaths:
     - "scripts/reviewer-benchmark/run.ts"
     - "scripts/reviewer-benchmark/configuration.test.ts"
     - "scripts/release-check.test.ts"
-    - "src/shared/runtime-supervisor.test.ts"
+    - "test-support/integration/resources/runtime-supervisor.test.ts"
     - "docs-site/package.json"
     - "docs/contributing.md"
     - ".bun-version"
@@ -60,7 +60,7 @@ Six failures are Bun-version problems:
 | `scripts/reviewer-benchmark/run.test.ts`, `cli.test.ts`, `records.test.ts` | `run.ts:109` throws unless `Bun.version === "1.4.3"`                                                                           |
 | `scripts/reviewer-benchmark/configuration.test.ts`                         | asserts `configuration.bunVersion === "1.4.3"`                                                                                 |
 | `scripts/release-check.test.ts` (4 tests)                                  | fixture writes `.bun-version` = `1.4.3`, but the test "binary" runs on the local Bun, so `assertBunRuntimeIdentity` rejects it |
-| `src/shared/runtime-supervisor.test.ts` (2 tests)                          | Bun 1.4.4 changed how it fails at the open-file limit (see below)                                                              |
+| `test-support/integration/resources/runtime-supervisor.test.ts` (2 tests)                          | Bun 1.4.4 changed how it fails at the open-file limit (see below)                                                              |
 
 The seventh failure, `packages/browser-review/plan-review.test.ts` › "accepts approval after Markdown body formatting", comes from
 uncommitted in-progress work in this checkout (the `marked` → `quikdown` change in
@@ -163,8 +163,8 @@ the Verification Plan no longer proves the objective.
 - `scripts/reviewer-benchmark/run.ts` — remove the exact `Bun.version` gate.
 - `scripts/reviewer-benchmark/configuration.test.ts` — assert the captured version equals the running Bun.
 - `scripts/release-check.test.ts` — fixture `.bun-version` follows the running Bun.
-- `src/shared/runtime-supervisor.test.ts` — accept both Bun 1.4.3 and 1.4.4 failure forms at the open-file limit.
-- `src/shared/runtime-supervisor.ts` — change only if its resource-error detection does not already recognize the 1.4.4
+- `test-support/integration/resources/runtime-supervisor.test.ts` — accept both Bun 1.4.3 and 1.4.4 failure forms at the open-file limit.
+- `packages/resources/runtime-supervisor.ts` — change only if its resource-error detection does not already recognize the 1.4.4
   message (the observed output shows that it does).
 - `docs-site/package.json` — `engines.bun` becomes `^1.4.0`. `packageManager` stays as is.
 - `docs/contributing.md` — state the `^1.4.0` range and that CI/release use `.bun-version`.
@@ -204,7 +204,7 @@ Deliberately unchanged:
   fixture `.bun-version`. Any expected message that names the fixture version (for example
   `"Release binary must execute Bun 1.4.3."`) uses the same value. The tests "release qualification rejects unproven
   Bun identity" still reject `deno 2.9.7`, `bun 1.3.12`, and a missing version.
-- In `src/shared/runtime-supervisor.test.ts`, "supervisor survives a real Pi image-worker descriptor abort and explains
+- In `test-support/integration/resources/runtime-supervisor.test.ts`, "supervisor survives a real Pi image-worker descriptor abort and explains
   recovery" accepts `/failed to create the event loop|ran out of file descriptors/` and still requires
   `result.signal === null`, a non-zero status, `RunWield reached the open-file limit`, `wld --continue`, and empty stdout.
 - In the same file, "supervisor restores a real terminal after an image-worker descriptor abort" accepts exit status 134
@@ -225,7 +225,7 @@ Deliberately unchanged:
 Run on Bun 1.4.4 (`bun --version` prints `1.4.4`), after `bun run install:locked`:
 
 ```sh
-bun scripts/run-tests.ts scripts/reviewer-benchmark scripts/release-check.test.ts src/shared/runtime-supervisor.test.ts scripts/check-bun-runtime.test.ts
+bun scripts/run-tests.ts scripts/reviewer-benchmark scripts/release-check.test.ts test-support/integration/resources/runtime-supervisor.test.ts scripts/check-bun-runtime.test.ts
 ```
 
 Expected: all pass.

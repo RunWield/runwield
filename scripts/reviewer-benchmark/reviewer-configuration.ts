@@ -1,7 +1,7 @@
 import { agentRegistry } from "@runwield/agents";
 import { invocationModels } from "@runwield/pi-ai/invocation-models";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;

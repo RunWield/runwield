@@ -6,10 +6,11 @@ import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwi
  * Open active or archived Plan markdown in a read-only browser view.
  */
 
-import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { getCwd } from "@runwield/resources/home";
 
 import { PlanNotFoundError } from "@runwield/plans/store";
-import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
 interface ResolvedPlanReadArtifact {

@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import type { InitializeRequest, NewSessionRequest, PromptRequest } from "@agentclientprotocol/sdk/unstable";
 import { ok as assert } from "node:assert/strict";

@@ -9,8 +9,8 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { type TriageMeta, createLedger } from "@runwield/workflow/state";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { git as runGit, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { git as runGit, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";

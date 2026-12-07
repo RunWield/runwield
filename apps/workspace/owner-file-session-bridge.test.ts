@@ -3,7 +3,7 @@ import { projects } from "@runwield/projects";
 import assert from "node:assert/strict";
 import process from "node:process";
 import { readdir, rename } from "node:fs/promises";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import {
     createRootSessionManager,
     resolveCreatedRootSessionPath,
@@ -11,7 +11,7 @@ import {
 } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "./server/owner-projects.ts";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -22,7 +22,7 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { DatabaseSync } from "../../src/shared/sqlite.ts";
+import { DatabaseSync } from "@runwield/resources/sqlite";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 

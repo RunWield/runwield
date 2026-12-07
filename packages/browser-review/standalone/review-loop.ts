@@ -4,7 +4,7 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import type { ReviewConversation } from "@runwield/session-runtime/interactions";
 import { formatCodeReviewAnnotations, runCodeReview } from "../code-review.ts";
 import { type StandaloneReviewPayload, stopActiveReviewSurfaces } from "../review-launcher.ts";
-import type { BrowserPort } from "../../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import { buildGuidedReviewPolicy, recommendGuidedReview } from "@runwield/workflow/review";
 import { ensureReviewWorktree, settleReviewWorktree } from "./review-worktree.ts";
 import { postForgeReview } from "./forge-review.ts";

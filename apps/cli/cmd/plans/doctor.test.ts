@@ -2,10 +2,10 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { projects } from "@runwield/projects";
 import process from "node:process";
-import { seedPlan, seedPlanController } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanReadFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan, seedPlanController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanReadFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { planPublicationRecovery } from "@runwield/plans/publication-recovery";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { realpathSync as fsRealpathSync } from "node:fs";
 import { test } from "node:test";
 import {
@@ -20,9 +20,9 @@ import {
     symlink as fsSymlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { getRunWieldRuntimeDir, PROJECT_INTERNAL_RUNTIME_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { injectFrontMatter } from "@runwield/plans/format";
 import { runExecutionPreparationTransition } from "@runwield/plans/checkout-transitions";
@@ -32,8 +32,8 @@ import { runValidationOutcomeTransition } from "@runwield/plans/testing/checkout
 import { planDoctor } from "@runwield/plans/maintenance";
 import { runPlansDoctorCommand } from "./doctor.ts";
 import { runPlansCommand } from "./index.ts";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     enterProjectRuntime,
     resolveProjectRuntimeLayout,
@@ -42,7 +42,7 @@ import {
 } from "@runwield/project-runtime/layout";
 import { getLockHostname } from "@runwield/resources/locks";
 import { inspectTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
-import { seedPlan as savePlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan as savePlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
 type WorktreeRegistryEntry = import("@runwield/project-runtime/registry-inspection").WorktreeRegistryEntry;
 
@@ -1654,7 +1654,7 @@ for (const conflict of ["candidate", "target", "live-attempt"]) {
         const cwd = await ancestryRepo.checkout();
         return await withRetainedPlanReadFixture(cwd, async () => {
             try {
-                const { seedPlanController } = await import("../../../../src/shared/testing/plan-state-fixture.ts");
+                const { seedPlanController } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                 const receipt = {
                     validatedCommit: "a".repeat(40),
                     publishedCommit: "b".repeat(40),

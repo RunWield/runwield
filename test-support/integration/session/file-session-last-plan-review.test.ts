@@ -1,8 +1,8 @@
 import { projects } from "@runwield/projects";
-import { collectProcessOutput } from "../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../subprocess-output.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../assertions.ts";
 import { join } from "node:path";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 

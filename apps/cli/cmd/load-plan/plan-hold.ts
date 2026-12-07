@@ -9,7 +9,7 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
  */
 
 import { projects } from "@runwield/projects";
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 
 import { isProjectPlan } from "@runwield/plans/format";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";

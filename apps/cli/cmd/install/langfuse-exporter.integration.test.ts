@@ -4,7 +4,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 
 import { runInstallCommand } from "./index.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -13,7 +13,7 @@ import {
     listInstalledMetricsExporters,
     readMetricsExporterDeclaration,
     resolveApprovedMetricsExporters,
-} from "../../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import { packageCodeExtensions } from "@runwield/pi-ai/package-resources";
 import {
     __resetSettingsForTests,

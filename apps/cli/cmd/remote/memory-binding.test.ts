@@ -5,17 +5,17 @@ import process from "node:process";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import { match as assertMatch, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { bindRemoteMemory, remoteMemoryIdentity } from "./memory-binding.ts";
 import type { ResolvedRemoteTarget } from "./target.ts";
 import { ensureProject } from "@runwield/session-runtime/persistence/testing";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import { installMemoryProcessFixture } from "./testing/memory-process-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 
 function target(root: string): ResolvedRemoteTarget {
     return {

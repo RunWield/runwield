@@ -1,7 +1,7 @@
-import { stdinStream } from "../../../../../src/testing/stdin-stream.ts";
-import { isStandaloneExecutable } from "../../../../../src/shared/runtime-identity.ts";
-import { collectProcessOutput } from "../../../../../src/testing/subprocess-output.ts";
-import { getCwd } from "../../../../../src/constants.ts";
+import { stdinStream } from "../../../../../test-support/stdin-stream.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
+import { collectProcessOutput } from "../../../../../test-support/subprocess-output.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess, terminateOwnedLinuxGroup } from "@runwield/resources/process";
 import process from "node:process";
 

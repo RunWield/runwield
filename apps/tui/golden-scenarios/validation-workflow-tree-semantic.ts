@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import process from "node:process";
 import {
     plannedChangeNonGitInPlaceScenario,

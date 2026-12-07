@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { latch, within, withRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
 
 for (const held of ["begin", "checkpoint"] as const) {

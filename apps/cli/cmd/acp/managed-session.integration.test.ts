@@ -1,13 +1,13 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { startRunWieldAcpServer } from "./server.ts";
 
 const encoder = new TextEncoder();
@@ -245,7 +245,7 @@ test("ACP load queues a prompt while Workspace owns activation and sends it afte
 });
 
 test("ACP protocol load-plan reads the same admitted home Plan after a document revision", async () => {
-    const { create } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+    const { create } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     await withRuntimeCommandFixture("acp-home-plan-", async ({ projectRoot }) => {
         const identity = await projects.checkout.admit(projectRoot);

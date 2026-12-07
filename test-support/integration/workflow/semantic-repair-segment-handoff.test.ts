@@ -2,7 +2,7 @@ import { assertEquals } from "../../assertions.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture, readTranscriptEvidence } from "../session-runtime/testing/managed-session-fixture.ts";
 
 async function writeRepairTranscript(
     projectRoot: string,

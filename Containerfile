@@ -34,7 +34,6 @@ COPY packages/workflow ./packages/workflow
 COPY packages/workflow-presentation ./packages/workflow-presentation
 COPY plugins ./plugins
 COPY scripts ./scripts
-COPY src ./src
 COPY third_party ./third_party
 COPY packaging/remote ./packaging/remote
 COPY brand/logo.svg ./brand/logo.svg

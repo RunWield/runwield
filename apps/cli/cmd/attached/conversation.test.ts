@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { runAttachedOperation, type AttachedCarrierResult } from "@runwield/connect";
 import type {
     AttachedJsonObject,

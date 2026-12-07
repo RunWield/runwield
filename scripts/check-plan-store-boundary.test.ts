@@ -462,7 +462,7 @@ test("Plan authoring adapters import only their named operations", async () => {
     equal(inspectPlanStoreImports(storeFile, binder.replace(entry, "./project-plan-authoring.ts")).length, 0);
     equal(inspectPlanStoreImports(storeFile, driver).length, 1);
     equal(inspectPlanStoreImports("packages/plans/checkout-plan-mutations.ts", legacy).length, 0);
-    equal(inspectPlanStoreImports("src/tools/plan-written.test.ts", checkout).length, 0);
+    equal(inspectPlanStoreImports("test-support/integration/tools/plan-written.test.ts", checkout).length, 0);
     equal(inspectPlanStoreImports("packages/plans/checkout-plan-import.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", legacy).length, 1);
     equal(inspectPlanStoreImports("packages/plans/checkout-plan-mutations.ts", unbound).length, 1);
@@ -760,7 +760,7 @@ test("Work Record authority and filesystem drivers are limited to named imports 
     const entry = "@runwield/plans/work-record-files";
     const source = `import { withWorkRecordOwner as enter, withoutWorkRecordOwner } from "${entry}";`;
     equal(inspectPlanStoreImports("packages/plans/project-workflow-scope.ts", source).length, 0);
-    equal(inspectPlanStoreImports("src/shared/work-records/package-store.test.ts", source).length, 1);
+    equal(inspectPlanStoreImports("test-support/integration/work-records/package-store.test.ts", source).length, 1);
     const requireOwner = `import { requireOwnedWorkRecordFiles as getFiles } from "${entry}";`;
     equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", requireOwner).length, 0);
     equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", requireOwner).length, 1);
@@ -792,7 +792,7 @@ test("Work Record authority and filesystem drivers are limited to named imports 
         ).length,
         1,
     );
-    const fixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
+    const fixture = "test-support/integration/work-records/test-fixtures/package-record-process.ts";
     const mocked = `const { withWorkRecordOwner } = await import("${entry}");`;
     equal(inspectPlanStoreImports(fixture, mocked).length, 0);
     equal(inspectPlanStoreImports(fixture, `const { workRecordFiles } = await import("${entry}");`).length, 1);
@@ -840,10 +840,16 @@ test("only Plan owners and exact qualifications can select the retained checkout
     );
     const specifier = `import.meta.resolve("${entry}");`;
     equal(inspectPlanStoreImports("packages/plans/checkout-plan-resolution.ts", specifier).length, 0);
-    equal(inspectPlanStoreImports("src/shared/project-runtime-read-denial.test.ts", specifier).length, 0);
     equal(
         inspectPlanStoreImports(
-            "src/shared/testing/retained-plan-fixture.ts",
+            "test-support/integration/project-runtime/project-runtime-read-denial.test.ts",
+            specifier,
+        ).length,
+        0,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "test-support/integration/plans/testing/retained-plan-fixture.ts",
             'import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";',
         ).length,
         1,
@@ -852,7 +858,7 @@ test("only Plan owners and exact qualifications can select the retained checkout
 
 test("the Plans package cannot import application code, including type-only imports", () => {
     const file = "packages/plans/lifecycle.ts";
-    const source = 'import type { ArchiveRetentionPolicy } from "../../src/shared/settings.ts";';
+    const source = 'import type { ArchiveRetentionPolicy } from "../../packages/plans/collaboration/settings.ts";';
     equal(inspectPlanStoreImports(file, source).length, 1);
 });
 
@@ -885,21 +891,21 @@ test("test fixtures cannot become a second production persistence API", () => {
     equal(
         inspectPlanStoreImports(
             "src/tools/example.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
+            'import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         1,
     );
     equal(
         inspectPlanStoreImports(
             "src/plan-store/new-operation.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
+            'import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         1,
     );
     equal(
         inspectPlanStoreImports(
             "src/tools/new.test.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
+            'import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         0,
     );
@@ -911,7 +917,7 @@ test("test fixtures cannot become a second production persistence API", () => {
     equal(
         inspectPlanStoreImports(
             "src/tools/fixture-proxy.ts",
-            'export * from "../shared/testing/plan-state-fixture.ts";',
+            'export * from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         1,
     );
@@ -1013,14 +1019,14 @@ test("checkout archive callers use only named archive operations", () => {
 
 test("only qualification code can import Plan mutation fixtures through test support", () => {
     for (const source of [
-        'import * as fixture from "../shared/testing/plan-query-fixture.ts";',
-        'export * from "../shared/testing/plan-query-fixture.ts";',
-        'const fixture = await import("../shared/testing/plan-query-fixture.ts");',
-        'const fixture = module.require("../shared/testing/plan-query-fixture.js");',
-        'const fixture = module["require"]("../shared/testing/plan-query-fixture.ts");',
-        '/** @import { archivePlan } from "../shared/testing/plan-query-fixture.ts" */\nexport const check = 1;',
-        'import fixture = require("../shared/testing/plan-query-fixture.ts");',
-        'await import("../shared/testing/plan-query-fixture.ts?raw");',
+        'import * as fixture from "../../test-support/integration/plans/testing/plan-query-fixture.ts";',
+        'export * from "../../test-support/integration/plans/testing/plan-query-fixture.ts";',
+        'const fixture = await import("../../test-support/integration/plans/testing/plan-query-fixture.ts");',
+        'const fixture = module.require("../../test-support/integration/plans/testing/plan-query-fixture.js");',
+        'const fixture = module["require"]("../../test-support/integration/plans/testing/plan-query-fixture.ts");',
+        '/** @import { archivePlan } from "../../test-support/integration/plans/testing/plan-query-fixture.ts" */\nexport const check = 1;',
+        'import fixture = require("../../test-support/integration/plans/testing/plan-query-fixture.ts");',
+        'await import("../../test-support/integration/plans/testing/plan-query-fixture.ts?raw");',
     ]) {
         const violations = inspectPlanStoreImports("src/tools/example.ts", source);
         equal(violations.length, 1, source);

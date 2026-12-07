@@ -11,9 +11,10 @@ import { discoverPlanDocumentRoot } from "@runwield/plans/checkout-plan-resoluti
  * Archive, list, and restore saved Plans.
  */
 
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
-import { formatArchiveRetentionNudge } from "../../../../src/shared/plan-archive-retention.ts";
+import { parseArgs } from "../../args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { getCwd } from "@runwield/resources/home";
+import { formatArchiveRetentionNudge } from "./archive-retention-nudge.ts";
 import {
     confirmMissingManagedProjectDirectory,
     confirmProjectDirectory,

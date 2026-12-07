@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import process from "node:process";
 import { writeFileSync as fsWriteFileSync } from "node:fs";
 import { test } from "node:test";
@@ -22,13 +22,13 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { attachRecorder, makeUi, makeValidationProjectRoot, runValidationLoop } from "./validation-test-helpers.ts";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import { runWorkflowValidationToStableBoundary } from "@runwield/session-runtime/host/validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
-import { createTestWorktreeAttempt, git as runGit, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, git as runGit, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { runActiveAgentTurn, switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { runEpicChildContinuation } from "@runwield/session-runtime/host/epic-continuation";
 

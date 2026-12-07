@@ -2,11 +2,11 @@ import { test } from "node:test";
 import { deepStrictEqual as equal, notStrictEqual, rejects, ok as assert } from "node:assert/strict";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { defineCommittedGitFixture } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../../git-test-fixture.ts";
 import { captureCoreSource } from "./source.ts";
 
 const fixture = defineCommittedGitFixture({
-    "src/runtime.ts": "export const runtime = 1;\n",
+    "apps/cli/runtime.ts": "export const runtime = 1;\n",
     "apps/plan-server/server.ts": "// Plan Server entrypoint\n",
     "apps/cli/cli.ts": "// CLI entrypoint\n",
     "packages/workflow/attached/record-store.ts": "// attached workflow store\n",
@@ -40,12 +40,13 @@ test("unchanged source has a deterministic fingerprint and a clean revision", as
         equal(await captureCoreSource(root), before);
         equal(before.dirty, false);
         assert(/^[a-f0-9]{64}$/.test(before.digest));
+        equal(new Set(before.files.map(({ path }) => path)).size, before.files.length);
         assert(before.files.every((file) => !file.path.startsWith(root) && file.text === undefined));
     });
 });
 
 for (const path of [
-    "src/runtime.ts",
+    "apps/cli/runtime.ts",
     "apps/cli/cli.ts",
     "apps/plan-server/server.ts",
     "packages/workflow/attached/record-store.ts",
@@ -60,7 +61,7 @@ for (const path of [
     "bunfig.toml",
     "third_party/core/runtime.ts",
     "dist/workspace-bun/client/_astro/page.js",
-    "src/new-runtime.ts",
+    "apps/cli/new-runtime.ts",
 ])
     test(`fingerprint identifies changed bytes at ${path} even when HEAD is unchanged`, async () => {
         await withSource(async (root) => {
@@ -77,31 +78,31 @@ for (const path of [
 test("a removed runtime file changes the fingerprint", async () => {
     await withSource(async (root) => {
         const before = await captureCoreSource(root);
-        await rm(join(root, "src/runtime.ts"));
+        await rm(join(root, "apps/cli/runtime.ts"));
         notStrictEqual((await captureCoreSource(root)).digest, before.digest);
     });
 });
 
 test("vendored file symlinks include their resolved bytes in the proof", async () => {
     await withSource(async (root) => {
-        await symlink(join(root, "package.json"), join(root, "src/linked.json"));
+        await symlink(join(root, "package.json"), join(root, "apps/cli/linked.json"));
         const before = await captureCoreSource(root);
         equal(
-            before.files.find((file) => file.path === "src/linked.json")?.sha256,
+            before.files.find((file) => file.path === "apps/cli/linked.json")?.sha256,
             before.files.find((file) => file.path === "package.json")?.sha256,
         );
         await writeFile(join(root, "package.json"), "changed\n");
         const after = await captureCoreSource(root);
         notStrictEqual(
-            after.files.find((file) => file.path === "src/linked.json")?.sha256,
-            before.files.find((file) => file.path === "src/linked.json")?.sha256,
+            after.files.find((file) => file.path === "apps/cli/linked.json")?.sha256,
+            before.files.find((file) => file.path === "apps/cli/linked.json")?.sha256,
         );
     });
 });
 
 test("a broken source link cannot be treated as a valid fingerprint", async () => {
     await withSource(async (root) => {
-        await symlink(join(root, "missing.json"), join(root, "src/linked.json"));
+        await symlink(join(root, "missing.json"), join(root, "apps/cli/linked.json"));
         await rejects(captureCoreSource(root));
     });
 });

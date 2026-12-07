@@ -3,9 +3,9 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm } from "node:f
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 interface FileWritePrototype {
     write(this: FileHandle, data: Uint8Array): Promise<{ bytesWritten: number; buffer: Uint8Array }>;

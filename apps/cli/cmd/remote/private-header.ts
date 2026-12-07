@@ -1,5 +1,5 @@
 import process from "node:process";
-import { readStreamInto } from "../../../../src/shared/socket-listener.ts";
+import { readStreamInto } from "@runwield/resources/socket-listener";
 
 const MAX_VIEW_HEADER_BYTES = 16 * 1024;
 

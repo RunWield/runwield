@@ -12,7 +12,7 @@ import mcp from "../../../../../plugins/codex/.mcp.json" with { type: "json" };
 import adapter from "../../../../../plugins/codex/runwield-adapter.json" with { type: "json" };
 import { inspectInstalledPluginLaunch } from "./plugin-host-test-fixture.ts";
 import { load as loadYaml } from "js-yaml";
-import { extractYaml } from "../../../../../src/shared/front-matter.ts";
+import { extractYaml } from "@runwield/parsing/front-matter";
 import { attachedHost } from "@runwield/connect/hosts";
 
 const CHECKOUT = fileURLToPath(new URL("../../../../../", import.meta.url));

@@ -12,10 +12,10 @@ import { delimiter } from "node:path";
 import {
     writeWorkflowBinaryFixtures,
     assertWorkflowBinaryCallsSupported,
-} from "../../../../src/testing/workflow-binary-fixtures.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+} from "../../../workflow-binary-fixtures.ts";
+import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { makeTempFile } from "../../../../src/testing/temp-file.ts";
+import { makeTempFile } from "../../../temp-file.ts";
 import { after, before, test } from "node:test";
 import { tmpdir } from "node:os";
 import {
@@ -28,11 +28,11 @@ import {
 } from "node:fs/promises";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../process-global-lock.ts";
 import { __resetSettingsForTests, getSettingsManager } from "@runwield/pi-ai/settings";
 import { HostedSession, type HostedRuntimeEventObservation } from "@runwield/session-runtime/host";
 import {
@@ -43,7 +43,7 @@ import {
 import { resolveEffectiveSessionToolNames } from "@runwield/session-runtime/host/native-system-prompt";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { mcpFixtureHost } from "../../../../src/shared/mcp/integration-fixture.ts";
+import { mcpFixtureHost } from "../../pi-ai/mcp/integration-fixture.ts";
 
 const { primary: primaryAgentIds, isolated: isolatedAgentIds } = agentRegistry.ids;
 
@@ -105,7 +105,7 @@ function delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const MCP_FIXTURE_SERVER = fromFileUrl(new URL("../../../../src/shared/mcp/fixture-server.ts", import.meta.url));
+const MCP_FIXTURE_SERVER = fromFileUrl(new URL("../../pi-ai/mcp/fixture-server.ts", import.meta.url));
 
 async function startRealMcpFixtureTools(cwd: string): Promise<RealMcpFixtureTools> {
     const logPath = await makeTempFile({ prefix: "runwield-real-mcp-policy-" });

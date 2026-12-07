@@ -1,12 +1,12 @@
-import { seedPlan as saveOwnedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan as saveOwnedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 // Seed the checkout contract still owned by the managed remote runtime.
 const savePlan: typeof saveOwnedPlan = (root, ...args) =>

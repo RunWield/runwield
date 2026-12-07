@@ -26,7 +26,7 @@ import { startPlanReviewSurface } from "./review-launcher.ts";
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { ReviewConversation, ReviewServerOutput } from "@runwield/session-runtime/interactions";
 import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import type { ReviewDecision } from "./routes/api/review-handlers.ts";
 
 interface PlanReviewDecision extends SequenceReviewDecision {

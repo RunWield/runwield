@@ -18,11 +18,11 @@ import process from "node:process";
  */
 
 import { join } from "node:path";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../test-support/git-test-fixture.ts";
 import {
     assertWorkflowBinaryCallsSupported,
     writeWorkflowBinaryFixtures,
-} from "../../../src/testing/workflow-binary-fixtures.ts";
+} from "../../../test-support/workflow-binary-fixtures.ts";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 
 export const GOLDEN_FAUX_PROVIDER = "golden";

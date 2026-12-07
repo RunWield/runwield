@@ -1,4 +1,4 @@
-import type { FetchRequest } from "../../../../src/shared/fetch-request.ts";
+import type { FetchRequest } from "@runwield/resources/fetch-request";
 /**
  * @module cmd/update
  * Install the latest Stable RunWield release through the public installer.
@@ -20,7 +20,7 @@ import {
     isNewerRunWieldVersion,
     normalizeRunWieldVersion,
     parseRunWieldReleaseVersion,
-} from "../../../../src/shared/update-check.ts";
+} from "@runwield/resources/update-check";
 
 export interface UpdateNetworkPort {
     fetch: FetchRequest;

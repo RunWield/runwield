@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { ok as assert } from "node:assert/strict";
 import { terminateOwnedLinuxGroup } from "@runwield/resources/process";
 import { spawn } from "node:child_process";

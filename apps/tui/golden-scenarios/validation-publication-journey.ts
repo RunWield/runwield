@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import { ok as assert } from "node:assert/strict";
 
 const planName = "validation-publication-journey";

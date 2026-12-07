@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { equal, match, ok, rejects } from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";

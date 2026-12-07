@@ -179,7 +179,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   — live ID-based family/context reads; no branch merging of package documents.
 - `src/cmd/load-plan/` — reuse package-capable loading/recovery once an internal selection is supplied; no default
   public package discovery or new command.
-- `src/shared/testing/plan-package-fixture.ts` and `plan-package-process-driver.ts`, plus the focused tests below —
+- `test-support/integration/plans/testing/plan-package-fixture.ts` and `plan-package-process-driver.ts`, plus the focused tests below —
   real package/repository races and syscall-boundary interruption.
 - `docs/prd/runwield-core-prd.md`, `docs/prd/plan-store-prd.md`, `docs/plan-lifecycle.md`, ADR-004, ADR-017 and the bounded
   delivered-contract notes in ADR-0020 — distinguish internal package lifecycle from legacy/public behavior and later

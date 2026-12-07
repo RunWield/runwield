@@ -1,14 +1,14 @@
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { PendingHostDecision } from "@runwield/plans/controller-state";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
-import { seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { transitionRecovery } from "@runwield/plans/transition-recovery";
 import { withPackageExecutionJournal } from "@runwield/plans/project-workflow-scope";
 import {
     planFixtureJournalDirectory,
     planFixtureJournalPath,
-} from "../../../../src/shared/testing/plan-state-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { compactStatus } from "./presentation.ts";
 import { test } from "node:test";
@@ -21,7 +21,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 
 import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";

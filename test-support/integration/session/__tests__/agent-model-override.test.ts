@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../assertions.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 /**

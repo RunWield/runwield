@@ -1,10 +1,10 @@
 import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import type { PRRuntime } from "@plannotator/shared/pr-types.ts";
 import { postForgeReview } from "./forge-review.ts";
 import { type PRReviewTarget, resolveReviewTargetWithForge } from "./review-target.ts";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { makeForgeFixture } from "../../../test-support/browser-review/forge-fixture.ts";
 import { validateAiReviewResult } from "./ai-review.ts";
 const fixture = defineGitFixture(async (cwd) => {
@@ -149,7 +149,7 @@ test("cancel during metadata lookup prevents Forge submission", async () => {
                 return result;
             },
         };
-        const { assertRejects } = await import("../../../src/testing/assertions.ts");
+        const { assertRejects } = await import("../../../test-support/assertions.ts");
         await assertRejects(() =>
             postForgeReview(target, {
                 action: "approve",

@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -19,10 +19,10 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { makeManagedSessionFixture } from "../../../src/testing/managed-session-fixture.ts";
-import { configureFixtureIdentity, defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
+import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { projects } from "@runwield/projects";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";

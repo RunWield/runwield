@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import type { RuntimeFixture } from "./remote-runtime-test-fixture.ts";
 import { within } from "./remote-runtime-test-fixture.ts";

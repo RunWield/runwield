@@ -14,7 +14,7 @@ import { env } from "node:process";
 import { join } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
 import { RUNWIELD_ROOT } from "../../runtime-root.ts";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     boardApi,
     lifecycleActionApi,

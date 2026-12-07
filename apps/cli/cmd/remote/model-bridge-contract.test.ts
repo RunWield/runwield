@@ -1,7 +1,7 @@
 import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
     type AssistantMessage,

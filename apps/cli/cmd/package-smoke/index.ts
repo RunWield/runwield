@@ -1,6 +1,6 @@
 import { serveHttp } from "@runwield/resources/http-server";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 /**
  * Internal package smoke checks that must execute inside the packaged CLI.
@@ -8,7 +8,7 @@ import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 
 import { join } from "node:path";
 import process from "node:process";
-import { WORK_RECORDS_DIR_NAME } from "../../../../src/constants.ts";
+
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 import { checkPackagedCodemode } from "./codemode.ts";
@@ -55,7 +55,7 @@ async function checkCoreHelperFlows(env: Record<string, string>): Promise<void> 
 
     const project = join(localAppData, "core-flow-project");
     await fsMkdir(join(project, "src"), { recursive: true });
-    await fsMkdir(join(project, WORK_RECORDS_DIR_NAME), { recursive: true });
+    await fsMkdir(join(project, "docs/work-records"), { recursive: true });
     await run("git", ["init", "-b", "main"], { cwd: project, env });
     const bash = createRunWieldBashToolDefinition(project);
     // Pi supports standalone execution without a Session context, as in createBashTool.
@@ -89,7 +89,7 @@ async function checkCoreHelperFlows(env: Record<string, string>): Promise<void> 
     }
 
     await fsWriteFile(
-        join(project, WORK_RECORDS_DIR_NAME, "package-smoke.md"),
+        join(project, "docs/work-records", "package-smoke.md"),
         [
             "---",
             'kind: "work_record"',

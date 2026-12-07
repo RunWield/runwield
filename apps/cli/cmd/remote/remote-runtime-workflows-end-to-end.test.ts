@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { git } from "../../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { assertRemoteStorageAbsent, withRetainedRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
 import {

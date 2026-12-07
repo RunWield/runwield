@@ -1,8 +1,8 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { ActiveModelState } from "@runwield/pi-ai";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertInstanceOf, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertInstanceOf, assertStringIncludes } from "../../test-support/assertions.ts";
 import { Container, Editor, Image, Spacer, Text, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 import { RunWieldModelSelectorComponent } from "./model-selector.ts";
 import { runModelsCommand } from "../cli/cmd/models/index.ts";
@@ -17,7 +17,7 @@ import { installUiApiOverrides } from "./ui-api-overrides.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";
 
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 
 interface OverridesHarness {
     container: Container;

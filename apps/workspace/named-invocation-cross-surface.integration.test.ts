@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { manifestPath } from "@runwield/session-files";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -18,8 +18,8 @@ import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fi
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { listPersistedRootSessions } from "@runwield/session-runtime/persistence/host";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { git } from "../../src/shared/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../src/shared/worktree-test-helpers.ts";
+import { git } from "../../test-support/git-test-fixture.ts";
+import { createTestWorktreeAttempt } from "../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { ownerSessionOptionsApi } from "./routes/owner-session-api.ts";
 import { Container, TuiMainScreen } from "@earendil-works/pi-tui";

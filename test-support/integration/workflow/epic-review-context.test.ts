@@ -1,14 +1,14 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { dirname, join } from "node:path";
 
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import {
     loadEpicReviewContext,
     recordIntegrationNotes,

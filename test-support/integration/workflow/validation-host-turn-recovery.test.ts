@@ -4,7 +4,7 @@ import { spyOn } from "bun:test";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { coverage, hostFixture, hostRequest } from "./testing/validation-host-fixture.ts";
-import { sessionScript } from "../../../src/testing/validation-session-script.ts";
+import { sessionScript } from "../session-runtime/testing/validation-session-script.ts";
 import { validationRecovery } from "@runwield/workflow/validation-recovery";
 
 const protocolCorrectionLimit = 3;

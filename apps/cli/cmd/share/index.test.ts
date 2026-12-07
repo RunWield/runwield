@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFile as fsReadFile, readdir, rename, stat as fsStat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { type GitHubCliPort, runShareCommand } from "./index.ts";

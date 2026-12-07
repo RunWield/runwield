@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdir, readFile, writeFile, lstat, rm, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { importPlans } from "@runwield/plans/plan-import";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
@@ -19,7 +19,7 @@ import {
 } from "../../../apps/cli/cmd/attached/attached-test-fixture.ts";
 import { executionInput, completionInput } from "../../../apps/cli/cmd/attached/execution-test-fixture.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "../../../apps/cli/cmd/attached/review-host.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { readReviewPagePayload } from "../../browser-review/scripted-review-browser.ts";
 

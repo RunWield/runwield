@@ -2,16 +2,16 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 
 import { test } from "node:test";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertEquals, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../assertions.ts";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
 
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, listEntries } from "@runwield/project-runtime/test-fixtures";
 import { findTargetBranchPlansByParent } from "@runwield/plans/project-plan-catalog";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";

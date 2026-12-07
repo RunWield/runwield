@@ -11,9 +11,9 @@ import {
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { create, documents, packageFixture } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, documents, packageFixture } from "../plans/testing/plan-package-fixture.ts";
 import { notEqual } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../assertions.ts";
 import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 

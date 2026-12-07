@@ -1,7 +1,7 @@
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 
-import { assertEquals, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../assertions.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { SessionManager, type CustomEntry } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";

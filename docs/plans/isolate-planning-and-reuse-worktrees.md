@@ -248,7 +248,7 @@ bun scripts/run-tests.ts test-support/integration/workflow/planning-worktree.tes
 bun scripts/run-tests.ts test-support/integration/workflow/epic-branch-planning.integration.test.ts
 bun scripts/run-tests.ts src/shared/session/agent-switching.test.ts
 bun scripts/run-tests.ts src/shared/session/session-runtime.test.ts
-bun scripts/run-tests.ts src/tools/__tests__/plan-written.test.ts
+bun scripts/run-tests.ts test-support/integration/tools/contracts/plan-written.test.ts
 bun scripts/run-tests.ts test-support/integration/workflow/workflow.test.ts
 bun scripts/run-tests.ts packages/plans/execution-plan-file.test.ts
 deno task ci

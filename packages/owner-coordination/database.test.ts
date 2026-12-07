@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { assertEquals, assertFalse, assertThrows } from "../../src/testing/assertions.ts";
-import { DatabaseSync } from "../../src/shared/sqlite.ts";
+import { assertEquals, assertFalse, assertThrows } from "../../test-support/assertions.ts";
+import { DatabaseSync } from "@runwield/resources/sqlite";
 import { getLatestOwnerCoordinationSchemaVersion, openOwnerCoordinationDatabase } from "./database.ts";
 import {
     OWNER_COORDINATION_SCHEMA_V1_SQL,

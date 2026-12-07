@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { assertEquals, assertExists, assertThrows } from "../../assertions.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { makeToolProjectFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { makeToolProjectFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { workflowEvents, WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { createManualQaCompletedTool } from "@runwield/session-runtime/host/qa-checklist";

@@ -1,11 +1,11 @@
 import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
-import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { getHomeDir } from "../../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "../validation-test-fixture.ts";

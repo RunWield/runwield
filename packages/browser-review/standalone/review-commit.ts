@@ -20,7 +20,7 @@ export async function approveAndCommit(cwd: string, signal?: AbortSignal, state:
     signal?.addEventListener("abort", cancel, { once: true });
     try {
         if (signal?.aborted) throw new Error("Approve & Commit canceled.");
-        const template = await readFile(new URL("../../../src/prompt-templates/commit.md", import.meta.url), "utf8");
+        const template = await readFile(new URL("../../bundled-assets/prompt-templates/commit.md", import.meta.url), "utf8");
         const result = await runtime.promptSession(id, {
             initialRequest: `${template.replace(/^---\n[\s\S]*?\n---\n/, "")}\n\n${
                 pendingPush

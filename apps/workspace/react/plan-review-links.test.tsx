@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { act } from "react";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { reviewFileContentApi } from "@runwield/browser-review/routes/api/review-file-handlers";
 import { withReview } from "../../../test-support/browser-review/plan-review-dom.tsx";
 

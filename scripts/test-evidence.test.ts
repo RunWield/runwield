@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { captureScriptProcess } from "./script-process.ts";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 
 async function runFixture(file: string, reports: string, extra: string[] = []) {
     const result = await captureScriptProcess(process.execPath, {

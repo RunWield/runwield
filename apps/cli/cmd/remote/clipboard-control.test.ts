@@ -1,6 +1,6 @@
 import { stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { startRemoteControlService } from "./control.ts";
 import {
     clipboardIdentity,

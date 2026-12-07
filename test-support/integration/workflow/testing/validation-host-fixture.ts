@@ -2,11 +2,11 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState, seedPlan } from "../../plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
 import { tmpdir } from "node:os";
 import {
     mkdtemp as fsMkdtemp,
@@ -19,14 +19,14 @@ import {
     rm as fsRm,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists } from "../../../assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../git-test-fixture.ts";
 
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../plans/testing/retained-plan-fixture.ts";
 
 import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
 import { readPlanPackageControllerState } from "@runwield/plans/package-storage";

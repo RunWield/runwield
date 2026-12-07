@@ -5,8 +5,8 @@ import process from "node:process";
  */
 
 import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
-import { getCwd } from "../../../../src/constants.ts";
-import { removeMetricsExporterApprovals } from "../../../../src/shared/extensions/metrics-exporter.ts";
+import { getCwd } from "@runwield/resources/home";
+import { removeMetricsExporterApprovals } from "@runwield/workflow/metrics-exporters";
 import { resolveConfiguredUserPackageSource } from "@runwield/pi-ai/package-resources";
 import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
 import { discoverAndRegisterThemes, getAvailableThemes, setTheme } from "@runwield/terminal-theme";

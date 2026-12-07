@@ -17,7 +17,7 @@ import {
     setCompactionKeepRecentTokens,
     setGlobalCompactionSetting,
 } from "@runwield/pi-ai/settings";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../git-test-fixture.ts";
 
 const [command, root, locator, argument, ...target] = process.argv.slice(2);
 const checkoutUnavailable = "The selected Session's checkout is unavailable.";

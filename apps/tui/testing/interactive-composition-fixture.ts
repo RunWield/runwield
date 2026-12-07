@@ -25,7 +25,7 @@
 
 import { endBlink } from "../boot-logo.ts";
 import { createInteractiveTuiComposition } from "../interactive-tui-composition.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { stopTUI } from "../tui.ts";
 import { normalizeScreenText, VirtualTerminal } from "./virtual-terminal.ts";

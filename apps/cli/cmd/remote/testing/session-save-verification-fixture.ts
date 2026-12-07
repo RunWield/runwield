@@ -1,9 +1,9 @@
-import { collectProcessOutput } from "../../../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
-import { getCwd } from "../../../../../src/constants.ts";
+import { collectProcessOutput } from "../../../../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
-import { assertEquals } from "../../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { makeControlFixture, within } from "./session-save-test-fixture.ts";
 import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";

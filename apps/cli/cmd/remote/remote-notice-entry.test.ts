@@ -3,7 +3,7 @@ import process from "node:process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { makeControlFixture, within } from "./testing/session-save-test-fixture.ts";
 

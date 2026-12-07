@@ -1,6 +1,6 @@
 import process from "node:process";
 import { captureScriptProcess } from "./script-process.ts";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,

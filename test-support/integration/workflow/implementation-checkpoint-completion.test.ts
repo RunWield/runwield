@@ -1,7 +1,7 @@
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
-import type { WorkflowMetricFixtureRecord } from "../../../src/testing/workflow-metrics-fixture.ts";
+import type { WorkflowMetricFixtureRecord } from "../tools/testing/tool-metrics-fixture.ts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { equal, ok, rejects } from "node:assert/strict";

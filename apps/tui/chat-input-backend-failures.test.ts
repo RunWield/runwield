@@ -2,11 +2,11 @@ import { test } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import process from "node:process";
-import { assertEquals, assertRejects } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { writeRuntimeExecutableFixture } from "../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../test-support/runtime-executable-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 

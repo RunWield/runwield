@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { withProject, submitReview, runOperation } from "../../../../apps/cli/cmd/attached/attached-test-fixture.ts";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "../../../../apps/cli/cmd/attached/review-host.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { reply, pendingChat } from "../../../../apps/cli/cmd/attached/review-chat-test-fixture.ts";
 import { attachedValidationFixture } from "../../../../apps/cli/cmd/attached/validation-test-fixture.ts";
 import { toDelivery } from "../../../../apps/cli/cmd/attached/delivery-test-fixture.ts";

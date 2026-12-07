@@ -1,7 +1,7 @@
 // @ts-nocheck: Astro workspace check uses browser tsconfig without Deno/JSR test globals.
 // @ts-nocheck: Astro workspace check uses browser tsconfig without Deno/JSR test globals.
 import { test } from "node:test";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../test-support/assertions.ts";
 import {
     buildPlanReviewExecutionPolicyPayload,
     readPlanReviewExecutionPolicy,

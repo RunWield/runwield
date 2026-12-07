@@ -6,9 +6,9 @@ import {
     planFixtureJournalDirectory,
     seedPlan,
     seedPlanState,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { savePlanWithReadiness } from "../../../src/shared/testing/ready-plan-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
+import { savePlanWithReadiness } from "../plans/testing/ready-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -27,13 +27,13 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { HostedSession } from "@runwield/session-runtime/host";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import {
     checkpointExecutionPreparation,
     hasExecutionChangesSince,
     removeWorktreeGitArtifacts,
 } from "@runwield/project-runtime/test-fixtures";
-import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../../../src/shared/testing/legacy-worktree.ts";
+import { createWorktreeGitArtifacts, settleWorktreeAttempt } from "../project-runtime/testing/legacy-worktree.ts";
 import { updateEntry as updateWorktreeRegistryEntry } from "@runwield/project-runtime/test-fixtures";
 import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -45,7 +45,7 @@ import { createInitialTutorialContext } from "../../../apps/tui/onboarding-conte
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
 import { type PlanFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
-import { seedPlan as savePlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan as savePlan } from "../plans/testing/plan-state-fixture.ts";
 
 interface RuntimeStatusEvent {
     type?: string;

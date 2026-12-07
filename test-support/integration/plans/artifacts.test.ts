@@ -1,7 +1,7 @@
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "./testing/plan-state-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -11,15 +11,15 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 
 import { moveCheckoutEpicArtifacts } from "@runwield/plans/artifact-files";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
-import { packageFixture } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture } from "./testing/plan-package-fixture.ts";
 import { plans } from "@runwield/plans";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 
 async function withEpicFixture(run: (root: string) => Promise<void>, epicId?: string, childId?: string) {
     const projectRoot = await fsMkdtemp(join(tmpdir(), "epic-artifacts-"));

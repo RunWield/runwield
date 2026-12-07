@@ -11,7 +11,7 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import {
     assertExtractedBundledAgentReferenceFiles,
@@ -23,7 +23,7 @@ import {
 } from "./release-check.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 
 type VersionProjectCheck = (root: string) => Promise<void>;
 const realSmokeChecks = {

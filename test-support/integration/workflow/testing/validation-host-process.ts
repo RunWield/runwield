@@ -1,6 +1,6 @@
 import { mock } from "bun:test";
 import process from "node:process";
-import { denyNetwork } from "../../../../src/testing/deny-network.ts";
+import { denyNetwork } from "../../../deny-network.ts";
 
 /** A fresh, network-denied host invocation used by the integration journey. */
 denyNetwork();

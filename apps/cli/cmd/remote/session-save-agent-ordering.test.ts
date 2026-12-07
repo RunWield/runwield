@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { serveHttp } from "@runwield/resources/http-server";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
 import { deferred, makeControlFixture, within } from "./testing/session-save-test-fixture.ts";

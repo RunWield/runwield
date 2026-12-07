@@ -252,3 +252,40 @@ export function resolveConfiguredUserPackageSource(source: string, options: Pack
             )?.source || normalizedSource
     );
 }
+
+/** Read Pi's extension entries without loading them. */
+export async function packageExtensionPaths(packageRoot: string): Promise<string[]> {
+    const manager = new DefaultPackageManager({
+        cwd: packageRoot,
+        agentDir: packageRoot,
+        settingsManager: PiSettingsManager.inMemory(),
+    });
+    const resources = await manager.resolveExtensionSources([packageRoot]);
+    return resources.extensions.map(({ path }) => path);
+}
+
+export interface ConfiguredPersonalPackage {
+    source: string;
+    installedPath?: string;
+}
+
+/** List installed personal packages using the laptop inventory when mounted. */
+export async function listConfiguredPersonalPackages(
+    options: PackagePromptResourceOptions = {},
+): Promise<ConfiguredPersonalPackage[]> {
+    const settings = options.settingsManager || getSettingsManager(options.cwd);
+    if (!options.settingsManager) await settings.reload();
+    if (remotePersonalResourcesActive()) {
+        const roots = personalPackageRoots();
+        return (settings.getGlobalSettings().packages || []).map((entry) => {
+            const source = typeof entry === "string" ? entry : entry.source;
+            return { source, installedPath: roots[source] };
+        });
+    }
+    const manager = new DefaultPackageManager({
+        cwd: options.cwd || getCwd(),
+        agentDir: options.agentDir || getSettingsDir("global"),
+        settingsManager: settings,
+    });
+    return manager.listConfiguredPackages().filter(({ scope }) => scope === "user");
+}

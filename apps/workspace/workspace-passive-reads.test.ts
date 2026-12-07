@@ -1,12 +1,12 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
-import { recordAttrs, recordBody } from "../../src/shared/work-records/test-fixtures/package-records.ts";
+import { recordAttrs, recordBody } from "../../test-support/integration/work-records/test-fixtures/package-records.ts";
 import { projects } from "@runwield/projects";
-import { seedPlanController } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanController } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { importPlans } from "@runwield/plans/plan-import";
 import { openProjectPlanStore } from "@runwield/plans/store";
 
-import { withRetainedPlanReadFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanReadFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, strictEqual, ok, rejects } from "node:assert/strict";
 import {
@@ -24,7 +24,7 @@ import {
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { defineGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { enterProjectRuntime, WORKFLOW_DETAILS_PENDING } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";

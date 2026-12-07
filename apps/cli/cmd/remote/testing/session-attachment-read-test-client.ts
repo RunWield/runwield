@@ -1,7 +1,7 @@
 /** Real remote manager and Worker. Only the vision model completion is synthetic. */
 import { rmSync } from "node:fs";
-import { stdinStream } from "../../../../../src/testing/stdin-stream.ts";
-import { assertEquals } from "../../../../../src/testing/assertions.ts";
+import { stdinStream } from "../../../../../test-support/stdin-stream.ts";
+import { assertEquals } from "../../../../../test-support/assertions.ts";
 import type { RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import { configureRemotePersonalResources } from "../personal-resources.ts";
 import {

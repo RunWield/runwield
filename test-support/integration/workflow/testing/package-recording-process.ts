@@ -6,7 +6,7 @@ import { projects } from "@runwield/projects";
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import { mock } from "bun:test";
-import { createWorkRecordMnemotecaFixture } from "../../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../../work-records/test-fixtures/mnemoteca-port.ts";
 import type { ValidationHostResume } from "@runwield/workflow/host-contract";
 interface Config {
     selection: PackageWorkflowSelection;

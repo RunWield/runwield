@@ -13,17 +13,17 @@ import { workRecordOwnerLayout, WorkRecordReadError } from "@runwield/plans/work
 
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import type { WorkRecordResult } from "@runwield/workflow/work-record-recording";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { parseArgs } from "../../args.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     confirmWorkRecordSupersessionProposal,
     listWorkRecordSupersessionProposals,
     rejectWorkRecordSupersessionProposal,
 } from "@runwield/plans/work-record-supersession";
-import { formatWorkRecordList } from "../../../../src/shared/work-records/index.ts";
+import { formatWorkRecordList } from "./list.ts";
 import { formatWorkRecordSearchResults } from "@runwield/plans/work-record-result-format";
 import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 import { printCommandHelp } from "../help/index.ts";
 import {

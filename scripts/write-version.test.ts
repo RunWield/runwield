@@ -3,10 +3,9 @@ import process from "node:process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
-import { makeTempFile } from "../src/testing/temp-file.ts";
+import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
+import { makeTempFile } from "../test-support/temp-file.ts";
 import {
-    mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     chmod as fsChmod,
     readFile as fsReadFile,
@@ -18,7 +17,7 @@ import { test } from "node:test";
  * @module scripts/write-version.test
  */
 
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { writeVersionFile } from "./write-version.ts";
 
 type AsyncAction = () => Promise<void>;
@@ -36,7 +35,6 @@ async function captureConsoleLogs(action: AsyncAction): Promise<string[]> {
 }
 
 const versionFixture = defineGitFixture(async (root) => {
-    await fsMkdir(join(root, "src/shared"), { recursive: true });
     await fsWriteFile(join(root, "README.md"), "Version fixture\n");
     await git(root, ["add", "README.md"]);
     await git(root, ["commit", "-m", "Initial"]);
@@ -101,7 +99,6 @@ test("version generation honors explicit and CI identities before real exact tag
         assertEquals(typeof version, "string");
         assertEquals(/^[a-f0-9]{7,40}$/.test(version), true);
         assertEquals(head.startsWith(version), true);
-        await fsMkdir(join(bareDirectory, "src/shared"), { recursive: true });
         assertEquals(await generate(bareDirectory), "dev");
     } finally {
         await fsRm(root, { recursive: true, force: true });

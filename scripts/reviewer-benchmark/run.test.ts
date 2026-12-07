@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { openNativeFileLock } from "../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import type { FixtureOracle } from "./fixtures.ts";
 import { checkoutRoot } from "./configuration.ts";
 import { loadFixture } from "./fixtures.ts";
@@ -79,7 +79,6 @@ test("directory discovery admits an extra package for all and explicit selection
         });
         for (const path of ["scripts/check-bun-runtime.ts", "package.json"])
             await cp(join(checkoutRoot, path), join(root, path));
-        await symlink(join(checkoutRoot, "src"), join(root, "src"), "dir");
         await symlink(join(checkoutRoot, "node_modules"), join(root, "node_modules"), "dir");
         const result = await captureForegroundProcess("bun", {
             cwd: root,

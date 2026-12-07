@@ -2,10 +2,10 @@ import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
-import { makeTempDirectory } from "../../../../src/testing/temp-file.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { makeTempDirectory } from "../../../../test-support/temp-file.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { resolveReviewTarget, resolveReviewTargetWithForge } from "@runwield/browser-review/standalone/review-target";
 import { runStandaloneReview } from "@runwield/browser-review/standalone/review-loop";
 const fixture = defineGitFixture(async (cwd) => {

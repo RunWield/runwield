@@ -9,9 +9,9 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../test-support/git-test-fixture.ts";
 import { createGoldenIsolatedEnvironment, prepareGoldenRepositoryTemplates } from "./isolated-environment.ts";
 
 test("createGoldenIsolatedEnvironment creates isolated HOME and Project then cleans them", async () => {

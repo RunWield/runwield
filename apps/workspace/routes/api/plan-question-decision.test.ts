@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { registerReviewDecisionPromise, reviewDecisionApi } from "@runwield/browser-review/routes/api/review-handlers";
 
 test("approval transport keeps only question answers with a string id and boolean or string value", async () => {

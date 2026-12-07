@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../plans/testing/retained-plan-fixture.ts";
 import process from "node:process";
 
 import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";

@@ -4,7 +4,7 @@ classification: "PLANNED_CHANGE"
 workKind: "FEATURE"
 complexity: "HIGH"
 affectedPaths:
-    - "src/shared/plan-archive-retention.ts"
+    - "apps/cli/cmd/plans/archive-retention-nudge.ts"
     - "src/cmd/plans/prune.ts"
     - "src/shared/work-records/"
     - "src/cmd/wr/"
@@ -64,7 +64,7 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/plan-store/index.ts` and its retention implementation — own preview and confirmed pruning by stable identity for both record types. Reuse the selection rules from `src/shared/plan-archive-retention.ts` and make the archive reminder consume the same preview.
+- `src/plan-store/index.ts` and its retention implementation — own preview and confirmed pruning by stable identity for both record types. Reuse the selection rules from `apps/cli/cmd/plans/archive-retention-nudge.ts` and make the archive reminder consume the same preview.
 - `src/cmd/plans/prune.ts` — dry-run and confirmed package pruning
 - `src/shared/work-records/` — record retention, dependency pins and prune operations
 - `src/cmd/wr/index.ts` — dispatch and document `wld wr prune`. Show the Work Record reminder on ordinary listing when records are due.
@@ -96,7 +96,7 @@ Run the locked install and focused checks through the project's isolated test sc
 
 ```sh
 bun run install:locked
-bun run test src/shared/plan-archive-retention.test.ts src/cmd/plans/prune.test.ts src/cmd/wr/index.test.ts src/shared/work-records/package-store.test.ts src/plan-store/remote-operations.test.ts
+bun run test src/shared/plan-archive-retention.test.ts src/cmd/plans/prune.test.ts src/cmd/wr/index.test.ts test-support/integration/work-records/package-store.test.ts src/plan-store/remote-operations.test.ts
 ```
 
 Extend those suites with real stores, repositories and disposable homes. Use `withProcessGlobalTestLock` for process-global changes.

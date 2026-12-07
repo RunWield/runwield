@@ -26,7 +26,7 @@ affectedPaths:
     - "packages/session-runtime/request-attempts.ts"
     - "src/shared/session/background-tasks.ts"
     - "packages/session-runtime/native-tools/delegate-agent.ts"
-    - "src/tools/__tests__/delegate-agent.test.ts"
+    - "test-support/integration/tools/contracts/delegate-agent.test.ts"
     - "src/cmd/compact/index.ts"
     - "src/cmd/compact/index.test.ts"
     - "src/ui/tui/runtime-adapter.ts"
@@ -332,7 +332,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `packages/session-runtime/native-tools/delegate-agent.ts`, `src/shared/session/background-tasks.ts`, and background task tests — map foreground
   and background pause outcomes through their different existing settlement paths. Do not present partial output as
   successful work.
-- `src/tools/__tests__/delegate-agent.test.ts` — verify delegated Agent cancellation and context pause preserve tool
+- `test-support/integration/tools/contracts/delegate-agent.test.ts` — verify delegated Agent cancellation and context pause preserve tool
   settlement, report `context_resilience_paused` deterministically, and respect Hosted Session compaction serialization.
 - `src/cmd/compact/index.ts` — handle Runtime's `compaction_in_progress` result without reading success-only compaction
   fields and display one concise retry-later message.
@@ -461,7 +461,7 @@ src/shared/session/session-runtime-events.test.ts src/shared/session/session-run
 src/shared/session/agent-handler.test.ts packages/session-runtime/request-attempts.test.ts src/shared/session/request-dispatch.integration.test.ts
 src/shared/session/background-tasks.test.ts src/shared/session/background-tasks-extra.test.ts
 src/shared/session/segment-rollover.test.ts src/shared/session/session-transcript-projection.test.ts
-src/tools/__tests__/delegate-agent.test.ts src/cmd/compact/index.test.ts
+test-support/integration/tools/contracts/delegate-agent.test.ts src/cmd/compact/index.test.ts
 src/ui/tui/runtime-adapter.test.ts src/acp/server.test.ts apps/workspace/workspace-session-ux.test.tsx`.
   Include new focused integration suites through the same runner. Never use direct `deno test`.
 - Existing coverage: preserve manual/resume compaction, automatic-disabled behavior, image and Named Invocation context,

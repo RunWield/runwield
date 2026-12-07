@@ -1,5 +1,5 @@
-import { assertEquals, assertRejects } from "../../../src/testing/assertions.ts";
-import { getCwd } from "../../../src/constants.ts";
+import { assertEquals, assertRejects } from "../../assertions.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";

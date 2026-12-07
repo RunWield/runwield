@@ -1,7 +1,7 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";

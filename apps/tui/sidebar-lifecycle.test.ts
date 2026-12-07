@@ -1,4 +1,4 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { test } from "node:test";
 import { tuiSessionSidebarProjection, type TuiSessionSidebarSnapshot } from "./session-sidebar.ts";
 import { buildWorkflowPresentation, type LiveValidationProgress } from "@runwield/workflow-presentation";

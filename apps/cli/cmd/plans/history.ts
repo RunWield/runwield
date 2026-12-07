@@ -1,5 +1,5 @@
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 
 export async function runPlansHistoryCommand(args: string[]): Promise<void> {
     const usage =

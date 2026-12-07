@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import { readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";

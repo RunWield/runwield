@@ -5,15 +5,15 @@ import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { withMetricsExportFixture } from "../../src/testing/metrics-export-fixture.ts";
-import type { MetricsExportFixture } from "../../src/testing/metrics-export-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { withMetricsExportFixture } from "../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
+import type { MetricsExportFixture } from "../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import {
     approveMetricsExporter,
     listInstalledMetricsExporters,
     removeMetricsExporterApprovals,
-} from "../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants } from "../cli/metrics-export/metrics-export-grants.ts";
 import {
@@ -21,7 +21,7 @@ import {
     runMetricsExportCycle,
 } from "../cli/metrics-export/metrics-export-scheduler.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
-import { openNativeFileLock } from "../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
 import { queryUsageReport } from "@runwield/workflow/usage-reporting";
 import { createOwnerWorkspaceApp } from "./server.ts";

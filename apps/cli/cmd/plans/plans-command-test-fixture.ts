@@ -1,10 +1,10 @@
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { mkdir as fsMkdir, realpath as fsRealpath, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 
 export interface PlanCommandFixture {
     homeDir: string;

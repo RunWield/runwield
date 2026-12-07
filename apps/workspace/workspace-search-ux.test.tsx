@@ -1,6 +1,6 @@
 // @ts-nocheck: browser component tests provide a small DOM boundary.
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { Window } from "happy-dom";
 import { RunWieldSearchDialog } from "@runwield/design-system/components/react/RunWieldSearchPrimitives";
 import { fullSearchHref, resultHref, UnifiedWorkspaceSearch } from "./react/UnifiedWorkspaceSearch.tsx";

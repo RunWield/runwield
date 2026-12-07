@@ -3190,7 +3190,7 @@ user-selected PR or change against project standards, the requested behavior, an
 workflow Reviewer.
 
 **Requirement: Test authoring earns its coverage.** The bundled
-[write-tests Skill](../../src/skills/write-tests/SKILL.md) guides Agents to establish expectations from requirements,
+[write-tests Skill](../../packages/bundled-assets/skills/write-tests/SKILL.md) guides Agents to establish expectations from requirements,
 journeys, bugs, or contracts independently of implementation, then test meaningful module interfaces, Golden journeys,
 and robustness with real internal machinery. The guidance applies to any target repository, using that repository's
 terminology, test stack, fixtures, and validation workflow without requiring RunWield-specific infrastructure.

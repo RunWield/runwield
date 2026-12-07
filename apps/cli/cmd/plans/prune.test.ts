@@ -6,13 +6,13 @@ import { projects } from "@runwield/projects";
 import { checkedProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
-import { listFixturePlanHistory } from "../../../../src/shared/testing/plan-query-fixture.ts";
+import { listFixturePlanHistory } from "../../../../test-support/integration/plans/testing/plan-query-fixture.ts";
 
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
@@ -132,7 +132,7 @@ pruneTest("plans prune honors repository retention and keepLast settings", async
 
 test("canonical archived families retain records and remove only confirmed, covered milestone histories", async () => {
     await withPlanCommandFixture("prune-canonical-family-", async ({ projectRoot }) => {
-        const { create } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+        const { create } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
 
         const admission = await projects.checkout.admit(projectRoot);
         if (admission.kind !== "existing") throw new Error("Project fixture needs a stable identity.");
@@ -193,7 +193,7 @@ test("canonical archived families retain records and remove only confirmed, cove
         await setCustomSetting("plans", { archiveKeepLast: 1, archiveRetentionDays: 0 }, "project", projectRoot);
         assertEquals(await confirmOnePrune(projectRoot, "plans", preview.due[0].token!), false);
         await setCustomSetting("plans", { archiveKeepLast: 0, archiveRetentionDays: 0 }, "project", projectRoot);
-        const { read } = await import("../../../../src/shared/testing/plan-package-fixture.ts");
+        const { read } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
         const { createHash } = await import("node:crypto");
         const { readFile } = await import("node:fs/promises");
         const family = await Promise.all(["member", "family"].map((id) => read(identity, id)));

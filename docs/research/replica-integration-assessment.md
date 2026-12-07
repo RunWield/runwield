@@ -73,8 +73,8 @@ Sources: [README and license links](https://github.com/github/replica#license),
 
 ### RunWield already covers local design exploration
 
-The existing [prototype Skill](../../src/skills/prototype/SKILL.md) defines disposable prototypes under ignored
-`prototypes/<slug>/`, launched with `bun run prototype <slug>`. Its [UI branch](../../src/skills/prototype/UI.md)
+The existing [prototype Skill](../../packages/bundled-assets/skills/prototype/SKILL.md) defines disposable prototypes under ignored
+`prototypes/<slug>/`, launched with `bun run prototype <slug>`. Its [UI branch](../../packages/bundled-assets/skills/prototype/UI.md)
 already calls for distinct variants, the project's existing browser stack, and reuse of stable design-system components
 and tokens. The validated conclusion is retained; prototype files are not promoted directly into production.
 

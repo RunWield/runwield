@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { buildJudgementCsv } from "./write-router-judgement-csv.ts";
 import { parseCsv } from "./router-eval-utils.ts";
 

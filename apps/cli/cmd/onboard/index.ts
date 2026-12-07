@@ -1,5 +1,5 @@
 import process from "node:process";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { parseArgs } from "../../args.ts";
 import { COMMAND_NAMES } from "../registry.ts";
 import { printCommandHelp } from "../help/index.ts";
 import type { UiAPI } from "../../../tui/api.ts";

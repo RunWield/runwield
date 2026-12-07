@@ -2,8 +2,8 @@ import { ok } from "node:assert/strict";
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -22,7 +22,7 @@ import { stageValidationPassedInExecutionWorktree } from "@runwield/plans/checko
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
 import type { PublicationAttempt } from "@runwield/workflow/publication";
 import { openPublication } from "@runwield/workflow/publication-runtime";
-import { createTestWorktreeAttempt, git, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, git, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { checkpointExecutionWorktree, removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -30,7 +30,7 @@ import type { RuntimeSystemStatusEvent, SessionRuntimeEvent } from "@runwield/se
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { createValidationProgress } from "@runwield/workflow/state";
 import { createGitPort } from "@runwield/project-runtime/git-port";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { buildVerifiedResult } from "@runwield/workflow/validation-publication";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";

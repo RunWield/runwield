@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { build, stop } from "esbuild";
 import { fileURLToPath } from "node:url";
-import { importTestBundle } from "../../src/testing/import-test-bundle.ts";
+import { importTestBundle } from "../import-test-bundle.ts";
 
 let modulePromise;
 async function reviewModule() {

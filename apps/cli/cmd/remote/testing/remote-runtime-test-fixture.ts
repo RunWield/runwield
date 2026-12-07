@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 import { Buffer } from "node:buffer";
-import { runtimeSourceArgs } from "../../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -20,18 +20,18 @@ import {
 import { delimiter, join } from "node:path";
 import { serveHttp } from "@runwield/resources/http-server";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { projects } from "@runwield/projects";
 import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
-import { writeWorkflowBinaryFixtures } from "../../../../../src/testing/workflow-binary-fixtures.ts";
+import { writeWorkflowBinaryFixtures } from "../../../../../test-support/workflow-binary-fixtures.ts";
 import type { MemoryRequest } from "@runwield/session-runtime/remote/memory";
 import {
     type RuntimeCommandFixture,
     type RuntimeCommandFixtureOptions,
     withRuntimeCommandFixture,
 } from "../../testing/runtime-command-fixture.ts";
-import { defineCommittedGitFixture } from "../../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../../../../test-support/git-test-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { startRemoteControlService } from "../control.ts";
 import { writeProjectIdentitySshFixture } from "./project-identity-test-fixture.ts";

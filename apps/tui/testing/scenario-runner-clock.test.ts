@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../test-support/assertions.ts";
 import { GoldenPlanIdentity, GoldenScenarioActor } from "./scenario-actor.ts";
 import { runGoldenScenario, type GoldenAction } from "./scenario-runner.ts";
 

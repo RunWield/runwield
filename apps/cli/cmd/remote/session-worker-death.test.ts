@@ -1,9 +1,9 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { cp, readFile, symlink, writeFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeControlFixture, within } from "./testing/session-save-test-fixture.ts";

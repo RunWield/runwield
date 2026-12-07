@@ -20,7 +20,7 @@ import type {
     RuntimeSessionReplacedEvent,
 } from "@runwield/session-runtime/events";
 import type { UiAPI } from "./api.ts";
-import type { BrowserPort } from "../../src/shared/browser-port.ts";
+import type { BrowserPort } from "@runwield/resources/browser";
 import type { notifyRunWieldEventQuietly } from "./system-notifications.ts";
 
 export interface ResumeTutorialPresentationOptions {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { runInNewContext } from "node:vm";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createOwnerWorkspaceApp } from "./server.ts";

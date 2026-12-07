@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ok as assert, deepStrictEqual as assertEquals, throws } from "node:assert/strict";
 import { rename, symlink, rm, stat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import {
     activateInput,

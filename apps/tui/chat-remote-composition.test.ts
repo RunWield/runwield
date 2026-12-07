@@ -8,10 +8,10 @@ import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { chmod, writeFile, readFile } from "node:fs/promises";
 import { stat as fsStat } from "node:fs/promises";
 import { readdirSync } from "node:fs";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { delimiter, join } from "node:path";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { listProjectsFromDisk, getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 

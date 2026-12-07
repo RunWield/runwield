@@ -1,14 +1,14 @@
 // @ts-nocheck: browser tests install happy-dom globals around React.
 import { test } from "node:test";
-import { importTestBundle } from "../../src/testing/import-test-bundle.ts";
+import { importTestBundle } from "../../test-support/import-test-bundle.ts";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { build, stop } from "esbuild";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 
 // Run the real island, including its document viewer, with the same React as the test root.
 const bundle = await build({

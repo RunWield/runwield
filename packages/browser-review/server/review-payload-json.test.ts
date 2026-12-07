@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertFalse } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertFalse } from "../../../test-support/assertions.ts";
 import { escapeReviewPayloadJson } from "./review-payload-json.ts";
 
 test("embedded review JSON cannot close its script element", () => {

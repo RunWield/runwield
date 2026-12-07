@@ -3,7 +3,7 @@
  * Helpers for RunWield terminal tab/window titles.
  */
 
-import { formatSessionTerminalTitle } from "../../src/shared/session-name.ts";
+import { formatSessionTerminalTitle } from "./session-name.ts";
 import { getTUI } from "./tui.ts";
 
 /** Format a terminal title from a Session Name. */

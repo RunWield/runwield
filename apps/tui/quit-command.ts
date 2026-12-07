@@ -2,7 +2,7 @@ import { exit } from "node:process";
 import type { SessionRuntime } from "@runwield/session-runtime";
 import type { InteractiveSessionRuntime as InteractiveRuntime } from "@runwield/session-runtime/services";
 import { stopTUI } from "./tui.ts";
-import { cleanupAgentBrowserSessionSync } from "../../src/shared/agent-browser-session.ts";
+import { cleanupAgentBrowserSessionSync } from "@runwield/resources/agent-browser-session";
 
 interface QuitCommandEditor {
     setText(text: string): void;

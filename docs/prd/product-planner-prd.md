@@ -356,7 +356,7 @@ repository policy. Current Router behavior is preserved, not part of the propose
   Server and compares alternatives. Its earlier open product questions are superseded by the decisions in this PRD.
 - [Replica assessment](../research/replica-integration-assessment.md): explains the original comparison and why a separate
   Copilot canvas or Hub is not the selected basis.
-- [Current prototype Skill](../../src/skills/prototype/SKILL.md): evidence for the existing disposable-prototype workflow,
+- [Current prototype Skill](../../packages/bundled-assets/skills/prototype/SKILL.md): evidence for the existing disposable-prototype workflow,
   which must change for retained Plan Prototypes without making unrelated experiments permanent.
 
 Research inspected documentation and selected source, not a working integration. Package compatibility, local HTML

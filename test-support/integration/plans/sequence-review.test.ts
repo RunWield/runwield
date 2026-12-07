@@ -1,7 +1,7 @@
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { planFixtureJournalPath, seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { planFixtureJournalPath, seedPlanState } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { planDoctor } from "@runwield/plans/maintenance";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { renamePlan } from "@runwield/plans/checkout-plan-rename";
@@ -9,8 +9,8 @@ import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from 
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
-import { applySequenceReviewDecision } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
+import { applySequenceReviewDecision } from "./testing/plan-query-fixture.ts";
 import { prepareSequenceReview } from "@runwield/plans/testing/retained-review";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { normalizePlanApprovalAction, primaryPlanApprovalActionForClassification } from "@runwield/plans/plan-approval";
@@ -21,7 +21,7 @@ import {
     setupSequenceReview,
     runSequencePlanWritten,
     type SequenceToolOutcome,
-} from "../../../src/shared/testing/sequence-review-fixture.ts";
+} from "./testing/sequence-review-fixture.ts";
 
 test("PROJECT type persists and selects actions without making containers executable", async () => {
     const { cwd } = await setupSequenceReview();
@@ -337,7 +337,7 @@ test("An interrupted Sequence write blocks child actions until the complete grou
         const { cwd } = await setupSequenceReview(root);
         try {
             const documents = await prepareSequenceReview(cwd, "sequence");
-            const { planFixtureJournalPath } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+            const { planFixtureJournalPath } = await import("./testing/plan-state-fixture.ts");
             const { getPlanRevisionForText } = await import("@runwield/plans/format");
             const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
             const { executePlanAction } = await import("@runwield/workflow/plan-actions");

@@ -10,12 +10,12 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { packageHomebrew, parsePackageHomebrewArgs } from "./package-homebrew.ts";
 import type { ExistingRunWieldPackage, HomebrewInputs, MnemotecaInput } from "./package-homebrew.ts";
-import type { FetchRequest } from "../src/shared/fetch-request.ts";
-import { defineCommittedGitFixture } from "../src/shared/git-test-fixture.ts";
+import type { FetchRequest } from "@runwield/resources/fetch-request";
+import { defineCommittedGitFixture } from "../test-support/git-test-fixture.ts";
 
 interface PackageManifest extends ExistingRunWieldPackage {
     formulas: string[];

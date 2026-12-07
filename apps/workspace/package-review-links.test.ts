@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { strictEqual, ok } from "node:assert";
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
-import { packageFixture, create } from "../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture, create } from "../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import { createReviewWorkspaceApp } from "@runwield/browser-review/server/review-server";
 
 test("Sequence link requests bind the displayed child and refuse unrelated Plan IDs", async () => {

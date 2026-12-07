@@ -1,10 +1,10 @@
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 
 async function runCli(args: string[], env: Record<string, string> = {}, stdinText = "") {

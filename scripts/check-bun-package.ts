@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { installPackageHelperFixtures } from "./package-helper-fixtures.ts";
 import { verifyBuildArtifact } from "./build-metadata.ts";
 import { captureScriptProcess } from "./script-process.ts";
-import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executable-fixture.ts";
+import { removeExecutableFixtureDirectory } from "../test-support/runtime-executable-fixture.ts";
 import {
     SIDEBAR_MOTION_SOURCE,
     SIDEBAR_MOTION_URL,
@@ -36,7 +36,7 @@ async function unusedPort(): Promise<number> {
 export async function checkBunPackage(
     path: string,
     assetsDirectory = join(ROOT, "dist/workspace-bun/client"),
-    helperFixturePath = join(ROOT, "src/testing/workflow-binary-fixture.sh"),
+    helperFixturePath = join(ROOT, "test-support/workflow-binary-fixture.sh"),
 ): Promise<void> {
     const executable = resolve(path);
     const metadata = await verifyBuildArtifact(executable);
@@ -90,6 +90,7 @@ export async function checkBunPackage(
             ["--version"],
             ["--remote-preflight"],
             ["plans"],
+            ["theme", "--list"],
             ["package-smoke", "image-resize"],
             ["package-smoke", "codemode"],
             ["package-smoke", "metrics-export"],
@@ -107,6 +108,7 @@ export async function checkBunPackage(
                     equal(identity.buildId, metadata.buildId);
                     equal(identity.protocol, metadata.protocol);
                 } else if (args[0] === "plans") match(running.output(), /No saved plans found/);
+                else if (args[0] === "theme") match(running.output(), /catppuccin-mocha/);
                 else if (args[1] === "codemode") match(running.output(), /Packaged codemode passed/);
                 else if (args[1] === "metrics-export") match(running.output(), /Packaged metrics export passed/);
                 else if (args[1] === "skills") match(running.output(), /Packaged skills passed/);
@@ -188,7 +190,7 @@ export async function checkBunPackage(
         for (const file of ["SKILL.md", "LICENSE"]) {
             deepEqual(
                 await readFile(join(home, ".wld/bundled-skills/write-tests", file)),
-                await readFile(join(ROOT, "src/skills/write-tests", file)),
+                await readFile(join(ROOT, "packages/bundled-assets/skills/write-tests", file)),
                 `Packaged write-tests/${file} must match the runtime source bytes`,
             );
         }

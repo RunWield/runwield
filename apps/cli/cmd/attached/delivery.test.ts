@@ -2,12 +2,12 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join, resolve } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { findById } from "@runwield/project-runtime/test-fixtures";
 
 interface RecorderReferences {

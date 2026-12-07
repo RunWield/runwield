@@ -5,17 +5,17 @@ import type { ReviewServerOutput } from "@runwield/session-runtime/interactions"
 import {
     removeExecutableFixtureDirectory,
     writeRuntimeExecutableFixture,
-} from "../../src/testing/runtime-executable-fixture.ts";
+} from "../../test-support/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import process from "node:process";
-import { defineGitFixture, git } from "../../src/shared/git-test-fixture.ts";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { encodeGuidedReviewMetadata } from "@runwield/browser-review/guided-review-protocol";
 
@@ -33,8 +33,8 @@ import {
 } from "@runwield/browser-review/routes/api/review-agent-handlers";
 
 import { registerReviewDecisionPromise, unregisterReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
-import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../src/testing/workflow-metrics-fixture.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 
 interface GuideCommandFixture {
     stdout: string;

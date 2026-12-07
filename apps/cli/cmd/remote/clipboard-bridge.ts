@@ -1,4 +1,4 @@
-import type { ClipboardImage, ClipboardReader } from "../../../../src/shared/clipboard.ts";
+import type { ClipboardImage, ClipboardReader } from "@runwield/resources/clipboard";
 
 export interface RemoteClipboardConnection {
     port: number;

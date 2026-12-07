@@ -1,5 +1,5 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
@@ -13,7 +13,7 @@ test("Astro dev toolbar remains loadable after Workspace navigation modules load
     const repoRoot = new URL("../../", import.meta.url);
     const script = `
         import { dev } from ${JSON.stringify(import.meta.resolve("astro"))};
-        import { assertEquals, assertExists } from ${JSON.stringify(import.meta.resolve("../../src/testing/assertions.ts"))};
+        import { assertEquals, assertExists } from ${JSON.stringify(import.meta.resolve("../../test-support/assertions.ts"))};
         const server = await dev({
             root: ${JSON.stringify(fileURLToPath(new URL("apps/workspace/", repoRoot)))},
             configFile: "astro.config.ts",

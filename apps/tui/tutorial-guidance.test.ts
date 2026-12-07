@@ -1,6 +1,6 @@
 import type { ValidationCheckResults } from "@runwield/workflow/state";
 import { toolRegistry } from "@runwield/tools";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import {
     withSessionViewFixture as withSessionFixture,
@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import {
     withRuntimeCommandFixture as withRuntimeFixture,
     type RuntimeCommandFixture,
@@ -20,7 +20,7 @@ import type { PlanFrontMatter } from "@runwield/plans/format";
 import {
     seedPlan as savePlan,
     seedPlanController as writeControllerState,
-} from "../../src/shared/testing/plan-state-fixture.ts";
+} from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { RuntimeEventTypes, type SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { presentTutorialEvent, restoreVerifiedTutorialRecap } from "./tutorial-guidance.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";

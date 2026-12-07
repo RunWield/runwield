@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
 import { runGoldenScenarioChildProcess, type GoldenChildFailure } from "./child-protocol.ts";

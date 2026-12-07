@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { type AttachedWorkflowView } from "@runwield/workflow/attached-operations";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
-import { seedPlanState } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
+import { seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { inspectSemantic } from "./delivery-test-fixture.ts";
 
 test("Attached validation hands CI repair to a fresh worker and accepts task_completed through Core", async () => {

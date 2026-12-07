@@ -6,8 +6,8 @@ import {
     type JournalResult,
     type WorkflowMetricV2Input,
 } from "@runwield/workflow/metrics";
-import { getCwd } from "../../../src/constants.ts";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { readFileSync } from "node:fs";
 import {
@@ -25,9 +25,9 @@ import { assertEquals } from "../../assertions.ts";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
-import { openNativeFileLock } from "../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 
 interface ObservedJournalRow {
     v: number;
@@ -536,7 +536,7 @@ test("paused OS-lock owner cannot be displaced by an expired lease", async () =>
         await fsWriteFile(
             script,
             `import lockfile from ${JSON.stringify(import.meta.resolve("proper-lockfile"))};
-const {openNativeFileLock} = await import(${JSON.stringify(new URL("../../../src/shared/native-file-lock.ts", import.meta.url).href)});
+const {openNativeFileLock} = await import(${JSON.stringify(new URL("../../../packages/resources/native-file-lock.ts", import.meta.url).href)});
 const guard = openNativeFileLock((await import("node:process")).argv.slice(2)[0]);
 guard.lockSync(true);
 const release = lockfile.lockSync((await import("node:process")).argv.slice(2)[1], {realpath:false});
@@ -820,7 +820,7 @@ test("another process cannot settle an initial history capture after a populated
             `
 const { workflowMetrics } = await import(${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))});
 // Finish cold module loading before the stale-write attempt starts its deadline.
-await import(${JSON.stringify(new URL("../../../src/shared/settings.ts", import.meta.url).href)});
+await import(${JSON.stringify(new URL("../../../packages/plans/collaboration/settings.ts", import.meta.url).href)});
 const state = workflowMetrics.journal.resolveEpoch(${JSON.stringify(path)}, true);
 console.log(state.historyEpoch);
 await (await import("node:events")).once(process.stdin, "data");

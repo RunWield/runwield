@@ -1,5 +1,5 @@
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm, readFile } from "node:fs/promises";
@@ -21,7 +21,7 @@ test("Astro dev serves local and owner Plan Boards with canonical Plan data", as
     assertEquals(typeof launchRoute, "string");
     const script = `
         import { dev } from ${JSON.stringify(new URL("node_modules/astro/dist/core/index.js", repoRoot).href)};
-        import { assertEquals, assertStringIncludes } from ${JSON.stringify(import.meta.resolve("../../src/testing/assertions.ts"))};
+        import { assertEquals, assertStringIncludes } from ${JSON.stringify(import.meta.resolve("../../test-support/assertions.ts"))};
         const server = await dev({
             root: ${JSON.stringify(fileURLToPath(new URL("apps/workspace/", repoRoot)))},
             configFile: "astro.config.ts",
@@ -68,7 +68,7 @@ test("Astro dev reads remote mode from Bun's environment for Shared Space pages"
     const script = `
         import process from "node:process";
         import { dev } from ${JSON.stringify(new URL("node_modules/astro/dist/core/index.js", repoRoot).href)};
-        import { assertEquals, assertStringIncludes } from ${JSON.stringify(import.meta.resolve("../../src/testing/assertions.ts"))};
+        import { assertEquals, assertStringIncludes } from ${JSON.stringify(import.meta.resolve("../../test-support/assertions.ts"))};
         const server = await dev({
             root: ${JSON.stringify(fileURLToPath(new URL("apps/workspace/", repoRoot)))},
             configFile: "astro.config.ts",

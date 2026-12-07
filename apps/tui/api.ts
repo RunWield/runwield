@@ -11,7 +11,7 @@ import {
     type SelectListLayoutOptions,
 } from "@earendil-works/pi-tui";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { WORKFLOW_TOOL_NAMES } from "../../src/ui/workflow-tool-presentation.ts";
+import { WORKFLOW_TOOL_NAMES } from "@runwield/workflow-presentation/tools";
 import { imageTheme } from "@runwield/terminal-theme";
 import type {
     RuntimeKeyboardHelpPayload,

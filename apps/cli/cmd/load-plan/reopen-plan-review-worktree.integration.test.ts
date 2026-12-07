@@ -4,14 +4,14 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
-import { recordPlanEvent, seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { recordPlanEvent, seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
 import { createScriptedReviewBrowser, readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 import { fileURLToPath } from "node:url";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
@@ -29,11 +29,11 @@ import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
 import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { join } from "node:path";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 
 import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { makeManagedSessionFixture } from "../../../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { WorkspaceSessionContinuationService } from "../../../workspace/server/session-continuation.ts";
 import { prepareSequenceReviewPresentation, prepareSequenceReviewVersion } from "@runwield/plans/retained-plan-review";
 import {
@@ -780,7 +780,7 @@ test("Workspace accepts a live Sequence group decision from a registered plannin
             const code = `
             import { openOwnerCoordinationStore } from ${JSON.stringify(storeUrl)};
             import { createInteractiveSessionRuntime as createSessionRuntime } from ${JSON.stringify(runtimeUrl)};
-            import { withRetainedPlanFixture } from ${JSON.stringify(new URL("../../../../src/shared/testing/retained-plan-fixture.ts", import.meta.url).href)};
+            import { withRetainedPlanFixture } from ${JSON.stringify(new URL("../../../../test-support/integration/plans/testing/retained-plan-fixture.ts", import.meta.url).href)};
             await withRetainedPlanFixture(${JSON.stringify(repo)}, async () => {
             const store = openOwnerCoordinationStore({ dbPath: ${JSON.stringify(fixture.dbPath)} });
             const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "tui" });

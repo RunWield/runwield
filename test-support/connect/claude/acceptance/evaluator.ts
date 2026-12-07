@@ -2,7 +2,7 @@ import { snapshotPlanEvidence } from "../../acceptance-plan-evidence.ts";
 import { compactResult } from "../../../../apps/cli/cmd/attached/presentation.ts";
 import type { AttachedOperationResult } from "@runwield/workflow/attached-operations";
 import { isDeepStrictEqual } from "node:util";
-import { extractYaml } from "../../../../src/shared/front-matter.ts";
+import { extractYaml } from "@runwield/parsing/front-matter";
 import {
     PHASES,
     REQUIRED_HOST_RUNS,

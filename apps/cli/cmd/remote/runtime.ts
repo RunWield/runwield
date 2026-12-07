@@ -1,4 +1,4 @@
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { verifyBuildArtifact, type ArtifactMetadata } from "../../../../scripts/build-metadata.ts";
@@ -18,9 +18,13 @@ export async function verifyRemoteRuntimeArtifact(artifact: string, platform: Re
     const target = linuxTarget(platform);
     let identity;
     try {
-        identity = await import("../../../../src/shared/build-identity.js");
+        identity = await import("@runwield/resources/build-identity");
     } catch (error) {
-        if (!(error instanceof TypeError && error.message.includes("build-identity.js"))) throw error;
+        const missingIdentity =
+            error instanceof Error &&
+            ((error instanceof TypeError && error.message.includes("build-identity")) ||
+                ("code" in error && ["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(String(error.code))));
+        if (!missingIdentity) throw error;
         throw new Error("No launcher build identity. Build the launcher and matching Linux artifact explicitly.");
     }
     if (!/^[a-f0-9]{64}$/.test(identity.BUILD_ID) || !Number.isInteger(identity.REMOTE_PROTOCOL_VERSION)) {

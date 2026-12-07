@@ -1,11 +1,11 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
 
 import { createScriptedReviewBrowser } from "../../test-support/browser-review/scripted-review-browser.ts";

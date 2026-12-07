@@ -1,9 +1,9 @@
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { test } from "node:test";
 import { installFakeClipboardCommands } from "./testing/clipboard-command-fixture.ts";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { StdinBuffer, TuiAltScreen } from "@earendil-works/pi-tui";
 import { createChatView } from "./chat-view.ts";
 import { ToolExecutionBlock, UserPromptBlock } from "./blocks.ts";

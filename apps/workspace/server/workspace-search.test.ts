@@ -3,8 +3,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { workRecords } from "@runwield/plans/work-records";
 import { projects } from "@runwield/projects";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture, withRetainedPlanReadFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture, withRetainedPlanReadFixture } from "../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { constants as fsConstants, readdirSync as fsReaddirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -24,19 +24,19 @@ import {
     type FileHandle,
 } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { DatabaseSync } from "../../../src/shared/sqlite.ts";
+import { DatabaseSync } from "@runwield/resources/sqlite";
 
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { addEntry, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
 import { replaceWorkRecord, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import {
     getWorkspaceSearchRefreshMarker,
     requestWorkspaceSearchRefresh,
 } from "@runwield/resources/workspace-search-refresh";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { readProjectArtifact } from "./project-artifacts.ts";
 import { loadWorkspaceDetail } from "./plan-adapter.ts";
 import { createWorkspaceSearchService, WORKSPACE_SEARCH_SCAN_INTERVAL_MS } from "./workspace-search.ts";
@@ -955,9 +955,9 @@ test("nested and execution-worktree Plan writes request refresh for the primary 
 });
 
 test("owner search uses each registered Project's Plan authority and filters by Project ID", async () => {
-    const { packageFixture, create, tree } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+    const { packageFixture, create, tree } = await import("../../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { recordAttrs, recordBody } = await import("../../../src/shared/work-records/test-fixtures/package-records.ts");
+    const { recordAttrs, recordBody } = await import("../../../test-support/integration/work-records/test-fixtures/package-records.ts");
     const f = await packageFixture();
     const other = await packageFixture();
     const store = openOwnerCoordinationStore({ dbPath: ":memory:" });

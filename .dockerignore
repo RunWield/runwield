@@ -17,6 +17,7 @@ node_modules
 apps/workspace/node_modules
 apps/workspace/.astro
 packages/resources/version.ts
+packages/resources/build-identity.ts
 src/shared/version.js
 .astro
 dist

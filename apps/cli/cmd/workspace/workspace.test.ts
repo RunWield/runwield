@@ -6,13 +6,13 @@ import {
     type CapturedProcessOutput,
     type NativeProcess,
 } from "@runwield/resources/process";
-import { collectProcessOutput } from "../../../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";

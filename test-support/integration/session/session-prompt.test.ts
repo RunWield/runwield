@@ -1,7 +1,7 @@
 import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { projects } from "@runwield/projects";
 import { ok as assert } from "node:assert/strict";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { Type } from "typebox";
 import {
@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import {
     AgentSession,
@@ -41,9 +41,9 @@ import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/hos
 import { RunawayLoopGuardStoppedError } from "@runwield/session-runtime/host/native-request-guards";
 import { estimateContextTextTokens } from "@runwield/session-runtime/transcript";
 import { openNativeMemory } from "@runwield/session-runtime/host/memory";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 

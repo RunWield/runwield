@@ -9,16 +9,16 @@ import { createServer } from "node:http";
 import { createServer as createSocketServer } from "node:net";
 import { dirname, join } from "node:path";
 import { platform } from "node:process";
-import { getHomeDir } from "../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 
-import { create, packageFixture } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, packageFixture } from "./testing/plan-package-fixture.ts";
 import {
     reorderPlanFixtureDefinition,
     seedPlan,
     seedPlanController,
     seedPlanPublicationPolicy,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+} from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { checkoutPlanLifecycle, openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import {
     preparePlanReviewVersion,

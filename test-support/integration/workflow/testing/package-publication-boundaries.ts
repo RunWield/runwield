@@ -2,9 +2,9 @@ import { equal, ok } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { publicationFixture } from "./package-publication-fixture.ts";
-import { read } from "../../../../src/shared/testing/plan-package-fixture.ts";
+import { read } from "../../plans/testing/plan-package-fixture.ts";
 import { inspectWorktreeRegistry } from "@runwield/project-runtime/test-fixtures";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../git-test-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 

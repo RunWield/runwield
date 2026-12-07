@@ -1,17 +1,17 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { legacyPlanFixturePath } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { legacyPlanFixturePath } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import process from "node:process";
 import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
+import { getCwd } from "@runwield/resources/home";
 
 import { PlanFrontMatterParseError } from "@runwield/plans/format";
 
-import { defineCommittedGitFixture } from "../../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { defineCommittedGitFixture } from "../../../../test-support/git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 
 const repository = defineCommittedGitFixture();

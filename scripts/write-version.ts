@@ -11,7 +11,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { env } from "node:process";
-import { BUILD_VERSION_PATH, REMOTE_PROTOCOL_VERSION } from "./build-metadata.ts";
+import { BUILD_IDENTITY_PATH, BUILD_VERSION_PATH, REMOTE_PROTOCOL_VERSION } from "./build-metadata.ts";
 
 const EXPLICIT_BUILD_VERSION_ENV = "WLD_BUILD_VERSION";
 const SAFE_BUILD_VERSION_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?$/;
@@ -147,9 +147,9 @@ if (import.meta.main) {
     await writeVersionFile(BUILD_VERSION_PATH, resolveBuildVersion({ readEnv: readEnvValue, runGit: runGitCommand }));
     // Source checks and tests need the generated module; compiled builds replace this placeholder.
     try {
-        await stat("src/shared/build-identity.js");
+        await stat(BUILD_IDENTITY_PATH);
     } catch (error) {
         if (!(error instanceof Error && Reflect.get(error, "code") === "ENOENT")) throw error;
-        await writeBuildIdentityFile("src/shared/build-identity.js", "0".repeat(64));
+        await writeBuildIdentityFile(BUILD_IDENTITY_PATH, "0".repeat(64));
     }
 }

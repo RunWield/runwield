@@ -1,19 +1,19 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 import process from "node:process";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { DEV_DELIVERY_REPORT } from "../workspace/server/dev-delivery-fixture.ts";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { withSessionViewFixture } from "./testing/session-view-fixture.ts";
 import { createChatView } from "./chat-view.ts";
 import { createChatInputController } from "./chat-input-controller.ts";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";

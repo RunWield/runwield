@@ -1,5 +1,5 @@
 import process from "node:process";
-import { writeRuntimeExecutableFixture } from "../../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../../test-support/runtime-executable-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import {
     chmod as fsChmod,
@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { resolveRemoteTarget, REMOTE_RESOLVE_COMMAND } from "./target.ts";
 

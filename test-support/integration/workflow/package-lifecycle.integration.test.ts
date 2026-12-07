@@ -6,14 +6,14 @@ import {
     recordPlanEvent,
     seedPlanController,
     inspectPlanFixtureController,
-} from "../../../src/shared/testing/plan-state-fixture.ts";
+} from "../plans/testing/plan-state-fixture.ts";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
 
 import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
-import { listFixturePlanHistory, readFixtureMilestone } from "../../../src/shared/testing/plan-query-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone } from "../plans/testing/plan-query-fixture.ts";
 import {
     updatePlanPackageMetadata,
     readPlanPackageInput,
@@ -36,15 +36,15 @@ import { equal, deepEqual, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { create, read, packageFixture, tree } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, read, packageFixture, tree } from "../plans/testing/plan-package-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 
 import { loadPackageWorkflowPlan } from "@runwield/plans/lifecycle-metadata";
-import { capturePlanFixtureInput } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { capturePlanFixtureInput } from "../plans/testing/plan-state-fixture.ts";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 
 test("readPlanActionCandidate reports absent canonical Plans without recovering blocked packages", async () => {
     const f = await packageFixture();

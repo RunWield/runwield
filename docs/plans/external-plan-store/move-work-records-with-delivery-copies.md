@@ -243,7 +243,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 inventory. These new suites are implementation deliverables, not tests claimed to exist or pass now:
 
 ```sh
-bun scripts/run-tests.js src/shared/work-records/package-store.test.ts src/shared/work-records/package-import.test.ts src/shared/work-records/package-index.test.ts test-support/integration/workflow/package-work-record-delivery.integration.test.ts test-support/integration/workflow/package-work-record-recovery.test.ts
+bun scripts/run-tests.js test-support/integration/work-records/package-store.test.ts test-support/integration/work-records/package-import.test.ts test-support/integration/work-records/package-index.test.ts test-support/integration/workflow/package-work-record-delivery.integration.test.ts test-support/integration/workflow/package-work-record-recovery.test.ts
 ```
 
 - **`package-store.test.ts`:** exercise real admitted read/write/list/replace and supersession from linked checkouts.
@@ -290,7 +290,7 @@ bun scripts/run-tests.js src/shared/work-records/package-store.test.ts src/share
 Focused preservation suites (existing files):
 
 ```sh
-bun scripts/run-tests.js src/shared/work-records/work-records.test.js src/shared/work-records/supersession.test.ts src/shared/work-records/auto-generation.test.ts src/shared/work-records/passive-index.test.ts src/shared/work-records/remote-index.test.ts src/shared/work-records/package-published-source.test.ts test-support/integration/workflow/validation-work-record-handoff.test.ts test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-publication-recovery.test.ts test-support/integration/workflow/publication-index-recovery.test.ts src/cmd/wr/index.test.ts
+bun scripts/run-tests.js src/shared/work-records/work-records.test.js test-support/integration/work-records/supersession.test.ts test-support/integration/work-records/auto-generation.test.ts test-support/integration/work-records/passive-index.test.ts test-support/integration/work-records/remote-index.test.ts test-support/integration/work-records/package-published-source.test.ts test-support/integration/workflow/validation-work-record-handoff.test.ts test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-publication-recovery.test.ts test-support/integration/workflow/publication-index-recovery.test.ts src/cmd/wr/index.test.ts
 bun run seams:check
 ```
 

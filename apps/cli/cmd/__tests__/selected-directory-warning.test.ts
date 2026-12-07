@@ -1,10 +1,10 @@
 import { projects } from "@runwield/projects";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { importPlans } from "@runwield/plans/plan-import";
 import { realpath } from "node:fs/promises";
 import { Terminal, spawn as spawnPty } from "bun";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import {
     cpSync,
     renameSync,
@@ -23,9 +23,9 @@ import { fileURLToPath } from "node:url";
 import { runLoadPlanCommand } from "../load-plan/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
@@ -149,7 +149,7 @@ test(
                 const launch = join(project, "archive-fixture.ts");
                 writeText(
                     launch,
-                    `import { withRetainedPlanFixture } from ${JSON.stringify(moduleUrl("../../../../src/shared/testing/retained-plan-fixture.ts"))};
+                    `import { withRetainedPlanFixture } from ${JSON.stringify(moduleUrl("../../../../test-support/integration/plans/testing/retained-plan-fixture.ts"))};
 import { runPlansCommand } from ${JSON.stringify(moduleUrl("../plans/index.ts"))};
 await withRetainedPlanFixture(${JSON.stringify(project)}, () => runPlansCommand(process.argv.slice(2)));`,
                 );

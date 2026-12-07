@@ -1,11 +1,11 @@
 import { strictEqual } from "node:assert";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../assertions.ts";
 import { AgentSession, ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { makeManagedSessionFixture } from "../../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { mcpFixtureHost, mcpFixtureServer } from "../../../src/shared/mcp/integration-fixture.ts";
+import { mcpFixtureHost, mcpFixtureServer } from "../pi-ai/mcp/integration-fixture.ts";
 import { HostedSession, SessionHost } from "@runwield/session-runtime/host";
 
 test("SessionHost preserves real manager identity and removes only the requested session", async () => {

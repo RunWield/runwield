@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../../test-support/assertions.ts";
 
 test("Claude command instructions automatically dispatch a host worker and return its report through Core", async () => {
     const request = await fsReadFile(

@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { createReplayEvents } from "@runwield/session-runtime/transcript";
 

@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
-import { makeTempDirectory } from "../../../../src/testing/temp-file.ts";
+import { makeTempDirectory } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { createReviewWorkspaceApp } from "../../server/review-server.ts";
 import { registerReviewDecisionPromise, unregisterReviewDecision } from "./review-handlers.ts";
 for (const action of ["post_comments", "approve_pr", "approve_commit", "request_changes", "arbitrary"]) {

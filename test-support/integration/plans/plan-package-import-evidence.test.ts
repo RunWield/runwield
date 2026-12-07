@@ -1,12 +1,12 @@
 import { importPlanPackages } from "@runwield/plans/testing/plan-import";
-import { planFixtureControllerPath } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlanController } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { planFixtureControllerPath } from "./testing/plan-state-fixture.ts";
+import { seedPlanController } from "./testing/plan-state-fixture.ts";
 import { withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { packageFixture, read, tree, driver } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture, read, tree, driver } from "./testing/plan-package-fixture.ts";
 import {
     listPlanPackages,
     readPlanImportEvidence,
@@ -16,7 +16,7 @@ import {
 } from "@runwield/plans/package-storage";
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { addEntry, getWorktreeRegistryPath, updateEntry } from "@runwield/project-runtime/test-fixtures";
 

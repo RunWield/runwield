@@ -11,7 +11,7 @@
  * another test's temp directory.
  *
  * Read these inside a function instead — via `getHomeDir()` / `getCwd()` from
- * `src/constants.ts`, which is the one module allowed to touch them directly.
+ * `packages/resources/home.ts`, which is the one module allowed to touch them directly.
  */
 
 import type { TSESTree } from "@typescript-eslint/utils";
@@ -56,7 +56,7 @@ export default {
         "no-module-scope-process-state": {
             create(context: ProcessStateRuleContext) {
                 // constants.ts owns the accessors every other module calls.
-                if (context.filename.replace(/\\/g, "/").endsWith("/src/constants.ts")) return {};
+                if (context.filename.replace(/\\/g, "/").endsWith("/packages/resources/home.ts")) return {};
 
                 let functionDepth = 0;
                 const enter = () => {
@@ -84,7 +84,7 @@ export default {
                             hint:
                                 "Module scope runs once per test realm, at an arbitrary moment, so this snapshots " +
                                 "another test file's cwd/env for the life of the realm. Call it inside a function " +
-                                "(use getHomeDir()/getCwd() from src/constants.ts).",
+                                "(use getHomeDir()/getCwd() from packages/resources/home.ts).",
                         });
                     },
                 };

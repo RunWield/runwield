@@ -10,11 +10,11 @@ import { test } from "node:test";
 import type { ReviewDecisionBody } from "../../test-support/browser-review/scripted-review-browser.ts";
 import type { OwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import type { WorkspacePlanReviewStarted } from "./server/session-continuation.ts";
-import { assertEquals, assertExists, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
-import { savePlanWithController as savePlan } from "../../src/shared/testing/plan-controller-fixture.ts";
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { savePlanWithController as savePlan } from "../../test-support/integration/plans/testing/plan-controller-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";

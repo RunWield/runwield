@@ -1,7 +1,7 @@
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { resolveAttachedRoleInstructions } from "@runwield/connect/role-instructions";
 import { readAttachedAction, applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";

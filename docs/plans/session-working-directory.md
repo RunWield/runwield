@@ -115,7 +115,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   handoff, tool rebuilding, continuation, and behavioral tests.
 - `src/shared/git.ts`, `project-checkout.ts`, and worktree/controller registry readers — reuse read-only Git and ownership
   evidence; normalize package paths before checkout-scoped operations.
-- `src/shared/settings.ts`, `packages/project-runtime/memory-collection.ts`, and cwd-bound resource/tool composition —
+- `packages/plans/collaboration/settings.ts`, `packages/project-runtime/memory-collection.ts`, and cwd-bound resource/tool composition —
   distinguish working folder from Project or checkout ownership where the current code conflates them.
 - `src/agent-definitions/planner.md`, Router guidance, and shared tool descriptions — explain inspection and movement
   without promising that cwd changes fix Plan storage.
@@ -235,7 +235,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 Add `src/shared/session/session-directory.test.ts` for runtime journeys, `src/shared/session/checkout-context.test.ts`
 for read-only facts/identity, and `src/tools/session-directory.test.ts` for the tool contract.
 Reuse `src/cmd/testing/runtime-command-fixture.ts::withRuntimeCommandFixture` and
-`src/shared/mcp/fixture-server.ts` with real storage; do not fake the runtime transition itself.
+`test-support/integration/pi-ai/mcp/fixture-server.ts` with real storage; do not fake the runtime transition itself.
 
 Focused commands:
 

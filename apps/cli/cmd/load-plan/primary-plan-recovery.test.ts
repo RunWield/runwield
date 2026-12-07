@@ -1,6 +1,6 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -11,10 +11,10 @@ import {
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { getDeclaredPlanStatus } from "@runwield/plans/format";
 
-import { createTestWorktreeAttempt, makeRepo } from "../../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, makeRepo } from "../../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 

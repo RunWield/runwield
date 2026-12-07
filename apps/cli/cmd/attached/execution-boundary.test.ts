@@ -1,6 +1,6 @@
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import {
     mkdtemp as fsMkdtemp,
     writeFile as fsWriteFile,
@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { DENO_CONFIG_PATH, EVIDENCE, withProject } from "./attached-test-fixture.ts";
 import { executionInput, readyPlan } from "./execution-test-fixture.ts";
 import process from "node:process";

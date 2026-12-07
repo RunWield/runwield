@@ -1,5 +1,6 @@
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { CLI_BIN, getCwd } from "../../../../src/constants.ts";
+import { parseArgs } from "../../args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { getCwd } from "@runwield/resources/home";
 import { projectRetention, type ArchivedPlanUnit } from "@runwield/plans/retention";
 function printPruneHelp(): void {
     console.log(`Usage:

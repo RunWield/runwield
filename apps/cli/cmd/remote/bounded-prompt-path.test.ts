@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";

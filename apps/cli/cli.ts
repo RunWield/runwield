@@ -16,9 +16,9 @@
 
 import { projects } from "@runwield/projects";
 import { argv, env, execArgv, execPath, exit, ppid } from "node:process";
-import { parseArgs } from "../../src/shared/cli-args.ts";
-import { isStandaloneExecutable } from "../../src/shared/runtime-identity.ts";
-import { superviseRuntime } from "../../src/shared/runtime-supervisor.ts";
+import { parseArgs } from "./args.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
+import { superviseRuntime } from "@runwield/resources/runtime-supervisor";
 
 // Keep the supervisor outside every command and startup import. A native Bun
 // abort cannot reach JavaScript catch/finally blocks in the working runtime.
@@ -77,7 +77,7 @@ try {
     exit(1);
 }
 const { cleanupAgentBrowserSessionSync, initializeAgentBrowserSession } =
-    await import("../../src/shared/agent-browser-session.ts");
+    await import("@runwield/resources/agent-browser-session");
 const { exposeBundledHelpersSync } = await import("@runwield/resources/runtime-install");
 
 function isProtocolOnlyStartup(argv: string[]): boolean {
@@ -231,7 +231,7 @@ async function main(): Promise<void> {
 
     if (requiresProjectDirectoryConsent(firstPositional, normalizedArgs.slice(1))) {
         const { confirmProjectDirectory } = await import("../tui/directory-warning.ts");
-        const { getCwd } = await import("../../src/constants.ts");
+        const { getCwd } = await import("@runwield/resources/home");
         if (!(await confirmProjectDirectory(getCwd(), allowSystemDirectory))) return;
         const primaryRoot = projects.checkout.primaryRoot(getCwd());
         if (primaryRoot !== getCwd() && !(await confirmProjectDirectory(primaryRoot, allowSystemDirectory))) return;

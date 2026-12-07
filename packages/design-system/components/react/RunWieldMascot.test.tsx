@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RunWieldMascot } from "./RunWieldMascot.tsx";

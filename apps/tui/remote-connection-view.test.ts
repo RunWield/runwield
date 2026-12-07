@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
 import { TuiMainScreen } from "@earendil-works/pi-tui";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { parseRemoteConnectionViewConfig, showRemoteConnectionView } from "./remote-connection-view.ts";

@@ -1,4 +1,4 @@
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import {
@@ -13,7 +13,7 @@ import {
 import process from "node:process";
 import { join } from "node:path";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { SESSION_RUNTIME_METHOD_POLICY } from "./session-runtime-method-policy.ts";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";

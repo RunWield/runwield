@@ -1,7 +1,7 @@
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { assertEquals, assertRejects } from "../../assertions.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { makeTempFile } from "../../../src/testing/temp-file.ts";
+import { makeTempFile } from "../../temp-file.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import {
@@ -18,7 +18,7 @@ import { ok as assert } from "node:assert/strict";
 import { delimiter, join } from "node:path";
 import process from "node:process";
 import { addEntry, createWorktreeGitArtifacts, findById } from "@runwield/project-runtime/test-fixtures";
-import { createTestWorktreeAttempt, git, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, git, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
 import { runDriver } from "./publication-machine-test-helpers.ts";

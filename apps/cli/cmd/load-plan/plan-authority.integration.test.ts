@@ -1,8 +1,8 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlanState, seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -12,7 +12,7 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { runLoadPlanCommand } from "./index.ts";
 
 import { addEntry, findById } from "@runwield/project-runtime/test-fixtures";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
 import type { UiAPI } from "../../../tui/api.ts";
 

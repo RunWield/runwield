@@ -3,10 +3,10 @@ import process from "node:process";
 import { mkdtemp, mkdir, writeFile, chmod, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { resolveRemoteTarget } from "./target.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 
 for (const state of ["present", "absent", "unreadable"] as const) {
     test(

@@ -7,15 +7,15 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { setCustomSetting, __resetSettingsForTests } from "@runwield/pi-ai/settings";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { join } from "node:path";
 import { projects } from "@runwield/projects";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { agentRegistry } from "@runwield/agents";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import {
@@ -24,7 +24,7 @@ import {
     SESSION_CHECKOUT_UNAVAILABLE,
 } from "@runwield/session-runtime/services";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

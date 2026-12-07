@@ -2,14 +2,14 @@ import { writeProjectIdentitySshFixture } from "./testing/project-identity-test-
 import { mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
-import { getHomeDir } from "../../../../src/constants.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
 import { startRemoteControlService } from "./control.ts";
 import process from "node:process";
 import { test } from "node:test";
 import { join } from "node:path";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { openNativeMemory } from "@runwield/session-runtime/host/memory";
 import { installMemoryProcessFixture } from "./testing/memory-process-fixture.ts";

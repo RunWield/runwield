@@ -1,4 +1,4 @@
-import { writeRuntimeExecutableFixture } from "../../../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../../runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import { projects } from "@runwield/projects";
 
@@ -6,12 +6,12 @@ import process from "node:process";
 import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals } from "../../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../assertions.ts";
 import { match as assertMatch } from "node:assert/strict";
 import { join } from "node:path";
 import { createClaudeCliCapabilityTools } from "@runwield/session-runtime/host/native-capability-tools";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { withProcessGlobalTestLock } from "../../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../process-global-lock.ts";
 
 async function writeExecutable(path: string, content: string): Promise<void> {
     const source = `${path}.ts`;

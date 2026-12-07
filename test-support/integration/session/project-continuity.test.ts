@@ -8,8 +8,8 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink,
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {

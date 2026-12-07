@@ -1,7 +1,7 @@
 // @ts-nocheck: happy-dom browser globals are installed for this test.
 
 import { test } from "node:test";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { Window } from "happy-dom";
 
 test("printing splits oversized callouts and keeps short callouts together", async () => {

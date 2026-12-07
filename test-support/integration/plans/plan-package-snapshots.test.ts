@@ -9,7 +9,7 @@ import {
     packageFixture,
     documents,
     tree,
-} from "../../../src/shared/testing/plan-package-fixture.ts";
+} from "./testing/plan-package-fixture.ts";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
 import { capturePlanPackageInput, readPlanPackageInput, recoverPlanPackages } from "@runwield/plans/package-storage";
 

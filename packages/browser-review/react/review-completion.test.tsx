@@ -1,7 +1,7 @@
 // @ts-nocheck: browser tests install happy-dom globals around React.
 import { test } from "node:test";
-import { importTestBundle } from "../../../src/testing/import-test-bundle.ts";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { importTestBundle } from "../../../test-support/import-test-bundle.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     mkdtemp as fsMkdtemp,
@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertExists, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects } from "../../../test-support/assertions.ts";
 import {
     escapeCancellationScenario,
     helpSlashCommandScenario,
@@ -24,7 +24,7 @@ import {
     startupProviderWithoutModelsOpensModelScenario,
 } from "./initial-scenarios.ts";
 import { GoldenScenarioActor, runGoldenScenario } from "../testing/mod.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 
 type InitialGoldenScenario = (typeof initialGoldenScenarios)[number];
 
@@ -155,7 +155,7 @@ test("golden scenario child process runs with isolated environment before scenar
 
 test("golden composition cleans up partial startup failure", async () => {
     const { join } = await import("node:path");
-    const { withProcessGlobalTestLock } = await import("../../../src/testing/process-global-lock.ts");
+    const { withProcessGlobalTestLock } = await import("../../../test-support/process-global-lock.ts");
     await withProcessGlobalTestLock(async () => {
         const previousHome = process.env["HOME"];
         const previousCwd = getCwd();

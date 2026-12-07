@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { captureScriptProcess } from "./script-process.ts";
-import { defineCommittedGitFixture } from "../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../test-support/git-test-fixture.ts";
 
 const missedRuntimePaths = defineCommittedGitFixture({
     "package.json": JSON.stringify({ scripts: { check: "deno check main.ts" } }),
@@ -31,6 +31,24 @@ test("owned-runtime discovery includes hidden command defaults, docs, brand and 
             "package.json",
             "pages/review.astro",
         ]);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("the root layout guard allows application-local src directories", async () => {
+    const fixture = defineCommittedGitFixture({
+        "src/obsolete.ts": "export {};",
+        "apps/sample/src/entry.ts": "export {};",
+    });
+    const root = await fixture.checkout({ prefix: "runwield-root-layout-" });
+    try {
+        assert.deepEqual(
+            (await checkOwnedRuntime(root)).map(({ file }) => file),
+            ["src"],
+        );
+        await rm(join(root, "src"), { recursive: true });
+        assert.deepEqual(await checkOwnedRuntime(root), []);
     } finally {
         await rm(root, { recursive: true, force: true });
     }

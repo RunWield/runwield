@@ -132,7 +132,7 @@ export async function createSandboxEnv(sandboxRoot: string, name: string): Promi
     ]);
     await Promise.all(
         DENO_SNIP_FILTER_FILES.map((fileName) =>
-            fsCopyFile(join(REPO_ROOT, "src", "snip-filters", fileName), join(snipFiltersDir, fileName)),
+            fsCopyFile(join(REPO_ROOT, "packages", "bundled-assets", "snip-filters", fileName), join(snipFiltersDir, fileName)),
         ),
     );
     // Reuse installed ML dependencies, never the user's database or configuration.
@@ -154,7 +154,7 @@ export async function createSandboxEnv(sandboxRoot: string, name: string): Promi
     if (process.platform === "win32") {
         await fsWriteFile(join(home, ".gitconfig"), "[core]\n\tlongpaths = true\n");
     }
-    // WLD_TEST_SANDBOX_HOME is the marker src/constants.ts refuses to run without.
+    // WLD_TEST_SANDBOX_HOME is the marker packages/resources/home.ts refuses to run without.
     return {
         HOME: home,
         USERPROFILE: home,

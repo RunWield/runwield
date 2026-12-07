@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { inspectSemantic } from "./delivery-test-fixture.ts";
 import { agentRegistry } from "@runwield/agents";

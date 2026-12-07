@@ -11,7 +11,7 @@ import { assembleNativeSystemPrompt } from "@runwield/session-runtime/host/nativ
 import { agentRegistry } from "@runwield/agents";
 import { runSleepCommand, SYSTEM_SLEEP_MNEMOTECA_PORT } from "../../sleep/index.ts";
 import { startInteractiveSession } from "../../../../tui/chat-session.ts";
-import { stdinStream } from "../../../../../src/testing/stdin-stream.ts";
+import { stdinStream } from "../../../../../test-support/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources, type RemotePersonalResources } from "../personal-resources.ts";
 import { configureRemoteModelConnection } from "@runwield/pi-ai/models";
@@ -44,7 +44,7 @@ import { requestLocalReviewInteraction } from "../../../session-interactions/loc
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 
-import { withRetainedPlanReadFixture } from "../../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanReadFixture } from "../../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";

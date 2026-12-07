@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../test-support/assertions.ts";
 import { submitWorkflowAction } from "./workflow-action.ts";
 
 test("held Plan warnings require confirmation and preserve revision on retry", async () => {

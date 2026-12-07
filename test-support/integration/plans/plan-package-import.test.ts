@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { packageFixture, read, tree, driver, create } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { packageFixture, read, tree, driver, create } from "./testing/plan-package-fixture.ts";
 import {
     listPlanPackages,
     readPlanImportEvidence,

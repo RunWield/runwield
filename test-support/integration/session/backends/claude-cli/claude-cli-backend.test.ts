@@ -1,6 +1,6 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { writeRuntimeExecutableFixture } from "../../../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../../runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -16,11 +16,11 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert, throws } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../assertions.ts";
 import { join } from "node:path";
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { withProcessGlobalTestLock } from "../../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../process-global-lock.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { createTaskCompletedTool } from "@runwield/session-runtime/host/native-tools/task-completed";
 import { HostedSession } from "@runwield/session-runtime/host";

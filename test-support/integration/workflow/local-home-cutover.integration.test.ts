@@ -13,8 +13,8 @@ import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
-import { packageFixture, read, tree } from "../../../src/shared/testing/plan-package-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { packageFixture, read, tree } from "../plans/testing/plan-package-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { openProjectPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { editCheckoutPlanBody } from "@runwield/plans/checkout-plan-presentation";
 import { importPlans } from "@runwield/plans/plan-import";
@@ -26,7 +26,7 @@ import { PlanNotFoundError, StalePlanBodyError, StalePlanWriteError } from "@run
 import { hashPlanBody } from "@runwield/plans/format";
 import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 
-import { seedPlanController } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanController } from "../plans/testing/plan-state-fixture.ts";
 
 async function retainedFixture(epicId?: string) {
     const fixture = await packageFixture();

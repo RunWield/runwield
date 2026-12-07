@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { createBackgroundTaskTool } from "@runwield/session-runtime/host/native-tools/background-task";
 import { readFile, writeFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { stdinStream } from "../../../../../src/testing/stdin-stream.ts";
+import { stdinStream } from "../../../../../test-support/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { configureRemotePersonalResources } from "../personal-resources.ts";
 import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remote";
@@ -26,7 +26,7 @@ import { createValidationSessionPort } from "@runwield/session-runtime/host/vali
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
-import { withRetainedPlanReadFixture } from "../../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanReadFixture } from "../../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
 import { git } from "../../../../../test-support/integration/workflow/validation-test-helpers.ts";
 

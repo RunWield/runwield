@@ -4,8 +4,8 @@ import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import { publicationFixture } from "./testing/package-publication-fixture.ts";
-import { read } from "../../../src/shared/testing/plan-package-fixture.ts";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { read } from "../plans/testing/plan-package-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
@@ -295,7 +295,7 @@ test("publication scope verifies the recorded checkout and refuses a copied or m
 test("stale receipt cannot complete or promote an active attempt; fresh proof settles and reopening invalidates completion", async () => {
     const { rejects } = await import("node:assert/strict");
     const { updatePlanPackageMetadata } = await import("@runwield/plans/package-storage");
-    const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+    const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
     const f = await publicationFixture(false);
     try {
         equal((await f.drive("candidate_receipt")).code, 86);

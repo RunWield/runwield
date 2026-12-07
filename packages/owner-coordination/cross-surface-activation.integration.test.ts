@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import { readdir as fsReaddir } from "node:fs/promises";
-import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
 import {
     appendTranscriptEntry,
     makeManagedSessionFixture,
     readTranscriptEvidence,
-} from "../../src/testing/managed-session-fixture.ts";
+} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 
 test("competing Workspace and TUI processes allow exactly one managed Session writer", async () => {
     const fixture = await makeManagedSessionFixture();

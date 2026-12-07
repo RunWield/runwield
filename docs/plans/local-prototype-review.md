@@ -225,7 +225,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   filesystem server.
 - `packages/browser-review/plan-review.ts`, `packages/browser-review/react/PlanReviewSurface.tsx`, feedback modules and review API handlers —
   display prototypes and send typed comment context through the existing conversation and approval-context paths.
-- `src/skills/prototype/` and its synchronized bundled copy — distinguish retained Plan Prototypes from scratch
+- `packages/bundled-assets/skills/prototype/` and its synchronized bundled copy — distinguish retained Plan Prototypes from scratch
   experiments; document self-contained submission and the screen/state contract.
 - Existing Plan-store, runtime-layout, review, archive, and browser tests — prove retention and behavior through real boundaries.
 - `docs/domain-language.md`, Core/Workspace PRDs, and `docs/prd/product-planner-prd.md` — deliver Plan Prototype and

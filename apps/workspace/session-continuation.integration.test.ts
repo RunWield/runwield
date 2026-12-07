@@ -4,19 +4,19 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer as createSocketServer } from "node:net";
 import { setImmediate as nextEventLoop } from "node:timers/promises";
 import { install as installClock } from "@sinonjs/fake-timers";
-import { openNativeFileLock } from "../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 // @ts-nocheck: Owner-service result records have implicit types.
 // @ts-nocheck: Owner-service result records have implicit types.
-import { collectProcessOutput } from "../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { makeTempFile } from "../../src/testing/temp-file.ts";
+import { makeTempFile } from "../../test-support/temp-file.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 import fs from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import {
     ownerNotificationsStreamApi,
@@ -29,8 +29,8 @@ import {
 import { associatedPlanSession } from "./routes/owner-api.ts";
 import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
 import { agentRegistry } from "@runwield/agents";
-import { getHomeDir } from "../../src/constants.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { isMascotEnabled, setCustomSetting } from "@runwield/pi-ai/settings";
 import { lockPath, manifestPath } from "@runwield/session-files";
@@ -38,7 +38,7 @@ import {
     appendTranscriptEntry,
     makeManagedSessionFixture,
     readTranscriptEvidence,
-} from "../../src/testing/managed-session-fixture.ts";
+} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import {
     disposeOperationBrowserNotifications,
     observeOperationBrowserNotifications,

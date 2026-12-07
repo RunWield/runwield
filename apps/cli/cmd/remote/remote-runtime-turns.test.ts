@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { mkdir, readFile as fsReadFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { Buffer } from "node:buffer";
 import {
@@ -17,8 +17,8 @@ import {
 } from "@runwield/session-runtime/persistence/jsonl";
 import { appendExecutionWorkflowSnapshot, recordSegmentLineageEvidence } from "@runwield/session-runtime/transcript";
 import { REMOTE_SESSION_IDENTITY_ENTRY } from "@runwield/session-runtime/remote";
-import { readTranscriptEvidence } from "../../../../src/testing/managed-session-fixture.ts";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { readTranscriptEvidence } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";

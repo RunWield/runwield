@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { captureCheckoutIdentity, captureConfiguration, fixtureHash } from "./configuration.ts";
-import { defineGitFixture } from "../../src/shared/git-test-fixture.ts";
+import { defineGitFixture } from "../../test-support/git-test-fixture.ts";
 import { setExactProjectCustomSetting, __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { rawGit, withFixtureCopy } from "./test-fixtures.ts";
 

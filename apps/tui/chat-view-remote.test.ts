@@ -1,10 +1,10 @@
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { test } from "node:test";
 import { rename as fsRename } from "node:fs/promises";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
-import { getHomeDir } from "../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import { configureRemotePersonalResources, PersonalResourcePathError } from "../cli/cmd/remote/personal-resources.ts";
 import { isMascotEnabled, getSettingsManager } from "@runwield/pi-ai/settings";
 import { createChatView } from "./chat-view.ts";

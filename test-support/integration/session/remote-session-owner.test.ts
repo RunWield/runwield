@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { Buffer } from "node:buffer";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
-import { assertEquals, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../assertions.ts";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { customEntry, makeSessionFixture } from "../../../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";

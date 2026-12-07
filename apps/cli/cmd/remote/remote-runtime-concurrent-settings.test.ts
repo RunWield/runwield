@@ -1,10 +1,10 @@
-import { stdinStream } from "../../../../src/testing/stdin-stream.ts";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { stdinStream } from "../../../../test-support/stdin-stream.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile as fsWriteFile, readFile as fsReadFile, copyFile as fsCopyFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";

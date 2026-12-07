@@ -4,7 +4,7 @@ import { VirtualTerminal } from "../../../tui/testing/virtual-terminal.ts";
 import { getEditorTheme } from "@runwield/terminal-theme";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     type InteractiveSessionRuntime as SessionRuntime,

@@ -5,7 +5,7 @@ import { equal, ok, rejects } from "node:assert/strict";
 import { mkdir, readFile, writeFile, chmod, stat, lstat, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";

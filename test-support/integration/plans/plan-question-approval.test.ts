@@ -1,12 +1,12 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import type { SharedPlanReviewDecision } from "@runwield/plans/lifecycle";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "./testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";
 import { test } from "node:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { makeValidationProjectRoot } from "../workflow/validation-test-helpers.ts";
 
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";

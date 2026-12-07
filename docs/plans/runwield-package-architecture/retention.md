@@ -60,4 +60,4 @@ preserved. The cleanup journal can recover a file displaced during an interrupte
 remains uncommitted.
 
 [Plan pruning scenarios](../../../apps/cli/cmd/plans/prune.test.ts) ·
-[Work Record pruning scenarios](../../../src/shared/work-records/package-store.test.ts)
+[Work Record pruning scenarios](../../../test-support/integration/work-records/package-store.test.ts)

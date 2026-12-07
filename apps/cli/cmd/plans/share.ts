@@ -1,5 +1,5 @@
-import { CLI_BIN } from "../../../../src/constants.ts";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
+import { parseArgs } from "../../args.ts";
 import { redactCollaborationUrl } from "@runwield/plans/plan-server";
 import { sharePlanForReview } from "@runwield/plans/checkout-plan-sharing";
 

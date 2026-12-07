@@ -1,6 +1,6 @@
 import { readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../../test-support/assertions.ts";
 import { reviewCollapseStatePlugin } from "./review-collapse-state.ts";
 
 const component = new URL(

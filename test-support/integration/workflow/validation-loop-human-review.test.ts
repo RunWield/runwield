@@ -1,18 +1,18 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { seedPlanState, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, writeFile as fsWriteFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { defineGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture } from "../../git-test-fixture.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ok as assert, rejects, strictEqual as assertStrictEquals } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 
 import { type PlanFrontMatterInput } from "@runwield/plans";
 
@@ -27,7 +27,7 @@ import type { PlanStatus } from "@runwield/plans/lifecycle";
 import type { IsolatedAgentSessionOptions } from "@runwield/session-runtime/agent-workflow-step";
 import type { CodeReviewConversation } from "@runwield/workflow/validation-types";
 import type { ValidationLoopArgs } from "@runwield/session-runtime/host/validation";
-import { createTestWorktreeAttempt } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { parseDiffFiles } from "@runwield/workflow/review";
@@ -35,7 +35,7 @@ import { candidateIdentity } from "@runwield/workflow/decisions";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { readDeliveryEvidence, recordDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     attachRecorder,
     git,
@@ -410,7 +410,7 @@ const conversationFixture = defineGitFixture(async (root) => {
 
 async function makeReviewedGitConversation() {
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+    const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
     const { startActiveExecutionWorkflow } = await import("@runwield/workflow/execution-start");
     const root = await conversationFixture.checkout();
     await seedPlan(root, "p", "# p\n\nKeep the exported label.", {

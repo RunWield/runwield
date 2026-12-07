@@ -690,7 +690,7 @@ Sources: [tool events](../packages/workflow/events.ts),
 [Claude MCP bridge](plans/runwield-package-architecture/session-mcp-turn.md),
 [Claude execution](plans/runwield-package-architecture/session-claude-cli-execution.md),
 [delegation](../packages/session-runtime/native-tools/delegate-agent.ts), [interview](../packages/session-runtime/user-interview-tool.ts),
-[Init command](../src/tools/init-verification-command.ts).
+[Init command](../apps/cli/cmd/init/verification-command.ts).
 
 ## Maintaining this map
 

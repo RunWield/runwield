@@ -8,7 +8,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { readWorkspaceStyles } from "@runwield/browser-review/workspace-styles";
 import { buildPlanServerRuntime, findProhibitedRuntimeFiles, listRuntimeFiles } from "./build-plan-server-runtime.ts";

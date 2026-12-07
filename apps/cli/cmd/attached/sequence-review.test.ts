@@ -21,14 +21,14 @@ import { createPlanReviewSubmission } from "@runwield/plans/retained-plan-review
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import type { ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
 import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { create, packageFixture, read } from "../../../../src/shared/testing/plan-package-fixture.ts";
-import { git } from "../../../../src/shared/git-test-fixture.ts";
+import { create, packageFixture, read } from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 
-import { seedPlan, seedPlanController } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan, seedPlanController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
 import { approveSemantic, prepareIndexRuntime } from "./delivery-test-fixture.ts";

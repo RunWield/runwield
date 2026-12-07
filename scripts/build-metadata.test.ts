@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { computeBuildIdentity, sha256File, verifyBuildArtifact } from "./build-metadata.ts";
 import type { ArtifactMetadata } from "./build-metadata.ts";
@@ -19,15 +19,18 @@ import { writeBuildIdentityFile } from "./write-version.ts";
 async function fixture() {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     for (const dir of [
-        "src/shared",
         "apps/plan-server",
         "apps/cli/cmd/sleep",
         "apps/tui",
+        "apps/workspace",
         "scripts",
         "packages/acp",
         "packages/agents/definitions",
+        "packages/browser-review",
         "packages/bundled-assets",
         "packages/connect",
+        "packages/design-system",
+        "packages/owner-coordination",
         "packages/parsing",
         "packages/pi-ai",
         "packages/plans/storage-format",
@@ -37,6 +40,7 @@ async function fixture() {
         "packages/session-files",
         "packages/session-runtime",
         "packages/tools",
+        "packages/terminal-theme",
         "packages/workflow/publication-format",
         "packages/workflow-presentation",
         "plugins",
@@ -55,7 +59,7 @@ async function fixture() {
         "tsconfig.json",
         "tsconfig.bun.json",
         "config.schema.json",
-        "image-resize-worker.ts",
+        "runtime-root.ts",
         "apps/cli/cli.ts",
         "packaging/remote/tested-dependencies.json",
         "packages/resources/version.ts",
@@ -77,7 +81,7 @@ test("common identity changes for dirty included source and resources, not gener
         await fsWriteFile(join(root, "deno.json"), "obsolete Deno configuration");
         await fsWriteFile(join(root, "deno.lock"), "obsolete Deno lock");
         assertEquals(await identity(), first);
-        await writeBuildIdentityFile(join(root, "src/shared/build-identity.js"), first);
+        await writeBuildIdentityFile(join(root, "packages/resources/build-identity.ts"), first);
         await fsWriteFile(join(root, "packages/resources/version.ts"), "release");
         assertEquals(await identity(), first);
         await fsWriteFile(join(root, "apps/cli/cli.ts"), "dirty, same commit");
@@ -89,11 +93,16 @@ test("common identity changes for dirty included source and resources, not gener
             "apps/cli/cmd/sleep/prompt.md",
             "apps/plan-server/server.ts",
             "apps/tui/tui.ts",
+            "apps/workspace/server.ts",
+            "packages/browser-review/server.ts",
+            "packages/owner-coordination/runtime.ts",
+            "packages/terminal-theme/theme.ts",
             "packages/acp/index.ts",
             "packages/agents/definitions/router.md",
             "packages/connect/coordinator.ts",
             "plugins/runwield-adapter.json",
             "packages/bundled-assets/index.ts",
+            "packages/pi-ai/image-resize-worker.ts",
             "packages/parsing/front-matter.ts",
             "packages/pi-ai/index.ts",
             "packages/plans/index.ts",

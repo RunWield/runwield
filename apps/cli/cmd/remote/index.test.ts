@@ -1,9 +1,10 @@
-import { seedLaptopHelpers, writeRemoteHelperArtifacts } from "../../../../src/testing/remote-helper-fixture.ts";
-import { writeRuntimeExecutableFixture } from "../../../../src/testing/runtime-executable-fixture.ts";
+import { rejects } from "node:assert/strict";
+import { seedLaptopHelpers, writeRemoteHelperArtifacts } from "../../../../test-support/remote-helper-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../../test-support/runtime-executable-fixture.ts";
 import { basename, delimiter } from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
@@ -12,6 +13,7 @@ import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
+    readdir as fsReaddir,
     realpath as fsRealpath,
     rm as fsRm,
     stat as fsStat,
@@ -20,7 +22,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl, pathToFileURL as toFileUrl } from "node:url";
 import { join } from "node:path";
 import { parseRemoteDestination } from "./index.ts";
@@ -278,7 +280,7 @@ tee "$SSH_LOG.json" | /bin/sh -c "$4"
                           helperArtifacts.manifestPath,
                   }
                 : {}),
-            [fromFileUrl(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
+            [fromFileUrl(new URL("../../../../packages/resources/build-identity.ts", import.meta.url))]: identity,
         };
         await fsWriteFile(
             preload,
@@ -291,11 +293,11 @@ globalThis.fetch = (input, init) => String(input).startsWith("https://github.com
     ? Promise.resolve(new Response("Unpublished release", { status: 404 }))
     : realFetch(input, init);
 plugin({ name: "fixture-build-boundary", setup(build) {
-    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/]version[.]ts$/ }, () => ({
-        contents: readFileSync(${JSON.stringify(version)}, "utf8"),
-        loader: "ts",
+    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/](?:build-identity|version)[.]ts$/ }, ({ path }) => ({
+        contents: readFileSync(path.endsWith("version.ts") ? ${JSON.stringify(version)} : ${JSON.stringify(identity)}, "utf8"),
+        loader: "js",
     }));
-    build.onResolve({ filter: /build-identity\\.js$|tested-dependencies\\.json$/ }, ({ path, importer }) => {
+    build.onResolve({ filter: /tested-dependencies\\.json$/ }, ({ path, importer }) => {
         const target = resolve(dirname(importer), path);
         const replacement = replacements[target];
         if (replacement) return { path: replacement };
@@ -477,14 +479,15 @@ test("remote CLI help and invalid arity do not contact SSH", async () => {
 test("source remote help works without a generated identity and connection explains the build step", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     try {
-        for (const path of ["apps/cli/cmd/remote", "src/shared", "scripts", "packaging/remote"]) {
+        const fixtureResources = join(root, "fixture-resources");
+        const fixtureNodeModules = join(root, "node_modules");
+        const repositoryModules = fromFileUrl(new URL("../../../../node_modules", import.meta.url));
+        const repositoryResources = fromFileUrl(new URL("../../../../packages/resources", import.meta.url));
+        for (const path of ["apps/cli/cmd/remote", "scripts", "packaging/remote"]) {
             await fsMkdir(join(root, path), { recursive: true });
         }
         for (const path of [
             "apps/cli/cmd/remote/index.ts",
-            "src/shared/native-file-lock.ts",
-            "src/shared/socket-listener.ts",
-            "src/shared/stdin-stream.ts",
             "apps/cli/cmd/remote/runtime.ts",
             "apps/cli/cmd/remote/target.ts",
             "apps/cli/cmd/remote/host-prerequisites.ts",
@@ -494,18 +497,35 @@ test("source remote help works without a generated identity and connection expla
             "packaging/remote/tested-dependencies.json",
             "apps/cli/cmd/remote/sftp-mount.ts",
             "apps/cli/cmd/remote/model-proof-config.ts",
-            "src/constants.ts",
-            "src/shared/cli-name.ts",
             "runtime-root.ts",
             "scripts/build-metadata.ts",
         ])
             await fsCopyFile(path, join(root, path));
 
-        await fsSymlink(
-            fromFileUrl(new URL("../../../../node_modules", import.meta.url)),
-            join(root, "node_modules"),
-            "dir",
-        );
+        await fsMkdir(fixtureResources);
+        for (const name of await fsReaddir(repositoryResources)) {
+            if (name === "build-identity.ts" || name === "node_modules") continue;
+            const path = join(repositoryResources, name);
+            await fsSymlink(
+                path,
+                join(fixtureResources, name),
+                (await fsStat(path)).isDirectory() ? "junction" : "file",
+            );
+        }
+        await fsMkdir(join(fixtureNodeModules, "@runwield"), { recursive: true });
+        for (const name of await fsReaddir(repositoryModules)) {
+            if (name === "@runwield") continue;
+            const path = join(repositoryModules, name);
+            await fsSymlink(
+                path,
+                join(fixtureNodeModules, name),
+                (await fsStat(path)).isDirectory() ? "junction" : "file",
+            );
+        }
+        for (const name of await fsReaddir(join(repositoryModules, "@runwield"))) {
+            const path = name === "resources" ? fixtureResources : join(repositoryModules, "@runwield", name);
+            await fsSymlink(path, join(fixtureNodeModules, "@runwield", name), "junction");
+        }
 
         const module = await import(toFileUrl(join(root, "apps/cli/cmd/remote/index.ts")).href);
         const originalLog = console.log;
@@ -519,7 +539,7 @@ test("source remote help works without a generated identity and connection expla
             console.log = originalLog;
         }
         assertStringIncludes(help, "Usage: wld remote");
-        await assertRejects(() => module.runRemoteCommand(["example"]), Error, "bun run compile --output bin/wld");
+        await rejects(() => module.runRemoteCommand(["example"]), /bun run compile --output bin\/wld/);
     } finally {
         await fsRm(root, { recursive: true });
     }

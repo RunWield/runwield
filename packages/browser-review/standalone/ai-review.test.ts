@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
-import { makeTempDirectory } from "../../../src/testing/temp-file.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
+import { makeTempDirectory } from "../../../test-support/temp-file.ts";
 import { buildAiReviewPrompt, validateAiReviewResult } from "./ai-review.ts";
 
 const PATCH = `diff --git a/a.ts b/a.ts

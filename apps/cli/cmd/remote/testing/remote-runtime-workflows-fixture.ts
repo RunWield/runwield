@@ -8,7 +8,7 @@ import {
     getCurrentTools,
     type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { git } from "../../../../../test-support/integration/workflow/validation-test-helpers.ts";
 import { type RuntimeFixture, type RuntimeProcess } from "./remote-runtime-test-fixture.ts";
 import type { RuntimeClientReport } from "./remote-runtime-test-client.ts";

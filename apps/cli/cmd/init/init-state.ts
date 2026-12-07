@@ -10,7 +10,7 @@ import { readFile as fsReadFile } from "node:fs/promises";
  */
 
 import { dirname, join } from "node:path";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 
 interface InitStateEntry {
     path: string;

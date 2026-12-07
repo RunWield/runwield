@@ -2,8 +2,8 @@ import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects, type ProjectLaunchContext } from "@runwield/projects";
 import { tmpdir } from "node:os";
-import { planFixtureEvidenceDirectory, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { planFixtureEvidenceDirectory, seedPlan } from "./testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -16,7 +16,7 @@ import {
     packageFixture,
     tree,
     documents,
-} from "../../../src/shared/testing/plan-package-fixture.ts";
+} from "./testing/plan-package-fixture.ts";
 import { getPlansDir } from "@runwield/plans/testing/checkout-plan-mutations";
 import {
     readPackageControllerEvidence,

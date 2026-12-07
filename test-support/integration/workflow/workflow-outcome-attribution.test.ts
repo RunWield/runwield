@@ -14,7 +14,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../assertions.ts";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { HostedSession, type ManagedSessionMetadata } from "@runwield/session-runtime/host";

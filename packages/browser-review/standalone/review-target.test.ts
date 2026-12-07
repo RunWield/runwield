@@ -1,8 +1,8 @@
 import { rm, writeFile } from "node:fs/promises";
-import { makeTempDirectory } from "../../../src/testing/temp-file.ts";
+import { makeTempDirectory } from "../../../test-support/temp-file.ts";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../test-support/assertions.ts";
+import { defineGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { resolveReviewTarget, resolveReviewTargetWithForge } from "./review-target.ts";
 const fixture = defineGitFixture(async (cwd) => {
     await writeFile(`${cwd}/base.txt`, "base\n");

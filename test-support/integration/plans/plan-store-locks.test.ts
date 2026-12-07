@@ -1,12 +1,12 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
+import { assertEquals } from "../../assertions.ts";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { pid, platform } from "node:process";
 import { hostname } from "node:os";
-import { openNativeFileLock } from "../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withPlanCatalogLock, withPlanLock } from "@runwield/plans/checkout-locks";

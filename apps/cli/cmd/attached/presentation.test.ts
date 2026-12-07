@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { ok as assert, deepStrictEqual as equal } from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import {
     CLI_PATH,
     activateInput,

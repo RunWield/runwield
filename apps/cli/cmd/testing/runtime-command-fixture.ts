@@ -2,7 +2,7 @@ import { delimiter } from "node:path";
 import process from "node:process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { mkdir as fsMkdir, realpath as fsRealpath, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { env } from "node:process";
 import { fauxAssistantMessage, type FauxResponseFactory, fauxText, type Provider } from "@earendil-works/pi-ai";
@@ -12,13 +12,13 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { join } from "node:path";
 import { __resetSettingsForTests, ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY } from "@runwield/pi-ai/settings";
 import { getModelRuntime } from "@runwield/pi-ai/models";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
-import { writeUpdateCheckCache } from "../../../../src/shared/update-check.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
+import { writeUpdateCheckCache } from "@runwield/resources/update-check";
 import { initRunWieldTheme } from "@runwield/terminal-theme";
 import {
     assertWorkflowBinaryCallsSupported,
     writeWorkflowBinaryFixtures,
-} from "../../../../src/testing/workflow-binary-fixtures.ts";
+} from "../../../../test-support/workflow-binary-fixtures.ts";
 
 export interface RuntimeCommandFixture {
     alternateRoot: string;

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
 import { createThemeFromJson, mergeThemeJson } from "./theme-json.ts";
 import type { ThemeJson } from "./theme-json.ts";
 

@@ -2,7 +2,7 @@ import { Editor, TuiAltScreen } from "@earendil-works/pi-tui";
 import { projects } from "@runwield/projects";
 import process from "node:process";
 import * as fs from "node:fs";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { after, test } from "node:test";
 
 import { installFakeClipboardCommands } from "./testing/clipboard-command-fixture.ts";
@@ -15,13 +15,13 @@ import {
     rm,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "../../src/shared/git-test-fixture.ts";
+import { git } from "../../test-support/git-test-fixture.ts";
 import { statSync as fsStatSync, rmSync } from "node:fs";
 import { ok as assert, throws as assertThrows } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { Type } from "typebox";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";

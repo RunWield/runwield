@@ -1,5 +1,5 @@
 import type { MeasurementAvailability } from "@runwield/session-runtime/execution-recording";
-import type { WorkflowMetricFixtureRecord } from "../../src/testing/workflow-metrics-fixture.ts";
+import type { WorkflowMetricFixtureRecord } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import type { GuidedReviewUsage } from "@runwield/browser-review/guided-review-protocol";
 import process from "node:process";
 import { test } from "node:test";
@@ -7,8 +7,8 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { clearUsageHistory, UsageReporter } from "@runwield/workflow/usage-reporting";
-import { assertEquals } from "../../src/testing/assertions.ts";
-import { withWorkflowMetricsFixture } from "../../src/testing/workflow-metrics-fixture.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
+import { withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import {
     cleanupReviewAgentState,
     createReviewAgentState,

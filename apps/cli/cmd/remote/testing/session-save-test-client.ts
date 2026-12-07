@@ -3,7 +3,7 @@ import { codingAgent } from "@runwield/pi-ai/coding-agent";
 import { resizeImage, type FileEntry } from "@earendil-works/pi-coding-agent";
 import { Buffer } from "node:buffer";
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { stdinStream } from "../../../../../src/testing/stdin-stream.ts";
+import { stdinStream } from "../../../../../test-support/stdin-stream.ts";
 import process from "node:process";
 /** Real remote subprocess used by the focused Session transport tests. */
 import {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
-import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
 import { openOwnerCoordinationDatabase } from "./database.ts";
 import type { OwnerCoordinationDatabase } from "./database.ts";
 import { createOrGetOperationReceipt, updateOperationReceipt } from "./session-activations.ts";

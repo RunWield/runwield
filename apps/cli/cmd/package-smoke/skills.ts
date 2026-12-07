@@ -1,8 +1,8 @@
 import { equal, ok } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
-import { extractYaml } from "../../../../src/shared/front-matter.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
+import { extractYaml } from "@runwield/parsing/front-matter";
 import { listSkills } from "@runwield/session-runtime/native-commands";
 import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";
 

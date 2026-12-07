@@ -2,8 +2,8 @@ import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execu
 import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { ok as assert } from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -11,12 +11,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 
-import { createTestWorktreeAttempt, git, makeRepo } from "../../../src/shared/worktree-test-helpers.ts";
+import { createTestWorktreeAttempt, git, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createWorkRecordMnemotecaFixture } from "../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
-import { executeWorkflowTestTools } from "../../../src/testing/workflow-agent-tools.ts";
+import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
+import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";

@@ -1,12 +1,12 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { seedPlanState, seedPlan as savePlanDocument } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState, seedPlan as savePlanDocument } from "../plans/testing/plan-state-fixture.ts";
 import { pickControllerState } from "@runwield/plans/controller-state";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
-import { makeTempDirectory } from "../../../src/testing/temp-file.ts";
-import { testWithFsPermissions } from "../../../src/testing/file-test.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { makeTempDirectory } from "../../temp-file.ts";
+import { testWithFsPermissions } from "../../file-test.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../assertions.ts";

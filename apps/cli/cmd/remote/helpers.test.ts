@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     writeFixtureHelperModule,
     writeRemoteHelperArtifacts,
     seedLaptopHelpers,
     seedRemoteHelpers,
-} from "../../../../src/testing/remote-helper-fixture.ts";
+} from "../../../../test-support/remote-helper-fixture.ts";
 import { remoteHelperPins } from "./helpers.ts";
 import { prepareRemoteFiles } from "./runtime.ts";
 import type { RemoteHelper } from "./helpers.ts";

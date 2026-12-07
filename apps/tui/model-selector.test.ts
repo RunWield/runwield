@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertInstanceOf, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertInstanceOf, assertStringIncludes } from "../../test-support/assertions.ts";
 import { Container, Editor, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { getModelRegistry } from "@runwield/pi-ai";

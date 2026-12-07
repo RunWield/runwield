@@ -1,7 +1,7 @@
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ToolParameters } from "@runwield/tools";
-import { defineCommittedGitFixture } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { PlanStatus } from "@runwield/plans/lifecycle";
 

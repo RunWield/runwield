@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { act } from "react";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { withReview } from "../../../test-support/browser-review/plan-review-dom.tsx";
 
 const plan =
@@ -140,7 +140,7 @@ for (const [surface, mode] of [
     ["Workspace", "workspace"],
 ] as const) {
     test(`${surface} Sequence child links resolve their own documents before and after a review refresh`, async () => {
-        const { packageFixture, create } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+        const { packageFixture, create } = await import("../../../test-support/integration/plans/testing/plan-package-fixture.ts");
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
         const { createOwnerWorkspaceApp } = await import("../server.ts");

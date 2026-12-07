@@ -1,8 +1,8 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";

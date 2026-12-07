@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./metrics-exporters": "./metrics-exporters.ts",
         "./checkout-publication-cleanup": "./checkout-publication-cleanup.ts",
         ".": "./index.ts",
         "./attached-operations": "./attached/operations.ts",

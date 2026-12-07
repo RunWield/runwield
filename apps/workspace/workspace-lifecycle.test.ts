@@ -1,7 +1,7 @@
 import { PLAN_UI_TOKEN_HEADER } from "@runwield/browser-review/server/request";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { savePlanWithController as savePlan } from "../../src/shared/testing/plan-controller-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { savePlanWithController as savePlan } from "../../test-support/integration/plans/testing/plan-controller-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 import type { WorkspaceLifecyclePayload } from "./routes/api/handlers.ts";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
 import {
     applyWorkspaceLifecycleActionInMemory,
@@ -33,7 +33,7 @@ import { createWorkspaceApp } from "./server.ts";
 import { COLLABORATION_STATE_REMOTE_CANONICAL } from "@runwield/plans/format";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
-import { createWorkRecordMnemotecaFixture } from "../../src/shared/work-records/test-fixtures/mnemoteca-port.ts";
+import { createWorkRecordMnemotecaFixture } from "../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
 
 import { git } from "./workspace-test-helpers.ts";
 

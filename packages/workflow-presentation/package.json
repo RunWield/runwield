@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./tools": "./workflow-tools.ts",
         "./session-sidebar": "./session-sidebar.ts",
         ".": "./workflow-presentation.ts",
         "./validation-progress": "./validation-progress-presentation.ts"

@@ -1,5 +1,5 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { writeRuntimeExecutableFixture } from "../../../../src/testing/runtime-executable-fixture.ts";
+import { writeRuntimeExecutableFixture } from "../../../runtime-executable-fixture.ts";
 import { writeFile as fsWriteFile, mkdir as fsMkdir, rm as fsRm, readFile as fsReadFile } from "node:fs/promises";
 import process from "node:process";
 import { test } from "node:test";
@@ -7,11 +7,11 @@ import { ok as assert } from "node:assert/strict";
 function assertAlmostEquals(actual: number, expected: number, tolerance = 1e-7): void {
     assert(Math.abs(actual - expected) <= tolerance, `${actual} differs from ${expected} by more than ${tolerance}`);
 }
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../assertions.ts";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { defineGitFixture, git } from "../../../git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../../process-global-lock.ts";
 import { getNativeModelRegistry } from "@runwield/pi-ai/models";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";

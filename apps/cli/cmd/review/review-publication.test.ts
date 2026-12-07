@@ -1,10 +1,10 @@
 import { rm, writeFile } from "node:fs/promises";
-import { makeTempDirectory } from "../../../../src/testing/temp-file.ts";
+import { makeTempDirectory } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { defineGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { resolveReviewTarget } from "@runwield/browser-review/standalone/review-target";
 import { runStandaloneReview } from "@runwield/browser-review/standalone/review-loop";
 const fixture = defineGitFixture(async (cwd) => {

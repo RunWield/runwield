@@ -1,8 +1,8 @@
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { dirname, join } from "node:path";
-import { fileURLToPath as fromFileUrl } from "node:url";
+import { SKILLS_DIR } from "@runwield/bundled-assets/catalog";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, getCurrentSystemPrompt, type TranscriptContext } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
@@ -12,7 +12,7 @@ import { buildAgentSession } from "@runwield/session-runtime/host/native-session
 import { expandSkillCommand, listSkills } from "@runwield/session-runtime/native-commands";
 import { listVisibleSkillCatalog } from "@runwield/session-runtime/native-commands";
 import { resolveNamedInvocation } from "@runwield/session-runtime/native-commands";
-import { extractYaml } from "../../../src/shared/front-matter.ts";
+import { extractYaml } from "@runwield/parsing/front-matter";
 
 async function writeSkill(
     root: string,
@@ -68,14 +68,14 @@ test("installed write-tests selects and expands the bundled portable instruction
         assertEquals(skills[0].source, "bundled");
         assertEquals(skills[0].path, expectedPath);
 
-        const runtime = await fsReadFile(new URL("../../../src/skills/write-tests/SKILL.md", import.meta.url), "utf8");
+        const runtime = await fsReadFile(new URL("../../../packages/bundled-assets/skills/write-tests/SKILL.md", import.meta.url), "utf8");
         const portable = await fsReadFile(new URL("../../../skills/write-tests/SKILL.md", import.meta.url), "utf8");
         assertEquals(
             runtime,
             portable.replace("license: MIT; complete terms in ../LICENSE", "license: MIT; complete terms in LICENSE"),
         );
         assertEquals(await fsReadFile(expectedPath, "utf8"), runtime);
-        const license = await fsReadFile(new URL("../../../src/skills/write-tests/LICENSE", import.meta.url), "utf8");
+        const license = await fsReadFile(new URL("../../../packages/bundled-assets/skills/write-tests/LICENSE", import.meta.url), "utf8");
         assertEquals(license, await fsReadFile(new URL("../../../skills/LICENSE", import.meta.url), "utf8"));
         assertEquals(await fsReadFile(join(dirname(expectedPath), "LICENSE"), "utf8"), license);
 
@@ -111,12 +111,12 @@ test("installed review skill is user-invokable with its portable instructions an
         for (const file of ["SKILL.md", "github.md", "gitlab.md", "pull-requests.md"]) {
             assertEquals(
                 await fsReadFile(join(bundledDir, file), "utf8"),
-                await fsReadFile(fromFileUrl(new URL(`../../../src/skills/review/${file}`, import.meta.url)), "utf8"),
+                await fsReadFile(join(SKILLS_DIR, "review", file), "utf8"),
             );
         }
         assertEquals(
             await fsReadFile(join(bundledDir, "LICENSE"), "utf8"),
-            await fsReadFile(fromFileUrl(new URL("../../../src/skills/review/LICENSE", import.meta.url)), "utf8"),
+            await fsReadFile(join(SKILLS_DIR, "review", "LICENSE"), "utf8"),
         );
     });
 });

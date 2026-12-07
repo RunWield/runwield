@@ -225,7 +225,7 @@ automatic check and runner to this policy, preserving Pi's threshold and overflo
 continues to observe those events and the saved entries. The manual `/compact` path uses the existing recorder.
 [Pair and request recovery](session-request-attempts-and-pair-checkpoints.md) ·
 [Pi host compaction tests](../../../test-support/integration/session/session-engineer-compaction.test.ts) ·
-[Pair transcript reload tests](../../../src/tools/__tests__/pair-checkpoint.test.ts) ·
+[Pair transcript reload tests](../../../test-support/integration/tools/contracts/pair-checkpoint.test.ts) ·
 [Claude CLI capacity tests](../../../test-support/integration/session/claude-cli-execution.test.ts)
 
 ## Delivery and recall

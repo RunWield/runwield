@@ -1,5 +1,5 @@
 import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
-import { assertEquals } from "../../../src/testing/assertions.ts";
+import { assertEquals } from "../../assertions.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { Type } from "typebox";

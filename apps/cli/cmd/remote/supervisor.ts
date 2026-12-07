@@ -1,9 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import process from "node:process";
 import type { Socket } from "node:net";
-import { getCwd } from "../../../../src/constants.ts";
-import { isStandaloneExecutable } from "../../../../src/shared/runtime-identity.ts";
-import { listenSocket, readStreamInto, type SocketListener } from "../../../../src/shared/socket-listener.ts";
+import { getCwd } from "@runwield/resources/home";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
+import { listenSocket, readStreamInto, type SocketListener } from "@runwield/resources/socket-listener";
 import {
     type NativeProcess,
     spawnNativeProcess,
@@ -391,7 +391,7 @@ export async function runRemoteSupervisor(): Promise<void> {
             await fsRm(socketPath, { force: true });
         }
         if (interrupted) return;
-        const { BUILD_ID, REMOTE_PROTOCOL_VERSION } = await import("../../../../src/shared/build-identity.js");
+        const { BUILD_ID, REMOTE_PROTOCOL_VERSION } = await import("@runwield/resources/build-identity");
         if (header.buildId !== BUILD_ID || header.protocol !== REMOTE_PROTOCOL_VERSION) {
             throw new Error("Remote supervisor build identity mismatch");
         }
@@ -406,7 +406,7 @@ export async function runRemoteSupervisor(): Promise<void> {
             return;
         }
         // A missing mount or failed fresh read/write must never reach readiness.
-        const accountHome = await fsRealpath((await import("../../../../src/constants.ts")).getHomeDir());
+        const accountHome = await fsRealpath((await import("@runwield/resources/home")).getHomeDir());
         if (accountHome !== header.remoteHome) throw new Error("Remote account home changed before mount");
         personalMount = await mountLaptopHome(header.remoteHome, header.mount);
         // Verified roots travel only through the private child header. HOME stays

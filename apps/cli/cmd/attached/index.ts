@@ -1,4 +1,4 @@
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { compactResult, compactStatus } from "./presentation.ts";
 import { runAttachedOperation } from "@runwield/connect";
 import { ATTACHED_OPERATIONS, MAX_ATTACHED_INPUT_BYTES } from "@runwield/workflow/attached-operations";

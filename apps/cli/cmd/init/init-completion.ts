@@ -1,6 +1,6 @@
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { join } from "node:path";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { isInitDone } from "./init-state.ts";
 
 export const INIT_DOMAIN_LANGUAGE_PATH = "docs/domain-language.md";

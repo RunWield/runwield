@@ -32,9 +32,7 @@ export async function captureCoreSource(checkout: string): Promise<CoreSource> {
         else throw new Error("Core source contains an unreadable special file");
     }
     for (const path of [
-        "src",
-        "apps/cli",
-        "apps/plan-server",
+        "apps",
         "packages",
         "plugins",
         ".agents/plugins",

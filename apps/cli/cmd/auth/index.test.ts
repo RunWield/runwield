@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { personalGlobalRoot } from "@runwield/resources/personal";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import {
     registerScriptedOAuthProvider,
     SCRIPTED_OAUTH_PROVIDER_ID,

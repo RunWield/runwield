@@ -3,7 +3,7 @@ import { bashFixtureExecutable, bashFixturePath, quoteBashFixture } from "./bash
 import { delimiter, dirname, join, resolve } from "node:path";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     chmod as fsChmod,
     cp as fsCp,
@@ -17,7 +17,7 @@ import {
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
 import { PUBLIC_DOCS } from "./public-docs.ts";
 import { releaseAssetNames } from "./release-assets.ts";
 import { sha256File } from "./build-metadata.ts";

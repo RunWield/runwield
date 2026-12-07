@@ -1,5 +1,5 @@
 import { readFile as fsReadFile } from "node:fs/promises";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -10,7 +10,7 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
 import { ok as assert } from "node:assert/strict";
@@ -19,14 +19,14 @@ import {
     approveMetricsExporter,
     listInstalledMetricsExporters,
     type MetricsExporterApproval,
-} from "../../../../src/shared/extensions/metrics-exporter.ts";
+} from "@runwield/workflow/metrics-exporters";
 import {
     __resetSettingsForTests,
     getCustomSetting,
     getSettingsDir,
     getSettingsManager,
 } from "@runwield/pi-ai/settings";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     discoverAndRegisterThemes,
     getAvailableThemes,

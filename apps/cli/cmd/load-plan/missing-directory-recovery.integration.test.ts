@@ -1,13 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readPlanPackage } from "@runwield/plans/package-storage";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import {
     withRetainedPlanFixture,
     importCanonicalPlanFixture,
-} from "../../../../src/shared/testing/retained-plan-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { mkdirSync, realpathSync, mkdtempSync, existsSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 
 import { tmpdir } from "node:os";
@@ -15,10 +15,10 @@ import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

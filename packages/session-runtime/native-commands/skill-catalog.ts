@@ -10,7 +10,8 @@ import {
 } from "@runwield/resources/personal";
 import { directoryExists, fileExists } from "@runwield/resources/fs";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import { bundledSkills, SKILLS_DIR } from "./skill-assets.ts";
+import { SKILLS_DIR } from "@runwield/bundled-assets/catalog";
+import { bundledSkills } from "./skill-assets.ts";
 
 type SkillLayer = {
     dir: string;

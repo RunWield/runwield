@@ -1,10 +1,10 @@
-import { SYSTEM_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 /**
  * @module apps/tui/terminal-auth-setup
  * Setup-only terminal authentication flow for ACP Terminal Auth and `wld login`.
  */
 
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { type ChatView, createChatView } from "./chat-view.ts";
 import { runSharedModelSetup } from "./model-setup.ts";

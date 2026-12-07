@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createThemeFromJson } from "./theme-json.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { test } from "node:test";
 import { createThemeRegistry } from "./theme-registry.ts";
 

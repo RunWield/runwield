@@ -24,12 +24,10 @@ For entity relationships, durable identities, transient workflow objects, adapte
 see the companion [RunWield Entity Model](entity-model.md). This architecture map stays focused on control flow,
 dependency direction, runtime boundaries, and source guides.
 
-The managed SSH bootstrap authenticates and revokes requests to the initiating laptop. It supplies Plans with a
-request function limited to Plan store inspection, admission, and operations. Plans checks the owner and checkout,
-keeps the connection bound to each open Project store, and retains mutation identities across reconnects. Ordinary
-consumers open the package's Project Plan store by Project ID. Plans binds documents, history, artifacts,
-Work Records, and publication copies to the same owner. The application admits command checkouts and dispatches
-the laptop's higher-level Plan workflows. [Project Plan Store](plans/runwield-package-architecture.md#project-bound-plan-store)
+The CLI launches ordinary `wld` over SSH and mounts the personal Plan Store on the execution host. Plan
+reads, lifecycle transitions and Work Record writes use the same store and storage driver as local sessions.
+The CLI owns the SFTP connection and SSHFS mount lifetime. Callers open the store by stable Project ID.
+[Project Plan Store](plans/runwield-package-architecture.md#project-bound-plan-store)
 
 A file edit keeps its Plan requests on the connection selected at entry. For a mixed `multi_file_edit`, the tool
 retains the source edits and their file identities before the laptop Plan write. A validated success reply lets the
@@ -135,7 +133,7 @@ Session Runtime presents optional command confirmation and status and registers 
 | Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                             | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                         |
 | Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `@runwield/plans/store`, `@runwield/plans/project-lifecycle`, `@runwield/plans/plan-server`                                                             |
 | Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/project-runtime/worktrees.ts`                                                         |
-| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                    | `packages/agents/registry.ts`, `src/shared/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                  |
+| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                    | `packages/agents/registry.ts`, `packages/plans/collaboration/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                  |
 | Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, runtime installation and helper checks                   | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, [Runtime helpers](plans/runwield-package-architecture/runtime-helpers.md) |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
@@ -1129,7 +1127,7 @@ use the ordinary mounted Plan store and Session Runtime persistence contracts. A
 | Duplicate TUI adapter attachment fails until disposal  | `apps/tui/runtime-adapter.test.ts`                                                |
 | Local shell is Runtime-owned                           | `test-support/integration/session/session-runtime.test.ts` |
 | Semantic interactions and cancellation                 | `test-support/integration/session/session-runtime.test.ts`, adapter interaction tests             |
-| Workflow tools emit messages/events without UI ports   | tool tests under `src/tools/__tests__/`                                             |
+| Workflow tools emit messages/events without UI ports   | tool tests under `test-support/integration/tools/`                                             |
 | CI, system status, errors, reviews, repair, merge      | `test-support/integration/workflow/validation-loop-core.test.ts`                                            |
 | Routing, planning, slicing, execution                  | `test-support/integration/workflow/orchestrator.test.ts`, `test-support/integration/workflow/workflow.test.ts`  |
 
@@ -1145,7 +1143,7 @@ Git behavior.
 | Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`             | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
 | Agent/Pi bridge              | `session-prompt.test.ts`, `packages/session-runtime/native-session-events.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`                         | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
 | Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests               | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
-| Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `packages/browser-review/plan-review.test.ts`, `src/tools/__tests__/plan-written.test.ts`       | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
+| Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `packages/browser-review/plan-review.test.ts`, `test-support/integration/tools/contracts/plan-written.test.ts`       | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
 | Execution and validation     | `workflow.test.ts`, `validation.test.js`, `git-snapshot.test.ts`                                                                      | Worktree setup, completion gate, CI/review/repair/merge paths, lifecycle evidence               |
 | Git worktrees                | `worktree.test.js`, `worktree-registry.test.ts`, `git.test.ts`                                                                        | Real/temp Git operations, branch targets, merge safety, recovery metadata, non-Git behavior     |
 | Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts` | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
@@ -1183,7 +1181,7 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Plan lifecycle                            | `packages/plans/lifecycle.ts`                                       |
 | Plan persistence                          | `@runwield/plans/store`, `@runwield/plans/format`                               |
 | Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`                   |
-| Settings and models                       | `src/shared/settings.ts`, `src/shared/models/`                                |
+| Settings and models                       | `packages/plans/collaboration/settings.ts`, `src/shared/models/`                                |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions       |
 | TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                 |
 | ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`   |

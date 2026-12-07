@@ -1,7 +1,7 @@
 import type { ValidationCheckResults } from "@runwield/workflow/state";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
 import { emitHostedSessionRuntimeEvent } from "@runwield/session-runtime/host";
 import {
     type NotificationSurface,
@@ -11,7 +11,7 @@ import {
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { WorkflowContext } from "@runwield/session-runtime/events";
 import stripAnsi from "strip-ansi";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import {
     attachTuiRuntimeAdapter,
     type TuiRuntimeAdapterOptions,

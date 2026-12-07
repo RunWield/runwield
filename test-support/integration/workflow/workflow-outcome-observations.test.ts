@@ -1,6 +1,6 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { mkdir, readFile as fsReadFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { assertEquals } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession, type ManagedSessionMetadata } from "@runwield/session-runtime/host";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
@@ -17,13 +17,13 @@ import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/hos
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
-import { withWorkflowMetricsFixture } from "../../../src/testing/workflow-metrics-fixture.ts";
+import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openPublication } from "@runwield/workflow/publication-runtime";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
 import { attachRecorder, makeUi, runValidationPhase } from "./validation-test-helpers.ts";
 import { makePublicationOutcomeFixture } from "./testing/publication-outcome-fixture.ts";
-import type { WorkflowMetricFixtureRecord } from "../../../src/testing/workflow-metrics-fixture.ts";
+import type { WorkflowMetricFixtureRecord } from "../tools/testing/tool-metrics-fixture.ts";
 
 async function readRows(root: string): Promise<WorkflowMetricFixtureRecord[]> {
     await workflowMetrics.recording.drain();

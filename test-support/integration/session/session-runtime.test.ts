@@ -36,15 +36,15 @@ interface MutableTestSessionManager {
 import type { FauxResponseFactory, Context } from "@earendil-works/pi-ai";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
-import { seedPlan } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { delimiter } from "node:path";
 import {
     writeWorkflowBinaryFixtures,
     assertWorkflowBinaryCallsSupported,
-} from "../../../src/testing/workflow-binary-fixtures.ts";
+} from "../../workflow-binary-fixtures.ts";
 import { serveHttp } from "@runwield/resources/http-server";
-import { makeTempFile } from "../../../src/testing/temp-file.ts";
+import { makeTempFile } from "../../temp-file.ts";
 import { tmpdir } from "node:os";
 import { after, before, test } from "node:test";
 import {
@@ -60,7 +60,7 @@ import {
 import { mkdirSync as fsMkdirSync, statSync as fsStatSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import process from "node:process";
 import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import {
     fauxAssistantMessage,
     fauxText,
@@ -94,17 +94,17 @@ import {
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
-import { mcpFixtureHost, mcpFixtureServer } from "../../../src/shared/mcp/integration-fixture.ts";
+import { mcpFixtureHost, mcpFixtureServer } from "../pi-ai/mcp/integration-fixture.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { agentRegistry } from "@runwield/agents";
-import { getHomeDir } from "../../../src/constants.ts";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { getHomeDir } from "@runwield/resources/home";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 interface DeferredVoidResult {
@@ -2533,7 +2533,7 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
             planId: "execute-busy-plan-id",
         });
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-        const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+        const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
         await checkoutPlanAccess.withWorkflow(cwd, planName, async () => {
             await recordPlanEvent({ cwd, planName, event: "review_approved", currentStatus: "draft" });
             await recordPlanEvent({ cwd, planName, event: "readiness_passed", currentStatus: "approved" });
@@ -4678,7 +4678,7 @@ test("review conversation rearm carries the committed approval into Plan executi
     await withRuntimeCommandFixture("runtime-rearmed-approval-", async ({ projectRoot, setModelResponseFactory }) => {
         const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
         const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
-        const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+        const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
         const planId = "rearmed-review";
         const planName = "rearmed";
         await seedPlan(projectRoot, planName, "# Reviewed Work\n", {
@@ -4838,14 +4838,14 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
             "runtime-accepted-review-",
             async ({ projectRoot, setModelResponseFactory }) => {
                 const { projects } = await import("@runwield/projects");
-                const { create, driver, read } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+                const { create, driver, read } = await import("../plans/testing/plan-package-fixture.ts");
                 const { preparePlanReviewVersion, createPlanReviewSubmission } =
                     await import("@runwield/plans/retained-plan-review");
                 const admitted = await projects.checkout.admit(projectRoot);
                 assert(admitted.kind === "existing");
                 const identity = admitted.identity;
                 const { withRetainedPlanFixture } =
-                    await import("../../../src/shared/testing/retained-plan-fixture.ts");
+                    await import("../plans/testing/retained-plan-fixture.ts");
                 const run = async () => {
                     const definition = {
                         classification: "PLANNED_CHANGE",
@@ -4930,7 +4930,7 @@ for (const { approvalAction, retained, edited, dispatched, partial, readinessOnl
                             "approved",
                         );
                         const { seedPlanController } =
-                            await import("../../../src/shared/testing/plan-state-fixture.ts");
+                            await import("../plans/testing/plan-state-fixture.ts");
                         const writeBookkeeping = (year: string) =>
                             seedPlanController(
                                 projectRoot,
@@ -5121,7 +5121,7 @@ for (const activationFails of [false, true]) {
                 async ({ projectRoot, settingsPath, setModelResponseFactory }) => {
                     const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
                     const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
-                    const { recordPlanEvent } = await import("../../../src/shared/testing/plan-state-fixture.ts");
+                    const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
                     const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
                     const { hasRecordedRequestDispatch } = await import("@runwield/session-runtime/request-attempts");
                     const planId = crypto.randomUUID();

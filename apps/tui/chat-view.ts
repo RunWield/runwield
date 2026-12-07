@@ -1,5 +1,5 @@
 import { RunWieldTui } from "./tui.ts";
-import { getCwd } from "../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { remotePersonalResourcesActive } from "../cli/cmd/remote/personal-resources.ts";
 import { isMascotEnabled } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
@@ -32,7 +32,7 @@ import {
     getCachedUpdateAvailabilitySync,
     refreshUpdateCheckCache,
     SYSTEM_UPDATE_CHECK_PORTS,
-} from "../../src/shared/update-check.ts";
+} from "@runwield/resources/update-check";
 import { endBlink, renderBootLogo } from "./boot-logo.ts";
 import { createUiApi, type VisibleToolBlock } from "./api.ts";
 import { SpinnerBlock, ToolExecutionBlock, ToolExecutionGroupBlock } from "./blocks.ts";
@@ -54,7 +54,7 @@ import {
     type TuiSessionSidebarSnapshot,
 } from "./session-sidebar.ts";
 import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
-import { type BrowserPort } from "../../src/shared/browser-port.ts";
+import { type BrowserPort } from "@runwield/resources/browser";
 import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
 
 import { TuiAgentMascot } from "./agent-mascot.ts";

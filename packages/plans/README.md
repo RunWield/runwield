@@ -69,7 +69,7 @@ and continue its approved generation into readiness.
 
 `openRegisteredPlanDocuments` from `@runwield/plans/registered-documents` binds Workspace document, progress,
 search, and review operations to a Project registration.
-The checkout query signatures used to arrange and inspect historical fixtures live in `src/shared/testing/plan-query-fixture.ts`.
+The checkout query signatures used to arrange and inspect historical fixtures live in `test-support/integration/plans/testing/plan-query-fixture.ts`.
 
 Applications import `checkoutPlanUpdates` from `@runwield/plans/checkout-plan-updates` for checked definition,
 validation checkpoint, Epic integration review and deviation writes. Code Review settlement enters the

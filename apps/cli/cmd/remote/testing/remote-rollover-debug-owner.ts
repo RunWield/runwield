@@ -1,6 +1,6 @@
 /** A real laptop owner in a separate process. The debugger supplies a stop barrier, not a machinery seam. */
 import type { LaptopSessionTarget } from "../laptop-session-control.ts";
-import { stdinStream } from "../../../../../src/testing/stdin-stream.ts";
+import { stdinStream } from "../../../../../test-support/stdin-stream.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 
 declare global {

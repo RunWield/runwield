@@ -1,8 +1,8 @@
 /** Review-surface background review agent/job routes. */
 
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
-import { isStandaloneExecutable } from "../../../../src/shared/runtime-identity.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import {
     GUIDED_REVIEW_EVENT_PREFIX,

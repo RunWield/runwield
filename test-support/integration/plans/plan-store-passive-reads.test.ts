@@ -2,12 +2,12 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, strictEqual, rejects, throws, ok } from "node:assert/strict";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import process from "node:process";
-import { withProcessGlobalTestLock } from "../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { dirname, join } from "node:path";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import {
@@ -21,7 +21,7 @@ import { getOwnerCoordinationDatabasePath } from "@runwield/resources/owner-data
 import { PlanNotFoundError } from "@runwield/plans/store";
 
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
-import { defineGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import {
     enterProjectRuntime,
     resolveProjectRuntimeLayout,

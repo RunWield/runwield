@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { readdir as fsReaddir } from "node:fs/promises";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { TuiMainScreen } from "@earendil-works/pi-tui";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";

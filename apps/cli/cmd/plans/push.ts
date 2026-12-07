@@ -1,7 +1,7 @@
 /** Publish the current local shared Plan body as a new encrypted revision. */
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import { pushPlanRevision } from "@runwield/plans/checkout-plan-sharing";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
+import { parseArgs } from "../../args.ts";
 
 type PlansPushArgs = { help: true } | { help: false; target: string; planServer?: string; projectSecrets: boolean };
 

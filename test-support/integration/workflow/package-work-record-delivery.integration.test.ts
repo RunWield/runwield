@@ -2,11 +2,11 @@ import { workRecords } from "@runwield/plans/work-records";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import { recordingFixture } from "./testing/package-recording-fixture.ts";
-import { read } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { read } from "../plans/testing/plan-package-fixture.ts";
 import { readPlanPackagePublication } from "@runwield/plans/package-storage";
 import { listWorkRecords } from "@runwield/plans/work-record-store";
 import { withWorkRecordOwner } from "@runwield/plans/work-record-files";
-import { git } from "../../../src/shared/git-test-fixture.ts";
+import { git } from "../../git-test-fixture.ts";
 
 for (const policy of [
     undefined,
@@ -64,7 +64,7 @@ test("ordinary Recorder shares retained preparation and canonical settlement", a
         const { sessionMechanicalValidation } = await import("@runwield/session-runtime/mechanical-validation");
         const { attachRecorder, makeUi } = await import("./validation-test-helpers.ts");
         const { createWorkRecordMnemotecaFixture } =
-            await import("../../../src/shared/work-records/test-fixtures/mnemoteca-port.ts");
+            await import("../work-records/test-fixtures/mnemoteca-port.ts");
         const f = await recordingFixture({ plans: false, workRecords: false });
         try {
             const respond: import("@earendil-works/pi-ai").FauxResponseFactory = (context) =>
@@ -127,7 +127,7 @@ for (const mode of ["disabled", "intermediate", "terminal", "local"] as const) {
             if (mode === "disabled")
                 setExactProjectCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, f.root);
             if (mode === "intermediate") {
-                const { create } = await import("../../../src/shared/testing/plan-package-fixture.ts");
+                const { create } = await import("../plans/testing/plan-package-fixture.ts");
                 await create(f.identity, {
                     planId: "remaining",
                     name: "remaining",

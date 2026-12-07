@@ -1,10 +1,10 @@
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { runtimeSourceArgs } from "../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
     lstat as fsLstat,
@@ -22,19 +22,19 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
-import { seedPlanState as updatePlanFrontMatter } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanState as updatePlanFrontMatter } from "../plans/testing/plan-state-fixture.ts";
 import { type PlanDocumentMetadata } from "@runwield/plans";
 import { injectFrontMatter, mergeFrontMatterText } from "@runwield/plans/format";
 
 import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
-import { defineCommittedGitFixture, git } from "../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry, getWorktreeRegistryPath, pruneEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";
 import { controllerRecordPath, prepareControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { extractYaml } from "../../../src/shared/front-matter.ts";
+import { extractYaml } from "@runwield/parsing/front-matter";
 import { runValidationOutcomeTransition } from "@runwield/plans/testing/checkout-transitions";
 
 const fixture = defineCommittedGitFixture({ ".gitignore": ".wld/\n", "app.ts": "export const ready = false;\n" });

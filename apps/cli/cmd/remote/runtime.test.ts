@@ -2,11 +2,11 @@ import process from "node:process";
 import {
     removeExecutableFixtureDirectory,
     writeRuntimeExecutableFixture,
-} from "../../../../src/testing/runtime-executable-fixture.ts";
-import { copyFile, symlink } from "node:fs/promises";
+} from "../../../../test-support/runtime-executable-fixture.ts";
+import { readRemoteFixtureSource } from "../../../../test-support/remote-helper-fixture.ts";
+import { VERSION } from "@runwield/resources/version";
 import {
     chmod as fsChmod,
-    mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     realpath as fsRealpath,
@@ -15,11 +15,10 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
 import { sha256Bytes } from "../../../../scripts/build-metadata.ts";
-import { VERSION } from "@runwield/resources/version";
 import { linuxTarget, type RuntimePreparation } from "./runtime.ts";
 
 const BUILD_ID = "a".repeat(64);
@@ -43,26 +42,17 @@ interface SshRequestLog {
 async function fixture(fn: (fixture: RuntimeFixture) => Promise<void>) {
     const root = await fsRealpath(await fsMkdtemp(join(tmpdir(), "portable-fixture-")));
     try {
-        const shared = join(root, "src/shared");
-        const remote = join(root, "apps/cli/cmd/remote");
-        await fsMkdir(remote, { recursive: true });
-        await fsMkdir(shared, { recursive: true });
-        await fsMkdir(join(root, "scripts"));
-        for (const [source, destination] of [
-            ["apps/cli/cmd/remote/runtime.ts", join(remote, "runtime.ts")],
-            ["apps/cli/cmd/remote/target.ts", join(remote, "target.ts")],
-            ["apps/cli/cmd/remote/host-prerequisites.ts", join(remote, "host-prerequisites.ts")],
-        ])
-            await copyFile(source, destination);
-        for (const relative of ["scripts/build-metadata.ts", "runtime-root.ts", "src/constants.ts"]) {
-            await symlink(new URL("../../../../" + relative, import.meta.url), join(root, relative));
-        }
-        await symlink(new URL("../../../../node_modules", import.meta.url), join(root, "node_modules"), "dir");
+        const runtime = join(root, "runtime.ts");
+        const identity = join(root, "build-identity.ts");
         await fsWriteFile(
-            join(shared, "build-identity.js"),
+            identity,
             `export const BUILD_ID = '${BUILD_ID}'; export const REMOTE_PROTOCOL_VERSION = ${PROTOCOL};`,
         );
-        const module: RuntimeModule = await import(toFileUrl(join(remote, "runtime.ts")).href);
+        const source = await readRemoteFixtureSource(new URL("./runtime.ts", import.meta.url), {
+            "@runwield/resources/build-identity": identity,
+        });
+        await fsWriteFile(runtime, source);
+        const module: RuntimeModule = await import(toFileUrl(runtime).href);
         const ssh = join(root, "ssh");
         await fsWriteFile(
             ssh,
@@ -186,8 +176,10 @@ test(
     { skip: process.platform === "win32" },
     async () => {
         await fixture(async ({ root, ssh, artifact, module, metadata }) => {
-            const content = (await fsReadFile(artifact, "utf8")).replace(BUILD_ID, "wrong");
-            await fsWriteFile(artifact, content);
+            await fsWriteFile(
+                artifact,
+                '#!/bin/sh\necho \'{"buildId":"wrong","protocol":1,"version":"test-build"}\'\n',
+            );
             const sha256 = await sha256Bytes(await fsReadFile(artifact));
             await fsWriteFile(artifact + ".build.json", JSON.stringify({ ...metadata, sha256 }));
             await assertRejects(

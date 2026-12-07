@@ -11,7 +11,7 @@ import process from "node:process";
 import { ok as assert, rejects, throws } from "node:assert/strict";
 import { assertEquals } from "../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { withMetricsExportFixture } from "../../../src/testing/metrics-export-fixture.ts";
+import { withMetricsExportFixture } from "../../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
 import { revokeMetricsExportDestination } from "./metrics-export-grants.ts";
 import {
     authorizeAndDispatchMetricsExport,
@@ -20,7 +20,7 @@ import {
     runMetricsExportCycle,
     startMetricsExportScheduler,
 } from "./metrics-export-scheduler.ts";
-import { listInstalledMetricsExporters } from "../../../src/shared/extensions/metrics-exporter.ts";
+import { listInstalledMetricsExporters } from "@runwield/workflow/metrics-exporters";
 import { clearUsageHistory, queryUsageReport } from "@runwield/workflow/usage-reporting";
 
 for (const [path, expected] of [

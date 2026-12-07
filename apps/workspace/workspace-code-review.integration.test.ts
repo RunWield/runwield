@@ -12,9 +12,9 @@ import {
     writeFile as fsWriteFile,
     rm as fsRm,
 } from "node:fs/promises";
-import { assertEquals, assertFalse, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertFalse, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withLiveWorkspaceInteraction } from "./testing/live-interaction-fixture.ts";
-import { defineGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 
 async function runGit(cwd: string, args: string[]): Promise<string> {

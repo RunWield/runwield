@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { parse as parseJsonc } from "@runwield/parsing/jsonc";
 import process from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import {
     createInteractiveSessionRuntime as createSessionRuntime,
     SESSION_CHECKOUT_UNAVAILABLE,
@@ -23,7 +23,7 @@ import {
     ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
 } from "@runwield/pi-ai/settings";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { NO_OPEN_BROWSER_PORT } from "../../src/shared/browser-port.ts";
+import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 
 import { createInteractiveTuiComposition } from "./interactive-tui-composition.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
@@ -801,7 +801,7 @@ for (const explicit of [true, false]) {
                     path,
                     JSON.stringify({ type: "session", version: 3, id: "pi-successor", cwd: homeDir, timestamp }) + "\n",
                 );
-                const { readTranscriptEvidence } = await import("../../src/testing/managed-session-fixture.ts");
+                const { readTranscriptEvidence } = await import("../../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
                 store.sealSessionTranscriptSegment({
                     runwieldSessionId: id,
                     segmentId: previous.segmentId,

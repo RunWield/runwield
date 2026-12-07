@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { sha256Bytes } from "../../../../scripts/build-metadata.ts";
 import { extractReleaseRuntime, releaseRuntimeName } from "./release-artifact.ts";

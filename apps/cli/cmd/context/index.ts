@@ -4,7 +4,7 @@
  */
 
 import { theme } from "@runwield/terminal-theme";
-import { getHomeDir } from "../../../../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import type { CommandContext } from "../registry.ts";
 import type { ContextProjectionItem, SessionContextReport } from "@runwield/session-runtime/transcript";
 

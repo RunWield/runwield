@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { join } from "node:path";
-import { create, read, driver, packageFixture, tree } from "../../../src/shared/testing/plan-package-fixture.ts";
+import { create, read, driver, packageFixture, tree } from "./testing/plan-package-fixture.ts";
 import {
     recoverPlanPackages,
     readPlanPackage,

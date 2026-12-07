@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { type Annotation, AnnotationType, type CodeAnnotation } from "@plannotator/ui/types.ts";
 import {
     createPlanReviewDraft,

@@ -2,10 +2,10 @@ import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/
 import { dirname, join } from "node:path";
 import process from "node:process";
 import manifest from "../../../../packaging/remote/tested-dependencies.json" with { type: "json" };
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { sha256Bytes } from "../../../../scripts/build-metadata.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { linuxTarget, prepareRemoteFiles } from "./runtime.ts";
 
 export interface RemoteHelperPin {

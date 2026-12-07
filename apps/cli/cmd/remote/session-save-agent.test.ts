@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { readdirSync } from "node:fs";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { makeControlFixture } from "./testing/session-save-test-fixture.ts";
 import { verificationClient, verificationTransport } from "./testing/session-save-verification-fixture.ts";

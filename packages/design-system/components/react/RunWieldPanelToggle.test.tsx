@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { RunWieldPanelToggle } from "./RunWieldPrimitives.tsx";
 
 for (const side of ["left", "right"] as const) {

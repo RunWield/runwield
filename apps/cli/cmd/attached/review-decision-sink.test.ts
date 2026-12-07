@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { startPlanReviewSurface } from "@runwield/browser-review/review-launcher";
 import { type ReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
 import { withProject } from "./attached-test-fixture.ts";

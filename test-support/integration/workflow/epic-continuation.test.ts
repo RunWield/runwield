@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { dirname, join } from "node:path";
-import { recordPlanEvent, seedPlanState } from "../../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { type PlanFrontMatterInput } from "@runwield/plans/format";
 
 import { presentEpicChildPlan } from "@runwield/session-runtime/host/epic-continuation";

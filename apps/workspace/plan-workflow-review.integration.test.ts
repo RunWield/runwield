@@ -1,7 +1,7 @@
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
+import { recordPlanEvent, holdPlanFixtureCatalogLock } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import type { FileSessionGeneration } from "@runwield/session-runtime/persistence";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
@@ -13,16 +13,16 @@ import { join } from "node:path";
 import { Buffer } from "node:buffer";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { collectProcessOutput } from "../../src/testing/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../src/testing/runtime-source-args.ts";
+import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
+import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { startWorkspaceServer } from "./server.ts";
 import { sessionImageAttachments } from "@runwield/session-runtime/host/image-attachments";
 
-import { assertEquals, assertExists, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";

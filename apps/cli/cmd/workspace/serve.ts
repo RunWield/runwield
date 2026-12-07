@@ -4,15 +4,15 @@
  */
 
 import process, { platform } from "node:process";
-import { parseArgs } from "../../../../src/shared/cli-args.ts";
-import { CLI_BIN } from "../../../../src/constants.ts";
+import { parseArgs } from "../../args.ts";
+import { CLI_BIN } from "@runwield/resources/cli-name";
 import {
     getOwnerCoordinationDatabasePath,
     openOwnerCoordinationStore,
 } from "@runwield/owner-coordination";
 import { startMetricsExportScheduler } from "../../metrics-export/metrics-export-scheduler.ts";
 import { isLoopbackHost, parsePort } from "../plans/ui.ts";
-import { SYSTEM_BROWSER_PORT } from "../../../../src/shared/browser-port.ts";
+import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 
 export const WORKSPACE_DEFAULT_HOST = "127.0.0.1";
 export const WORKSPACE_DEFAULT_PORT = 8787;

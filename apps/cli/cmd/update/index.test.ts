@@ -1,6 +1,6 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import {
@@ -15,11 +15,11 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process, { platform } from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { VERSION } from "@runwield/resources/version";
-import { parseRunWieldReleaseVersion } from "../../../../src/shared/update-check.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { parseRunWieldReleaseVersion } from "@runwield/resources/update-check";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { type InstallerProcessPort, type ProcessExitPort, runUpdateCommand, type UpdateNetworkPort } from "./index.ts";
 
 interface InstallerInvocation {
@@ -482,7 +482,7 @@ test(
             await fsWriteFile(
                 child,
                 `import { assertEquals, assertStringIncludes } from ${JSON.stringify(
-                    import.meta.resolve("../../../../src/testing/assertions.ts"),
+                    import.meta.resolve("../../../../test-support/assertions.ts"),
                 )};\n` +
                     `import { runUpdateCommand } from ${JSON.stringify(new URL("./index.ts", import.meta.url).href)};\n` +
                     `const calls = [];\n` +

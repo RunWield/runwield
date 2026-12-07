@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../../../test-support/assertions.ts";
 import {
     encodeGuidedReviewUsageEvent,
     GUIDED_REVIEW_EVENT_PREFIX,

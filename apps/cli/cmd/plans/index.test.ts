@@ -1,8 +1,8 @@
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
-import { seedPlanAttemptReference } from "../../../../src/shared/testing/plan-state-fixture.ts";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlanAttemptReference } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import process from "node:process";
 import {
     mkdir as fsMkdir,
@@ -12,17 +12,17 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
-import { listFixturePlanHistory } from "../../../../src/shared/testing/plan-query-fixture.ts";
+import { listFixturePlanHistory } from "../../../../test-support/integration/plans/testing/plan-query-fixture.ts";
 
 import { runPlansCommand } from "./index.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
-import { defineCommittedGitFixture, git } from "../../../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
 import { join } from "node:path";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { type PlanCommandFixture, withPlanCommandFixture } from "./plans-command-test-fixture.ts";
 
@@ -382,7 +382,7 @@ plansTest("Plans list and read preserve unimported sources without live discover
 });
 
 plansTest("plans history lists and shows the approved documents and restores their prose", async ({ projectRoot }) => {
-    const { recordPlanEvent } = await import("../../../../src/shared/testing/plan-state-fixture.ts");
+    const { recordPlanEvent } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
     await authorCheckoutPlan(projectRoot, {
         planName: "proposal",
         contextMarkdown: "# Approved\n",

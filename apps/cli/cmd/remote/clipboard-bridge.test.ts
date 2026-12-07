@@ -1,10 +1,10 @@
-import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
-import { getCwd } from "../../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../../../../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { createRemoteClipboardReader, MAX_CLIPBOARD_BODY_BYTES } from "./clipboard-bridge.ts";
 import { clipboardImage, laptopClipboardFixture } from "./testing/clipboard-test-fixture.ts";
 import process from "node:process";

@@ -1,17 +1,13 @@
 import process from "node:process";
 import { serveHttp } from "@runwield/resources/http-server";
-import { getCwd, getHomeDir } from "../../../../src/constants.ts";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { type NativeProcess, spawnNativeProcess } from "@runwield/resources/process";
-import { readableStdin } from "../../../../src/shared/stdin-stream.ts";
+import { readableStdin } from "@runwield/resources/stdin-stream";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat } from "node:fs/promises";
 /* CLI-only remote connection. SSH supplies authentication, host verification and
  * terminal transport. Saved remote Sessions remain on the laptop. */
 import { dirname, join } from "node:path";
-import {
-    linuxTarget,
-    prepareRemoteRuntime,
-    verifyRemoteRuntimeArtifact,
-} from "./runtime.ts";
+import { linuxTarget, prepareRemoteRuntime, verifyRemoteRuntimeArtifact } from "./runtime.ts";
 import { fixedPythonCommand, resolveRemoteTarget } from "./target.ts";
 import { assertRemoteHostReady } from "./host-prerequisites.ts";
 import { startLaptopSftp } from "./sftp-mount.ts";
@@ -206,12 +202,11 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
     const modelProof = proofEnv === undefined ? undefined : parseRemoteModelProof(proofEnv);
     let identity: { BUILD_ID: string; REMOTE_PROTOCOL_VERSION: number };
     try {
-        identity = await import("../../../../src/shared/build-identity.js");
+        identity = await import("@runwield/resources/build-identity");
     } catch (error) {
         const missingIdentity =
             error instanceof Error &&
-            error.message.includes("build-identity.js") &&
-            (error instanceof TypeError ||
+            ((error instanceof TypeError && error.message.includes("build-identity")) ||
                 ("code" in error && ["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(String(error.code))));
         if (!missingIdentity) throw error;
         throw new Error(

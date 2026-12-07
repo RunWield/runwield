@@ -1,7 +1,7 @@
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 
-import { assertEquals } from "../../../../src/testing/assertions.ts";
-import { getCwd } from "../../../../src/constants.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
+import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { getAgentCompletions } from "../agents/getArgumentCompletions.ts";
 import { getModelCompletions } from "../models/getArgumentCompletions.ts";
 import { getLoadPlanCompletions } from "../load-plan/getArgumentCompletions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 
 test("getAgentCompletions includes router", async () => {
     const items = await getAgentCompletions("ro");

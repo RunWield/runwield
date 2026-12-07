@@ -4,19 +4,19 @@ import {
     recordPlanEvent,
     seedPlan as saveOwnedPlan,
     seedPlanController,
-} from "../../../../src/shared/testing/plan-state-fixture.ts";
+} from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { createValidationProgress, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 
-import { withRetainedPlanFixture } from "../../../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
 import {
     recordPendingSegmentContinuation,
@@ -36,7 +36,7 @@ import { readWorkflowResult } from "./testing/remote-runtime-workflows-fixture.t
 
 import { join } from "node:path";
 import { TASK_COMPLETION_CUSTOM_TYPE } from "@runwield/workflow/completion-outbox";
-import { approvePlanForExecution } from "../../../../src/shared/testing/ready-plan-fixture.ts";
+import { approvePlanForExecution } from "../../../../test-support/integration/plans/testing/ready-plan-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
 const savedExecutionFeedback = "Keep the approved offline behavior.";

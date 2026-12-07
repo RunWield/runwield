@@ -13,7 +13,7 @@ import { readContainedTextFile } from "@runwield/resources/fs";
 import { sessionArtifactKindLabel } from "@runwield/workflow-presentation/session-sidebar";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { isEpicArtifactPlanName } from "@runwield/plans/format";
-import { getCwd } from "../../../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import {
     registerReviewDecisionPromise,

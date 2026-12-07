@@ -1,12 +1,12 @@
 import { projects } from "@runwield/projects";
-import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
+import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { withProcessGlobalTestLock } from "../../../../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import {
     EVIDENCE,
     activateInput,
@@ -19,7 +19,7 @@ import {
 } from "./attached-test-fixture.ts";
 import { locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import { implementing, completionInput, executionInput } from "./execution-test-fixture.ts";
-import { configureFixtureIdentity, git } from "../../../../src/shared/git-test-fixture.ts";
+import { configureFixtureIdentity, git } from "../../../../test-support/git-test-fixture.ts";
 
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
 

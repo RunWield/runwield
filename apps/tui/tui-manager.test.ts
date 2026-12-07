@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertThrows } from "../../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../../test-support/assertions.ts";
 import { createTuiManager } from "./tui-manager.ts";
 import { createTuiCrashGuards } from "./tui-crash-guards.ts";
 import { RunWieldTui } from "./tui.ts";

@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withRemoteSubmitFixture } from "./testing/remote-submit-fixture.ts";
 import { assertRemoteStorageAbsent } from "../cli/cmd/remote/testing/remote-runtime-test-fixture.ts";
 

@@ -1,13 +1,13 @@
 import process from "node:process";
-import { seedPlan } from "../../src/shared/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { mkdtemp, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
-import { executeWorkflowTestTools } from "../../src/testing/workflow-agent-tools.ts";
-import { withProcessGlobalTestLock } from "../../src/testing/process-global-lock.ts";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
+import { executeWorkflowTestTools } from "../../test-support/integration/workflow/testing/workflow-agent-tools.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import {
     captureWorktreeTree,
     diffTrees,

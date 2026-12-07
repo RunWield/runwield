@@ -4,7 +4,7 @@ import { Editor } from "@earendil-works/pi-tui";
 import { getEditorTheme } from "@runwield/terminal-theme";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { withRuntimeCommandFixture, type RuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";

@@ -1,5 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../src/shared/testing/retained-plan-fixture.ts";
+import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import { test } from "node:test";
 import {
@@ -14,24 +14,24 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { savePlanWithController as savePlan } from "../../src/shared/testing/plan-controller-fixture.ts";
+import { savePlanWithController as savePlan } from "../../test-support/integration/plans/testing/plan-controller-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { projects } from "@runwield/projects";
-import { defineCommittedGitFixture, git } from "../../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
 import { latestLiveWorkflowInteraction } from "./islands/SessionSurface.tsx";
 import { WorkflowSidebar } from "./react/WorkflowSidebar.tsx";
 import { loadOwnerDashboard } from "./server/owner-dashboard.ts";
 import { createWorkspaceSessionContinuationService } from "./server/session-continuation.ts";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture, readTranscriptEvidence } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 

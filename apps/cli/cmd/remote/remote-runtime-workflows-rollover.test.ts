@@ -2,8 +2,8 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { dirname } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../../src/testing/assertions.ts";
-import { openNativeFileLock } from "../../../../src/shared/native-file-lock.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { lockPath } from "@runwield/session-files";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
 import {
