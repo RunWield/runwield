@@ -15,6 +15,7 @@ COPY apps/tui ./apps/tui
 COPY packages/acp ./packages/acp
 COPY packages/agents ./packages/agents
 COPY packages/bundled-assets ./packages/bundled-assets
+COPY packages/connect ./packages/connect
 COPY packages/parsing ./packages/parsing
 COPY packages/pi-ai ./packages/pi-ai
 COPY packages/plans ./packages/plans
@@ -25,6 +26,8 @@ COPY packages/session-files ./packages/session-files
 COPY packages/session-runtime ./packages/session-runtime
 COPY packages/tools ./packages/tools
 COPY packages/workflow ./packages/workflow
+COPY packages/workflow-presentation ./packages/workflow-presentation
+COPY plugins ./plugins
 COPY scripts ./scripts
 COPY src ./src
 COPY third_party ./third_party

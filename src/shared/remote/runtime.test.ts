@@ -19,6 +19,7 @@ import { assertEquals, assertRejects } from "../../testing/assertions.ts";
 import { join } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
 import { sha256Bytes } from "../../../scripts/build-metadata.ts";
+import { VERSION } from "@runwield/resources/version";
 import { linuxTarget, type RuntimePreparation } from "./runtime.ts";
 
 const BUILD_ID = "a".repeat(64);
@@ -60,7 +61,6 @@ async function fixture(fn: (fixture: RuntimeFixture) => Promise<void>) {
             join(shared, "build-identity.js"),
             `export const BUILD_ID = '${BUILD_ID}'; export const REMOTE_PROTOCOL_VERSION = ${PROTOCOL};`,
         );
-        await fsWriteFile(join(shared, "version.js"), 'export const VERSION = "test-build";');
         const module: RuntimeModule = await import(toFileUrl(join(remote, "runtime.ts")).href);
         const ssh = join(root, "ssh");
         await fsWriteFile(
@@ -71,7 +71,7 @@ async function fixture(fn: (fixture: RuntimeFixture) => Promise<void>) {
         );
         await fsChmod(ssh, 0o700);
         const artifact = join(root, "artifact");
-        const content = `#!/bin/sh\n[ "$1" = --remote-preflight ] || exit 2\necho '{"buildId":"${BUILD_ID}","protocol":${PROTOCOL},"version":"test-build"}'\n`;
+        const content = `#!/bin/sh\n[ "$1" = --remote-preflight ] || exit 2\necho '{"buildId":"${BUILD_ID}","protocol":${PROTOCOL},"version":${JSON.stringify(VERSION)}}'\n`;
         await fsWriteFile(artifact, content);
         const checksum = await sha256Bytes(new TextEncoder().encode(content));
         const metadata: ArtifactMetadata = {
@@ -79,7 +79,7 @@ async function fixture(fn: (fixture: RuntimeFixture) => Promise<void>) {
             protocol: PROTOCOL,
             buildId: BUILD_ID,
             target: "x86_64-unknown-linux-gnu",
-            version: "test-build",
+            version: VERSION,
             sha256: checksum,
         };
         await fsWriteFile(artifact + ".build.json", JSON.stringify(metadata));
@@ -223,7 +223,10 @@ test(
     { skip: process.platform === "win32" },
     async () => {
         await fixture(async ({ ssh, artifact, module, metadata }) => {
-            const content = (await fsReadFile(artifact, "utf8")).replace("test-build", "other-release");
+            const content = (await fsReadFile(artifact, "utf8")).replace(
+                `"version":${JSON.stringify(VERSION)}`,
+                '"version":"other-release"',
+            );
             await fsWriteFile(artifact, content);
             const sha256 = await sha256Bytes(await fsReadFile(artifact));
             await fsWriteFile(artifact + ".build.json", JSON.stringify({ ...metadata, sha256 }));

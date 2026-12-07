@@ -1,8 +1,8 @@
 import { seedPlan } from "../../../../src/shared/testing/plan-state-fixture.ts";
 
 import { parseAttachedMcpArgs } from "./index.ts";
-import { openAttachedReviewRound, saveAttachedReviewChat } from "../../../../src/shared/attached/coordinator.ts";
-import { compactResult, compactStatus } from "../../../../src/shared/attached/presentation.ts";
+import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
+import { compactResult, compactStatus } from "./presentation.ts";
 import { runtimeSourceArgs } from "../../../../src/testing/runtime-source-args.ts";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../src/testing/assertions.ts";
 import { git } from "../../../../src/shared/git-test-fixture.ts";
-import { ATTACHED_OPERATIONS, type AttachedJsonObject } from "../../../../src/shared/attached/operations.ts";
+import { ATTACHED_OPERATIONS, type AttachedJsonObject } from "@runwield/workflow/attached-operations";
 import {
     activateInput,
     EVIDENCE,
@@ -25,7 +25,7 @@ import {
     spawnAttachedCli,
     submitReview,
     triageReportInput,
-} from "../../../../src/shared/attached/attached-test-fixture.ts";
+} from "./attached-test-fixture.ts";
 import process from "node:process";
 
 async function withProject(fn: (projectRoot: string) => Promise<void>): Promise<void> {

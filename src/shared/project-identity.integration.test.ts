@@ -10,7 +10,7 @@ import { defineCommittedGitFixture, git } from "./git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { locateAttachedWorkflows } from "./attached/record-store.ts";
+import { locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import { getHomeDir } from "../constants.ts";
 import { withProcessGlobalTestLock } from "../testing/process-global-lock.ts";
 const fixture = defineCommittedGitFixture();

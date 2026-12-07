@@ -48,4 +48,4 @@ tools, Attached Work Record reads and the CLI without loading native Session cod
 [Native composition](../../../packages/session-runtime/native-session.ts) ·
 [Native tool bindings](../../../packages/session-runtime/native-tools) ·
 [Plan file operations](../../../packages/plans/agent-files.ts) ·
-[Attached delivery privacy](../../../src/shared/attached/delivery-privacy.test.ts)
+[Attached delivery privacy](../../../apps/cli/cmd/attached/delivery-privacy.test.ts)

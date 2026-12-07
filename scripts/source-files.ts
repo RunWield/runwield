@@ -10,7 +10,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { listCiFiles } from "./ci-files.ts";
 
 const REPO_ROOT = dirname(dirname(fromFileUrl(import.meta.url)));
-const SOURCE_ROOTS = ["src", "apps", "scripts", "packages", "test-support/integration"];
+const SOURCE_ROOTS = ["src", "apps", "scripts", "packages", "test-support/integration", "test-support/connect"];
 
 /**
  * Directories that are not ours to check: vendored code, build output, and caches.

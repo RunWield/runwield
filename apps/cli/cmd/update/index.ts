@@ -9,7 +9,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { env as processEnv, execPath as runtimeExecutable, exit, platform } from "node:process";
 import { spawn } from "node:child_process";
-import { VERSION } from "../../../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import { readRunWieldPackageInstallSync, type RunWieldPackageInstall } from "@runwield/resources/runtime-install";
 import {
     compareRunWieldVersions,

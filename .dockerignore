@@ -16,6 +16,8 @@ secrets.json
 node_modules
 src/ui/workspace/node_modules
 src/ui/workspace/.astro
+packages/resources/version.ts
+src/shared/version.js
 .astro
 dist
 bin

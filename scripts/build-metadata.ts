@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { lstat, readdir, readFile } from "node:fs/promises";
 
 export const REMOTE_PROTOCOL_VERSION = 1;
+export const BUILD_VERSION_PATH = "packages/resources/version.ts";
 export const BUILD_IDENTITY_PATH = "src/shared/build-identity.js";
 export const BUILD_METADATA_SCHEMA = 1;
 
@@ -21,6 +22,7 @@ const INPUTS = [
     "packages/acp",
     "packages/agents",
     "packages/bundled-assets",
+    "packages/connect",
     "packages/parsing",
     "packages/pi-ai",
     "packages/plans",
@@ -31,6 +33,8 @@ const INPUTS = [
     "packages/session-runtime",
     "packages/tools",
     "packages/workflow",
+    "packages/workflow-presentation",
+    "plugins",
     "third_party/plannotator/packages",
     "brand",
     "packaging/remote/tested-dependencies.json",
@@ -44,7 +48,7 @@ const INPUTS = [
     "image-resize-worker.ts",
     "node_modules/@earendil-works/pi-coding-agent/dist/utils",
 ];
-const EXCLUDED = new Set([BUILD_IDENTITY_PATH, "src/shared/version.js"]);
+const EXCLUDED = new Set([BUILD_IDENTITY_PATH, BUILD_VERSION_PATH, "src/shared/version.js"]);
 const encoder = new TextEncoder();
 
 export async function sha256Bytes(bytes: Uint8Array): Promise<string> {

@@ -279,7 +279,6 @@ tee "$SSH_LOG.json" | /bin/sh -c "$4"
                   }
                 : {}),
             [fromFileUrl(new URL("../../../../src/shared/build-identity.js", import.meta.url))]: identity,
-            [fromFileUrl(new URL("../../../../src/shared/version.js", import.meta.url))]: version,
         };
         await fsWriteFile(
             preload,
@@ -292,7 +291,11 @@ globalThis.fetch = (input, init) => String(input).startsWith("https://github.com
     ? Promise.resolve(new Response("Unpublished release", { status: 404 }))
     : realFetch(input, init);
 plugin({ name: "fixture-build-boundary", setup(build) {
-    build.onResolve({ filter: /(?:build-identity|version)\\.js$|tested-dependencies\\.json$/ }, ({ path, importer }) => {
+    build.onLoad({ filter: /[\\\\/]packages[\\\\/]resources[\\\\/]version[.]ts$/ }, () => ({
+        contents: readFileSync(${JSON.stringify(version)}, "utf8"),
+        loader: "ts",
+    }));
+    build.onResolve({ filter: /build-identity\\.js$|tested-dependencies\\.json$/ }, ({ path, importer }) => {
         const target = resolve(dirname(importer), path);
         const replacement = replacements[target];
         if (replacement) return { path: replacement };
@@ -495,7 +498,6 @@ test("source remote help works without a generated identity and connection expla
             "src/shared/cli-name.ts",
             "runtime-root.ts",
             "scripts/build-metadata.ts",
-            "src/shared/version.js",
         ])
             await fsCopyFile(path, join(root, path));
 

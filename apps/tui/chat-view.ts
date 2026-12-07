@@ -27,7 +27,7 @@ import {
     onThemeChange,
     theme,
 } from "../../src/ui/theme/theme.ts";
-import { VERSION } from "../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import {
     getCachedUpdateAvailabilitySync,
     refreshUpdateCheckCache,

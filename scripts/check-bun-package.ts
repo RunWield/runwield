@@ -71,7 +71,8 @@ export async function checkBunPackage(
             const sandbox = `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(ROOT)}))`;
             const command = platform === "darwin" ? "/usr/bin/sandbox-exec" : relocated;
             // Qualification deliberately runs from its disposable home, not a user project.
-            const acknowledgedArgs = ["--allow-system-directory", ...args];
+            // Preflight dispatches before directory admission and accepts only its single flag.
+            const acknowledgedArgs = args[0] === "--remote-preflight" ? args : ["--allow-system-directory", ...args];
             const commandArgs =
                 platform === "darwin" ? ["-p", sandbox, relocated, ...acknowledgedArgs] : acknowledgedArgs;
             const child = spawn(command, commandArgs, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
@@ -87,6 +88,7 @@ export async function checkBunPackage(
         for (const args of [
             ["--help"],
             ["--version"],
+            ["--remote-preflight"],
             ["plans"],
             ["package-smoke", "image-resize"],
             ["package-smoke", "codemode"],
@@ -99,7 +101,12 @@ export async function checkBunPackage(
                 equal(await running.finished, 0, running.output());
                 if (args[0] === "--help") match(running.output(), /RunWield.*Plan-by-Default/s);
                 else if (args[0] === "--version") ok(running.output().includes(metadata.version));
-                else if (args[0] === "plans") match(running.output(), /No saved plans found/);
+                else if (args[0] === "--remote-preflight") {
+                    const identity = JSON.parse(running.output());
+                    equal(identity.version, metadata.version);
+                    equal(identity.buildId, metadata.buildId);
+                    equal(identity.protocol, metadata.protocol);
+                } else if (args[0] === "plans") match(running.output(), /No saved plans found/);
                 else if (args[1] === "codemode") match(running.output(), /Packaged codemode passed/);
                 else if (args[1] === "metrics-export") match(running.output(), /Packaged metrics export passed/);
                 else if (args[1] === "skills") match(running.output(), /Packaged skills passed/);

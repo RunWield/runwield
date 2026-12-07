@@ -10,11 +10,11 @@ before workflow changes. Current source also adds Ideator and Guide; other Routi
 
 ## Tested scope
 
-Core's [Compatibility Matrix](../../src/shared/attached/compatibility.ts) lists these tested versions:
+Core's [Compatibility Matrix](../../packages/connect/compatibility.ts) lists these tested versions:
 
 | Claude Code | Adapter contract | Live acceptance source                                                                             |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------- |
-| 2.1.303     | 1                | [16-step acceptance result](../../src/attached/claude/acceptance/results/claude-code-2.1.303.json) |
+| 2.1.303     | 1                | [16-step acceptance result](../../test-support/connect/claude/acceptance/results/claude-code-2.1.303.json) |
 
 The result identifies the tested Core commit, source digest, plugin version, and limits. It covers installation, Plan
 and code review chat, repair, interruption recovery, publication, Work Records, disable/uninstall/reinstall, and

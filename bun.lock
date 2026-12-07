@@ -47,6 +47,7 @@
         "@runwield/acp": "workspace:*",
         "@runwield/agents": "workspace:*",
         "@runwield/bundled-assets": "workspace:*",
+        "@runwield/connect": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
         "@runwield/plans": "workspace:*",
@@ -59,7 +60,6 @@
         "@runwield/workflow": "workspace:*",
         "@runwield/workflow-presentation": "workspace:*",
         "@silvia-odwyer/photon-node": "0.3.4",
-        "@streamparser/json": "0.0.26",
         "@tailwindcss/vite": "4.3.3",
         "@tanstack/react-table": "9.3.1",
         "@types/react": "19.2.18",
@@ -141,6 +141,19 @@
     },
     "packages/bundled-assets": {
       "name": "@runwield/bundled-assets",
+    },
+    "packages/connect": {
+      "name": "@runwield/connect",
+      "dependencies": {
+        "@runwield/agents": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
+        "@runwield/plans": "workspace:*",
+        "@runwield/project-runtime": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/session-runtime": "workspace:*",
+        "@runwield/tools": "workspace:*",
+        "@runwield/workflow": "workspace:*",
+      },
     },
     "packages/parsing": {
       "name": "@runwield/parsing",
@@ -267,6 +280,7 @@
         "@runwield/tools": "workspace:*",
         "@runwield/workflow-metrics-journal": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
+        "@streamparser/json": "0.0.26",
         "proper-lockfile": "4.1.2",
       },
     },
@@ -885,6 +899,8 @@
     "@runwield/agents": ["@runwield/agents@workspace:packages/agents"],
 
     "@runwield/bundled-assets": ["@runwield/bundled-assets@workspace:packages/bundled-assets"],
+
+    "@runwield/connect": ["@runwield/connect@workspace:packages/connect"],
 
     "@runwield/parsing": ["@runwield/parsing@workspace:packages/parsing"],
 

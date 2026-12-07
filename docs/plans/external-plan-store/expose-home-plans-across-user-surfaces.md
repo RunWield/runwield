@@ -8,7 +8,7 @@ affectedPaths:
     - "packages/plans/project-workflow-access.ts"
     - "src/ui/workspace/"
     - "src/ui/review/"
-    - "src/shared/attached/"
+    - "apps/cli/cmd/attached/"
     - "src/acp/"
     - "src/shared/collaboration/"
     - "docs/design-system.md"
@@ -89,7 +89,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/ui/workspace/server/plan-adapter.js`, `server/project-artifacts.ts`, `server/workspace-search.ts`, owner routes and `server.js` — resolve authorized admitted resources, including canonical Work Records, across real HTTP requests
 - `src/ui/workspace/` — Plan Board/detail/editor/search and import empty states
 - `src/ui/review/` — package documents and revision-bound review
-- `src/shared/attached/` — Connect paths, resource reads and continuation
+- `apps/cli/cmd/attached/` — Connect paths, resource reads and continuation
 - `src/acp/` — shared Plan access through supported client contracts
 - `src/shared/collaboration/` — preserve shared Plan authority while adapting transport
 - `docs/design-system.md` — reuse existing patterns; document any necessary shared addition
@@ -120,7 +120,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 Extend these existing files with the behavior assigned below, then run:
 
 ```sh
-bun run test src/ui/workspace/workspace-board.test.ts src/ui/workspace/workspace-plan-review.integration.test.ts src/ui/workspace/plan-review-cross-surface.integration.test.ts src/ui/workspace/server/workspace-search.test.ts src/shared/attached/plan-written.test.ts src/acp/managed-session.integration.test.ts src/cmd/plans/collaboration-commands.integration.test.ts
+bun run test src/ui/workspace/workspace-board.test.ts src/ui/workspace/workspace-plan-review.integration.test.ts src/ui/workspace/plan-review-cross-surface.integration.test.ts src/ui/workspace/server/workspace-search.test.ts apps/cli/cmd/attached/plan-written.test.ts src/acp/managed-session.integration.test.ts src/cmd/plans/collaboration-commands.integration.test.ts
 ```
 
 These are planned test additions, not claims that the current suite proves package support. Use real package stores, registered Projects, Git repositories and disposable homes via existing package/Git/validation fixtures. Use `getHomeDir()`/`getCwd()` and `withProcessGlobalTestLock` around HOME/cwd mutation. Do not inject or re-baseline seams for owned persistence, lifecycle, registry or locks; keep `seams:check` intact.

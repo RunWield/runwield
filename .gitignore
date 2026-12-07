@@ -39,6 +39,7 @@ debug.log
 # prototypes/<kebab-case-slug>/ and must not be tracked or placed beside src/ code.
 prototypes/
 
+packages/resources/version.ts
 src/shared/version.js
 src/shared/build-identity.js
 

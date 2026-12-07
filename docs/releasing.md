@@ -326,7 +326,11 @@ gh release edit <tag> --notes-file <notes-file>
 
 ## Connect plugin versions
 
-Bump `version` in `src/attached/claude/plugin/.claude-plugin/plugin.json` whenever plugin files change. Claude Code
+Core stores the Claude Code and Codex packages in `plugins/claude` and `plugins/codex`. The
+[public marketplace](https://github.com/RunWield/plugins) packages these files from stable Core tags and also supports
+historical tags with the previous layout.
+
+Bump `version` in `plugins/claude/.claude-plugin/plugin.json` whenever plugin files change. Claude Code
 caches plugins by version. Bump `adapterContract` in `runwield-adapter.json` only when Core and the plugin can no
 longer use the same protocol; update Core's supported contracts and guidance in the same change.
 

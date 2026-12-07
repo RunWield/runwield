@@ -5,6 +5,10 @@
     "exports": {
         "./checkout-publication-cleanup": "./checkout-publication-cleanup.ts",
         ".": "./index.ts",
+        "./attached-operations": "./attached/operations.ts",
+        "./attached-planning": "./attached/planning.ts",
+        "./attached-record-encoding": "./attached/record-encoding.ts",
+        "./attached-record-store": "./attached/record-store.ts",
         "./plan-summary": "./plan-summary.ts",
         "./completion-outbox": "./completion-outbox.ts",
         "./decisions": "./decisions.ts",
@@ -70,6 +74,7 @@
         "@runwield/tools": "workspace:*",
         "@runwield/workflow-publication-format": "workspace:*",
         "@runwield/workflow-metrics-journal": "workspace:*",
+        "@streamparser/json": "0.0.26",
         "proper-lockfile": "4.1.2"
     }
 }

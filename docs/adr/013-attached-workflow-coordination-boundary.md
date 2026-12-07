@@ -103,6 +103,10 @@ Provide MCP as a thin protocol adapter over the same coordinator operation surfa
 The MCP adapter may translate framing and schemas but must not contain Plan Lifecycle, validation, worktree, or recovery
 logic. Every MCP operation, including instruction, artifact, and pending-chat reads, is also a `wld attached` operation.
 
+The CLI and MCP carriers and browser reviews share the coordinator at `@runwield/connect`. Workflow owns the Attached Workflow Record,
+its codec, and the rules for replaying a saved operation and checking the current revision and pending action. The
+shippable host packages are in `plugins/claude` and `plugins/codex`. The Core marketplaces reference those directories.
+
 Claude and Codex share one MCP carrier for schemas, progress, bounded status waits, review hosting, and shutdown.
 `wld attached mcp` preserves the Claude launch path; `wld attached mcp codex` selects the Codex package. Selection alone
 is not host evidence: the carrier accepts only observed client initialization identities for that adapter. Claude's

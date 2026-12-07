@@ -4,7 +4,7 @@
  */
 
 import { arch, platform } from "node:process";
-import { VERSION } from "../../../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import type { UiAPI } from "../../../tui/api.ts";
 
 export interface VersionCommandOptions {

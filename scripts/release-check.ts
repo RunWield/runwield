@@ -1,3 +1,4 @@
+import { BUILD_VERSION_PATH } from "./build-metadata.ts";
 import { spawn } from "node:child_process";
 import { captureScriptProcess, waitForScriptExit } from "./script-process.ts";
 import type { ScriptProcessOptions, ScriptProcessTextOutput } from "./script-process.ts";
@@ -564,7 +565,7 @@ const SYSTEM_RELEASE_CHECK_EXECUTION_PORT: ReleaseCheckExecutionPort = Object.fr
 export async function runReleaseCheck(options: ReleaseCheckOptions, port: ReleaseCheckExecutionPort) {
     const tempDir = await port.makeTempDir({ prefix: "wld-release-check-" });
     const rootDir = options.rootDir || ".";
-    const versionPath = join(rootDir, "src", "shared", "version.js");
+    const versionPath = join(rootDir, BUILD_VERSION_PATH);
     const versionSnapshot = await snapshotFile(versionPath);
     const binaryName = process.platform === "win32" ? "wld.exe" : "wld";
     const output = join(tempDir, binaryName);

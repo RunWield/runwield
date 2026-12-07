@@ -4,7 +4,7 @@ import type { AgentConnection } from "@agentclientprotocol/sdk/unstable";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
 import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
-import { VERSION } from "../../../../src/shared/version.js";
+import { VERSION } from "@runwield/resources/version";
 import { startBrowserQuestionServer } from "../../../../src/shared/session/browser-question.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import type { LocalFileSessionStore as FileSessionStore } from "@runwield/session-runtime/persistence";
