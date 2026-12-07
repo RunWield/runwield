@@ -369,6 +369,55 @@ test("process loss during CI repair reruns checks and may dispatch a new repair 
     assertEquals(repairCounter.runs, 1);
 });
 
+test("retry after process loss during an inline CI repair reruns Mechanical Validation", async () => {
+    const projectRoot = await makeImplementedPlan({ validationCiAttempts: 1, failureReason: "old failure" });
+    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
+    assertExists(plan);
+    // The process exited while the CI repair Agent was working, so the saved
+    // checkpoint still waits for a repair that will never report completion.
+    await seedPlanState(
+        projectRoot,
+        "p",
+        {
+            validationCheckpoint: makeValidationCheckpoint({
+                attemptId: "in-place",
+                generation: crypto.randomUUID(),
+                status: "implemented",
+                phase: "mechanical",
+                state: "awaiting_repair",
+                ownerHostname: "not-this-host",
+                ownerPid: 1,
+                repairKind: "ci",
+                repairGeneration: crypto.randomUUID(),
+            }),
+        },
+        plan.attrs,
+        { expectedRevision: plan.revision, expectedControllerRevision: plan.controllerRevision },
+    );
+    const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
+    attachWorkflow(hostedSession, projectRoot, { validationCiAttempts: 1 });
+    let ciRuns = 0;
+
+    const result = await runValidation({
+        hostedSession,
+        projectRoot,
+        triageMeta: { validationCiAttempts: 1 },
+        localCI: {
+            run: () => {
+                ciRuns += 1;
+                return Promise.resolve({ kind: "completed", exitCode: 1, output: "still failing" });
+            },
+        },
+        semanticReviewPort: makeRepairPort({ completed: false }, { runs: 0 }),
+    });
+
+    const retried = await checkoutPlanDocuments.open(projectRoot).load("p");
+    assertEquals(ciRuns, 1);
+    assertEquals(result.kind, "paused");
+    assertEquals(retried?.attrs.failureReason, "still failing");
+    assertEquals(retried?.attrs.validationCiAttempts, 2);
+});
+
 test("process loss after repair changes the worktree reruns checks and does not replay the repair turn", async () => {
     const projectRoot = await makeImplementedPlan({ humanReviewMode: "always" });
     const marker = `${projectRoot}/repair-marker.txt`;
