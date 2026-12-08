@@ -100,7 +100,8 @@ if (config.crashAfter === "abort_at_cleanup_receipt") {
     const attempt = await workflow.resumeAttempt({ attemptId: config.attemptId });
     await rejects(attempt.advanceHostValidation({ signal: shutdown.signal }), ValidationHostShutdown);
 } else {
-    await import("./publication-process-driver.ts");
+    const { runPublicationDriver } = await import("./publication-process-driver.ts");
+    await runPublicationDriver(config);
     if (config.crashAfter === "stall_coverage_flush") {
         if (!resumeCoverage || !stalledCoveragePath) throw new Error("The complete coverage file was never flushed");
         await promises.writeFile(`${coverageFixture}.pruned`, "");

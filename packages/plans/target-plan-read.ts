@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import { join } from "node:path";
 import { isNonterminalWorktreeStatus } from "@runwield/project-runtime/registry-inspection";
@@ -5,7 +6,7 @@ import { extractYaml } from "@runwield/parsing/front-matter";
 import { resolvePublicationRemoteLookup } from "@runwield/project-runtime/git-upstream";
 import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
-import { projects } from "@runwield/projects";
+import { projects, resolveStandardGitCheckout } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { inspectPlanTextStrict, loadPlan, storedCheckoutPlanPath } from "./checkout-plan-read.ts";
 import type { PlanFrontMatterWithCustomFields } from "./document.ts";
@@ -120,9 +121,38 @@ export async function resolveExistingTargetSnapshot(projectRoot: string, targetB
     return snapshot;
 }
 
+const HEX_COMMIT_SHA = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+const MAX_CACHED_TREES = 128;
+const MAX_CACHED_BLOBS = 256;
+const cachedTargetPlanTrees = new Map<string, Map<string, string>>();
+const cachedTargetPlanBlobs = new Map<string, string>();
+
+function targetPlanTreeKey(common: string, baseRef: string, forAction: boolean): string {
+    return `${common}\0${baseRef}\0${forAction ? "action" : "catalog"}`;
+}
+
+function rememberBoundedCache<T>(cache: Map<string, T>, key: string, value: T, limit: number): void {
+    if (cache.has(key)) cache.delete(key);
+    else if (cache.size >= limit) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, value);
+}
+
 /** Whether this checkout is currently on the resolved target branch. */
 export async function isCheckoutOnTargetBranch(projectRoot: string, targetBranch: string): Promise<boolean> {
     const branch = await resolveTargetBranchName(projectRoot, targetBranch);
+    const checkout = resolveStandardGitCheckout(projectRoot);
+    if (checkout?.kind === "git") {
+        try {
+            const head = readFileSync(join(checkout.admin, "HEAD"), "utf8").trim();
+            if (head.startsWith("ref: ")) return head.slice(5).trim() === `refs/heads/${branch}`;
+            if (/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(head)) return false;
+        } catch {
+            // Fall back to Git if HEAD is unreadable or non-standard.
+        }
+    }
     const current = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
@@ -135,6 +165,22 @@ export { isCheckoutOnTargetBranch as isPrimaryTargetCheckout };
 
 export async function readTargetPlanMarkdown(projectRoot: string, planName: string, baseRef: string) {
     const relativePath = `docs/plans/${planName}.md`;
+    const checkout = HEX_COMMIT_SHA.test(baseRef) ? resolveStandardGitCheckout(projectRoot) : null;
+    const common = checkout?.kind === "git" ? checkout.common : undefined;
+    const blobKey = common ? `${common}\0${baseRef}\0${relativePath}` : undefined;
+    if (blobKey) {
+        const cachedBlob = cachedTargetPlanBlobs.get(blobKey);
+        if (cachedBlob !== undefined) return { relativePath, markdown: cachedBlob };
+        if (common && isActivePlanPath(relativePath)) {
+            const cachedTree =
+                cachedTargetPlanTrees.get(targetPlanTreeKey(common, baseRef, false)) ??
+                cachedTargetPlanTrees.get(targetPlanTreeKey(common, baseRef, true));
+            if (cachedTree) {
+                const markdown = cachedTree.get(relativePath);
+                return markdown !== undefined ? { relativePath, markdown } : null;
+            }
+        }
+    }
     const result = await captureForegroundProcess("git", {
         cwd: projectRoot,
         env: { GIT_NO_LAZY_FETCH: "1" },
@@ -146,9 +192,11 @@ export async function readTargetPlanMarkdown(projectRoot: string, planName: stri
         if (listed.trim()) throw new TargetBranchSnapshotUnavailableError(baseRef);
         return null;
     }
+    const markdown = new TextDecoder().decode(result.stdout);
+    if (blobKey) rememberBoundedCache(cachedTargetPlanBlobs, blobKey, markdown, MAX_CACHED_BLOBS);
     return {
         relativePath,
-        markdown: new TextDecoder().decode(result.stdout),
+        markdown,
     };
 }
 
@@ -218,6 +266,12 @@ async function readTargetPlanMarkdowns(
     baseRef: string,
     forAction = false,
 ): Promise<Map<string, string>> {
+    const checkout = HEX_COMMIT_SHA.test(baseRef) ? resolveStandardGitCheckout(projectRoot) : null;
+    const treeKey = checkout?.kind === "git" ? targetPlanTreeKey(checkout.common, baseRef, forAction) : undefined;
+    if (treeKey) {
+        const cached = cachedTargetPlanTrees.get(treeKey);
+        if (cached) return new Map(cached);
+    }
     const docsDirectory = PLANS_DIR_NAME.split("/")[0];
     const listed = await runGit(projectRoot, [
         "ls-tree",
@@ -265,6 +319,7 @@ async function readTargetPlanMarkdowns(
         found.set(relativePath, decoder.decode(bytes.subarray(offset, end)));
         offset = end + 1;
     }
+    if (treeKey) rememberBoundedCache(cachedTargetPlanTrees, treeKey, new Map(found), MAX_CACHED_TREES);
     return found;
 }
 

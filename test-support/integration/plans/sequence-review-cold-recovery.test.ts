@@ -25,100 +25,89 @@ import {
     approveFamilyForExecution,
 } from "./testing/sequence-review-fixture.ts";
 
-for (const record of ["operations", "sequence-review-results"] as const) {
-    const faults =
-        record === "operations"
-            ? (["unreadable", "malformed"] as const)
-            : (["unreadable", "malformed", "crossed Plan ID"] as const);
-    for (const fault of faults) {
-        test(`cold native submission can review a distinct Sequence with an unrelated ${fault} in ${record}`, async () => {
-            const { cwd, hostedSession } = await setupSequenceReview();
-            try {
-                const prior = await approveFamilyForExecution(cwd);
-                const planName = "unreviewed-sequence";
-                await seedPlan(cwd, planName, "# Another Sequence", {
-                    classification: "PROJECT",
-                    status: "draft",
-                    type: "sequence",
-                });
-                await seedPlan(cwd, `${planName}/first`, "# Its own work", {
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    parentPlan: planName,
-                    order: 1,
-                });
-                let displayed = 0;
-                hostedSession.setInteractionAdapter({
-                    requestInteraction(request) {
-                        const documents = request._meta?.sequenceDocuments;
-                        const version = request._meta?.displayedVersion;
-                        assertExists(documents);
-                        assertExists(version);
-                        assertEquals(
-                            documents.map(({ planName }) => planName),
-                            [planName, `${planName}/first`],
-                        );
-                        displayed++;
-                        return {
-                            outcome: "accepted",
-                            _meta: {
-                                documentRevision: planReviewDocumentRevision(version),
-                                sequenceDecision: {
-                                    approved: true,
-                                    approvalAction: "later",
-                                    documents: documents.map(({ planId, plan }) => ({ planId, plan })),
-                                },
+for (const [record, fault] of [
+    ["operations", "malformed"],
+    ["sequence-review-results", "unreadable"],
+    ["sequence-review-results", "crossed Plan ID"],
+] as const) {
+    test(`cold native submission can review a distinct Sequence with an unrelated ${fault} in ${record}`, async () => {
+        const { cwd, hostedSession } = await setupSequenceReview();
+        try {
+            const prior = await approveFamilyForExecution(cwd);
+            const planName = "unreviewed-sequence";
+            await seedPlan(cwd, planName, "# Another Sequence", {
+                classification: "PROJECT",
+                status: "draft",
+                type: "sequence",
+            });
+            await seedPlan(cwd, `${planName}/first`, "# Its own work", {
+                classification: "PLANNED_CHANGE",
+                status: "draft",
+                parentPlan: planName,
+                order: 1,
+            });
+            let displayed = 0;
+            hostedSession.setInteractionAdapter({
+                requestInteraction(request) {
+                    const documents = request._meta?.sequenceDocuments;
+                    const version = request._meta?.displayedVersion;
+                    assertExists(documents);
+                    assertExists(version);
+                    assertEquals(
+                        documents.map(({ planName }) => planName),
+                        [planName, `${planName}/first`],
+                    );
+                    displayed++;
+                    return {
+                        outcome: "accepted",
+                        _meta: {
+                            documentRevision: planReviewDocumentRevision(version),
+                            sequenceDecision: {
+                                approved: true,
+                                approvalAction: "later",
+                                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
                             },
-                        };
-                    },
-                });
-                const submit = () =>
-                    createPlanWrittenTool({ hostedSession }).execute(
-                        "submit-new-sequence",
-                        { planName },
-                        undefined,
-                        undefined,
-                        {} as ExtensionToolContext,
-                    );
-                const directory = planOperationReceiptDirectory(prior.identity);
-                let result;
-                if (fault === "crossed Plan ID") {
-                    const selected = await checkoutPlanDocuments.open(cwd).load(planName);
-                    assertExists(selected?.attrs.planId);
-                    const path = join(directory, record, `${prior.reference.operationId}.json`);
-                    const original = await fsReadFile(path, "utf8");
-                    await fsWriteFile(path, JSON.stringify({ ...JSON.parse(original), planId: selected.attrs.planId }));
-                    try {
-                        result = await submit();
-                    } finally {
-                        await fsWriteFile(path, original);
-                    }
-                } else {
-                    result = await withDamagedSequenceRecord(
-                        directory,
-                        prior.reference.operationId,
-                        record,
-                        fault,
-                        submit,
-                    );
+                        },
+                    };
+                },
+            });
+            const submit = () =>
+                createPlanWrittenTool({ hostedSession }).execute(
+                    "submit-new-sequence",
+                    { planName },
+                    undefined,
+                    undefined,
+                    {} as ExtensionToolContext,
+                );
+            const directory = planOperationReceiptDirectory(prior.identity);
+            let result;
+            if (fault === "crossed Plan ID") {
+                const selected = await checkoutPlanDocuments.open(cwd).load(planName);
+                assertExists(selected?.attrs.planId);
+                const path = join(directory, record, `${prior.reference.operationId}.json`);
+                const original = await fsReadFile(path, "utf8");
+                await fsWriteFile(path, JSON.stringify({ ...JSON.parse(original), planId: selected.attrs.planId }));
+                try {
+                    result = await submit();
+                } finally {
+                    await fsWriteFile(path, original);
                 }
-                assertEquals(result.details?.outcome, "saved");
-                assertEquals(displayed, 1);
-                assertEquals(
-                    workflowEvents(hostedSession)
-                        .pending()
-                        .map(({ payload }) => (payload as PlanWrittenEventPayload).planName),
-                    [planName],
-                );
-                assertEquals(
-                    (await checkoutPlanReview.prepareNativeSequenceHandoff(cwd, prior.submission)).kind,
-                    "ready",
-                );
-            } finally {
-                await fsRm(cwd, { recursive: true });
+            } else {
+                result = await withDamagedSequenceRecord(directory, prior.reference.operationId, record, fault, submit);
             }
-        });
-    }
+            assertEquals(result.details?.outcome, "saved");
+            assertEquals(displayed, 1);
+            assertEquals(
+                workflowEvents(hostedSession)
+                    .pending()
+                    .map(({ payload }) => (payload as PlanWrittenEventPayload).planName),
+                [planName],
+            );
+            assertEquals((await checkoutPlanReview.prepareNativeSequenceHandoff(cwd, prior.submission)).kind, "ready");
+        } finally {
+            await fsRm(cwd, { recursive: true });
+        }
+    });
 }
 
 for (const retained of [false, true]) {

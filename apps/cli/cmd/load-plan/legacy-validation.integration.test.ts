@@ -12,7 +12,12 @@ import {
 } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import {
+    assertEquals,
+    assertExists,
+    assertRejects,
+    assertStringIncludes,
+} from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 
@@ -39,18 +44,15 @@ const seed = defineCommittedGitFixture({
 });
 
 const stages = [
-    { name: "uncommitted implementation", status: "in_progress", ci: 1, review: 1 },
-    { name: "implementation complete", status: "implemented", ci: 1, review: 1 },
-    { name: "interrupted CI", status: "implemented", checkpoint: "running", ci: 1, review: 1 },
-    { name: "interrupted CI repair", status: "implemented", checkpoint: "paused", ci: 2, review: 1 },
-    { name: "awaiting Reviewer", status: "validated_ci", ci: 0, review: 1 },
-    { name: "awaiting human review", status: "reviewed", ci: 0, review: 0 },
+    { name: "uncommitted implementation", status: "in_progress", ci: 1, review: 1, reappeared: false },
+    { name: "implementation complete", status: "implemented", ci: 1, review: 1, reappeared: false },
+    { name: "interrupted CI", status: "implemented", checkpoint: "running", ci: 1, review: 1, reappeared: true },
+    { name: "interrupted CI repair", status: "implemented", checkpoint: "paused", ci: 2, review: 1, reappeared: false },
+    { name: "awaiting Reviewer", status: "validated_ci", ci: 0, review: 1, reappeared: false },
+    { name: "awaiting human review", status: "reviewed", ci: 0, review: 0, reappeared: false },
 ] as const;
 
-for (const stage of stages.flatMap((stage) => [
-    { ...stage, reappeared: false },
-    { ...stage, reappeared: true },
-])) {
+for (const stage of stages) {
     test(`legacy migration continues ${stage.name}${stage.reappeared ? " after old writes return" : ""} using the saved execution tree`, async () => {
         await withRuntimeCommandFixture("migration-validation-", async () => {
             const sandboxHome = process.env["WLD_TEST_SANDBOX_HOME"];

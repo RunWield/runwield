@@ -353,7 +353,7 @@ if [ "$host_platform" = darwin ]; then
     directory=\${status_file%/*}
     printf '%s\n' "$$" > "$directory/group" || exit 125
 else
-    trap 'kill -KILL 0' HUP INT TERM
+    trap '[ -n "$command_pid" ] && kill -KILL "$command_pid" 2>/dev/null && wait "$command_pid" 2>/dev/null; kill -KILL 0' HUP INT TERM
 fi
 exec 3<&0
 "$@" <&3 3<&- &
@@ -370,6 +370,26 @@ else
     kill -KILL 0
 fi
 `;
+
+async function waitForLinuxProcessGroupExit(pgid: number): Promise<void> {
+    if (platform !== "linux" || !Number.isSafeInteger(pgid) || pgid <= 1) return;
+    const deadline = Date.now() + 500;
+    for (;;) {
+        try {
+            kill(-pgid, 0);
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ESRCH") return;
+            return;
+        }
+        if (Date.now() >= deadline) return;
+        try {
+            kill(-pgid, "SIGKILL");
+        } catch {
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+}
 
 /** Preserve the literal executable arguments and collect its exit status before the leader cleans up. */
 function prepareOwnedForegroundGroup(options: SpawnForegroundProcessOptions) {
@@ -433,13 +453,14 @@ function prepareOwnedForegroundGroup(options: SpawnForegroundProcessOptions) {
             return Number(status);
         },
         /** Release the private handoff directory after spawn failure or settlement. */
-        dispose(): Promise<void> | undefined {
+        async dispose(groupPid?: number): Promise<void> {
             if (!cleanup?.stdin) {
+                if (groupPid !== undefined) await waitForLinuxProcessGroupExit(groupPid);
                 rmSync(directory, { recursive: true, force: true });
                 return;
             }
             cleanup.stdin.end();
-            return cleanupFinished;
+            await cleanupFinished;
         },
     };
 }
@@ -527,7 +548,7 @@ function spawnOwnedProcess(options: SpawnForegroundProcessOptions, windowsRawArg
         } finally {
             if (timeoutId !== undefined) clearTimeout(timeoutId);
             signal?.removeEventListener("abort", onAbort);
-            if (group) await group.dispose();
+            if (group) await group.dispose(spawned.pid);
         }
     })();
 

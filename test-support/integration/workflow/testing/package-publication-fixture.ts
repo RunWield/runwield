@@ -16,6 +16,7 @@ import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PackageDocuments } from "@runwield/plans/history";
 import type { DeliveryCopy } from "@runwield/plans/publication-copies";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { runPublicationDriver } from "./publication-process-driver.ts";
 
 export async function publicationFixture(
     plans = false,
@@ -243,6 +244,17 @@ export async function publicationFixture(
             }
         },
         async drive(crashAfter?: string, operation?: "revalidate" | "validate" | "review-and-publish") {
+            if (!crashAfter) {
+                try {
+                    await runPublicationDriver({ ...config, operation });
+                    return { code: 0, text: "" };
+                } catch (error) {
+                    return {
+                        code: 1,
+                        text: error instanceof Error ? (error.stack ?? error.message) : String(error),
+                    };
+                }
+            }
             await fs.mkdir(join(f.root, ".wld"), { recursive: true });
             await fs.writeFile(configPath, JSON.stringify({ ...config, crashAfter, operation }));
             const result = await captureForegroundProcess(process.execPath, {

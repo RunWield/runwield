@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { projects, type ProjectStoreIdentity } from "@runwield/projects";
 import { assertContainedPath, ensurePrivateDir, syncParentDirectory } from "@runwield/resources/fs";
+import { getHomeDir } from "@runwield/resources/home";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -35,10 +37,48 @@ export function normalizePackageName(name: string): string {
     return segments.join("/");
 }
 
+interface VerifiedStoreIdentityScope {
+    identity: ProjectStoreIdentity;
+    homeDir: string;
+}
+
+const verifiedStoreIdentityScope = new AsyncLocalStorage<VerifiedStoreIdentityScope>();
+
+function sameVerifiedStoreIdentity(left: ProjectStoreIdentity, right: ProjectStoreIdentity): boolean {
+    if (
+        left.projectId !== right.projectId ||
+        left.repositoryId !== right.repositoryId ||
+        left.executionAccountHome !== right.executionAccountHome ||
+        left.personalOwner.kind !== right.personalOwner.kind ||
+        left.personalOwner.identity !== right.personalOwner.identity
+    ) {
+        return false;
+    }
+    if (projects.home.isOwner(left) && projects.home.isOwner(right)) {
+        return left.registrationDigest === right.registrationDigest;
+    }
+    if (!projects.home.isOwner(left) && !projects.home.isOwner(right)) {
+        return left.checkoutId === right.checkoutId && left.checkoutRoot === right.checkoutRoot;
+    }
+    return false;
+}
+
+/** Verify the store identity once across nested reads, then confirm it did not change on exit. */
+export async function withVerifiedStoreIdentity<T>(identity: ProjectStoreIdentity, run: () => Promise<T>): Promise<T> {
+    projects.home.assertStoreIdentity(identity);
+    const homeDir = getHomeDir();
+    const result = await verifiedStoreIdentityScope.run({ identity, homeDir }, run);
+    projects.home.assertStoreIdentity(identity);
+    return result;
+}
+
 export function localPackageLayout(identity: ProjectStoreIdentity) {
     if (!projects.home.canAccessPersonalFiles(identity))
         throw new PlanPackageError("unavailable", "Personal Plan Store is unavailable.");
-    projects.home.assertStoreIdentity(identity);
+    const scoped = verifiedStoreIdentityScope.getStore();
+    if (!scoped || scoped.homeDir !== getHomeDir() || !sameVerifiedStoreIdentity(scoped.identity, identity)) {
+        projects.home.assertStoreIdentity(identity);
+    }
     const personal = projects.home.personalRoot(identity);
     const home = identity.personalOwner.kind === "execution-account" ? identity.executionAccountHome : personal;
     const root = join(personal, "projects", identity.projectId);

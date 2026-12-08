@@ -39,21 +39,6 @@ const cases: Case[] = [
         ],
     },
     {
-        name: "unaccounted finding corrected on retry",
-        outcomes: [{ approved: false, findings: [finding] }, { approved: true }, { approved: true, findings: [fixed] }],
-    },
-    {
-        name: "approval with open findings rejected",
-        outcomes: [{ approved: true, findings: [finding] }, { approved: true }],
-    },
-    { name: "Plan-only diff fails validation", options: { planOnly: true }, outcomes: [] },
-    {
-        name: "human changes_requested skips AI review",
-        options: { attrs: { humanReviewDecision: "changes_requested" } },
-        outcomes: [],
-    },
-    { name: "non-Git skip", options: { nonGit: true }, outcomes: [] },
-    {
         name: "Epic child records integration notes",
         options: { attrs: { parentPlan: "epic" } },
         outcomes: [

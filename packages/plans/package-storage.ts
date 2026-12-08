@@ -34,6 +34,7 @@ import {
 } from "@runwield/resources/fs";
 import { syncDirectory } from "@runwield/resources/runtime-recovery-files";
 import { canonicalJson } from "@runwield/resources/canonical-json";
+import { withVerifiedStoreIdentity } from "./package-files.ts";
 import { plans, type PlanId, type PlanFrontMatter } from "./index.ts";
 import {
     ensurePackageDirectory,
@@ -1313,14 +1314,13 @@ export async function withPlanPackageCatalogDiscovery<T>(
 export async function withPlanPackageCatalogRead<T>(identity: ProjectIdentity, action: () => Promise<T>): Promise<T> {
     const paths = layout(identity);
     const catalogPath = join(paths.locks, "catalog.lock");
-    const read = async () => {
-        projects.launch.verifyAccountHome(identity);
-        projects.home.personalRoot(identity);
-        const result = await action();
-        projects.launch.verifyAccountHome(identity);
-        projects.home.personalRoot(identity);
-        return result;
-    };
+    const read = async () =>
+        await withVerifiedStoreIdentity(identity, async () => {
+            projects.home.personalRoot(identity);
+            const result = await action();
+            projects.home.personalRoot(identity);
+            return result;
+        });
     if (packageLocks.getStore()?.internal === paths.internal) return await read();
 
     for (;;) {
