@@ -31,4 +31,15 @@ tar -xzf "$download/$asset" -C "$bin" mnemoteca
 "$bin/mnemoteca" --version
 # The pinned GitHub runtime archives are unavailable; use the same version's verified PyPI native libraries.
 bun "$(dirname "$0")/install-ci-onnxruntime.ts" "${XDG_DATA_HOME:-$HOME/.local/share}/mnemoteca/lib"
-"$bin/mnemoteca" setup
+attempt=1
+delay=5
+until "$bin/mnemoteca" setup; do
+    if (( attempt >= 5 )); then
+        echo "mnemoteca setup failed after $attempt attempts" >&2
+        exit 1
+    fi
+    echo "mnemoteca setup attempt $attempt failed; retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+done
