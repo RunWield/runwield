@@ -3,11 +3,11 @@
     "helpers": [
         {
             "name": "mnemoteca",
-            "version": "v0.3.3",
-            "url": "https://github.com/gandazgul/mnemoteca/releases/download/v0.3.3/mnemoteca_0.3.3_windows_amd64.zip",
-            "sha256": "f6ed3f2136a8b4b459ff34ba06f46eef9e46faa5d05258794a284ce0bce185c6",
+            "version": "v0.4.0",
+            "url": "https://github.com/gandazgul/mnemoteca/releases/download/v0.4.0/mnemoteca_0.4.0_windows_amd64.zip",
+            "sha256": "0da91b299638c4dd7c4f475bec91f8be90703b1bf7cb7a971793d3df070777f5",
             "license": "MIT",
-            "licenseUrl": "https://github.com/gandazgul/mnemoteca/blob/v0.3.3/LICENSE",
+            "licenseUrl": "https://github.com/gandazgul/mnemoteca/blob/v0.4.0/LICENSE",
             "requiredFiles": ["mnemoteca.exe"]
         },
         {

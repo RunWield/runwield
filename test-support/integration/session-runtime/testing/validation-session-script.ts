@@ -10,7 +10,7 @@ import { getWorkflowDiff, getWorktreeReviewDiff } from "@runwield/project-runtim
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { type ReviewCompleteParams } from "@runwield/tools";
 import { type HostFixture } from "../../workflow/testing/validation-host-fixture.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { createWorkRecordMnemotecaFixture } from "../../work-records/test-fixtures/mnemoteca-port.ts";
 import {
     type RuntimeInteractionRequest,
     type RuntimeInteractionResponse,
@@ -51,7 +51,7 @@ export async function sessionScript(fixture: HostFixture, script: SessionScript)
             triageMeta: plan.attrs,
             git: createGitPort(),
             localCI: sessionMechanicalValidation,
-            workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+            workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
             semanticReviewPort: {
                 async runIsolatedAgentSession(request) {
                     if (request.agentName === "reviewer") {

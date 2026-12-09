@@ -24,7 +24,7 @@ import {
     startWorkspaceServer,
     type RemoteWorkspaceApp,
 } from "../workspace/server.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { createWorkRecordMnemotecaFixture } from "../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
 
 import { createTestApiContext, createTestEnv } from "../workspace/workspace-test-helpers.ts";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
@@ -68,7 +68,7 @@ test("remote Shared Space review route is isolated to remote mode", async () => 
     const localApp = createWorkspaceApp({
         cwd: getCwd(),
         token: "secret",
-        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+        mnemotecaPort: createWorkRecordMnemotecaFixture(),
     }).handler();
     const localResponse = await localApp(new Request("http://localhost/p/space-1?token=secret"));
     assertEquals(localResponse.status, 404);
@@ -82,7 +82,7 @@ test("remote Workspace health and readiness endpoints are remote-only and non-se
     const localApp = createWorkspaceApp({
         cwd: getCwd(),
         token: "secret",
-        mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+        mnemotecaPort: createWorkRecordMnemotecaFixture(),
     }).handler();
     assertEquals((await localApp(new Request("http://localhost/healthz?token=secret"))).status, 404);
     assertEquals((await localApp(new Request("http://localhost/readyz?token=secret"))).status, 404);
