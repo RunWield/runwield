@@ -12,10 +12,10 @@ import {
     type ValidationHostReportReceipt,
 } from "@runwield/plans/controller-state";
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
-import { planDoctor } from "@runwield/plans/maintenance";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
+import { readCheckoutWorktrees, readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { getLockHostname } from "@runwield/resources/locks";
 import {
     acknowledgeTaskCompletion,
@@ -101,11 +101,25 @@ async function validationPlanSource(args: ValidationAttemptOptions) {
     // Validation's execution-context boundary verifies Git and repairs legacy
     // Plan IDs. Select its registered directory here without rejecting those
     // repairable IDs first, and never substitute a cached Session directory.
-    const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, args.planName);
+    const attempt =
+        (await readLegacyActiveCheckoutWorktree(projectRoot, args.planName)) ?? (await renameRecordedAttempt(args));
     if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
     if (attempt) return { cwd: attempt.path, worktreeId: attempt.id, worktreePlanId: attempt.planId };
     return { cwd: (await checkoutPlanLocations.resolve(projectRoot, args.planName)).documentRoot };
+}
+
+/**
+ * A renamed Plan's attempt can keep its old name in the registry. Its Plan ID
+ * proves the owner, so update that one entry and nothing else.
+ */
+async function renameRecordedAttempt(args: ValidationAttemptOptions) {
+    const { projectRoot, planName, expectedPlanId, expectedWorktreeId } = args;
+    if (!expectedPlanId || !expectedWorktreeId) return null;
+    const entry = (await readCheckoutWorktrees(projectRoot)).find(({ id }) => id === expectedWorktreeId);
+    if (!entry || entry.planId !== expectedPlanId || entry.planName === planName) return null;
+    await repairRegistryPlanIdentity(projectRoot, entry, { name: planName, attrs: { planId: expectedPlanId } });
+    return await readLegacyActiveCheckoutWorktree(projectRoot, planName);
 }
 
 async function claimValidation(
@@ -113,9 +127,6 @@ async function claimValidation(
     liveness: ValidationAttemptLiveness,
 ): Promise<ClaimResult> {
     const projectRoot = args.projectRoot;
-    // Repair provable RunWield bookkeeping before admission. Doctor preserves working changes and unmerged worktrees.
-    assertValidationLive(liveness);
-    await planDoctor.repair(projectRoot);
     assertValidationLive(liveness);
     await checkoutWorkflowPreparation.prepareController(projectRoot, args.planName);
     const { cwd: planCwd, worktreeId, worktreePlanId } = await validationPlanSource(args);
