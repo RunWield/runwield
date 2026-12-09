@@ -11,6 +11,7 @@ import {
 } from "../plans/testing/plan-state-fixture.ts";
 import type { HostValidationMetric } from "./testing/validation-host-fixture.ts";
 import {
+    mkdir as fsMkdir,
     realpath as fsRealpath,
     readdir as fsReaddir,
     readFile as fsReadFile,
@@ -21,6 +22,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
 import { basename, dirname, join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
+import { getLockHostname } from "@runwield/resources/locks";
 
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
@@ -48,7 +50,7 @@ async function files(root: string, result = new Map<string, string>()): Promise<
     return result;
 }
 
-test("host validation repairs a stale registered Plan name before claiming its attempt", async () => {
+test("host validation repairs only its own stale registered Plan name before claiming its attempt", async () => {
     const fixture = await hostFixture({ retained: true });
     try {
         await withRetainedPlanFixture(fixture.root, async () => {
@@ -63,6 +65,11 @@ test("host validation repairs a stale registered Plan name before claiming its a
             assertEquals(finding?.repairable, true);
             assertEquals((await findById(fixture.root, fixture.id))?.planName, "previous-name");
             assertEquals(plan.attrs.validationCheckpoint ?? null, null);
+            // Plans Doctor would remove this dead holder's lock. Validating one Plan must not touch another Plan.
+            const otherLock = join(resolveProjectRuntimeLayout(fixture.root).selected.planLocksDir, "other.lock");
+            await fsMkdir(dirname(otherLock), { recursive: true });
+            await fsWriteFile(otherLock, JSON.stringify({ pid: 2_147_483_647, hostname: getLockHostname() }));
+            assert((await planDoctor.check(fixture.root)).issues.some(({ kind }) => kind === "stale_plan_lock"));
 
             const result = await runValidationAttempt({
                 projectRoot: fixture.root,
@@ -82,6 +89,7 @@ test("host validation repairs a stale registered Plan name before claiming its a
             assertEquals(repaired.path, initial.path);
             assertEquals(repaired.branch, initial.branch);
             assertEquals((await fixture.plan()).attrs.validationCheckpoint?.attemptId, fixture.id);
+            assert(await fsReadFile(otherLock, "utf8"));
         });
     } finally {
         await fixture.close();
