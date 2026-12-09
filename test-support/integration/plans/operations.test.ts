@@ -11,18 +11,9 @@ import { equal, ok, rejects } from "node:assert/strict";
 import { operatePlanFile } from "@runwield/plans/agent-files";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { openProjectPlanStore } from "@runwield/plans/store";
-import {
-    listFixturePlanHistory,
-    readFixtureMilestone,
-    restoreFixtureMilestone,
-} from "./testing/plan-query-fixture.ts";
+import { listFixturePlanHistory, readFixtureMilestone, restoreFixtureMilestone } from "./testing/plan-query-fixture.ts";
 import { recordPlanEvent, seedPlanState } from "./testing/plan-state-fixture.ts";
-import {
-    create as createPackageFixture,
-    driver,
-    packageFixture,
-    tree,
-} from "./testing/plan-package-fixture.ts";
+import { create as createPackageFixture, driver, packageFixture, tree } from "./testing/plan-package-fixture.ts";
 
 test("competing authoring commands preserve one complete context and validation generation", async () => {
     const fixture = await packageFixture();
@@ -325,6 +316,56 @@ test("review capture uses a canonical definition digest and accepts previously p
             await assertPlanFixtureInput("child", { ...input, definitionHash: legacyHash });
             await rejects(
                 () => assertPlanFixtureInput("child", { ...input, definitionHash: `0${legacyHash.slice(1)}` }),
+                /Required Plan definition or membership changed/,
+            );
+        });
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a confirmed Plan deviation keeps the reviewed child definition and earlier digests valid", async () => {
+    const fixture = await packageFixture();
+    try {
+        const parentPlanId = "11111111-1111-4111-8111-111111111111";
+        await createPackageFixture(fixture.identity, {
+            planId: parentPlanId,
+            name: "epic",
+            definition: { classification: "PROJECT", status: "approved", type: "epic", title: "Epic" },
+        });
+        await createPackageFixture(fixture.identity, {
+            planId: "22222222-2222-4222-8222-222222222222",
+            name: "child",
+            parentPlanId,
+            definition: { status: "ready_for_work", targetBranch: "main", classification: "PLANNED_CHANGE" },
+        });
+        const documents = checkoutPlanDocuments.open(fixture.root);
+        const recordDeviation = async (id: string) => {
+            const child = (await documents.load("child"))!;
+            await checkoutPlanUpdates.recordDeviation(
+                fixture.root,
+                "child",
+                {
+                    id,
+                    supersededRequirement: `Old requirement ${id}`,
+                    replacementRequirement: `Replacement ${id}`,
+                    approvedAt: "2026-12-04T00:00:00.000Z",
+                },
+                { expectedPlanId: child.attrs.planId, expectedRevision: child.revision },
+            );
+        };
+
+        await checkoutPlanAccess.withWorkflow(fixture.root, "child", async () => {
+            const readiness = await capturePlanFixtureInput("child");
+            await recordDeviation("first-deviation");
+            await assertPlanFixtureInput("child", readiness);
+            // Earlier releases hashed the deviations recorded before the review.
+            const reviewedWithFirstDeviation = "28ded6fec866499840e6f669e3bf9177dd5e85f46c13bb852fdd7be906767967";
+            await recordDeviation("second-deviation");
+            await assertPlanFixtureInput("child", { ...readiness, definitionHash: reviewedWithFirstDeviation });
+            await seedPlanState(fixture.root, "child", { targetBranch: "another" }, {});
+            await rejects(
+                () => assertPlanFixtureInput("child", readiness),
                 /Required Plan definition or membership changed/,
             );
         });
