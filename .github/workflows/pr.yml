@@ -48,6 +48,14 @@ jobs:
                   go-version: "1.25.x"
                   cache: false
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
               run: bun run install:locked
 
@@ -78,6 +86,18 @@ jobs:
                   cp packages/bundled-assets/snip-filters/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
+            - name: Resolve Mnemoteca release tag
+              id: mnemoteca-tag
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  if [[ -n "${GH_TOKEN:-}" ]]; then
+                    tag=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/RunWield/mnemoteca/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+                  else
+                    tag=$(curl -fsSL "https://api.github.com/repos/RunWield/mnemoteca/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+                  fi
+                  echo "tag=${tag:?Could not resolve latest RunWield/mnemoteca release tag}" >> "$GITHUB_OUTPUT"
+
             - name: Restore Mnemoteca runtime
               uses: actions/cache@v4
               with:
@@ -85,20 +105,15 @@ jobs:
                       ${{ runner.temp }}/runwield-ci-bin/mnemoteca
                       ~/.local/share/mnemoteca/lib
                       ~/.local/share/mnemoteca/models
-                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-v0.3.3
+                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
+                  restore-keys: |
+                      mnemoteca-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install Mnemoteca for Work Record integration tests
-              run: |
-                  if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/mnemoteca" ]]; then
-                    archive="$RUNNER_TEMP/mnemoteca_0.3.3_linux_amd64.tar.gz"
-                    curl --fail --location --retry 3 \
-                      https://github.com/RunWield/mnemoteca/releases/download/v0.3.3/mnemoteca_0.3.3_linux_amd64.tar.gz \
-                      --output "$archive"
-                    printf '%s  %s\n' a008bbd4530b633f596ce44fb34ee26cce23d23085528db8bcdb84e76513717d "$archive" | sha256sum --check
-                    tar -xzf "$archive" -C "$RUNNER_TEMP/runwield-ci-bin" mnemoteca
-                  fi
-                  mnemoteca --version
-                  mnemoteca setup
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  MNEMOTECA_TAG: ${{ steps.mnemoteca-tag.outputs.tag }}
+              run: bash scripts/install-ci-mnemoteca.sh
 
             - name: Configure local core dumps
               # Piped dump handlers ignore the crash fixtures' ulimit -c 0.
@@ -178,6 +193,14 @@ jobs:
               with:
                   go-version: "1.25.x"
                   cache: false
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen dependencies
               run: bun run install:locked

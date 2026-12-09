@@ -1,18 +1,13 @@
 import { ok as assert } from "node:assert/strict";
-import { getCwd } from "@runwield/resources/home";
 import { writeFile } from "node:fs/promises";
-import { captureForegroundProcess } from "@runwield/resources/process";
 import { join } from "node:path";
+import { installProcessWorkRecordMnemotecaFixture } from "../../../../test-support/integration/work-records/test-fixtures/mnemoteca-cli-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import type { AttachedWorkflowView } from "@runwield/workflow/attached-operations";
 
-let indexRuntime: Promise<void> | undefined;
-export function prepareIndexRuntime(): Promise<void> {
-    return (indexRuntime ||= (async () => {
-        const output = await captureForegroundProcess("mnemoteca", { args: ["setup"], cwd: getCwd() });
-        assert(output.success, new TextDecoder().decode(output.stderr));
-    })());
+export async function prepareIndexRuntime(): Promise<void> {
+    await installProcessWorkRecordMnemotecaFixture();
 }
 
 type Fixture = Awaited<ReturnType<typeof attachedValidationFixture>>;

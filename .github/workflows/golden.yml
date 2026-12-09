@@ -58,6 +58,14 @@ jobs:
                   go-version: "1.25.x"
                   cache: false
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
               run: bun run install:locked
 

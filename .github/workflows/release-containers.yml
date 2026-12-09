@@ -71,6 +71,13 @@ jobs:
                   if command -v deno; then echo "Deno must be absent from this qualification" >&2; exit 1; fi
                   test "$(bun --version)" = "$(cat .bun-version)"
                   bun scripts/check-bun-runtime.ts
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
             - name: Install frozen graphs
               run: bun run install:locked
             - name: Check source and test types
@@ -133,8 +140,18 @@ jobs:
               with:
                   ref: ${{ inputs.source_sha || github.sha }}
                   persist-credentials: false
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
             - name: Build the existing Stable installer journey
-              run: docker build --target wld-ux-latest -f Containerfile.wld-ux -t runwield-ux:ci .
+              uses: docker/build-push-action@v6
+              with:
+                  context: .
+                  file: Containerfile.wld-ux
+                  target: wld-ux-latest
+                  tags: runwield-ux:ci
+                  load: true
+                  cache-from: type=gha,scope=ux-image
+                  cache-to: type=gha,mode=max,scope=ux-image
             - name: Verify runtime tools and preserved volume owner
               run: |
                   docker run --rm --entrypoint /bin/sh runwield-ux:ci -ec '
@@ -163,10 +180,27 @@ jobs:
             - uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: .bun-version
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
             - name: Validate test Compose configuration
               run: docker compose -f compose.yml config --quiet
             - name: Build the Bun remote test image
-              run: docker build --build-arg "BUN_VERSION=$BUN_VERSION" -f Containerfile -t runwield-plan-server:ci .
+              uses: docker/build-push-action@v6
+              with:
+                  context: .
+                  file: Containerfile
+                  tags: runwield-plan-server:ci
+                  build-args: BUN_VERSION=${{ needs.bun-pin.outputs.version }}
+                  load: true
+                  cache-from: type=gha,scope=remote-image
+                  cache-to: type=gha,mode=max,scope=remote-image
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
             - name: Install frozen Bun graphs for the qualification script
               run: bun run install:locked
             - name: Qualify startup, assets, persistence and container protections

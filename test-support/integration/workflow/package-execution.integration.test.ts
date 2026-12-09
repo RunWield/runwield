@@ -24,7 +24,6 @@ import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { openProjectPlanStore } from "@runwield/plans/store";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
@@ -1020,7 +1019,7 @@ test("package dispatch supplies frozen complete context and checkpoints real imp
                                 triageMeta: {},
                                 git: createGitPort(),
                                 localCI: sessionMechanicalValidation,
-                                workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                                workRecordMnemotecaPort: createWorkRecordMnemotecaFixture(),
                             });
                         },
                     };

@@ -14,11 +14,16 @@ import { readPublishedDeliverySources } from "@runwield/plans/published-sources"
 import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
+import { installProcessWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-cli-fixture.ts";
 import { recordPlanEvent, seedPlanState } from "../plans/testing/plan-state-fixture.ts";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { listFixturePlanHistory, readFixtureMilestone } from "../plans/testing/plan-query-fixture.ts";
 import { projects } from "@runwield/projects";
-import { test } from "node:test";
+import { before, test } from "node:test";
+
+before(async () => {
+    await installProcessWorkRecordMnemotecaFixture();
+});
 import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";

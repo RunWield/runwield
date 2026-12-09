@@ -62,6 +62,14 @@ jobs:
               with:
                   bun-version-file: tooling/.bun-version
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tooling/bun.lock', 'tooling/docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen tooling dependencies
               working-directory: tooling
               run: bun run install:locked

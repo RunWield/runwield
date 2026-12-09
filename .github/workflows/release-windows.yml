@@ -170,6 +170,13 @@ jobs:
                     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                   }
                   $env:GOBIN >> $env:GITHUB_PATH
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ matrix.arch }}-
             - name: Install separate frozen root and docs graphs
               id: install
               run: bun run install:locked
