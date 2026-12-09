@@ -38,8 +38,16 @@ import {
 import { PlanNotFoundError } from "./store-errors.ts";
 import type { ProjectPlanReadAvailability } from "./store.ts";
 
+/** Neither the original execution directory nor a Git copy of its Plan remains. */
+export class RetainedExecutionUnavailableError extends Error {
+    constructor() {
+        super("Original execution Plan evidence is unavailable.");
+        this.name = "RetainedExecutionUnavailableError";
+    }
+}
+
 function unavailable(): never {
-    throw new Error("Original execution Plan evidence is unavailable.");
+    throw new RetainedExecutionUnavailableError();
 }
 
 async function inspectCheckoutPath(path: string) {

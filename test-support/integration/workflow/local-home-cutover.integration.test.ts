@@ -27,6 +27,7 @@ import { hashPlanBody } from "@runwield/plans/format";
 import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
 
 import { seedPlanController } from "../plans/testing/plan-state-fixture.ts";
+import { planDoctor } from "@runwield/plans/maintenance";
 
 async function retainedFixture(epicId?: string) {
     const fixture = await packageFixture();
@@ -638,6 +639,26 @@ test("the laptop Plan Store enforces the original execution archive guard", asyn
             force: true,
         });
         equal((await store.readArchived(fixture.planId)).revision, directArchive.revision);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("a Plan whose original execution is gone stays listed and does not stop Plan doctor", async () => {
+    const fixture = await retainedFixture();
+    try {
+        await git(fixture.root, ["worktree", "remove", "--force", fixture.execution]);
+        await git(fixture.root, ["branch", "-D", "execution"]);
+        await git(fixture.root, ["rm", "-q", "docs/plans/active.md"]);
+        await git(fixture.root, ["commit", "-m", "Plans moved to the Project store"]);
+
+        await rejects(fixture.store.read(fixture.planId), /Original execution Plan evidence is unavailable/);
+        const listed = (await fixture.store.list()).resources.find(({ planId }) => planId === fixture.planId);
+        equal(listed?.attrs.status, "implemented");
+        const documents = await checkoutPlanDocuments.open(fixture.root).list();
+        ok(documents.some(({ attrs }) => attrs.planId === fixture.planId));
+        // Validation of any Plan runs doctor repair over the whole Project first.
+        await planDoctor.repair(fixture.root);
     } finally {
         await fixture.cleanup();
     }

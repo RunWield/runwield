@@ -59,6 +59,7 @@ import {
 import {
     projectRetainedExecutionPlan,
     readRetainedExecutionPlan,
+    RetainedExecutionUnavailableError,
     type RetainedExecutionRead,
 } from "./retained-execution.ts";
 import {
@@ -652,6 +653,19 @@ function forOwner(identity: ProjectStoreIdentity) {
         };
     }
 
+    /**
+     * List a Plan whose original execution is gone from its package, so one lost
+     * execution cannot hide every other Plan. Reading that Plan still reports the loss.
+     */
+    async function readListedPlan(target: PackagePlanTarget, selection?: PackageReadSelection) {
+        try {
+            return (await readGeneration(target, selection)).loaded;
+        } catch (error) {
+            if (!(error instanceof RetainedExecutionUnavailableError)) throw error;
+            return await projectPackage(identity, await selectPackage(identity, target, selection));
+        }
+    }
+
     /** Check and retain the package inputs owned by the lifecycle event. */
     async function prepareLifecycleEvidence(
         target: PackagePlanTarget,
@@ -754,10 +768,9 @@ function forOwner(identity: ProjectStoreIdentity) {
     async function readResourceCatalog() {
         const catalog = await listPlanPackages(identity);
         const resources = await Promise.all(
-            catalog.packages.map(async (entry) => {
-                const { loaded } = await readGeneration({ planId: entry.metadata.planId });
-                return resourceFields(loaded, entry.metadata);
-            }),
+            catalog.packages.map(async (entry) =>
+                resourceFields(await readListedPlan({ planId: entry.metadata.planId }), entry.metadata),
+            ),
         );
         return {
             resources: resources.sort(comparePlansForList),
@@ -798,7 +811,7 @@ function forOwner(identity: ProjectStoreIdentity) {
             const plans = await Promise.all(
                 catalog.packages.map(async ({ metadata: { name } }) => ({
                     name,
-                    ...(await readGeneration(name, selection)).loaded,
+                    ...(await readListedPlan(name, selection)),
                 })),
             );
             return plans.sort(comparePlansForList);
