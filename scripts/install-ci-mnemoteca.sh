@@ -33,14 +33,17 @@ if [[ ! -x "$bin/mnemoteca" ]] || ! "$bin/mnemoteca" --version 2>/dev/null | gre
 fi
 "$bin/mnemoteca" --version
 
-mnemoteca_lib_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mnemoteca/lib"
-case "$platform" in
-    linux) onnx_lib="$mnemoteca_lib_dir/libonnxruntime.so" ;;
-    darwin) onnx_lib="$mnemoteca_lib_dir/libonnxruntime.dylib" ;;
-esac
-if [[ ! -e "$onnx_lib" ]]; then
-    # The pinned GitHub runtime archives are unavailable; use the same version's verified PyPI native libraries.
-    bun "$(dirname "$0")/install-ci-onnxruntime.ts" "$mnemoteca_lib_dir"
+fts_only=$(printf '%s' "${MNEMOTECA_FTS_ONLY:-}" | tr '[:upper:]' '[:lower:]')
+if [[ "$fts_only" != "1" && "$fts_only" != "true" && "$fts_only" != "yes" && "$fts_only" != "on" ]]; then
+    mnemoteca_lib_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mnemoteca/lib"
+    case "$platform" in
+        linux) onnx_lib="$mnemoteca_lib_dir/libonnxruntime.so" ;;
+        darwin) onnx_lib="$mnemoteca_lib_dir/libonnxruntime.dylib" ;;
+    esac
+    if [[ ! -e "$onnx_lib" ]]; then
+        # The pinned GitHub runtime archives are unavailable; use the same version's verified PyPI native libraries.
+        bun "$(dirname "$0")/install-ci-onnxruntime.ts" "$mnemoteca_lib_dir"
+    fi
 fi
 attempt=1
 delay=5

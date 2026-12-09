@@ -22,6 +22,7 @@ jobs:
         env:
             WLD_TEST_SHARD: ${{ matrix.shard }}/4
             WLD_TEST_CONCURRENCY: "4"
+            MNEMOTECA_FTS_ONLY: "1"
 
         steps:
             - name: Checkout

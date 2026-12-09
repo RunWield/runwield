@@ -132,12 +132,16 @@ export async function createSandboxEnv(sandboxRoot: string, name: string): Promi
     ]);
     await Promise.all(
         DENO_SNIP_FILTER_FILES.map((fileName) =>
-            fsCopyFile(join(REPO_ROOT, "packages", "bundled-assets", "snip-filters", fileName), join(snipFiltersDir, fileName)),
+            fsCopyFile(
+                join(REPO_ROOT, "packages", "bundled-assets", "snip-filters", fileName),
+                join(snipFiltersDir, fileName),
+            ),
         ),
     );
-    // Reuse installed ML dependencies, never the user's database or configuration.
+    // Reuse installed ML dependencies unless running in FTS-only mode.
     // Otherwise each isolated file downloads the same models before it can index a Work Record.
-    const sourceHome = process.env.HOME || process.env.USERPROFILE;
+    const ftsOnly = /^(1|true|yes|on)$/i.test((process.env.MNEMOTECA_FTS_ONLY || "").trim());
+    const sourceHome = ftsOnly ? undefined : process.env.HOME || process.env.USERPROFILE;
     if (sourceHome) {
         const runtime = join(home, ".local", "share", "mnemoteca");
         await fsMkdir(runtime, { recursive: true });
@@ -362,6 +366,7 @@ async function runIsolatedSuite(
             for (const key of ["WLD_TEST_SSHFS", "WLD_TEST_SSHFS_STALL"]) {
                 if (process.env[key] === "1") env[key] = "1";
             }
+            if (process.env.MNEMOTECA_FTS_ONLY) env.MNEMOTECA_FTS_ONLY = process.env.MNEMOTECA_FTS_ONLY;
 
             for (const key of ["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TERM", "TZ"]) {
                 if (process.env[key]) env[key] = process.env[key];

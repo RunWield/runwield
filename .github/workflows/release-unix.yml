@@ -37,6 +37,7 @@ jobs:
         env:
             WLD_TEST_CONCURRENCY: ${{ matrix.workers }}
             WLD_TEST_FILE_TIMEOUT_MS: "900000"
+            MNEMOTECA_FTS_ONLY: "1"
         steps:
             - uses: actions/checkout@v5
               with:
