@@ -1461,6 +1461,34 @@ export function preservePlanDefinitionOrder(
     return before === after || canonicalJson(before) === canonicalJson(after) ? previous : candidate;
 }
 
+function withPlanDeviations(metadata: PlanPackageMetadata, count: number): PlanPackageMetadata {
+    const { planDeviations, ...definition } = metadata.definition;
+    // Keep the live key order for serializations that predate canonical JSON.
+    if (count === (planDeviations?.length ?? 0)) return metadata;
+    return {
+        ...metadata,
+        definition: count ? { ...definition, planDeviations: planDeviations!.slice(0, count) } : definition,
+    };
+}
+
+/**
+ * The user confirms each Plan deviation when execution records it, so it does not
+ * invalidate the reviewed definition. Deviations are append-only: the review
+ * digest matches the live list cut to the deviations that existed at review time.
+ */
+function familiesWithEarlierDeviations(packages: readonly PlanPackageMetadata[]): PlanPackageMetadata[][] {
+    return packages.reduce<PlanPackageMetadata[][]>(
+        (families, metadata) =>
+            families.flatMap((family) =>
+                Array.from({ length: (metadata.definition.planDeviations?.length ?? 0) + 1 }, (_, count) => [
+                    ...family,
+                    withPlanDeviations(metadata, count),
+                ]),
+            ),
+        [[]],
+    );
+}
+
 /** JSON key order is bookkeeping. Package and relationship order remain meaningful. */
 export function reviewedDefinitionHash(packages: readonly PlanPackageMetadata[]): string {
     return createHash("sha256")
@@ -1475,15 +1503,14 @@ export function canonicalReviewedDefinitionHash(
 ): string | undefined {
     const canonical = reviewedDefinitionHash(packages);
     if (retainedHash === canonical) return canonical;
-    const priorCanonical = createHash("sha256")
-        .update(canonicalJson(serializedReviewDefinition(packages, true)))
-        .digest("hex");
-    if (retainedHash === priorCanonical) return canonical;
-    for (const ignoreCompletion of [true, false]) {
-        const legacy = createHash("sha256")
-            .update(serializedReviewDefinition(packages, ignoreCompletion))
-            .digest("hex");
-        if (retainedHash === legacy) return canonical;
+    for (const family of familiesWithEarlierDeviations(packages)) {
+        const earlierHashes = [
+            canonicalJson(serializedReviewDefinition(family, true, true)),
+            canonicalJson(serializedReviewDefinition(family, true)),
+            serializedReviewDefinition(family, true),
+            serializedReviewDefinition(family, false),
+        ].map((serialized) => createHash("sha256").update(serialized).digest("hex"));
+        if (earlierHashes.includes(retainedHash)) return canonical;
     }
     return undefined;
 }
