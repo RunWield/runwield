@@ -179,6 +179,136 @@ for (const recallLaterMessage of [false, true]) {
     );
 }
 
+test("a result consumed as steering during the turn is not delivered again as a new turn", async () => {
+    await withRuntimeCommandFixture("background-steering-once-", async ({ projectRoot, setModelResponseFactories }) => {
+        const host = new SessionHost();
+        const runtime = new SessionRuntime({
+            sessionHost: host,
+            sessionStore: openFileSessionStore(),
+            ownsSessionStore: true,
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        let sessionId = "";
+        let calls = 0;
+        let steeredRequest = "";
+        let duplicateRequest = "";
+        setModelResponseFactories([
+            () => {
+                calls++;
+                return fauxAssistantMessage(
+                    fauxToolCall("background_task", { action: "start", command: "printf 'steered result'" }),
+                );
+            },
+            async () => {
+                calls++;
+                const root = host.requireSession(sessionId).getRootAgentSession();
+                for (let attempt = 0; attempt < 500; attempt++) {
+                    if (activeSteeringMessages(root).some((text) => text.includes("steered result"))) break;
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                }
+                assert(activeSteeringMessages(root).some((text) => text.includes("steered result")));
+                return fauxAssistantMessage(fauxToolCall("ls", { path: "." }));
+            },
+            (context: TranscriptContext) => {
+                calls++;
+                steeredRequest = JSON.stringify(context.messages);
+                return fauxAssistantMessage(fauxText("Result seen."));
+            },
+            (context: TranscriptContext) => {
+                calls++;
+                duplicateRequest = JSON.stringify(context.messages);
+                return fauxAssistantMessage(fauxText("I already saw this result."));
+            },
+        ]);
+        try {
+            const created = await runtime.createSession({ cwd: projectRoot });
+            sessionId = created.sessionId;
+            await runtime.switchAgent(sessionId, { agentName: "engineer" });
+            assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Start work." })).ok, true);
+            assertStringIncludes(steeredRequest, "steered result");
+            // The drain loop polls every 100 ms; give a duplicate delivery time to start.
+            for (let attempt = 0; attempt < 100 && calls < 4; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            assertEquals(duplicateRequest, "");
+            assertEquals(calls, 3);
+            assertEquals(runtime.getSessionBackgroundTaskState(sessionId)?.pending, 0);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
+test("a result the agent already read through status is not delivered again", async () => {
+    await withRuntimeCommandFixture("background-status-once-", async ({ projectRoot, setModelResponseFactories }) => {
+        const host = new SessionHost();
+        const runtime = new SessionRuntime({
+            sessionHost: host,
+            sessionStore: openFileSessionStore(),
+            ownsSessionStore: true,
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        let sessionId = "";
+        let taskId = "";
+        let calls = 0;
+        let finalRequest = "";
+        setModelResponseFactories([
+            () => {
+                calls++;
+                return fauxAssistantMessage(
+                    fauxToolCall("background_task", { action: "start", command: "printf 'status %s' result" }),
+                );
+            },
+            async () => {
+                calls++;
+                const tasks = host.requireSession(sessionId).backgroundTasks;
+                assert(taskId);
+                await tasks.wait(taskId);
+                return fauxAssistantMessage(fauxToolCall("background_task", { action: "status", task_id: taskId }));
+            },
+            (context: TranscriptContext) => {
+                calls++;
+                finalRequest = JSON.stringify(context.messages);
+                return fauxAssistantMessage(fauxText("Result seen."));
+            },
+            (context: TranscriptContext) => {
+                calls++;
+                finalRequest = JSON.stringify(context.messages);
+                return fauxAssistantMessage(fauxText("I already saw this result."));
+            },
+        ]);
+        try {
+            const created = await runtime.createSession({ cwd: projectRoot });
+            sessionId = created.sessionId;
+            await runtime.switchAgent(sessionId, { agentName: "engineer" });
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (
+                    event.type === RuntimeEventTypes.TOOL_END &&
+                    event.toolName === "background_task" &&
+                    event.details &&
+                    typeof event.details === "object" &&
+                    "task_id" in event.details &&
+                    typeof event.details.task_id === "string"
+                )
+                    taskId = event.details.task_id;
+            });
+            assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Start work." })).ok, true);
+            // The drain loop polls every 100 ms; give a duplicate delivery time to start.
+            for (let attempt = 0; attempt < 100 && calls < 4; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            const messages = JSON.parse(finalRequest) as ModelInputMessage[];
+            assertEquals(messages.filter((message) => JSON.stringify(message).includes("status result")).length, 1);
+            assertEquals(calls, 3);
+            assertEquals(runtime.getSessionBackgroundTaskState(sessionId)?.pending, 0);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
 test("completion during generated result acquisition prevents model dispatch", async () => {
     await withRuntimeCommandFixture("background-dispatch-race-", async ({ projectRoot, setModelResponseFactories }) => {
         let calls = 0;

@@ -1,6 +1,7 @@
 import { toolRegistry } from "@runwield/tools";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { HostedSession } from "../hosted-session.ts";
+import { withdrawBackgroundResult } from "../runtime/background-steering.ts";
 import { checkBashCommand, describeBashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 import type { BashAllowedCommands } from "@runwield/parsing/bash-command-policy";
 
@@ -37,6 +38,8 @@ export function createBackgroundTaskTool(options: {
                     request.action === "cancel"
                         ? await options.hostedSession.backgroundTasks.cancel(request.taskId)
                         : options.hostedSession.backgroundTasks.status(request.taskId);
+                // This tool result gives the Agent the final result, so withdraw the separate delivery.
+                if (status.state !== "running") await withdrawBackgroundResult(options.hostedSession, status.task_id);
                 return { content: [{ type: "text" as const, text: JSON.stringify(status) }], details: status };
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
