@@ -32,6 +32,7 @@ import {
 } from "../format.ts";
 import type { ArchiveProjectPlan, ProjectPlanLifecycleResult } from "../lifecycle.ts";
 import { withPlanPackageLocks } from "../package-storage.ts";
+import { abandonLostImportedExecution } from "../imported-publication.ts";
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "../local-plan-owner.ts";
 import {
     ARCHIVED_DIR_NAME,
@@ -725,6 +726,16 @@ export const checkoutPlanArchive = {
     observeArchived: observeArchivedPlan,
     archiveEpicFamily: archiveEpicPlanFamily,
     prepareBulk: prepareBulkArchive,
+
+    /** Settle a Plan whose imported execution is gone as abandoned, so archive can read its package. */
+    abandonLostExecution(cwd: string, reference: string): Promise<boolean> {
+        return withLocalProjectAction(cwd, async () => {
+            // Only a checkout reads Plans through their original execution.
+            const checkout = currentPackageProject();
+            if (!checkout || projects.home.isOwner(checkout)) return false;
+            return await abandonLostImportedExecution(checkout, reference);
+        });
+    },
 
     /** Archive the observed Plan from the admitted canonical Project catalog. */
     archiveCatalog(cwd: string, planId: PlanId, options: ArchiveProjectPlan): Promise<ProjectPlanLifecycleResult> {
