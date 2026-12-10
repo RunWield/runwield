@@ -10,10 +10,9 @@ import {
     remotePersonalResourcesActive,
 } from "@runwield/resources/personal";
 import { resolveInstalledPackagePromptResources } from "@runwield/pi-ai/package-resources";
-import { RUNWIELD_SOURCE_ROOT } from "../../../runtime-root.ts";
+import { PROMPT_TEMPLATES_DIR } from "@runwield/bundled-assets/catalog";
 import type { PromptTemplateMeta, PromptTemplateSource } from "../events.ts";
 
-const PROMPT_TEMPLATES_DIR = join(RUNWIELD_SOURCE_ROOT, "prompt-templates");
 
 interface ParsePromptTemplateMetaResult {
     description: string;

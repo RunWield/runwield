@@ -3,6 +3,7 @@ import { isPlanId } from "@runwield/plan-storage-format";
 import { projects, type ProjectIdentity, type ProjectStoreIdentity } from "@runwield/projects";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { PlanPackageError } from "./file-snapshots.ts";
+import { PlanNotFoundError } from "./store-errors.ts";
 import { readRetainedManagedAttempt } from "./managed-retained-execution-files.ts";
 import {
     listPlanPackages,
@@ -30,7 +31,11 @@ export async function lookupLocalPlanWorkflow(
             entry.metadata.planId === reference ||
             (!byId && (entry.metadata.name === reference || join(entry.path, "context.md") === reference)),
     );
-    if (!plan) throw new Error(`No canonical Plan named ${reference}. Import external Markdown explicitly.`);
+    if (!plan)
+        throw new PlanNotFoundError(
+            reference,
+            `No canonical Plan named ${reference}. Import external Markdown explicitly.`,
+        );
     return { identity, planId: plan.metadata.planId, expectedRevision: plan.metadata.revision };
 }
 

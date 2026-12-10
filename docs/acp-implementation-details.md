@@ -1,6 +1,6 @@
 # ACP Implementation Details and Gaps
 
-The reusable [ACP package](../packages/acp/index.ts) owns the protocol bindings. The [CLI adapter](../src/cmd/acp/index.ts) runs the local server on stdin and stdout. File names and SDK versions in the September audit below describe that checkout.
+The reusable [ACP package](../packages/acp/index.ts) owns the protocol bindings. The [CLI adapter](../apps/cli/cmd/acp/index.ts) runs the local server on stdin and stdout. File names and SDK versions in the September audit below describe that checkout.
 
 ## Current compatibility — 2026-10-06
 
@@ -100,16 +100,16 @@ The implementation evidence comes from these source files:
 - `src/cli.ts`
 - `src/cmd/registry.ts`
 - `src/cmd/acp/index.ts`
-- `src/acp/server.ts`
-- `src/acp/session-map.ts`
-- `src/acp/event-mapper.ts`
-- `src/acp/interaction-mapper.ts`
+- `apps/cli/cmd/acp/server.ts`
+- `packages/acp/session-map.ts`
+- `packages/acp/event-mapper.ts`
+- `packages/acp/interaction-mapper.ts`
 - `packages/session-runtime/index.ts`
 - `packages/session-runtime/events.ts`
 - `packages/session-runtime/interactions.ts`
-- `src/acp/protocol-smoke.test.ts`
-- `src/acp/session-map.test.js`
-- `src/acp/server.test.ts`
+- `packages/acp/protocol-smoke.test.ts`
+- `packages/acp/session-map.test.ts`
+- `apps/cli/cmd/acp/server.test.ts`
 
 ## Short answer: is RunWield up to ACP v1?
 
@@ -127,8 +127,8 @@ The implementation evidence comes from these source files:
 10. advertises shared commands and uses native forms first, or chat for all select, text, and approval questions,
     including command menus, when forms are not supported.
 
-Evidence: `src/acp/server.ts` (`createInitializeResponse`, `createRunWieldAcpServer`), `event-mapper.ts`,
-`interaction-mapper.ts`, and `server.test.ts` under `src/acp/`.
+Evidence: `apps/cli/cmd/acp/server.ts` (`createInitializeResponse`, `createRunWieldAcpServer`), `event-mapper.ts`,
+`interaction-mapper.ts`, and `server.test.ts` under `packages/acp/`.
 
 **Still missing:** Session listing/resume, a native Agent selector, embedded resources, audio prompts, additional roots,
 HTTP/SSE MCP, client filesystem/terminal use, standard Plan and Session-info updates, and rich tool diffs/locations.
@@ -155,7 +155,7 @@ registry describes the ACP command as CLI-only and notes that stdout is reserved
 implementation in `src/cmd/acp/index.ts` starts `startRunWieldAcpServer(Deno.stdin.readable, Deno.stdout.writable)` and
 writes diagnostics to stderr with a `[RunWield ACP]` prefix.
 
-The server in `src/acp/server.ts` uses the ACP SDK's `ndJsonStream`, so the wire transport is newline-delimited UTF-8
+The server in `apps/cli/cmd/acp/server.ts` uses the ACP SDK's `ndJsonStream`, so the wire transport is newline-delimited UTF-8
 JSON-RPC over stdio. That matches the ACP v1 stdio transport requirement that stdout contain only valid ACP messages and
 that diagnostics go to stderr.
 
@@ -164,7 +164,7 @@ ACP is not a wrapper around the TUI. It is a sibling adapter over `SessionRuntim
 
 ```text
 ACP JSON-RPC stdio
-    -> src/acp/server.ts
+    -> apps/cli/cmd/acp/server.ts
     -> SessionRuntime
     -> SessionHost / HostedSession / Agent Session state
 ```
@@ -175,23 +175,23 @@ and settled before the Hosted Session is disposed.
 
 ## Initialization and advertised capabilities
 
-`createInitializeResponse()` in `src/acp/server.ts` builds the initialize result.
+`createInitializeResponse()` in `apps/cli/cmd/acp/server.ts` builds the initialize result.
 
 | Capability or field                                                        | Current wire behavior                                                                                                                                                                                                    | Standard or extension                                                                                                       | Evidence            |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `protocolVersion`                                                          | Always returns the SDK `PROTOCOL_VERSION` value, currently `1`.                                                                                                                                                          | Standard ACP v1 negotiation.                                                                                                | `src/acp/server.ts` |
-| `agentCapabilities.loadSession`                                            | `true`.                                                                                                                                                                                                                  | Standard stable v1 capability.                                                                                              | `src/acp/server.ts` |
-| `agentCapabilities.promptCapabilities`                                     | Advertises `image: true` and `_meta.runwield.contentTypes: ["text", "image", "resource_link"]`; no `audio` or `embeddedContext`.                                                                                         | Text, image, and resource-link support use standard content blocks; the explicit content-type list is a RunWield extension. | `src/acp/server.ts` |
-| `agentCapabilities.sessionCapabilities.close`                              | `{}`.                                                                                                                                                                                                                    | Standard stable v1 capability.                                                                                              | `src/acp/server.ts` |
-| `agentCapabilities.sessionCapabilities.delete`                             | `{}`.                                                                                                                                                                                                                    | Standard stable v1 capability; reversible archive.                                                                          | `src/acp/server.ts` |
-| `agentCapabilities.sessionCapabilities._meta.runwield.implementedMethods`  | Lists `session/new`, `session/load`, `session/prompt`, `session/cancel`, `session/close`, `session/delete`, `session/set_config_option`.                                                                                 | RunWield extension.                                                                                                         | `src/acp/server.ts` |
-| `agentCapabilities.sessionCapabilities._meta.runwield.updateNotifications` | Lists `session/update`.                                                                                                                                                                                                  | RunWield extension.                                                                                                         | `src/acp/server.ts` |
-| `authMethods`                                                              | `[]` by default. When the Client declares `clientCapabilities.auth.terminal === true`, or the registry probe declares `_meta["terminal-auth"] === true`, RunWield advertises one terminal method with `args: ["login"]`. | Standard stable v1 field plus narrow registry compatibility.                                                                | `src/acp/server.ts` |
-| `agentInfo`                                                                | `{ name: "RunWield", version: VERSION }`, where `VERSION` is the generated build version used by `wld --version`.                                                                                                        | Standard stable v1 field.                                                                                                   | `src/acp/server.ts` |
+| `protocolVersion`                                                          | Always returns the SDK `PROTOCOL_VERSION` value, currently `1`.                                                                                                                                                          | Standard ACP v1 negotiation.                                                                                                | `apps/cli/cmd/acp/server.ts` |
+| `agentCapabilities.loadSession`                                            | `true`.                                                                                                                                                                                                                  | Standard stable v1 capability.                                                                                              | `apps/cli/cmd/acp/server.ts` |
+| `agentCapabilities.promptCapabilities`                                     | Advertises `image: true` and `_meta.runwield.contentTypes: ["text", "image", "resource_link"]`; no `audio` or `embeddedContext`.                                                                                         | Text, image, and resource-link support use standard content blocks; the explicit content-type list is a RunWield extension. | `apps/cli/cmd/acp/server.ts` |
+| `agentCapabilities.sessionCapabilities.close`                              | `{}`.                                                                                                                                                                                                                    | Standard stable v1 capability.                                                                                              | `apps/cli/cmd/acp/server.ts` |
+| `agentCapabilities.sessionCapabilities.delete`                             | `{}`.                                                                                                                                                                                                                    | Standard stable v1 capability; reversible archive.                                                                          | `apps/cli/cmd/acp/server.ts` |
+| `agentCapabilities.sessionCapabilities._meta.runwield.implementedMethods`  | Lists `session/new`, `session/load`, `session/prompt`, `session/cancel`, `session/close`, `session/delete`, `session/set_config_option`.                                                                                 | RunWield extension.                                                                                                         | `apps/cli/cmd/acp/server.ts` |
+| `agentCapabilities.sessionCapabilities._meta.runwield.updateNotifications` | Lists `session/update`.                                                                                                                                                                                                  | RunWield extension.                                                                                                         | `apps/cli/cmd/acp/server.ts` |
+| `authMethods`                                                              | `[]` by default. When the Client declares `clientCapabilities.auth.terminal === true`, or the registry probe declares `_meta["terminal-auth"] === true`, RunWield advertises one terminal method with `args: ["login"]`. | Standard stable v1 field plus narrow registry compatibility.                                                                | `apps/cli/cmd/acp/server.ts` |
+| `agentInfo`                                                                | `{ name: "RunWield", version: VERSION }`, where `VERSION` is the generated build version used by `wld --version`.                                                                                                        | Standard stable v1 field.                                                                                                   | `apps/cli/cmd/acp/server.ts` |
 
 The adapter stores `clientCapabilities` from `initialize` for later interaction mapping. Current production use covers
 Terminal Auth capability detection during `initialize` and `clientCapabilities.elicitation.form` in
-`src/acp/interaction-mapper.ts`.
+`packages/acp/interaction-mapper.ts`.
 
 Terminal Auth is out of band. The ACP Client starts RunWield, reads the terminal auth method, launches the configured
 command with `login` appended, waits for that terminal process to finish, and reconnects to `wld acp`. `wld login` uses
@@ -264,7 +264,7 @@ not archive. `session/list` is still unsupported and unadvertised.
 
 ## Unsupported agent methods
 
-`src/acp/server.ts` registers structured `-32004` errors for these methods:
+`apps/cli/cmd/acp/server.ts` registers structured `-32004` errors for these methods:
 
 - `authenticate`
 - `logout`
@@ -301,9 +301,9 @@ field; the client continues using its original ID. The new/load `_meta.runwield.
 new currently reports the Pi ID, while load prefers the stable RunWield ID. Clients should keep the standard ACP ID, not
 substitute that metadata value.
 
-Evidence: `src/acp/server.ts` new/load handlers; `src/acp/session-map.ts` (`createRecord`,
+Evidence: `apps/cli/cmd/acp/server.ts` new/load handlers; `packages/acp/session-map.ts` (`createRecord`,
 `normalizeAcpSessionIdForLoad`); `packages/session-runtime/index.ts` (`getSessionSnapshot`). The real reload test in
-`src/acp/server.test.ts` checks continuation with the returned ACP ID and explicitly checks the differing metadata IDs.
+`apps/cli/cmd/acp/server.test.ts` checks continuation with the returned ACP ID and explicitly checks the differing metadata IDs.
 
 Accepted [ADR-010](adr/010-session-runtime-sibling-adapters-and-acp.md) separates live and transport identities;
 accepted [ADR-014](adr/014-file-authoritative-session-bundles.md) defines stable file-backed Session identity across
@@ -342,12 +342,12 @@ the next request answers it. An Agent turn started by a command uses that same q
 updates stay ordered across requests, and Runtime Session replacement moves the operation's adapter and subscription to
 the adopted Session. Command metrics finish when the command settles, not when its first ACP response ends.
 
-Evidence: `src/acp/server.ts` (`buildAcpAvailableCommands`, `dispatchAcpBuiltinCommand`), `src/cmd/registry.ts`, and
-`src/acp/server.test.ts` command/catalog tests.
+Evidence: `apps/cli/cmd/acp/server.ts` (`buildAcpAvailableCommands`, `dispatchAcpBuiltinCommand`), `src/cmd/registry.ts`, and
+`apps/cli/cmd/acp/server.test.ts` command/catalog tests.
 
 ## `session/update` event mapping
 
-`src/acp/event-mapper.ts` maps adapter-neutral Runtime events into ACP `session/update` notifications.
+`packages/acp/event-mapper.ts` maps adapter-neutral Runtime events into ACP `session/update` notifications.
 
 | Runtime event                                     | ACP update                                      | Current details                                                                                                                                                  |
 | ------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -363,7 +363,7 @@ Evidence: `src/acp/server.ts` (`buildAcpAvailableCommands`, `dispatchAcpBuiltinC
 | `system_status`, `cancellation`, `terminal_error` | `agent_message_chunk` when a message is present | Status and cancellation events without a message are dropped.                                                                                                    |
 | Other Runtime events                              | no ACP update                                   | Other unmapped events are dropped; see the additional mappings below.                                                                                            |
 
-Additional mappings in `src/acp/event-mapper.ts`:
+Additional mappings in `packages/acp/event-mapper.ts`:
 
 - `model_changed` and `thinking_level_changed` send readable text notices.
 - `command_catalog_changed` sends `available_commands_update`.
@@ -379,7 +379,7 @@ programmatic tool name is in `_meta.runwield.toolName`, not the current v1 stand
 sending `name` when available, so this omission misses a protocol recommendation even though the field is optional.
 Initial status is `in_progress`; this is valid for an already-running tool, not a compliance defect by itself.
 
-Evidence: `src/acp/event-mapper.ts`, `src/acp/server.ts`, and
+Evidence: `packages/acp/event-mapper.ts`, `apps/cli/cmd/acp/server.ts`, and
 [ACP tool calls](https://agentclientprotocol.com/protocol/v1/tool-calls).
 
 ### Usage update behavior
@@ -399,9 +399,9 @@ The mapper does not use the latest message's `inputTokens` and does not use `use
 snapshot, `tokens: null` after compaction, or unavailable capacity suppresses the update until a later usage event has
 exact values. Cost still accumulates while a context update is suppressed.
 
-Evidence: `src/acp/event-mapper.ts` (`mapRuntimeEventToAcpUpdate`), `src/acp/server.ts` (`mapEventWithSessionCost` and
-Runtime subscriptions), `src/acp/session-map.ts` (`addUsageCost`), and the exact-context wire test in
-`src/acp/server.test.ts`.
+Evidence: `packages/acp/event-mapper.ts` (`mapRuntimeEventToAcpUpdate`), `apps/cli/cmd/acp/server.ts` (`mapEventWithSessionCost` and
+Runtime subscriptions), `packages/acp/session-map.ts` (`addUsageCost`), and the exact-context wire test in
+`apps/cli/cmd/acp/server.test.ts`.
 
 ## Prompt completion and stop reasons
 
@@ -414,7 +414,7 @@ RunWield currently returns:
 - a JSON-RPC error (`-32002`) for `ok: false`, except when the request is queued as described below.
 
 There is no explicit mapping for `max_tokens`, `max_turn_requests`, or model `refusal`. Do not describe ordinary
-execution/provider errors as model refusals. Evidence: `src/acp/server.ts`, `session/prompt` handler.
+execution/provider errors as model refusals. Evidence: `apps/cli/cmd/acp/server.ts`, `session/prompt` handler.
 
 ### Queued prompts are a separate gap
 
@@ -426,8 +426,8 @@ The early queue path does not install the normal ACP event subscription or inter
 therefore not covered by the ordinary streaming/question path. The managed-session integration test proves that queued
 model requests run after writer release; it does not prove their output and questions reach the ACP client.
 
-Evidence: `src/acp/server.ts` (`session/prompt`, `active_elsewhere` and `managed_operation_in_progress` branches);
-`src/acp/managed-session.integration.test.ts`. This conflicts with the normal
+Evidence: `apps/cli/cmd/acp/server.ts` (`session/prompt`, `active_elsewhere` and `managed_operation_in_progress` branches);
+`apps/cli/cmd/acp/managed-session.integration.test.ts`. This conflicts with the normal
 [ACP prompt contract](https://agentclientprotocol.com/protocol/v1/schema#session%2Fprompt), which returns when the turn
 is complete. It needs a client-visible, truthful waiting/completion path, not only extension metadata.
 
@@ -500,13 +500,13 @@ RunWield does not provide an ACP-native Plan editor. Review stays in RunWield br
 [ACP PRD](prd/runwield-acp-protocol-prd.md#product-decisions) intends. Standard ACP `plan` updates are progress lists,
 not a replacement for RunWield Plan Feedback and approval.
 
-Evidence: `src/acp/interaction-mapper.ts` (`createAcpInteractionAdapter`, `requestBrowserQuestion`, `buildSchema`),
-`src/acp/chat-interaction.ts` (`formatChatQuestion`, `parseChatReply`), `src/acp/server.ts` (`createLiveOperation`), and
-`src/shared/session/browser-question.ts` (`startBrowserQuestionServer`).
+Evidence: `packages/acp/interaction-mapper.ts` (`createAcpInteractionAdapter`, `requestBrowserQuestion`, `buildSchema`),
+`packages/acp/chat-interaction.ts` (`formatChatQuestion`, `parseChatReply`), `apps/cli/cmd/acp/server.ts` (`createLiveOperation`), and
+`apps/cli/session-interactions/browser-question.ts` (`startBrowserQuestionServer`).
 
 ## Error behavior
 
-The adapter uses these JSON-RPC error codes in `src/acp/server.ts`. Some are standard protocol errors, not
+The adapter uses these JSON-RPC error codes in `apps/cli/cmd/acp/server.ts`. Some are standard protocol errors, not
 RunWield-specific codes.
 
 | Code     | Name in source        | Current use                                                                                                                                                                           |
@@ -526,13 +526,13 @@ audit's recommendation.
 
 | Priority | Remaining gap                                                                                                   | Why it matters                                                                                                                                                                             | Evidence                                                                                                                                                            |
 | -------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| High     | Queued prompts return `end_turn` before execution; no normal ACP stream/question setup on the early queue path. | Clients can see a completed turn while work is still waiting. This differs from the standard prompt lifecycle.                                                                             | `src/acp/server.ts`, prompt queue branches; `managed-session.integration.test.ts`.                                                                                  |
-| Medium   | Model config changes reject active turns.                                                                       | Current upstream config docs allow changes while generating. RunWield deliberately requires idle state; resolve or document this compatibility difference before a full-conformance claim. | `src/acp/server.ts`, `session/set_config_option`; [ACP config options](https://agentclientprotocol.com/protocol/v1/session-config-options#setting-a-config-option). |
-| Medium   | No explicit token-limit, request-limit, or refusal stop mapping.                                                | Clients cannot reliably explain all reasons a turn stopped.                                                                                                                                | `src/acp/server.ts`, prompt response mapping.                                                                                                                       |
+| High     | Queued prompts return `end_turn` before execution; no normal ACP stream/question setup on the early queue path. | Clients can see a completed turn while work is still waiting. This differs from the standard prompt lifecycle.                                                                             | `apps/cli/cmd/acp/server.ts`, prompt queue branches; `managed-session.integration.test.ts`.                                                                                  |
+| Medium   | Model config changes reject active turns.                                                                       | Current upstream config docs allow changes while generating. RunWield deliberately requires idle state; resolve or document this compatibility difference before a full-conformance claim. | `apps/cli/cmd/acp/server.ts`, `session/set_config_option`; [ACP config options](https://agentclientprotocol.com/protocol/v1/session-config-options#setting-a-config-option). |
+| Medium   | No explicit token-limit, request-limit, or refusal stop mapping.                                                | Clients cannot reliably explain all reasons a turn stopped.                                                                                                                                | `apps/cli/cmd/acp/server.ts`, prompt response mapping.                                                                                                                       |
 | Verify   | Multi-client and cross-surface journeys remain unproven by this review.                                         | Source and fixture tests do not establish successful IDE/remote workflow use.                                                                                                              | [ACP PRD: Advertised ACP conformance](prd/runwield-acp-protocol-prd.md#advertised-acp-conformance).                                                                 |
 
 The old negotiation, generated-version, reload, stdio MCP, cancellation-order, cost-object, reasoning-control, and
-context-accuracy issues are addressed in current source and covered by `src/acp/server.test.ts`. That does not close the
+context-accuracy issues are addressed in current source and covered by `apps/cli/cmd/acp/server.test.ts`. That does not close the
 separate issues above. In particular, a queued model call is not proof that the client received its result.
 
 ## Optional stable v1 coverage gaps
@@ -560,8 +560,8 @@ used. Once supported, that feature's protocol rules apply.
 | Protocol `logout` / Agent Auth         | Unsupported; Terminal Auth is implemented instead.                    | Native logout or in-protocol login only where a client needs it. Terminal Auth intentionally does not call `authenticate`. |
 | Boolean/grouped config controls        | Not exposed by the model-and-reasoning option builder.                | Optional presentation choices, not a need by themselves.                                                                   |
 
-Implementation evidence: `src/acp/server.ts` capability declarations and unsupported handlers,
-`src/acp/model-options.ts`, `src/acp/event-mapper.ts`, and `src/acp/interaction-mapper.ts`. Protocol basis:
+Implementation evidence: `apps/cli/cmd/acp/server.ts` capability declarations and unsupported handlers,
+`packages/acp/model-options.ts`, `packages/acp/event-mapper.ts`, and `packages/acp/interaction-mapper.ts`. Protocol basis:
 [schema](https://agentclientprotocol.com/protocol/v1/schema),
 [content](https://agentclientprotocol.com/protocol/v1/content),
 [Session setup](https://agentclientprotocol.com/protocol/v1/session-setup),
@@ -584,7 +584,7 @@ management, Session fork, and NES are not counted as missing stable v1 requireme
 - Browser Plan review remains separate from standard ACP Plan progress and tool permissions. Adding either standard
   feature would not replace the browser approval workflow.
 
-Evidence: `src/acp/server.ts`, `event-mapper.ts`, and `interaction-mapper.ts`; current
+Evidence: `apps/cli/cmd/acp/server.ts`, `event-mapper.ts`, and `interaction-mapper.ts`; current
 [elicitation](https://agentclientprotocol.com/protocol/v1/elicitation) and
 [extensibility](https://agentclientprotocol.com/protocol/v1/extensibility) docs.
 
@@ -592,19 +592,19 @@ Evidence: `src/acp/server.ts`, `event-mapper.ts`, and `interaction-mapper.ts`; c
 
 The repository contains these checks. They were read, not rerun for this update.
 
-- `src/acp/protocol-smoke.test.ts`: SDK 1.4.0 imports, protocol version, elicitation names, standard `thought_level`,
+- `packages/acp/protocol-smoke.test.ts`: SDK 1.4.0 imports, protocol version, elicitation names, standard `thought_level`,
   cost/usage schemas, and Terminal Auth shapes.
-- `src/acp/session-map.test.js`: ACP/Runtime mapping, cancellation records, and cost state.
-- `src/acp/server.test.ts`: real Runtime wire tests for initialization, stdout purity, generated version, stdio MCP,
+- `packages/acp/session-map.test.ts`: ACP/Runtime mapping, cancellation records, and cost state.
+- `apps/cli/cmd/acp/server.test.ts`: real Runtime wire tests for initialization, stdout purity, generated version, stdio MCP,
   new/load/replay, model and reasoning selection, provider-failure recovery, exact context usage, commands/catalog
   reload, forms, cancellation ordering including request ID `0`, close, event metadata, and serialized schemas.
-- `src/acp/interaction-mapper.test.js`: native forms, generic no-form chat presentation, unsupported Pair checkpoints,
+- `packages/acp/interaction-mapper.test.ts`: native forms, generic no-form chat presentation, unsupported Pair checkpoints,
   Artifact Review feedback browser cancellation, and origin checks.
-- `src/acp/chat-interaction.test.ts`: menu number and exact unique label/value matching, approval defaults, menu
+- `packages/acp/chat-interaction.test.ts`: menu number and exact unique label/value matching, approval defaults, menu
   cancellation, nonblank text answers, and unchanged interview answer rules.
-- `src/acp/managed-session.integration.test.ts`: load across segments and queued execution after another writer releases
+- `apps/cli/cmd/acp/managed-session.integration.test.ts`: load across segments and queued execution after another writer releases
   the Session.
-- `src/acp/segment-stable-identity.test.ts`: an explicitly supplied stable ACP ID is stored separately from Pi IDs.
+- `packages/acp/segment-stable-identity.test.ts`: an explicitly supplied stable ACP ID is stored separately from Pi IDs.
 
 Important limits:
 

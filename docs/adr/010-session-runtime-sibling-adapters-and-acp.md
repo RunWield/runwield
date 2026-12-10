@@ -90,9 +90,15 @@ events, runtime actions, and interaction requests only. Workspace clients
 consume their negotiated ACP representations, including workbench extensions,
 without importing the runtime implementation.
 
+Saved-Plan review uses the same Session interaction and Agent handoffs for direct
+load, idle reopen, and conversation continuation. Session Runtime opens and
+re-arms the review, and applies execution handoffs after the review writer
+settles. Plans owns persisted review approvals, evidence, and lifecycle
+transitions. The adapter owns rendering and the review surface.
+
 ## Consequences
 
-- ACP must not import or call `src/ui/tui/chat-session.ts` TUI internals to
+- ACP must not import or call `apps/tui/chat-session.ts` TUI internals to
   submit prompts.
 - TUI-specific orchestration that is actually session behavior should move into
   `SessionRuntime` or lower-level shared modules.
@@ -119,9 +125,9 @@ without importing the runtime implementation.
   the underlying Agent Session prompt settles; different Hosted Sessions remain
   independently promptable.
 - Production modules under `src/shared` and `src/tools` keep their dependencies
-  independent of `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `src/cmd/acp`.
+  independent of `apps/tui`, `src/ui`, `@runwield/acp`, and the CLI's ACP adapter in `apps/cli/cmd/acp`.
 - TUI composition, terminal integration helpers, and their tests live under
-  `src/ui/tui`. The `src/shared` tree is reserved for reusable runtime, session,
+  `apps/tui`. The `src/shared` tree is reserved for reusable runtime, session,
   model, workflow, Plan, tool-support, and platform policy.
 - Core requests user attention through semantic runtime events. Desktop
   notification delivery and terminal activation are TUI adapter behavior, so ACP

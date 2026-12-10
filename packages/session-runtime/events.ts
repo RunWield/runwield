@@ -1,5 +1,3 @@
-import type { BackgroundTaskState } from "./background-tasks.ts";
-
 /**
  * @module @runwield/session-runtime/events
  * Adapter-neutral SessionRuntime event vocabulary.
@@ -352,6 +350,9 @@ export type RuntimeCancellationEvent = RuntimeEventBase & {
     message?: string;
     scope?: "agent" | "operation" | "session";
 };
+/** A task state reported by the native owner and the Session event stream. */
+export type BackgroundTaskState = "running" | "completed" | "failed" | "cancelled" | "timed_out";
+
 /** Report the resulting state of a background task by task ID. */
 export type RuntimeBackgroundTaskSettledEvent = RuntimeEventBase & {
     type: "background_task_settled";

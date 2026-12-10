@@ -5,7 +5,7 @@ import { emitSystemStatus } from "../event-publication.ts";
 
 /** Retry a delivered Plan's Work Record within the current managed capability. */
 export async function retrySessionWorkRecord(session: HostedSession, planName: string) {
-    const { runIsolatedAgentSession } = await import("./isolated-agent.ts");
+    const { runIsolatedAgentSession } = await import("@runwield/session-runtime/host/native-agent-turns");
     const controller = new AbortController();
     const interactionId = `work-record-retry:${crypto.randomUUID()}`;
     const capabilitySignal = session.getManagedOperationCapability()?.signal;

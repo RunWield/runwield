@@ -1,3 +1,4 @@
+import { commitPlanImportCopyPreference } from "@runwield/plans/plan-import";
 import { deepEqual, equal, rejects } from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -122,7 +123,7 @@ test("a folder import choice from a linked checkout changes the effective primar
         await mkdir(join(primary, ".wld"), { recursive: true });
         await writeFile(primarySettings, JSON.stringify({ plans: { archiveKeepLast: 4 } }));
         equal(preferences.read(linked).publication.plans, false);
-        equal(preferences.applyPlanImportCopyChoice(linked, true), true);
+        equal(commitPlanImportCopyPreference(linked, true), true);
         equal(preferences.read(linked).publication.plans, true);
         equal(preferences.read(primary).publication.plans, true);
         deepEqual(JSON.parse(await readFile(primarySettings, "utf8")), {
@@ -130,7 +131,7 @@ test("a folder import choice from a linked checkout changes the effective primar
         });
         await rejects(readFile(linkedSettings, "utf8"), { code: "ENOENT" });
         const before = await readFile(primarySettings, "utf8");
-        equal(preferences.applyPlanImportCopyChoice(linked, false), true);
+        equal(commitPlanImportCopyPreference(linked, false), true);
         equal(await readFile(primarySettings, "utf8"), before);
     } finally {
         await rm(base, { recursive: true, force: true });

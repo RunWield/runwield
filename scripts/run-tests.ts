@@ -132,12 +132,16 @@ export async function createSandboxEnv(sandboxRoot: string, name: string): Promi
     ]);
     await Promise.all(
         DENO_SNIP_FILTER_FILES.map((fileName) =>
-            fsCopyFile(join(REPO_ROOT, "src", "snip-filters", fileName), join(snipFiltersDir, fileName)),
+            fsCopyFile(
+                join(REPO_ROOT, "packages", "bundled-assets", "snip-filters", fileName),
+                join(snipFiltersDir, fileName),
+            ),
         ),
     );
-    // Reuse installed ML dependencies, never the user's database or configuration.
+    // Reuse installed ML dependencies unless running in FTS-only mode.
     // Otherwise each isolated file downloads the same models before it can index a Work Record.
-    const sourceHome = process.env.HOME || process.env.USERPROFILE;
+    const ftsOnly = /^(1|true|yes|on)$/i.test((process.env.MNEMOTECA_FTS_ONLY || "").trim());
+    const sourceHome = ftsOnly ? undefined : process.env.HOME || process.env.USERPROFILE;
     if (sourceHome) {
         const runtime = join(home, ".local", "share", "mnemoteca");
         await fsMkdir(runtime, { recursive: true });
@@ -154,7 +158,7 @@ export async function createSandboxEnv(sandboxRoot: string, name: string): Promi
     if (process.platform === "win32") {
         await fsWriteFile(join(home, ".gitconfig"), "[core]\n\tlongpaths = true\n");
     }
-    // WLD_TEST_SANDBOX_HOME is the marker src/constants.ts refuses to run without.
+    // WLD_TEST_SANDBOX_HOME is the marker packages/resources/home.ts refuses to run without.
     return {
         HOME: home,
         USERPROFILE: home,
@@ -240,8 +244,8 @@ export function selectTestShard(files: string[], shard: string | undefined) {
  * Prepare shared immutable repositories when the selected suite has Golden scenarios.
  */
 export async function prepareGoldenFixtures(files: string[], sandboxRoot: string) {
-    if (!files.some((file) => file.replaceAll("\\", "/").includes("/src/ui/tui/golden-scenarios/"))) return "";
-    const { prepareGoldenRepositoryTemplates } = await import("../src/ui/tui/testing/isolated-environment.ts");
+    if (!files.some((file) => file.replaceAll("\\", "/").includes("/apps/tui/golden-scenarios/"))) return "";
+    const { prepareGoldenRepositoryTemplates } = await import("../apps/tui/testing/isolated-environment.ts");
     const root = join(sandboxRoot, "golden-fixtures");
     await prepareGoldenRepositoryTemplates(root);
     return root;
@@ -362,6 +366,7 @@ async function runIsolatedSuite(
             for (const key of ["WLD_TEST_SSHFS", "WLD_TEST_SSHFS_STALL"]) {
                 if (process.env[key] === "1") env[key] = "1";
             }
+            if (process.env.MNEMOTECA_FTS_ONLY) env.MNEMOTECA_FTS_ONLY = process.env.MNEMOTECA_FTS_ONLY;
 
             for (const key of ["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TERM", "TZ"]) {
                 if (process.env[key]) env[key] = process.env[key];
@@ -506,8 +511,8 @@ export async function main(args = process.argv.slice(2)) {
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
     const suite =
-        runnerArgs.some((arg) => arg.includes("src/ui/tui/golden-scenarios")) &&
-        !excludedPaths.some((path) => path.endsWith("src/ui/tui/golden-scenarios"))
+        runnerArgs.some((arg) => arg.includes("apps/tui/golden-scenarios")) &&
+        !excludedPaths.some((path) => path.endsWith("apps/tui/golden-scenarios"))
             ? "golden"
             : "tests";
     const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");

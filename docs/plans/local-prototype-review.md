@@ -11,9 +11,9 @@ affectedPaths:
     - "src/plan-store/README.md"
     - "packages/tools/definitions/"
     - "src/tools/registry.ts"
-    - "src/ui/review/plan-review.ts"
-    - "src/ui/workspace/react/PlanReviewSurface.tsx"
-    - "src/ui/workspace/routes/api/review-handlers.ts"
+    - "packages/browser-review/plan-review.ts"
+    - "packages/browser-review/react/PlanReviewSurface.tsx"
+    - "packages/browser-review/routes/api/review-handlers.ts"
     - "src/skills/prototype/"
     - "docs/domain-language.md"
     - "docs/prd/runwield-workspace-prd.md"
@@ -223,9 +223,9 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   kind; keep `bun run plan-store:check` passing without new private-import exemptions.
 - `packages/tools/definitions/plan-prototype.ts`, `src/tools/registry.ts` — submit/retire/read through the store; no
   filesystem server.
-- `src/ui/review/plan-review.ts`, `src/ui/workspace/react/PlanReviewSurface.tsx`, feedback modules and review API handlers —
+- `packages/browser-review/plan-review.ts`, `packages/browser-review/react/PlanReviewSurface.tsx`, feedback modules and review API handlers —
   display prototypes and send typed comment context through the existing conversation and approval-context paths.
-- `src/skills/prototype/` and its synchronized bundled copy — distinguish retained Plan Prototypes from scratch
+- `packages/bundled-assets/skills/prototype/` and its synchronized bundled copy — distinguish retained Plan Prototypes from scratch
   experiments; document self-contained submission and the screen/state contract.
 - Existing Plan-store, runtime-layout, review, archive, and browser tests — prove retention and behavior through real boundaries.
 - `docs/domain-language.md`, Core/Workspace PRDs, and `docs/prd/product-planner-prd.md` — deliver Plan Prototype and
@@ -303,8 +303,8 @@ Use the Bun version in the checkout’s root `.bun-version`. Run `bun run instal
   unrelated files. Read a package written in the new format with the old reader path to confirm it refuses. With
   `plans.deliveryCopies` on, inspect the actual committed delivery copy and a Shared Space push payload for absence of
   prototype HTML.
-- Add `src/ui/workspace/react/plan-prototype-review.test.tsx` and route/feedback integration coverage; run
-  `bun scripts/run-tests.ts src/ui/workspace/react/plan-prototype-review.test.tsx src/ui/workspace/react/plan-review-feedback.test.ts src/ui/workspace/plan-review-cross-surface.integration.test.ts`.
+- Add `apps/workspace/react/plan-prototype-review.test.tsx` and route/feedback integration coverage; run
+  `bun scripts/run-tests.ts apps/workspace/react/plan-prototype-review.test.tsx packages/browser-review/react/plan-review-feedback.test.ts apps/workspace/plan-review-cross-surface.integration.test.ts`.
   Exercise real comment serialization into the planning Agent's input, A/B context, stale frame replies, and invalid
   state IDs. Approve with prototype annotations still queued and assert the execution Agent's approval context carries
   their revision, screen/state, and anchor fields, as Plan annotations do today.
@@ -323,7 +323,7 @@ Use the Bun version in the checkout’s root `.bun-version`. Run `bun run instal
   prove loss of the old bridge and no access to host credentials or mutation authority, without claiming all navigation
   requests are blocked. Happy DOM assertions are not sufficient for these checks.
 - Preserve Markdown annotations, queued review input, direct edits, existing technical approval, and ordinary Plan sharing.
-  Run `bun scripts/run-tests.ts src/ui/workspace/plan-review-browser.test.tsx src/ui/workspace/react/plan-review-behavior.test.tsx src/ui/workspace/react/plan-review-direct-edits.test.ts`.
+  Run `bun scripts/run-tests.ts apps/workspace/plan-review-browser.test.tsx apps/workspace/react/plan-review-behavior.test.tsx packages/browser-review/react/plan-review-direct-edits.test.ts`.
   No existing behavior is retired. Verify glossary, PRD capabilities, ADRs, and affected links against the delivered flow.
 
 ## Edge Cases & Considerations

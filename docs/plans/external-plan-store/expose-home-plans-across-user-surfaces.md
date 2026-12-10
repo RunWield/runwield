@@ -5,10 +5,10 @@ workKind: "FEATURE"
 complexity: "HIGH"
 affectedPaths:
     - "src/plan-store.js"
-    - "src/shared/workflow/package-workflow.ts"
+    - "packages/plans/project-workflow-access.ts"
     - "src/ui/workspace/"
     - "src/ui/review/"
-    - "src/shared/attached/"
+    - "apps/cli/cmd/attached/"
     - "src/acp/"
     - "src/shared/collaboration/"
     - "docs/design-system.md"
@@ -45,9 +45,9 @@ Owning requirements: [Plan access](../../prd/runwield-core-prd.md#plan-authoring
 
 ### Prepared-branch findings
 
-- `src/shared/plan-package-store.ts` already owns package documents, numeric revisions, catalog diagnostics and guarded writes. `src/shared/workflow/package-workflow.ts` admits a `PackageWorkflowSelection` through `withPackageWorkflow`; it explicitly refuses to infer selection from a name, path or package existence.
+- `src/shared/plan-package-store.ts` already owns package documents, numeric revisions, catalog diagnostics and guarded writes. `packages/plans/project-workflow-access.ts` admits a `PackageWorkflowSelection` through `withPackageWorkflow`; it explicitly refuses to infer selection from a name, path or package existence.
 - `src/ui/workspace/server/plan-adapter.js` already delegates catalog, body and lifecycle operations to Core. Extend that route instead of adding a second browser store. `server/project-artifacts.ts` still authorizes repository or registered-worktree Markdown; home resources need equally bounded authorization by Project, Plan and resource identity.
-- `src/ui/review/plan-review.ts` prepares a path-backed review payload. `PlanReviewSurface.tsx` and the owner Plan route must carry the admitted resource and revision through reads, saves and decisions, including the review opened by ordinary Core workflows.
+- `packages/browser-review/plan-review.ts` prepares a path-backed review payload. `PlanReviewSurface.tsx` and the owner Plan route must carry the admitted resource and revision through reads, saves and decisions, including the review opened by ordinary Core workflows.
 - Astro `server/astro-canonical-data.js` keeps development data in memory. `/dev` is a Surface Lab, not evidence of real persistence. `workspace-plan-review.integration.test.ts` currently checks source text; retain useful regressions but add behavioral coverage through the real server.
 - Child 8's canonical Work Records must remain readable/searchable through `server/project-artifacts.ts` and `server/workspace-search.ts`; repository delivery copies are never the personal authority.
 
@@ -85,11 +85,11 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/plan-store.js`, `src/shared/plan-package-store.ts`, `src/shared/workflow/package-workflow.ts` — reuse and minimally extend resource/revision operations at their authoritative owner
+- `src/plan-store.js`, `src/shared/plan-package-store.ts`, `packages/plans/project-workflow-access.ts` — reuse and minimally extend resource/revision operations at their authoritative owner
 - `src/ui/workspace/server/plan-adapter.js`, `server/project-artifacts.ts`, `server/workspace-search.ts`, owner routes and `server.js` — resolve authorized admitted resources, including canonical Work Records, across real HTTP requests
 - `src/ui/workspace/` — Plan Board/detail/editor/search and import empty states
 - `src/ui/review/` — package documents and revision-bound review
-- `src/shared/attached/` — Connect paths, resource reads and continuation
+- `apps/cli/cmd/attached/` — Connect paths, resource reads and continuation
 - `src/acp/` — shared Plan access through supported client contracts
 - `src/shared/collaboration/` — preserve shared Plan authority while adapting transport
 - `docs/design-system.md` — reuse existing patterns; document any necessary shared addition
@@ -120,7 +120,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 Extend these existing files with the behavior assigned below, then run:
 
 ```sh
-bun run test src/ui/workspace/workspace-board.test.ts src/ui/workspace/workspace-plan-review.integration.test.ts src/ui/workspace/plan-review-cross-surface.integration.test.ts src/ui/workspace/server/workspace-search.test.ts src/shared/attached/plan-written.test.ts src/acp/managed-session.integration.test.ts src/cmd/plans/collaboration-commands.integration.test.ts
+bun run test apps/workspace/workspace-board.test.ts apps/workspace/workspace-plan-review.integration.test.ts apps/workspace/plan-review-cross-surface.integration.test.ts apps/workspace/server/workspace-search.test.ts apps/cli/cmd/attached/plan-written.test.ts src/acp/managed-session.integration.test.ts src/cmd/plans/collaboration-commands.integration.test.ts
 ```
 
 These are planned test additions, not claims that the current suite proves package support. Use real package stores, registered Projects, Git repositories and disposable homes via existing package/Git/validation fixtures. Use `getHomeDir()`/`getCwd()` and `withProcessGlobalTestLock` around HOME/cwd mutation. Do not inject or re-baseline seams for owned persistence, lifecycle, registry or locks; keep `seams:check` intact.
@@ -135,7 +135,7 @@ These are planned test additions, not claims that the current suite proves packa
 
 Use `bun run workspace:dev` at `http://127.0.0.1:5173/dev` and `/dev/plan-review` for fixture visual checks only. The Astro CLI's [development server](https://docs.astro.build/en/reference/cli-reference/) is distinct from the real composed server.
 
-For persistence evidence, add a bounded runnable test/QA launcher beside the Workspace integration tests that uses `startWorkspaceServer` from `src/ui/workspace/server.js` with `mode: "owner"`, the real owner store and a registered disposable Git Project. Provision package data with existing internal admission; bind that admission at the real request boundary without exposing a production activation flag. Serve the built Workspace assets. This launcher is test-environment setup, not a replacement store or service. Record its exact command, port and `/projects/<projectId>/plans/<planId>` URL in implementation evidence; `workspace:remote` is not a local-owner substitute.
+For persistence evidence, add a bounded runnable test/QA launcher beside the Workspace integration tests that uses `startWorkspaceServer` from `apps/workspace/server.js` with `mode: "owner"`, the real owner store and a registered disposable Git Project. Provision package data with existing internal admission; bind that admission at the real request boundary without exposing a production activation flag. Serve the built Workspace assets. This launcher is test-environment setup, not a replacement store or service. Record its exact command, port and `/projects/<projectId>/plans/<planId>` URL in implementation evidence; `workspace:remote` is not a local-owner substitute.
 
 In a worktree-specific headed browser session, demonstrate registered Project -> Board/search -> Plan home -> document edit -> review -> continuation against that server. Use two tabs to show a stale decision rejected after the other tab saves; refresh and verify current text/revision, then restart/reconnect and verify persistence. Include the ordinary Core-opened browser review path, available separate documents, nested links, canonical Work Record access, and the unimported empty state without import side effects. Keep auth/registered-root checks active.
 

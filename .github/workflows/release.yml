@@ -38,6 +38,7 @@ jobs:
             prerelease: ${{ steps.metadata.outputs.prerelease }}
             make_latest: ${{ steps.metadata.outputs.make_latest }}
             astro_key: ${{ steps.build-key.outputs.value }}
+            mnemoteca_tag: ${{ steps.mnemoteca-tag.outputs.tag }}
 
         steps:
             - name: Checkout
@@ -50,6 +51,14 @@ jobs:
               uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: .bun-version
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen dependencies
               run: bun run install:locked
@@ -118,6 +127,16 @@ jobs:
               id: build-key
               run: echo "value=$(openssl rand -base64 32)" >> "$GITHUB_OUTPUT"
 
+            - name: Resolve pinned Stable Mnemoteca release tag
+              id: mnemoteca-tag
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  tag=$(gh api repos/RunWield/mnemoteca/releases/latest --jq '.tag_name')
+                  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid Stable Mnemoteca tag: $tag" >&2; exit 1; }
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
             - name: Detect existing release without hiding API failures
               if: ${{ !inputs.qualification_only }}
               id: existing
@@ -145,6 +164,7 @@ jobs:
             WLD_TEST_SHARD: ${{ matrix.shard }}/4
             WLD_TEST_CONCURRENCY: "4"
             WLD_TEST_FILE_TIMEOUT_MS: "900000"
+            MNEMOTECA_FTS_ONLY: "1"
 
         steps:
             - name: Checkout
@@ -157,6 +177,14 @@ jobs:
               uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: .bun-version
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen dependencies
               run: bun run install:locked
@@ -199,12 +227,27 @@ jobs:
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
                   mkdir -p "$HOME/.config/snip/filters"
-                  cp src/snip-filters/*.yaml "$HOME/.config/snip/filters/"
+                  snip_filters=packages/bundled-assets/snip-filters
+                  # Older immutable releases stored the same filters under src.
+                  if [ ! -d "$snip_filters" ]; then snip_filters=src/snip-filters; fi
+                  cp "$snip_filters"/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
+
+            - name: Restore Mnemoteca runtime
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      ${{ runner.temp }}/runwield-ci-bin/mnemoteca
+                      ~/.local/share/mnemoteca/lib
+                      ~/.local/share/mnemoteca/models
+                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-${{ needs.metadata.outputs.mnemoteca_tag }}
+                  restore-keys: |
+                      mnemoteca-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install latest Mnemoteca for Work Record integration tests
               env:
                   GH_TOKEN: ${{ github.token }}
+                  MNEMOTECA_TAG: ${{ needs.metadata.outputs.mnemoteca_tag }}
               run: bash scripts/install-ci-mnemoteca.sh
 
             - name: Run source-quality gate
@@ -270,6 +313,14 @@ jobs:
               with:
                   bun-version-file: .bun-version
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
               run: bun run install:locked
 
@@ -310,7 +361,10 @@ jobs:
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
                   mkdir -p "$HOME/.config/snip/filters"
-                  cp src/snip-filters/*.yaml "$HOME/.config/snip/filters/"
+                  snip_filters=packages/bundled-assets/snip-filters
+                  # Older immutable releases stored the same filters under src.
+                  if [ ! -d "$snip_filters" ]; then snip_filters=src/snip-filters; fi
+                  cp "$snip_filters"/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Run Golden TUI release gate
@@ -324,7 +378,9 @@ jobs:
                   fi
                   runner=scripts/run-tests.ts
                   if [ ! -f "$runner" ]; then runner=scripts/run-tests.js; fi
-                  bun "$runner" --isolated src/ui/tui/testing src/ui/tui/golden-scenarios --fail-fast --timings-file .ci-cache/golden-timings.json
+                  tui=apps/tui
+                  if [ ! -d "$tui" ]; then tui=src/ui/tui; fi
+                  bun "$runner" --isolated "$tui/testing" "$tui/golden-scenarios" --fail-fast --timings-file .ci-cache/golden-timings.json
 
             - name: Save Golden timing history
               if: always() && hashFiles('.ci-cache/golden-timings.json') != ''
@@ -378,6 +434,14 @@ jobs:
               uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: .bun-version
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen Bun dependencies
               run: bun run install:locked
@@ -447,6 +511,14 @@ jobs:
               uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: .bun-version
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen Bun dependencies
               run: bun run install:locked
@@ -520,6 +592,13 @@ jobs:
             - uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: tooling/.bun-version
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tooling/bun.lock', 'tooling/docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
             - name: Install frozen dependencies
               working-directory: tooling
               run: bun run install:locked

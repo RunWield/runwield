@@ -127,10 +127,10 @@ Historical documents and private execution inputs have separate lifetimes. Autom
 
 ### Plan persistence boundary
 
-The Plan store is a deep module with a public command/query interface at `src/plan-store/index.ts`. Its private
+The Plan store is a deep module with a public command/query interface at `@runwield/plans/store`. Its private
 implementation owns source selection, identity checks, lock ordering, revision checks, durable package and retained-copy
 writes, import continuation, and immutable input capture. Lifecycle policy remains in
-`src/shared/workflow/plan-lifecycle.ts`; the owner applies those rules to locked authoritative data and persists the result.
+`packages/plans/lifecycle.ts`; the owner applies those rules to locked authoritative data and persists the result.
 This separates policy from storage without creating two writers.
 
 Named operations express authoring, review decisions, lifecycle events, imports, resource authorization, and execution
@@ -149,7 +149,7 @@ Review acceptance and execution capture have different comparisons. Review toler
 reserved execution input retains exact bytes. Neither comparison permits instructions, links or execution policy to
 change without the corresponding review/readiness evidence.
 
-The [module contract](../../src/plan-store/README.md) documents supported operations, opaque strict-action versus fresh-read
+The [module contract](../../packages/plans/README.md) documents supported operations, opaque strict-action versus fresh-read
 contexts, the pre-admission runtime migration bridge, and explicit private/test membership. The mechanical CI boundary
 includes Workspace and forbids production fixture imports. Exact qualification exceptions preserve crash/corruption
 coverage without making private storage APIs available to consumers. Public-interface concurrency and stale-input tests

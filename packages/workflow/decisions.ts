@@ -5,6 +5,30 @@
 
 import type { PlanFrontMatter } from "@runwield/plans";
 import type { PlanWrittenEventPayload } from "./events.ts";
+import type { ValidationLocalCIResult } from "./host-contract.ts";
+
+/** Number of automated Engineer repair turns in one Quick Fix validation run. */
+export const QUICK_FIX_REPAIR_ATTEMPT_LIMIT = 3;
+
+/** The next action supported by the current verification result and repair count. */
+export type QuickFixMechanicalDecision =
+    | { kind: "blocked"; reason: string }
+    | { kind: "canceled" }
+    | { kind: "passed" }
+    | { kind: "attempt_limit" }
+    | { kind: "repair"; output: string };
+
+/** Interpret Mechanical Validation before the Session presents progress or starts a repair turn. */
+export function decideQuickFixMechanicalOutcome(
+    result: ValidationLocalCIResult,
+    repairAttempts: number,
+): QuickFixMechanicalDecision {
+    if (result.kind === "operational_failure") return { kind: "blocked", reason: result.failure.message };
+    if (result.kind === "canceled") return { kind: "canceled" };
+    if (result.exitCode === 0) return { kind: "passed" };
+    if (repairAttempts >= QUICK_FIX_REPAIR_ATTEMPT_LIMIT) return { kind: "attempt_limit" };
+    return { kind: "repair", output: result.output };
+}
 
 /** Describes how an execution turn ended so the caller can choose its next action. */
 export interface PostExecutionReport {

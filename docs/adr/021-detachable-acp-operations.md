@@ -7,7 +7,7 @@ status: proposed
 ## Context and Constraints
 
 `wld acp` runs its Session runtime in its own process. When the client closes the connection, `closeMachinery` in
-`src/acp/server.ts` cancels the active turn, waits for it to settle, and the process exits. A client restart during a
+`apps/cli/cmd/acp/server.ts` cancels the active turn, waits for it to settle, and the process exits. A client restart during a
 Plan execution therefore interrupts it.
 
 The owner requires that running work continue when an ACP client restarts. RunWield Remote, Desktop, and Factory need

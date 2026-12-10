@@ -4,7 +4,6 @@ import { isMissingExecutableError, captureForegroundProcess } from "@runwield/re
 import { open } from "node:fs/promises";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 /**
- * @module shared/workflow/git-snapshot
  * Git tree snapshots for workflow-scoped validation diffs.
  */
 

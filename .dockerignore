@@ -14,8 +14,11 @@ collaboration-secrets.json
 secrets.json
 **/secrets.json
 node_modules
-src/ui/workspace/node_modules
-src/ui/workspace/.astro
+apps/workspace/node_modules
+apps/workspace/.astro
+packages/resources/version.ts
+packages/resources/build-identity.ts
+src/shared/version.js
 .astro
 dist
 bin

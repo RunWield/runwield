@@ -53,7 +53,11 @@ import {
 import { inspectLocalHomeStore, readLocalHomeStore, withLocalProjectAction } from "./local-plan-owner.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
-import { requireRetainedCheckout, type RetainedCheckoutWriteSource } from "./retained-checkout.ts";
+import {
+    hasRetainedCheckoutSource,
+    requireRetainedCheckout,
+    type RetainedCheckoutWriteSource,
+} from "./retained-checkout.ts";
 import { StalePlanBodyError, StalePlanWriteError } from "./store-errors.ts";
 import type { PlanBodyResource } from "./checkout-plan-documents.ts";
 import { findPlanById, readLocalArchivedPlan } from "./project-plan-catalog.ts";
@@ -559,19 +563,22 @@ async function saveRetainedCheckoutDocument(
                         },
                     );
                 }
-                if (existing.kind === "not_found") {
-                    await atomicWriteTextFileIfAbsent(filePath, planDocumentMarkdown(withFm));
-                    await requestWorkspaceSearchRefresh(projects.checkout.primaryRoot(cwd));
-                } else {
-                    await writePlanMarkdownWithRevision(filePath, withFm, options.expectedRevision);
+                if (existing.kind === "loaded") {
+                    const revision = await writePlanMarkdownWithRevision(filePath, withFm, options.expectedRevision);
+                    return { path: filePath, planId: documentAttrs.planId, revision };
                 }
-                return { path: filePath, planId: documentAttrs.planId };
+                const document = planDocumentMarkdown(withFm);
+                const revision = await getPlanRevisionForText(document);
+                await atomicWriteTextFileIfAbsent(filePath, document);
+                await requestWorkspaceSearchRefresh(projects.checkout.primaryRoot(cwd));
+                return { path: filePath, planId: documentAttrs.planId, revision };
             }),
     );
 }
 
 interface CheckoutPlanBodyWrite extends CheckoutPlanSaveOptions {
     body: string;
+    expectedPlanId?: string;
     expectedBodyHash?: string;
 }
 
@@ -583,6 +590,9 @@ async function writeRetainedCheckoutBody(filePath: string, name: string, input: 
         if (current.kind === "not_found" && input.expectedRevision !== undefined)
             throw new StalePlanWriteError(input.expectedRevision, "missing");
         throw new PlanFileIssueError(current.path, current.kind, planIssueMessage(current));
+    }
+    if (input.expectedPlanId && current.attrs.planId !== input.expectedPlanId) {
+        throw new Error(`The Plan identity changed before writing ${name}.`);
     }
     if (input.expectedRevision === undefined) throw new Error(`Plan body write for ${name} requires expectedRevision.`);
     if (current.revision !== input.expectedRevision)
@@ -609,31 +619,43 @@ export async function savePlanProse(
     name: string,
     body: string,
     expectedRevision: string,
+    expectedPlanId?: string,
 ): Promise<string> {
-    return await checkoutPlanAccess.withWorkflow(cwd, name, async () => {
-        const owner = currentPackageProject();
-        if (owner) {
-            return await readLocalHomeStore(
-                cwd,
-                () =>
-                    projectPlanDocuments
-                        .forOwner(owner)
-                        .saveProse(name, body, expectedRevision, currentPackageSelection()),
-                () => {
-                    throw new StalePlanWriteError(expectedRevision, "missing");
-                },
-            );
-        }
-        return await saveRetainedCheckoutProse(cwd, name, body, expectedRevision);
-    });
+    return await checkoutPlanAccess.withWorkflow(
+        cwd,
+        name,
+        async () => {
+            const owner = currentPackageProject();
+            if (owner) {
+                return await readLocalHomeStore(
+                    cwd,
+                    () =>
+                        projectPlanDocuments
+                            .forOwner(owner)
+                            .saveProse(name, body, expectedRevision, currentPackageSelection()),
+                    () => {
+                        throw new StalePlanWriteError(expectedRevision, "missing");
+                    },
+                );
+            }
+            return await saveRetainedCheckoutProse(cwd, name, body, expectedRevision, expectedPlanId);
+        },
+        hasRetainedCheckoutSource(cwd) ? undefined : expectedPlanId,
+    );
 }
 
 /** Edit prose by saved name after the host has admitted the retained workflow. */
-async function saveRetainedCheckoutProse(cwd: string, name: string, body: string, expectedRevision: string) {
+async function saveRetainedCheckoutProse(
+    cwd: string,
+    name: string,
+    body: string,
+    expectedRevision: string,
+    expectedPlanId?: string,
+) {
     const location = storedCheckoutPlanLocation(cwd, name);
     if (isEpicArtifactPlanName(location.name)) throw new StalePlanWriteError(expectedRevision, "missing");
     const saved = await withPlanLock(cwd, location.name, () =>
-        writeRetainedCheckoutBody(location.path, location.name, { body, expectedRevision }),
+        writeRetainedCheckoutBody(location.path, location.name, { body, expectedRevision, expectedPlanId }),
     );
     return saved.revision;
 }

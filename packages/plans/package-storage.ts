@@ -34,6 +34,7 @@ import {
 } from "@runwield/resources/fs";
 import { syncDirectory } from "@runwield/resources/runtime-recovery-files";
 import { canonicalJson } from "@runwield/resources/canonical-json";
+import { withVerifiedStoreIdentity } from "./package-files.ts";
 import { plans, type PlanId, type PlanFrontMatter } from "./index.ts";
 import {
     ensurePackageDirectory,
@@ -118,6 +119,7 @@ export interface PackageDefinition {
     devServerHmr?: boolean;
     origin?: string;
     targetBranch?: string;
+    inheritEpicTargetBranch?: false;
     order?: number;
     userVerifiedAt?: string;
     userVerificationNote?: string;
@@ -571,6 +573,7 @@ function metadataFrom(value: PlanPackageMetadata): PlanPackageMetadata {
         "order",
         "frontend",
         "devServerHmr",
+        "inheritEpicTargetBranch",
         "tickets",
         "supersedes",
         "planDeviations",
@@ -583,6 +586,7 @@ function metadataFrom(value: PlanPackageMetadata): PlanPackageMetadata {
         packageDefinitionStrings.some((key) => key in definition && typeof definition[key] !== "string") ||
         ("affectedPaths" in definition && !strings(definition.affectedPaths)) ||
         ("order" in definition && !Number.isSafeInteger(definition.order)) ||
+        ("inheritEpicTargetBranch" in definition && definition.inheritEpicTargetBranch !== false) ||
         ["frontend", "devServerHmr"].some((key) => key in definition && typeof definition[key] !== "boolean")
     )
         fail("malformed_metadata", "Invalid package definition.");
@@ -1310,14 +1314,13 @@ export async function withPlanPackageCatalogDiscovery<T>(
 export async function withPlanPackageCatalogRead<T>(identity: ProjectIdentity, action: () => Promise<T>): Promise<T> {
     const paths = layout(identity);
     const catalogPath = join(paths.locks, "catalog.lock");
-    const read = async () => {
-        projects.launch.verifyAccountHome(identity);
-        projects.home.personalRoot(identity);
-        const result = await action();
-        projects.launch.verifyAccountHome(identity);
-        projects.home.personalRoot(identity);
-        return result;
-    };
+    const read = async () =>
+        await withVerifiedStoreIdentity(identity, async () => {
+            projects.home.personalRoot(identity);
+            const result = await action();
+            projects.home.personalRoot(identity);
+            return result;
+        });
     if (packageLocks.getStore()?.internal === paths.internal) return await read();
 
     for (;;) {
@@ -1424,10 +1427,15 @@ export async function readPlanPackageControllerState(
     return { ...evidence, ...metadata.controller };
 }
 
-function serializedReviewDefinition(packages: readonly PlanPackageMetadata[], ignoreCompletion: boolean): string {
+function serializedReviewDefinition(
+    packages: readonly PlanPackageMetadata[],
+    ignoreCompletion: boolean,
+    ignoreSummary = false,
+): string {
     return JSON.stringify(
         packages.map((metadata) => {
             const { status: _status, ...definition } = metadata.definition;
+            if (ignoreSummary) delete definition.summary;
             if (ignoreCompletion) {
                 delete definition.epicCompletionMode;
                 delete definition.epicDoneEnoughAt;
@@ -1453,10 +1461,38 @@ export function preservePlanDefinitionOrder(
     return before === after || canonicalJson(before) === canonicalJson(after) ? previous : candidate;
 }
 
+function withPlanDeviations(metadata: PlanPackageMetadata, count: number): PlanPackageMetadata {
+    const { planDeviations, ...definition } = metadata.definition;
+    // Keep the live key order for serializations that predate canonical JSON.
+    if (count === (planDeviations?.length ?? 0)) return metadata;
+    return {
+        ...metadata,
+        definition: count ? { ...definition, planDeviations: planDeviations!.slice(0, count) } : definition,
+    };
+}
+
+/**
+ * The user confirms each Plan deviation when execution records it, so it does not
+ * invalidate the reviewed definition. Deviations are append-only: the review
+ * digest matches the live list cut to the deviations that existed at review time.
+ */
+function familiesWithEarlierDeviations(packages: readonly PlanPackageMetadata[]): PlanPackageMetadata[][] {
+    return packages.reduce<PlanPackageMetadata[][]>(
+        (families, metadata) =>
+            families.flatMap((family) =>
+                Array.from({ length: (metadata.definition.planDeviations?.length ?? 0) + 1 }, (_, count) => [
+                    ...family,
+                    withPlanDeviations(metadata, count),
+                ]),
+            ),
+        [[]],
+    );
+}
+
 /** JSON key order is bookkeeping. Package and relationship order remain meaningful. */
 export function reviewedDefinitionHash(packages: readonly PlanPackageMetadata[]): string {
     return createHash("sha256")
-        .update(canonicalJson(serializedReviewDefinition(packages, true)))
+        .update(canonicalJson(serializedReviewDefinition(packages, true, true)))
         .digest("hex");
 }
 
@@ -1467,11 +1503,14 @@ export function canonicalReviewedDefinitionHash(
 ): string | undefined {
     const canonical = reviewedDefinitionHash(packages);
     if (retainedHash === canonical) return canonical;
-    for (const ignoreCompletion of [true, false]) {
-        const legacy = createHash("sha256")
-            .update(serializedReviewDefinition(packages, ignoreCompletion))
-            .digest("hex");
-        if (retainedHash === legacy) return canonical;
+    for (const family of familiesWithEarlierDeviations(packages)) {
+        const earlierHashes = [
+            canonicalJson(serializedReviewDefinition(family, true, true)),
+            canonicalJson(serializedReviewDefinition(family, true)),
+            serializedReviewDefinition(family, true),
+            serializedReviewDefinition(family, false),
+        ].map((serialized) => createHash("sha256").update(serialized).digest("hex"));
+        if (earlierHashes.includes(retainedHash)) return canonical;
     }
     return undefined;
 }

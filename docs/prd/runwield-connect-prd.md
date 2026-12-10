@@ -951,7 +951,7 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 
 ### Compatibility and honest availability
 
-**Scope and maturity:** The Core-owned [Compatibility Matrix](../../src/shared/attached/compatibility.ts) recognizes
+**Scope and maturity:** The Core-owned [Compatibility Matrix](../../packages/connect/compatibility.ts) recognizes
 Claude Code and Codex. Claude's tested entries and [host guide](../user-documentation/connect-claude-code.md) retain the
 source and permission limits in [Preview Acceptance](#preview-acceptance). Codex has no tested-version entries yet;
 policy coverage includes Codex `0.164.x` separately from its exact-run ledger. Protocol probes do not qualify a complete desktop or CLI
@@ -1142,10 +1142,10 @@ product semantics. Later adapters must reuse the host-neutral Core contract rath
 
 ### Preview Acceptance
 
-**Recorded evidence:** [Claude Code 2.1.303](../../src/attached/claude/acceptance/results/claude-code-2.1.303.json)
+**Recorded evidence:** [Claude Code 2.1.303](../../test-support/connect/claude/acceptance/results/claude-code-2.1.303.json)
 passes the 16-step headless journey and the extra lifecycle, safety, and provenance checks. The result identifies its
 Core commit, dirty-source digest, adapter contract, plugin version, and bypassed permissions in a throwaway repository.
-The [Compatibility Matrix](../../src/shared/attached/compatibility.ts) and
+The [Compatibility Matrix](../../packages/connect/compatibility.ts) and
 [Claude guide](../user-documentation/connect-claude-code.md) name exactly that tested version and its limits.
 
 Preview release also requires a complete default-permissions headed journey against the final source. The saved
@@ -1175,8 +1175,8 @@ separates native installed-package protocol checks from real ephemeral host skil
 Neither scope alone proves the desktop UI journey or permits a tested-version compatibility entry.
 
 Observed evidence is saved for Codex `0.164.0-alpha.11.1` at source `a2ff2ef73`: the
-[installed protocol summary](../../src/attached/codex/acceptance/results/codex-0.164.0-alpha.11.1-installed-protocol.json)
-and [source-skill summary](../../src/attached/codex/acceptance/results/codex-0.164.0-alpha.11.1-source-skill.json) both pass
+[installed protocol summary](../../test-support/connect/codex/acceptance/results/codex-0.164.0-alpha.11.1-installed-protocol.json)
+and [source-skill summary](../../test-support/connect/codex/acceptance/results/codex-0.164.0-alpha.11.1-source-skill.json) both pass
 their stated scopes. The live run uses explicit package configuration and full access in disposable repositories.
 Installed complete-workflow, desktop UI, default-permissions and stable-version qualification remain open.
 
@@ -1200,7 +1200,7 @@ A private transcript sentinel found in durable artifacts fails qualification eve
 
 ### Conversation acceptance
 
-[Automated conversation tests](../../src/shared/attached/conversation.test.ts) cover direct and routed roles through
+[Automated conversation tests](../../apps/cli/cmd/attached/conversation.test.ts) cover direct and routed roles through
 both MCP adapters, current overrides and Skills, settings inheritance, storage/privacy, replay, bound-Plan preservation,
 and selection of older open delivery work. These checks do not prove live host dialogue or native model selection.
 

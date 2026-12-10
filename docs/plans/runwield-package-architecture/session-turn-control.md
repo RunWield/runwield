@@ -40,7 +40,7 @@ returns it from `getActiveOnMessage()`. Passing `null` to `setActiveOnMessage()`
 handler with the prepared model request, persisted attachments where applicable, the current root Pi
 `SessionManager`, and the prompt's cancellation signal or managed operation's signal if available. If the turn
 rejects, Runtime follows its existing error and cancellation paths and settles the turn.
-[Host interface](../../../packages/session-runtime/host.ts) · [Activation](../../../src/shared/session/agent-switching.ts) ·
+[Host interface](../../../packages/session-runtime/host.ts) · [Activation](../../../packages/session-runtime/active-agent.ts) ·
 [Runtime turns](../../../packages/session-runtime/runtime/turns.ts)
 
 A result with only `kind: "complete"` ends the turn. With `executionToStart`, the managed prompt releases its
@@ -55,14 +55,14 @@ within the turn and reports the ordinary prompt result, including a replacement 
 The native handler implementation still lives in the application. It checks the root identity, runs the Agent,
 and dispatches follow-up Workflow actions from accepted tool outcomes. Runtime owns the handler slot and invocation.
 Workflow owns the validation outcome and Epic decision.
-[Native handler](../../../src/shared/session/agent-handler.ts)
+[Native handler](../../../packages/session-runtime/active-agent-handler.ts)
 
 ## Installed root Agent state
 
 `HostedSession` owns one installed root binding. The host builds and registers the backend, then records Agent
 selection in the existing transcript format. Before invoking the backend for a turn, the host reads the installed
 turn configuration, validates required tools, handles steering, and tracks request attempts.
-[Backend composition](../../../src/shared/session/session.ts)
+[Backend composition](../../../packages/session-runtime/native-session.ts)
 
 | Caller           | Interface                                                                                                        | Behavior                                                                                                                                                                                                                                                                          |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -84,7 +84,25 @@ The binding stays installed until its replacement is ready. Replacement clears t
 target and runs the registration's cleanup callback. For a native Pi root, the callback unsubscribes the RunWield
 Session event and metrics observers. In-flight work keeps its original backend. Closing the Session, including a
 TUI `/new` replacement, or dehydrating a managed Session detaches and disposes the backend installed at that point.
-[Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../src/shared/session/session.ts)
+[Hosted Session lifecycle](../../../packages/session-runtime/hosted-session.ts) · [Root installation](../../../packages/session-runtime/native-session.ts)
+
+## Native Agent turns
+
+Native callers use `runIsolatedAgentSession` through `@runwield/session-runtime/host/native-agent-turns` with
+the owning `HostedSession`. Session Runtime registers a foreground invocation as a transient Agent, attaches its observers, binds the
+request attempt and recording, dispatches the selected Pi or Claude CLI backend, and releases the Agent and
+observers on settlement. Background invocations use the same execution path without taking foreground
+ownership. The package's native Pi prompt runner also serves the installed root. It prepares images and
+late handoff steering, checks prompt capacity, and settles the request guard and event subscription.
+
+The native turn entry loads the package's [native Session composition](session-native-composition.md) when an
+isolated invocation or an in-memory Guide needs a backend. The Guide uses
+`@runwield/session-runtime/services`. The boundary check follows every runtime dependency of the native Epic
+gate and follows runtime and type dependencies from the native Session builders and tool bindings. It restricts
+the turn entry's module scope to imports, re-exports, functions, and types. A cold subprocess test checks that
+importing the turn entry leaves composition unloaded.
+[Native turn entry](../../../packages/session-runtime/native-agent-turns.ts) ·
+[Pi prompt runner](../../../packages/session-runtime/native-pi-prompt.ts)
 
 ## Native Pi Session events
 
@@ -92,7 +110,7 @@ Native hosts call `nativePiSessionEvents.attach(options: AttachNativePiSessionEv
 from `@runwield/session-runtime/host/native-session-events`. Attach once to each native Pi `AgentSession`.
 Root replacement detaches the previous subscription. An isolated invocation detaches its subscription before
 disposing its backend. This entry point is separate from the durable worker's Session Runtime entry.
-[Native host entry](../../../packages/session-runtime/native-session-events.ts) · [Native host composition](../../../src/shared/session/session.ts)
+[Native host entry](../../../packages/session-runtime/native-session-events.ts) · [Native host composition](../../../packages/session-runtime/native-session.ts)
 
 ```ts
 interface AttachNativePiSessionEventsOptions {
@@ -206,9 +224,9 @@ The pinned Pi SDK exposes manual compaction publicly. Native Session Runtime con
 automatic check and runner to this policy, preserving Pi's threshold and overflow reasons. Execution recording
 continues to observe those events and the saved entries. The manual `/compact` path uses the existing recorder.
 [Pair and request recovery](session-request-attempts-and-pair-checkpoints.md) ·
-[Pi host compaction tests](../../../src/shared/session/session-engineer-compaction.test.ts) ·
-[Pair transcript reload tests](../../../src/tools/__tests__/pair-checkpoint.test.ts) ·
-[Claude CLI capacity tests](../../../src/shared/session/claude-cli-execution.test.ts)
+[Pi host compaction tests](../../../test-support/integration/session/session-engineer-compaction.test.ts) ·
+[Pair transcript reload tests](../../../test-support/integration/tools/contracts/pair-checkpoint.test.ts) ·
+[Claude CLI capacity tests](../../../test-support/integration/session/claude-cli-execution.test.ts)
 
 ## Delivery and recall
 
@@ -218,7 +236,7 @@ The backend controls when it accepts or consumes the message. Runtime uses backe
 delivery and settlement to publish `queued`, `consumed`, and `dequeued` events. While an Agent changes, HostedSession
 holds the input in submission order. A terminal Workflow event clears the captured outgoing backend queue after the
 handoff has recorded pending steering.
-[Runtime queues](../../../packages/session-runtime/runtime/queues.ts) · [Workflow handoff](../../../src/shared/session/root-workflow-turn.ts)
+[Runtime queues](../../../packages/session-runtime/runtime/queues.ts) · [Workflow handoff](../../../packages/session-runtime/root-workflow-turn.ts)
 
 Only a directly exposed streaming root receives live background completions. A wrapped Claude CLI root uses a
 managed follow-up. Foreground Claude CLI steering, targeted recall, and cancellation use its live backend.

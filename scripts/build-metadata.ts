@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { lstat, readdir, readFile } from "node:fs/promises";
 
 export const REMOTE_PROTOCOL_VERSION = 1;
-export const BUILD_IDENTITY_PATH = "src/shared/build-identity.js";
+export const BUILD_VERSION_PATH = "packages/resources/version.ts";
+export const BUILD_IDENTITY_PATH = "packages/resources/build-identity.ts";
 export const BUILD_METADATA_SCHEMA = 1;
 
 // Capture first-party sources, generated workspace resources, config/lock and
@@ -13,11 +14,19 @@ export const BUILD_METADATA_SCHEMA = 1;
 // identifies resolved dependencies; their locally installed bytes are not a
 // portable identity across npm installations/platforms.
 const INPUTS = [
-    "src",
+    "runtime-root.ts",
+    "apps/cli",
+    "apps/plan-server",
+    "apps/tui",
+    "apps/workspace",
     "scripts",
     "packages/acp",
     "packages/agents",
+    "packages/browser-review",
     "packages/bundled-assets",
+    "packages/connect",
+    "packages/design-system",
+    "packages/owner-coordination",
     "packages/parsing",
     "packages/pi-ai",
     "packages/plans",
@@ -27,7 +36,10 @@ const INPUTS = [
     "packages/session-files",
     "packages/session-runtime",
     "packages/tools",
+    "packages/terminal-theme",
     "packages/workflow",
+    "packages/workflow-presentation",
+    "plugins",
     "third_party/plannotator/packages",
     "brand",
     "packaging/remote/tested-dependencies.json",
@@ -38,10 +50,14 @@ const INPUTS = [
     "tsconfig.json",
     "tsconfig.bun.json",
     "config.schema.json",
-    "image-resize-worker.ts",
     "node_modules/@earendil-works/pi-coding-agent/dist/utils",
 ];
-const EXCLUDED = new Set([BUILD_IDENTITY_PATH, "src/shared/version.js"]);
+const EXCLUDED = new Set([
+    BUILD_IDENTITY_PATH,
+    BUILD_VERSION_PATH,
+    "src/shared/version.js",
+    "src/shared/build-identity.js",
+]);
 const encoder = new TextEncoder();
 
 export async function sha256Bytes(bytes: Uint8Array): Promise<string> {

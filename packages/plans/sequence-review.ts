@@ -2,10 +2,12 @@ import {
     recordCommittedCheckoutTransition,
     type CommittedCheckoutTransition,
 } from "@runwield/workflow-metrics-journal/checkout-transition";
+import { checkoutPlanAccess } from "./checkout-access.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import { loadPlanActionEvidence } from "./workflow-action-observations.ts";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { readExactRetainedPlanMarkdown, writeExactRetainedPlanMarkdown } from "./checkout-markdown.ts";
@@ -25,6 +27,7 @@ import {
     resolveSiblingChildPlanDependencyStates,
 } from "./format.ts";
 import { plans } from "./index.ts";
+import type { ProjectStoreIdentity } from "@runwield/projects";
 import {
     buildPlanEventUpdates,
     reopensReviewOnEdit,
@@ -33,9 +36,11 @@ import {
 } from "./lifecycle.ts";
 import {
     sameReviewControllerEvidence,
+    sequenceApprovalMeaning,
     sequenceMemberStillMatches,
     sequenceReviewBody,
     sequenceReviewFreshness,
+    type SequenceApprovalObservation,
     type SequenceReviewDocument,
 } from "./live-review.ts";
 import { selectedPackage, updatePackageWorkflowMetadata } from "./lifecycle-metadata.ts";
@@ -48,7 +53,7 @@ import { listPlanPackages } from "./package-storage.ts";
 import type { PlanTextLoaded } from "./project-plan-catalog.ts";
 import { projectPlanDocuments } from "./project-plan-documents.ts";
 import { projectPlanFiles, type ReviewDocumentEquivalence } from "./project-plan-files.ts";
-import { currentPackageSelection } from "./project-workflow-scope.ts";
+import { currentPackageSelection, samePackageWorkflowOwner } from "./project-workflow-scope.ts";
 import { resolvePlanQuestions } from "./questions.ts";
 import { loadReviewFeedbackImages } from "./review-images.ts";
 import { reviewSourceStillMatches } from "./review-markdown.ts";
@@ -77,14 +82,39 @@ import {
     type RetainedSequenceMember,
 } from "./retained-sequence-journal.ts";
 
-export {
-    isRetainedSequenceJournal,
-    reconcileRetainedSequenceJournal,
-    recoverRetainedSequenceReviewReceipt,
-    retainedPlanReviewReceiptDirectory,
-} from "./retained-sequence-journal.ts";
-
 const UNSTARTED = new Set(["draft", "approved", "ready_for_work", "ready_for_decomposition"]);
+
+/** The documents are readable, but their current family cannot authorize the former review. */
+export class SequenceFamilyChangedError extends Error {}
+
+interface SequenceExecutionAdmission {
+    owner: ProjectStoreIdentity;
+    planId: string;
+    operationId: string;
+}
+
+const executionAdmission = new AsyncLocalStorage<SequenceExecutionAdmission>();
+
+/** Keep the checked family authority available until its selected attempt is reserved. */
+export function withSequenceExecutionInput<Result>(
+    admission: SequenceExecutionAdmission,
+    run: () => Promise<Result>,
+): Promise<Result> {
+    return executionAdmission.run(admission, run);
+}
+
+/** Use current equivalent bytes only for the attempt admitted by the Sequence owner. */
+export function isAdmittedSequenceExecutionInput(planId: string, attemptId: string): boolean {
+    const source = executionAdmission.getStore();
+    const current = currentPackageSelection()?.identity;
+    return Boolean(
+        source &&
+        current &&
+        samePackageWorkflowOwner(source.owner, current) &&
+        source.planId === planId &&
+        source.operationId === attemptId,
+    );
+}
 
 type SequenceMember = PlanTextLoaded & { name: string };
 type SequenceMemberIdentity = Pick<SequenceMember, "name" | "attrs">;
@@ -92,7 +122,9 @@ type SequenceMemberIdentity = Pick<SequenceMember, "name" | "attrs">;
 export function assertSequenceMemberAvailable(plan: SequenceMemberIdentity): void {
     assertSharedPlanWriteAllowed(plan.attrs);
     if (!UNSTARTED.has(plan.attrs.status) || plan.attrs.worktreeId) {
-        throw new Error(`Plan ${plan.name} has already started or is on hold. Use its ordinary review/recovery flow.`);
+        throw new SequenceFamilyChangedError(
+            `Plan ${plan.name} has already started or is on hold. Use its ordinary review/recovery flow.`,
+        );
     }
 }
 
@@ -101,21 +133,30 @@ export function assertSequenceMembers(
     parent: SequenceMemberIdentity,
     children: SequenceMemberIdentity[],
 ): void {
-    if (!isSequencePlan(parent.attrs)) throw new Error("Grouped review requires PROJECT type: sequence.");
-    if (!children.length) throw new Error("Write every child Plan before submitting the Sequence; it has no children.");
+    if (!isSequencePlan(parent.attrs))
+        throw new SequenceFamilyChangedError("Grouped review requires PROJECT type: sequence.");
+    if (!children.length)
+        throw new SequenceFamilyChangedError(
+            "Write every child Plan before submitting the Sequence; it has no children.",
+        );
     let previousOrder = 0;
     const identities = new Set<string>(parent.attrs.planId ? [parent.attrs.planId] : []);
     const earlier = new Set<string>();
     for (const child of children) {
         if (child.attrs.classification !== "PLANNED_CHANGE") {
-            throw new Error(`Sequence child ${child.name} must be a PLANNED_CHANGE, not another PROJECT.`);
+            throw new SequenceFamilyChangedError(
+                `Sequence child ${child.name} must be a PLANNED_CHANGE, not another PROJECT.`,
+            );
         }
         const order = child.attrs.order;
         if (!Number.isInteger(order) || order === undefined || order <= previousOrder) {
-            throw new Error(`Sequence child ${child.name} needs a unique positive order matching execution order.`);
+            throw new SequenceFamilyChangedError(
+                `Sequence child ${child.name} needs a unique positive order matching execution order.`,
+            );
         }
         previousOrder = order;
-        if (child.attrs.planId && identities.has(child.attrs.planId)) throw new Error("Duplicate Plan ID in Sequence.");
+        if (child.attrs.planId && identities.has(child.attrs.planId))
+            throw new SequenceFamilyChangedError("Duplicate Plan ID in Sequence.");
         if (child.attrs.planId) identities.add(child.attrs.planId);
         const dependencies = resolveSiblingChildPlanDependencyStates(
             planName,
@@ -123,7 +164,7 @@ export function assertSequenceMembers(
             children,
         );
         if (dependencies.some((dependency) => !dependency.planName || !earlier.has(dependency.planName))) {
-            throw new Error(
+            throw new SequenceFamilyChangedError(
                 `Child ${child.name} has a missing, ambiguous or forward dependency. Depend only on earlier children.`,
             );
         }
@@ -136,15 +177,18 @@ async function packageSequenceMembers(planName: string): Promise<SequenceMember[
     const owner = projectPlanFiles.forOwner(selection.identity);
     const requireMember = async (name: string): Promise<SequenceMember> => {
         const plan = await owner.readActiveWorkflowByName(name);
-        if (plan.kind !== "loaded") {
-            throw new Error(`Plan not found: ${name}. Write every child before submitting the Sequence.`);
+        if (plan.kind === "not_found") {
+            throw new SequenceFamilyChangedError(
+                `Plan not found: ${name}. Write every child before submitting the Sequence.`,
+            );
         }
         const member = { ...plan, name };
         assertSequenceMemberAvailable(member);
         return member;
     };
     const parent = await requireMember(planName);
-    if (!isSequencePlan(parent.attrs)) throw new Error("Grouped review requires PROJECT type: sequence.");
+    if (!isSequencePlan(parent.attrs))
+        throw new SequenceFamilyChangedError("Grouped review requires PROJECT type: sequence.");
     const catalog = await listPlanPackages(selection.identity);
     if (catalog.issues.length) throw new Error(catalog.issues[0].message);
     const children = (
@@ -162,62 +206,88 @@ async function packageSequenceMembers(planName: string): Promise<SequenceMember[
     return [parent, ...members];
 }
 
+/** Read the family while the caller holds its canonical catalog admission. */
+async function readPackageSequenceDocuments(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
+    const selection = currentPackageSelection()!;
+    const owner = projectPlanFiles.forOwner(selection.identity);
+    return await withProjectRuntimeReadScope(async () => {
+        const documents: SequenceReviewDocument[] = [];
+        for (const member of await packageSequenceMembers(planName)) {
+            const planId = member.attrs.planId;
+            if (!planId) throw new Error("Plan action evidence check failed.");
+            if (await checkoutPlanAccess.readExecutionAttemptId(cwd, planId))
+                throw new SequenceFamilyChangedError(`Plan ${member.name} has an execution attempt; use recovery.`);
+            const registry = await readPlanActionWorktreeEvidence(cwd, planId);
+            if (registry.kind !== "ok")
+                throw new Error(
+                    /[/\\]|[A-Za-z]:/.test(registry.message) ? "Plan action evidence check failed." : registry.message,
+                );
+            if (registry.live)
+                throw new SequenceFamilyChangedError(`Plan ${member.name} has an execution attempt; use recovery.`);
+            const resource = await owner.readResource({ planId });
+            if (resource.readAvailability?.kind === "pending")
+                throw new Error(
+                    resource.readAvailability.message ||
+                        "Workflow details pending. Load this Plan to prepare its workflow.",
+                );
+            const policy = resolvePlanExecutionPolicy(member.attrs);
+            if (documents.length && !policy.ok)
+                throw new SequenceFamilyChangedError(`Invalid child policy: ${policy.error}`);
+            documents.push({
+                planId,
+                planName: member.name,
+                planPath: member.path,
+                plan: member.markdown,
+                revision: member.revision,
+                frontmatter: member.attrs,
+                ...(policy.ok && {
+                    executionAgent: policy.policy.executionAgent,
+                    collaborationRecommendation: policy.policy.collaborationRecommendation,
+                }),
+            });
+        }
+        return documents;
+    });
+}
+
 /** Capture the complete package review set and the retained input for each tab. */
 export async function snapshotPackageSequenceReview(cwd: string, planName: string): Promise<SequenceReviewDocument[]> {
     const selection = currentPackageSelection()!;
     const owner = projectPlanFiles.forOwner(selection.identity);
     return await owner.withFamilyLocks(
         [planName],
-        () =>
-            withProjectRuntimeReadScope(async () => {
-                const documents: SequenceReviewDocument[] = [];
-                for (const member of await packageSequenceMembers(planName)) {
-                    const planId = member.attrs.planId;
-                    if (!planId) throw new Error("Plan action evidence check failed.");
-                    const registry = await readPlanActionWorktreeEvidence(cwd, planId);
-                    if (registry.kind !== "ok") {
-                        throw new Error(
-                            /[/\\]|[A-Za-z]:/.test(registry.message)
-                                ? "Plan action evidence check failed."
-                                : registry.message,
-                        );
-                    }
-                    const resource = await owner.readResource({ planId });
-                    if (resource.readAvailability?.kind === "pending") {
-                        throw new Error(
-                            resource.readAvailability.message ||
-                                "Workflow details pending. Load this Plan to prepare its workflow.",
-                        );
-                    }
-                    if (registry.live) throw new Error(`Plan ${member.name} has an execution attempt; use recovery.`);
-                    const policy = resolvePlanExecutionPolicy(member.attrs);
-                    if (documents.length && !policy.ok) throw new Error(`Invalid child policy: ${policy.error}`);
-                    const input = await owner.captureReviewInput(member.name, selection);
-                    const packageInput = {
-                        ...input,
-                        reviewDocumentsRevision: await owner.reviewInputDocumentsRevision(input),
-                        reviewWorkflowRevision: await owner.reviewWorkflowRevision(member.name, selection),
-                    };
-                    const document: SequenceReviewDocument = {
-                        planId,
-                        planName: member.name,
-                        planPath: member.path,
-                        plan: member.markdown,
-                        packageInput,
-                        revision: member.revision,
-                        frontmatter: member.attrs,
-                        ...(policy.ok
-                            ? {
-                                  executionAgent: policy.policy.executionAgent,
-                                  collaborationRecommendation: policy.policy.collaborationRecommendation,
-                              }
-                            : {}),
-                    };
-                    documents.push({ ...document, reviewRevision: sequenceReviewFreshness(document) });
-                }
-                return documents;
-            }),
+        async () => {
+            const documents = await readPackageSequenceDocuments(cwd, planName);
+            const snapshots: SequenceReviewDocument[] = [];
+            for (const document of documents) {
+                const input = await owner.captureReviewInput(document.planName, selection);
+                const packageInput = {
+                    ...input,
+                    reviewDocumentsRevision: await owner.reviewInputDocumentsRevision(input),
+                    reviewWorkflowRevision: await owner.reviewWorkflowRevision(document.planName, selection),
+                };
+                const reviewed = { ...document, packageInput };
+                snapshots.push({ ...reviewed, reviewRevision: sequenceReviewFreshness(reviewed) });
+            }
+            return snapshots;
+        },
         selection,
+    );
+}
+
+/** Observe current review meaning under the caller's admission without freezing new inputs. */
+export async function observePackageSequenceApproval(
+    cwd: string,
+    planName: string,
+): Promise<SequenceApprovalObservation[]> {
+    const selection = currentPackageSelection()!;
+    const owner = projectPlanFiles.forOwner(selection.identity);
+    const documents = await readPackageSequenceDocuments(cwd, planName);
+    return await Promise.all(
+        documents.map(async (document) => ({
+            document,
+            packageDocuments: await owner.observeReviewDocuments(document.planName, selection),
+        })),
     );
 }
 
@@ -252,14 +322,16 @@ async function captureRetainedSequenceReview(
     return await withProjectRuntimeReadScope(async () => {
         const names = [planName, ...(await retainedChildNames(cwd, planName))];
         if (names.length !== lockedNames.length || names.some((name, index) => name !== lockedNames[index]))
-            throw new Error("Sequence membership or order changed. Refresh the complete review.");
+            throw new SequenceFamilyChangedError("Sequence membership or order changed. Refresh the complete review.");
         const members: SequenceMember[] = [];
         for (const name of names) {
             const plan = await readCheckoutPlan(cwd, name);
             if (plan.kind !== "loaded") {
                 if (plan.kind === "malformed" || plan.kind === "unreadable") throw plan.error;
                 if (plan.kind === "not_file") throw new Error(plan.message);
-                throw new Error(`Plan not found: ${name}. Write every child before submitting the Sequence.`);
+                throw new SequenceFamilyChangedError(
+                    `Plan not found: ${name}. Write every child before submitting the Sequence.`,
+                );
             }
             const member = { ...plan, name };
             assertSequenceMemberAvailable(member);
@@ -272,11 +344,14 @@ async function captureRetainedSequenceReview(
             if (observed.kind !== "success") throw new Error(observed.message);
             const worktree = observed.evidence;
             if (worktree.planId !== member.attrs.planId)
-                throw new Error(`Plan ${member.name} changed identity while opening the Sequence review.`);
+                throw new SequenceFamilyChangedError(
+                    `Plan ${member.name} changed identity while opening the Sequence review.`,
+                );
             if (worktree.worktree.kind !== "none")
-                throw new Error(`Plan ${member.name} has an execution attempt; use recovery.`);
+                throw new SequenceFamilyChangedError(`Plan ${member.name} has an execution attempt; use recovery.`);
             const policy = resolvePlanExecutionPolicy(member.attrs);
-            if (documents.length && !policy.ok) throw new Error(`Invalid child policy: ${policy.error}`);
+            if (documents.length && !policy.ok)
+                throw new SequenceFamilyChangedError(`Invalid child policy: ${policy.error}`);
             const document: SequenceReviewDocument = {
                 planId: worktree.planId,
                 planName: member.name,
@@ -556,6 +631,7 @@ async function prepareSequenceReviewResult(
     { cwd, documents, decision }: SequenceReviewCommit,
     edits: PlanSequenceDocumentDecision[],
     writes: SequenceReviewWrites,
+    approvedDocuments: SequenceApprovalObservation[],
 ): Promise<SequenceReviewResult> {
     const feedback = [
         decision.feedback,
@@ -573,12 +649,29 @@ async function prepareSequenceReviewResult(
     const execute = decision.approved && decision.approvalAction === "run";
     const childPlanId = plans.identity.parse(first.doc.planId);
     if (execute && !childPlanId) throw new Error("First Sequence child has no saved Plan ID.");
+    const approvalOperationId = decision.approved ? captureBatchOperation()?.operationId : undefined;
     return {
         approved: decision.approved === true,
         ...(decision.conversationTurn && { conversationTurn: true }),
         feedback,
         approvalAction: decision.approvalAction,
         revision: parent.revision,
+        ...(approvalOperationId && { approvalOperationId }),
+        ...(execute && {
+            approvalMembers: writes.map(({ doc, revision }, index) => {
+                const planId = plans.identity.parse(doc.planId);
+                if (!planId) throw new Error(`Sequence member ${doc.planName} has no saved Plan ID.`);
+                const observation = approvedDocuments[index];
+                const meaningVersion = observation.packageDocuments ? "reviewed-markdown" : undefined;
+                return {
+                    planId,
+                    planName: doc.planName,
+                    revision,
+                    meaning: sequenceApprovalMeaning(observation, meaningVersion),
+                    ...(meaningVersion && { meaningVersion }),
+                };
+            }),
+        }),
         workflowOutcome: {
             outcome: execute
                 ? "approved_execute"
@@ -690,7 +783,6 @@ async function commitRetainedSequenceReview(request: SequenceReviewCommit): Prom
                     );
                 }
                 for (const [index, write] of writes.entries()) write.revision = members[index].afterRevision;
-                const result = await prepareSequenceReviewResult({ ...request, decision }, edits, writes);
                 const updated = await captureRetainedSequenceReview(cwd, parent.planName, names);
                 if (!sameSequenceMemberOrder(updated, documents)) {
                     throw new Error("Sequence membership or order changed before acceptance.");
@@ -701,6 +793,12 @@ async function commitRetainedSequenceReview(request: SequenceReviewCommit): Prom
                     }
                 }
                 await proveRetainedSequenceMembers(cwd, members, "after");
+                const result = await prepareSequenceReviewResult(
+                    { ...request, decision },
+                    edits,
+                    writes,
+                    updated.map((document) => ({ document })),
+                );
                 retainSequenceOperationResult(result);
                 const proof = retainedSequenceAccepted(cwd, members, intent?.operationId ?? toolCallId, intent);
                 completedEffects.push({
@@ -854,7 +952,16 @@ async function commitPackageSequenceReview(request: SequenceReviewCommit): Promi
                     afterRevision: write.revision,
                 })),
             });
-            const accepted = await prepareSequenceReviewResult({ ...request, decision }, edits, writes);
+            const approvedDocuments =
+                decision.approved && decision.approvalAction === "run"
+                    ? await observePackageSequenceApproval(cwd, parent.planName)
+                    : [];
+            const accepted = await prepareSequenceReviewResult(
+                { ...request, decision },
+                edits,
+                writes,
+                approvedDocuments,
+            );
             if (decision.approved) {
                 const members = await packageSequenceMembers(parent.planName);
                 if (
@@ -892,6 +999,9 @@ async function commitPackageSequenceReview(request: SequenceReviewCommit): Promi
 
 /** Apply the displayed Sequence decision under its owner and record a new commit before returning its handoff. */
 export async function commitSequenceReview(request: SequenceReviewCommit): Promise<SequenceReviewResult> {
+    const { cwd, documents } = request;
+    if (documents[0] && checkoutPlanAccess.requiresWorkflow(cwd))
+        return await checkoutPlanAccess.withWorkflow(cwd, documents[0].planName, () => commitSequenceReview(request));
     const { review, commit } = currentPackageSelection()
         ? await commitPackageSequenceReview(request)
         : await commitRetainedSequenceReview(request);

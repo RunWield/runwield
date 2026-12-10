@@ -1,7 +1,7 @@
 # RunWield mascot concept
 
 The owner approved the animation family and its TUI/Workspace integration. Production one-bit frames live in
-`src/ui/mascot/frames.ts`; `loops/preview.html` remains the interactive study. The generated concept sheets below are
+`packages/bundled-assets/mascot/frames.ts`; `loops/preview.html` remains the interactive study. The generated concept sheets below are
 historical references.
 
 ## Shared character

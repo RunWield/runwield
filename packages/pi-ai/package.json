@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./model-readiness": "./model-readiness.ts",
         ".": "./index.ts",
         "./invocation-models": "./invocation-models.ts",
         "./coding-agent": "./coding-agent.ts",

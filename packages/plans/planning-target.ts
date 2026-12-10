@@ -1,6 +1,7 @@
 import { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { resolvePublicationUpstream } from "@runwield/project-runtime/git-upstream";
+import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
 import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { projects } from "@runwield/projects";
@@ -16,6 +17,8 @@ export interface PlanningPlanAttributes {
     planId?: string;
     /** Branch recorded when the Plan was created. */
     targetBranch?: string;
+    /** An Epic child with independently selected delivery. */
+    inheritEpicTargetBranch?: false;
     /** Updated delivery branch, which takes precedence when present. */
     deliveryBranch?: string;
 }
@@ -53,10 +56,7 @@ async function readLocalPlanningTarget(projectRoot: string, branch: string, targ
 }
 
 async function prepareExistingTargetSnapshot(projectRoot: string, targetBranch: string) {
-    const branch = targetBranch.trim().replace(/^origin\//, "");
-    if (!branch || branch === "HEAD" || branch.startsWith("refs/")) {
-        throw new Error(`Invalid target branch name: ${targetBranch}`);
-    }
+    const branch = await resolveTargetBranchName(projectRoot, targetBranch);
     const upstream = await resolvePublicationUpstream(projectRoot, branch);
     if (upstream) {
         const fetched = await captureForegroundProcess("git", {

@@ -1,2 +1,2 @@
 /** Preview and runtime deliberately share the same approved artwork. */
-export * from "../../../src/ui/mascot/frames.ts";
+export * from "../../../packages/bundled-assets/mascot/frames.ts";

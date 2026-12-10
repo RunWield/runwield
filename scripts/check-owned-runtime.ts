@@ -1,6 +1,6 @@
-/** Reject executable Deno APIs in first-party code, including tooling outside src/scripts. */
+/** Check the first-party runtime and repository layout. */
 import ts from "typescript";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listCiFiles } from "./ci-files.ts";
@@ -111,6 +111,16 @@ export function auditRuntimeSource(source: string, file: string): RuntimeDiagnos
 
 export async function checkOwnedRuntime(root: string): Promise<RuntimeDiagnostic[]> {
     const diagnostics: RuntimeDiagnostic[] = [];
+    const retiredRoot = await lstat(join(root, "src")).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+    });
+    if (retiredRoot) {
+        diagnostics.push({
+            file: "src",
+            line: 1,
+            message: "Root src is retired. Place files with their owning app or package.",
+        });
+    }
     const files = await listCiFiles(root);
     for (const file of files.filter((file) => /\.(?:[cm]?[jt]sx?|astro|html)$/.test(file))) {
         diagnostics.push(...auditRuntimeSource(await readFile(join(root, file), "utf8"), file));
@@ -140,5 +150,5 @@ if (import.meta.main) {
     const diagnostics = await checkOwnedRuntime(dirname(dirname(fileURLToPath(import.meta.url))));
     for (const diagnostic of diagnostics) console.error(`${diagnostic.file}:${diagnostic.line}: ${diagnostic.message}`);
     if (diagnostics.length) process.exitCode = 1;
-    else console.log("Owned runtime audit passed: no Deno APIs, executable defaults, or registry imports.");
+    else console.log("Owned runtime and repository layout audit passed.");
 }

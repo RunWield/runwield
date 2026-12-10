@@ -1,6 +1,6 @@
 /** Native Git Bash access for tests of the project's actual POSIX scripts. */
 import { platform } from "node:process";
-import { findWindowsBashPath } from "../src/shared/windows-bash.ts";
+import { findWindowsBashPath } from "@runwield/resources/windows-bash";
 
 export function bashFixtureExecutable(): string {
     if (platform !== "win32") return "/bin/bash";

@@ -79,7 +79,7 @@ usage, and relevant configuration. Group them by capability. Proposed names use 
 and `dev.runwield/workspace` capability metadata; exact schemas belong to implementation planning. Do not publish
 unimplemented methods or reinterpret a standard method to carry incompatible semantics.
 
-Map extensions to existing Core owners. Move reusable domain orchestration out of `src/ui/workspace/server/` when the
+Map extensions to existing Core owners. Move reusable domain orchestration out of `apps/workspace/server/` when the
 ACP server needs it; never introduce a dependency from Core or ACP back into the Workspace UI. Preserve request
 receipts, expected generations/revisions, access checks, and cancellation settlement at the authoritative owner.
 Transport request IDs alone do not provide durable mutation deduplication.

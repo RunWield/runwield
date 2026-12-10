@@ -1,0 +1,519 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { assertRecoveryWorktreeIsManaged, resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
+import { stat as fsStat } from "node:fs/promises";
+/**
+ * @module cmd/load-plan/plan-recovery-worktree
+ * Reading, reporting on, and detaching the worktree generation a Plan records.
+ *
+ * Recovery's job is Plans whose recorded execution metadata is partial or stale,
+ * so everything here tolerates missing fields — and refuses, loudly, where a
+ * missing field would make a destructive action unsafe.
+ */
+
+import { refreshPlanExecutionReference, reopenPlanReview } from "@runwield/plans/checkout-recovery";
+import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
+
+import { workflowValidationContext } from "@runwield/workflow/validation-execution-context";
+import {
+    buildPlanRecoveryUserMessage,
+    buildValidationRecoveryNotice,
+    planRecoveryMessage,
+} from "@runwield/workflow/decisions";
+import { getWorkflowDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeStatus } from "@runwield/project-runtime/retained-worktree-git";
+
+import { buildPlanSummary } from "@runwield/workflow/plan-summary";
+
+import { enterProjectRuntime } from "@runwield/project-runtime/layout";
+
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanStatus } from "@runwield/plans/lifecycle";
+import type { UiAPI } from "../../../tui/api.ts";
+import type { PlanSessionSurface } from "./plan-session-types.ts";
+import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
+
+/**
+ * The minimum a Plan has to carry for recovery to reason about its worktree.
+ *
+ * Deliberately not the whole Plan: the lookups below run against Plans loaded
+ * for their Front Matter alone, with no body read.
+ */
+export interface RecoveryPlanRef {
+    planName: string;
+    attrs: PlanFrontMatter;
+    revision?: string;
+}
+
+/** A Plan with enough loaded to render a recovery report. */
+export interface RecoverablePlan extends RecoveryPlanRef {
+    path?: string;
+    body: string;
+    markdown?: string;
+}
+
+/**
+ * The execution context recovery reads, whether it was reconstructed from the
+ * Plan's own metadata or resolved fresh. Both shapes are read the same way here.
+ */
+export interface RecoveryExecutionContext {
+    executionMode?: "worktree" | "non_git_in_place" | null;
+    executionCwd?: string | null;
+    baselineTree?: string | null;
+    worktreeId?: string | null;
+    worktreeBranch?: string | null;
+    worktreeBaseBranch?: string | null;
+}
+
+/** The execution workflow recovery re-attaches to the session. */
+export interface RecoveryWorkflowState {
+    planName: string;
+    triageMeta: PlanFrontMatter;
+    executionAgent: "engineer" | "frontend-engineer";
+    projectRoot: string;
+    executionMode?: "worktree" | "non_git_in_place";
+    executionCwd?: string;
+    baselineTree?: string;
+    worktreeId?: string;
+    worktreeBranch?: string;
+    worktreeBaseBranch?: string;
+    nonGitInPlace?: boolean;
+}
+
+/** Everything `reopenPlanForReview` needs to detach a Plan from its generation. */
+export interface ReopenPlanForReviewOptions {
+    projectRoot: string;
+    plan: RecoveryPlanRef;
+    currentStatus: PlanStatus;
+    worktreeContext?: RecoveryWorktreeContext | null;
+    session: PlanSessionSurface;
+}
+
+/**
+ * @param {string} projectRoot
+ * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
+ * @returns {Promise<RecoveryWorktreeContext | null>}
+ */
+
+/**
+ * @param {string} projectRoot
+ * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter, revision?: string }} plan
+ * @param {RecoveryWorktreeContext | null} context
+ * @returns {Promise<import('@runwield/plans').PlanFrontMatter>}
+ */
+export async function persistRecoveredWorktreeMetadata(
+    projectRoot: string,
+    plan: RecoveryPlanRef,
+    context: RecoveryWorktreeContext | null,
+): Promise<PlanFrontMatter> {
+    if (!context) return plan.attrs;
+    // A validated Plan deliberately drops attempt pointers. The registry remains
+    // publication authority until upstream verification and cleanup complete.
+    if (plan.attrs.status === "validated") return plan.attrs;
+    if (!context.id || plan.attrs.worktreeId) return plan.attrs;
+    return await refreshPlanExecutionReference(projectRoot, plan.planName, context.id, plan.revision);
+}
+
+/**
+ * Reopen review without retiring the implementation. Reapproval continues in
+ * the same worktree, including its committed and uncommitted changes.
+ *
+ * @param {Object} opts
+ * @param {string} opts.projectRoot
+ * @param {{ planName: string, path: string, body: string, attrs: import('@runwield/plans').PlanFrontMatter, revision?: string }} opts.plan
+ * @param {import('@runwield/plans/lifecycle').PlanStatus} opts.currentStatus
+ * @param {RecoveryWorktreeContext | null | undefined} [opts.worktreeContext]
+ * @param {PlanSessionSurface} opts.session
+ */
+export async function reopenPlanForReview({
+    projectRoot,
+    plan,
+    currentStatus,
+    worktreeContext,
+    session,
+}: ReopenPlanForReviewOptions): Promise<void> {
+    const observed = await checkoutPlanLifecycle.observe(projectRoot, plan);
+    const priorWorktree =
+        worktreeContext === undefined ? await resolveRecoveryWorktree(projectRoot, plan) : worktreeContext;
+    if (!priorWorktree?.id) {
+        assertRecoveryWorktreeIsManaged(plan.planName, priorWorktree);
+        session.clearActiveExecutionWorkflow();
+        const updatedAttrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
+            projectRoot,
+            observed,
+            "review_reopened",
+        );
+        plan.attrs = { ...plan.attrs, ...updatedAttrs };
+        return;
+    }
+    const priorWorktreeId = priorWorktree.id;
+    const { documentRoot } = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
+    await reopenPlanReview(documentRoot, plan.planName, priorWorktreeId, currentStatus, observed.revision);
+    session.clearActiveExecutionWorkflow();
+    const refreshed = await checkoutPlanDocuments.open(documentRoot).load(plan.planName);
+    if (refreshed) Object.assign(plan, refreshed);
+}
+
+/**
+ * @param {RecoveryWorktreeContext | null} context
+ * @returns {boolean}
+ */
+export function hasWorktreeContext(context: RecoveryWorktreeContext | null | undefined): boolean {
+    return Boolean(context?.path || context?.branch || context?.id);
+}
+
+/**
+ * Publication recovery is only safe after Workflow Validation has already
+ * passed and publication either conflicted or could not update the upstream
+ * branch.
+ *
+ * @param {RecoveryWorktreeContext | null} context
+ * @returns {boolean}
+ */
+/**
+ * @param {RecoveryWorktreeContext | null} context
+ * @returns {string | null}
+ */
+export function getRecordedWorktreeRecreateBase(context: RecoveryWorktreeContext | null | undefined): string | null {
+    return context?.baseCommit || context?.baseRef || null;
+}
+
+/** @param {string | undefined} path */
+export async function pathExists(path: string | undefined): Promise<boolean> {
+    if (!path) return false;
+    try {
+        const stat = await fsStat(path);
+        return stat.isDirectory();
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * @param {string} action
+ * @param {string} planName
+ * @param {string} error
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ */
+export function reportInvalidRecoveryPolicy(
+    action: string,
+    planName: string,
+    _error: string | undefined,
+    uiAPI: UiAPI,
+): void {
+    uiAPI.appendSystemMessage(
+        buildPlanRecoveryUserMessage({ kind: "invalid_policy", action, planName }),
+        true,
+        "RunWield",
+    );
+}
+
+/**
+ * @param {string} projectRoot
+ * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter }} plan
+ * @param {RecoveryWorktreeContext | null} context
+ * @param {PlanSessionSurface} session
+ * @param {import('../../../tui/api.ts').UiAPI} [uiAPI]
+ * @param {string} [action]
+ * @returns {Promise<RecoveryWorkflowState | null>}
+ */
+export async function rehydrateActiveRecoveryWorkflow(
+    projectRoot: string,
+    plan: RecoveryPlanRef,
+    context: RecoveryWorktreeContext | null,
+    session: PlanSessionSurface,
+    uiAPI?: UiAPI,
+    action: string = "continue",
+): Promise<RecoveryWorkflowState | null> {
+    const policy = resolvePlanExecutionPolicy(plan.attrs);
+    if (!policy.ok) {
+        if (uiAPI) {
+            reportInvalidRecoveryPolicy(action, plan.planName, policy.error, uiAPI);
+            return null;
+        }
+        throw new Error(policy.error);
+    }
+    const explicitContext = {
+        planName: plan.planName,
+        triageMeta: plan.attrs,
+        executionMode: plan.attrs.executionMode,
+        baselineTree: plan.attrs.executionBaselineTree || context?.baseTree,
+        worktreeId: context?.id || plan.attrs.worktreeId,
+        worktreeBranch: context?.branch || plan.attrs.worktreeBranch,
+        worktreeBaseBranch: context?.baseBranch || plan.attrs.worktreeBaseBranch,
+        executionCwd: context?.path || plan.attrs.worktreePath,
+        nonGitInPlace: plan.attrs.executionMode === "non_git_in_place",
+    };
+    let resolvedContext: RecoveryExecutionContext = explicitContext;
+    if (action !== "continue") {
+        const resolution = await workflowValidationContext.resolve({
+            projectRoot,
+            planName: plan.planName,
+            triageMeta: plan.attrs,
+            explicitContext,
+        });
+        if (resolution.kind === "blocked") {
+            if (uiAPI) {
+                console.error("[RunWield] Recovery action blocked", { action, reason: resolution.message });
+                uiAPI.appendSystemMessage(planRecoveryMessage("action_blocked"), false, "RunWield");
+                return null;
+            }
+            throw new Error(resolution.message);
+        }
+        if (resolution.restoredPlanFile && uiAPI) {
+            uiAPI.appendSystemMessage(
+                buildPlanRecoveryUserMessage({ kind: "plan_restored", path: resolution.restoredPlanFile.relativePath }),
+                false,
+                "RunWield",
+            );
+        }
+        for (const notice of resolution.selfHealNotices || []) {
+            if (uiAPI) uiAPI.appendSystemMessage(buildValidationRecoveryNotice(notice), false, "RunWield");
+        }
+        resolvedContext = resolution.context;
+    }
+    const workflow: RecoveryWorkflowState = {
+        planName: plan.planName,
+        triageMeta: plan.attrs,
+        executionAgent: policy.policy.executionAgent,
+        executionMode: resolvedContext.executionMode || undefined,
+        projectRoot,
+        executionCwd: resolvedContext.executionCwd || undefined,
+    };
+    if (resolvedContext.executionMode === "non_git_in_place") workflow.nonGitInPlace = true;
+    if (resolvedContext.executionMode === "worktree") {
+        workflow.baselineTree = resolvedContext.baselineTree || undefined;
+        workflow.worktreeId = resolvedContext.worktreeId || undefined;
+        workflow.worktreeBranch = resolvedContext.worktreeBranch || undefined;
+        workflow.worktreeBaseBranch = resolvedContext.worktreeBaseBranch || undefined;
+    }
+    // Workflow publication is a managed Session mutation. Claim the Session name
+    // after the non-mutating policy checks above and immediately before the
+    // workflow state is published.
+    await session.activateForPlan(plan.planName);
+    await session.setActiveExecutionWorkflow(workflow);
+    return workflow;
+}
+
+/**
+ * Append recovery context for a partially executed Plan.
+ *
+ * @param {string} projectRoot
+ * @param {{ planName: string, attrs: import('@runwield/plans').PlanFrontMatter, body: string, markdown: string }} plan
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @param {RecoveryWorktreeContext | null} worktreeContext
+ * @returns {Promise<void>}
+ */
+export async function appendRecoveryReport(
+    projectRoot: string,
+    plan: RecoverablePlan,
+    uiAPI: UiAPI,
+    worktreeContext: RecoveryWorktreeContext | null,
+): Promise<void> {
+    let gitStatus: string | undefined;
+    let diff: string | undefined;
+    let inspectionFailed = false;
+    if (hasWorktreeContext(worktreeContext)) {
+        if (worktreeContext?.path) {
+            try {
+                const status = await getWorktreeStatus({
+                    projectRoot: projectRoot,
+                    path: worktreeContext.path,
+                    branch: worktreeContext.branch,
+                    baseTree:
+                        plan.attrs.executionBaselineTree ||
+                        worktreeContext.executionBaselineTree ||
+                        worktreeContext.baseTree ||
+                        worktreeContext.baseCommit ||
+                        undefined,
+                });
+                gitStatus = status.exists ? status.statusText.trim() : "missing worktree path";
+                diff = status.diff?.trim() || "";
+            } catch (error) {
+                console.error("[RunWield] recovery_report_worktree_check_failed", error);
+                inspectionFailed = true;
+            }
+        }
+    } else if (plan.attrs.executionBaselineTree) {
+        try {
+            diff = (await getWorkflowDiff(projectRoot, plan.attrs.executionBaselineTree)).trim();
+        } catch (error) {
+            console.error("[RunWield] recovery_report_diff_failed", error);
+            inspectionFailed = true;
+        }
+    }
+    uiAPI.appendSystemMessage(
+        buildPlanRecoveryUserMessage({
+            kind: "recovery_report",
+            summary: buildPlanSummary(plan),
+            lastRunStopped: Boolean(plan.attrs.failureReason),
+            ...(hasWorktreeContext(worktreeContext)
+                ? {
+                      worktree: {
+                          status: worktreeContext?.status,
+                          path: worktreeContext?.path,
+                          branch: worktreeContext?.branch,
+                          target: worktreeContext?.baseBranch,
+                      },
+                  }
+                : {}),
+            ...(gitStatus !== undefined ? { gitStatus } : {}),
+            ...(diff !== undefined ? { diff } : {}),
+            ...(inspectionFailed ? { inspectionFailed: true } : {}),
+            ...(!hasWorktreeContext(worktreeContext) && !plan.attrs.executionBaselineTree ? { noBaseline: true } : {}),
+        }),
+        false,
+        "Plan Recovery",
+    );
+}
+
+/**
+ * Ask for destructive baseline reset confirmation.
+ *
+ * @param {string} planName
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @returns {Promise<boolean>}
+ */
+export async function confirmBaselineReset(planName: string, uiAPI: UiAPI): Promise<boolean> {
+    const answer = await uiAPI.promptSelect(
+        `Reset "${planName}" to its execution-start snapshot? Changes made after that snapshot, including unrelated changes, will be lost.`,
+        [
+            { value: "reset", label: "Yes, reset and start over" },
+            { value: "cancel", label: "Cancel" },
+        ],
+    );
+    return answer === "reset";
+}
+
+/**
+ * @param {string} planName
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @returns {Promise<boolean>}
+ */
+export async function confirmMetadataOnlyRecoveryCleanup(_planName: string, uiAPI: UiAPI): Promise<boolean> {
+    uiAPI.appendSystemMessage(buildPlanRecoveryUserMessage({ kind: "git_blocked" }), true, "RunWield");
+    const answer = await uiAPI.promptSelect("Clear stale Git recovery metadata and mark the plan ready for work?", [
+        { value: "clear", label: "Clear metadata only" },
+        { value: "cancel", label: "Cancel" },
+    ]);
+    return answer === "clear";
+}
+
+/**
+ * @param {string} planName
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @param {string} action
+ * @returns {Promise<boolean>}
+ */
+export async function confirmWorktreeAction(planName: string, uiAPI: UiAPI, action: string): Promise<boolean> {
+    const answer = await uiAPI.promptSelect(`${action} worktree for "${planName}"?`, [
+        { value: "confirm", label: `Yes, ${action.toLowerCase()} worktree` },
+        { value: "cancel", label: "Cancel" },
+    ]);
+    return answer === "confirm";
+}
+
+/**
+ * @param {string} planName
+ * @param {RecoveryWorktreeContext | null} worktreeContext
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @returns {Promise<boolean>}
+ */
+export async function confirmMissingWorktreeRecreate(
+    planName: string,
+    worktreeContext: RecoveryWorktreeContext | null,
+    uiAPI: UiAPI,
+): Promise<boolean> {
+    const path = worktreeContext?.path;
+    uiAPI.appendSystemMessage(
+        buildPlanRecoveryUserMessage({ kind: "recreate_warning", planName, ...(path ? { path } : {}) }),
+        true,
+        "RunWield",
+    );
+    const answer = await uiAPI.promptSelect("Recreate the worktree and start over?", [
+        { value: "confirm", label: "Yes, create a new worktree and start over" },
+        { value: "cancel", label: "Cancel" },
+    ]);
+    return answer === "confirm";
+}
+
+/**
+ * @param {string} planName
+ * @param {RecoveryWorktreeContext | null} worktreeContext
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @returns {Promise<boolean>}
+ */
+/**
+ * @param {string} projectRoot
+ * @param {string} planName
+ * @param {RecoveryWorktreeContext | null} worktreeContext
+ * @param {import('../../../tui/api.ts').UiAPI} uiAPI
+ * @returns {Promise<boolean>}
+ */
+export async function confirmRecoveryWorktreeAvailable(
+    projectRoot: string,
+    planName: string,
+    worktreeContext: RecoveryWorktreeContext | null,
+    uiAPI: UiAPI,
+): Promise<boolean> {
+    if (!hasWorktreeContext(worktreeContext)) return true;
+    if (worktreeContext?.status === "abandoned") {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({ kind: "worktree_abandoned", planName }),
+            true,
+            "RunWield",
+        );
+        return false;
+    }
+    if (!worktreeContext?.path) {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({ kind: "worktree_path_missing", planName }),
+            true,
+            "RunWield",
+        );
+        return false;
+    }
+    if (!(await pathExists(worktreeContext.path))) {
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({ kind: "worktree_missing", planName, path: worktreeContext.path }),
+            true,
+            "RunWield",
+        );
+        return false;
+    }
+    try {
+        await enterProjectRuntime(worktreeContext.path);
+        const status = await getWorktreeStatus({
+            projectRoot: projectRoot,
+            path: worktreeContext.path,
+            branch: worktreeContext.branch,
+            baseTree: worktreeContext.executionBaselineTree || worktreeContext.baseTree || worktreeContext.baseCommit,
+        });
+        if (!status.exists) {
+            uiAPI.appendSystemMessage(
+                buildPlanRecoveryUserMessage({ kind: "worktree_missing", planName, path: worktreeContext.path }),
+                true,
+                "RunWield",
+            );
+            return false;
+        }
+        if (worktreeContext.branch && status.branch && status.branch !== worktreeContext.branch) {
+            uiAPI.appendSystemMessage(
+                buildPlanRecoveryUserMessage({ kind: "worktree_branch_changed", planName }),
+                true,
+                "RunWield",
+            );
+            return false;
+        }
+    } catch (error) {
+        console.error("[RunWield] recovery_worktree_inspection_failed", error);
+        uiAPI.appendSystemMessage(
+            buildPlanRecoveryUserMessage({ kind: "worktree_inspection_failed", planName }),
+            true,
+            "RunWield",
+        );
+        return false;
+    }
+    return true;
+}

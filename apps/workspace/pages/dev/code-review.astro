@@ -1,0 +1,14 @@
+---
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
+import { ReviewDevSurface } from "../../react/ReviewDevSurface.tsx";
+
+if (!import.meta.env.DEV) {
+    return new Response("Not found", { status: 404 });
+}
+---
+<ReviewLayout title="Code Review Dev · RunWield Workspace">
+    <ReviewDevSurface surface="code" presentation="standalone" client:only="react">
+        <div slot="fallback"><LoadingSurface label="Loading review" /></div>
+    </ReviewDevSurface>
+</ReviewLayout>

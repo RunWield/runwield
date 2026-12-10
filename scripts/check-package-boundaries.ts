@@ -48,6 +48,7 @@ interface ModuleReference {
     reexport: boolean;
     typeOnly?: boolean;
     typeDirective?: ts.FileReference;
+    deferredImport?: boolean;
     browser?: boolean;
 }
 
@@ -68,6 +69,7 @@ interface ModuleDependency {
 
 // Add each package here once its code and tests can run without importing root src/.
 const INDEPENDENT_PACKAGES = new Set([
+    "@runwield/connect",
     "@runwield/tools",
     "@runwield/agents",
     "@runwield/projects",
@@ -78,6 +80,9 @@ const INDEPENDENT_PACKAGES = new Set([
     "@runwield/parsing",
     "@runwield/resources",
     "@runwield/session-files",
+    "@runwield/session-runtime",
+    "@runwield/workflow",
+    "@runwield/workflow-presentation",
     "@runwield/plan-document-format",
     "@runwield/plan-storage-format",
     "@runwield/workflow-metrics-journal",
@@ -399,6 +404,10 @@ function typescriptModuleReferences(file: string, piece: SourcePiece, astroBody?
                 specifier: specifier.text,
                 offset: piece.offset + specifier.getStart(tree),
                 typeOnly: isTypeOnlyReference(node),
+                deferredImport:
+                    ts.isCallExpression(node) &&
+                    node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+                    ts.findAncestor(node, ts.isFunctionDeclaration) !== undefined,
                 reexport:
                     ts.isExportDeclaration(node) ||
                     (ts.isImportEqualsDeclaration(node) &&
@@ -514,10 +523,7 @@ function mayUseWorktreeFixtures(file: string): boolean {
         isTestFile(file) ||
         file.split(/[\\/]/).includes("testing") ||
         file.startsWith("test-support/") ||
-        file.endsWith("-test-helpers.ts") ||
-        file === "src/shared/remote/remote-runtime-test-client.ts" ||
-        file === "src/shared/remote/managed-store-client.ts" ||
-        file === "src/shared/remote/composed-store-process.ts"
+        file.endsWith("-test-helpers.ts")
     );
 }
 
@@ -555,10 +561,14 @@ function checkPackageCycles(
 export async function createPackageBoundaryLint(repoRoot: string, files: readonly string[]) {
     const root = await realpath(repoRoot);
     const rootSource = join(root, "src");
-    const ownerCoordination = join(rootSource, "shared", "owner-coordination");
-    const workspace = join(rootSource, "ui", "workspace");
-    const workspaceBrowserDirectories = ["browser", "islands", "react", "static"].map((directory) =>
-        join(workspace, directory),
+    const apps = join(root, "apps");
+    const retiredWorkflowDirectory = join(rootSource, "shared", "workflow");
+    const packageSources = join(root, "packages");
+    const ownerCoordination = join(packageSources, "owner-coordination");
+    const workspace = join(apps, "workspace");
+    const browserReview = join(packageSources, "browser-review");
+    const workspaceBrowserDirectories = [workspace, browserReview].flatMap((owner) =>
+        ["browser", "islands", "react", "static"].map((directory) => join(owner, directory)),
     );
     const workspaceReactRenderer = join(workspace, "integrations", "react-client.ts");
     const workspaceBrowserEntries = new Set<string>();
@@ -619,6 +629,182 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             "extensions/snip/leading-simple-command",
         ].flatMap((file) => ["", ".ts", ".js"].map((extension) => join(rootSource, file + extension))),
     );
+    const nativeAgentTurnsEntry = "@runwield/session-runtime/host/native-agent-turns";
+    const nativeSessionEntry = "@runwield/session-runtime/host/native-session";
+    const nativeFileShellEntry = "@runwield/session-runtime/host/native-file-shell-tools";
+    const nativePlanSubmissionEntry = "@runwield/session-runtime/host/plan-submission";
+    const nativeToolNames = [
+        "artifact-written",
+        "background-task",
+        "create-image",
+        "delegate-agent",
+        "multi-file-edit",
+        "plan-deviation",
+        "see-image",
+        "set-session-name",
+        "task-completed",
+        "triage-report",
+        "work-record-read",
+        "work-record-search",
+    ];
+    const relocatedHostFiles = [
+        {
+            paths: ["shared/session/session"],
+            entry: nativeSessionEntry,
+            ownerPath: "packages/session-runtime/native-session.ts",
+        },
+        ...nativeToolNames.map((tool) => ({
+            paths: [`tools/${tool === "multi-file-edit" ? "multi_file_edit" : tool}`],
+            entry: ["artifact-written", "create-image"].includes(tool)
+                ? nativeSessionEntry
+                : `@runwield/session-runtime/host/native-tools/${tool}`,
+            ownerPath: `packages/session-runtime/native-tools/${tool}.ts`,
+        })),
+        {
+            paths: ["shared/image-generation"],
+            entry: "@runwield/session-runtime/host/native-images",
+            ownerPath: "packages/session-runtime/native-images.ts",
+        },
+        {
+            paths: ["shared/image-generation-settings"],
+            entry: "@runwield/session-runtime/host/native-images/settings",
+            ownerPath: "packages/session-runtime/native-images/settings.ts",
+        },
+        {
+            paths: ["shared/image-generation/codex-executable"],
+            entry: "@runwield/session-runtime/host/native-images/codex-executable",
+            ownerPath: "packages/session-runtime/native-images/codex-executable.ts",
+        },
+        {
+            paths: ["plan-store/agent-files"],
+            entry: "@runwield/plans/agent-files",
+            ownerPath: "packages/plans/agent-files.ts",
+        },
+        {
+            paths: ["shared/work-records/result-format"],
+            entry: "@runwield/plans/work-record-result-format",
+            ownerPath: "packages/plans/work-record-result-format.ts",
+        },
+        {
+            paths: ["shared/session/agent-handler"],
+            entry: "@runwield/session-runtime/host/active-agent",
+            ownerPath: "packages/session-runtime/active-agent.ts",
+        },
+        {
+            paths: ["shared/workflow/usage-reporting"],
+            entry: "@runwield/workflow/usage-reporting",
+            ownerPath: "packages/workflow/usage-reporting.ts",
+        },
+        {
+            paths: ["shared/workflow/workflow-presentation"],
+            entry: "@runwield/workflow-presentation",
+            ownerPath: "packages/workflow-presentation/workflow-presentation.ts",
+        },
+        {
+            paths: ["shared/workflow/validation-progress-presentation"],
+            entry: "@runwield/workflow-presentation/validation-progress",
+            ownerPath: "packages/workflow-presentation/validation-progress-presentation.ts",
+        },
+        {
+            paths: ["shared/workflow/planning-agent", "shared/workflow/plan-executor"],
+            entry: "@runwield/session-runtime/host/interactive-workflow",
+            ownerPath: "packages/session-runtime/interactive-workflow.ts",
+        },
+        {
+            paths: ["shared/workflow/validation", "shared/workflow/validation-session-adapter"],
+            entry: "@runwield/session-runtime/host/validation",
+            ownerPath: "packages/session-runtime/interactive-validation.ts",
+        },
+        {
+            paths: ["shared/workflow/epic-continuation"],
+            entry: "@runwield/session-runtime/host/epic-continuation",
+            ownerPath: "packages/session-runtime/interactive-epic-continuation.ts",
+        },
+        {
+            paths: [
+                "tools/plan-written",
+                "shared/workflow/sequence-review-handoff",
+                "shared/workflow/planned-verification-command",
+            ],
+            entry: nativePlanSubmissionEntry,
+            ownerPath: "packages/session-runtime/plan-written-tool.ts",
+        },
+        {
+            paths: ["read", "grep", "edit", "docs-file-tools", "bash"].map((tool) => `tools/${tool}`),
+            entry: nativeFileShellEntry,
+            ownerPath: "packages/session-runtime/native-file-shell-tools.ts",
+        },
+        {
+            paths: ["tools/user-interview"],
+            entry: "@runwield/session-runtime/host/user-interview",
+            ownerPath: "packages/session-runtime/user-interview-tool.ts",
+        },
+        {
+            paths: ["shared/bash-command-policy"],
+            entry: "@runwield/parsing/bash-command-policy",
+            ownerPath: "packages/parsing/bash-command-policy.ts",
+        },
+        {
+            paths: ["shared/windows-bash"],
+            entry: "@runwield/resources/windows-bash",
+            ownerPath: "packages/resources/windows-bash.ts",
+        },
+        {
+            paths: ["shared/package-install"],
+            entry: "@runwield/resources/runtime-install",
+            ownerPath: "packages/resources/runtime-install.ts",
+        },
+        {
+            paths: ["shared/runtime-preflight"],
+            entry: "@runwield/resources/runtime-binaries",
+            ownerPath: "packages/resources/runtime-binaries.ts",
+        },
+        {
+            paths: ["shared/extensions/wld-extension-manifest"],
+            entry: "@runwield/pi-ai/package-resources",
+            ownerPath: "packages/pi-ai/package-resources.ts",
+        },
+    ];
+    const retiredWorkflowHostGuidance = [
+        {
+            paths: ["shared/session/root-workflow-turn"],
+            message:
+                "Root workflow turns are private to Session Runtime. Use @runwield/session-runtime/host/interactive-workflow to launch a workflow.",
+        },
+        {
+            paths: ["shared/session/agent-switching"],
+            message:
+                "Import active Agent switching from @runwield/session-runtime/host/active-agent. Root workflow turns are private to Session Runtime.",
+        },
+        {
+            paths: ["shared/workflow/workflow"],
+            message:
+                "Use @runwield/session-runtime/host/interactive-workflow for native workflow turns or @runwield/session-runtime/host/workflow-results for transcript readers.",
+        },
+        {
+            paths: ["shared/workflow/orchestrator"],
+            message:
+                "Use @runwield/session-runtime/host/interactive-workflow for interactive routing, @runwield/session-runtime/host/workflow-results for transcript readers, or @runwield/session-runtime/host/validation for runMechanicalValidation.",
+        },
+        {
+            paths: ["shared/workflow/validation-helpers"],
+            message:
+                "Use @runwield/session-runtime/host/validation for validation, @runwield/session-runtime/host/work-records for supersession, or apps/tui/work-record-supersession.ts for the direct TUI prompt.",
+        },
+    ];
+    const retiredWorkflowHostPaths = new Map(
+        retiredWorkflowHostGuidance.flatMap(({ paths, message }) =>
+            paths.flatMap((file) => ["", ".ts", ".js"].map((ext) => [join(rootSource, file + ext), message])),
+        ),
+    );
+    const retiredHostPaths = new Map(
+        relocatedHostFiles.flatMap(({ paths, entry }) =>
+            paths.flatMap((file) => ["", ".ts", ".js"].map((extension) => [join(rootSource, file + extension), entry])),
+        ),
+    );
+    const hostPackageEntries = new Map(
+        relocatedHostFiles.map(({ ownerPath, entry }) => [join(root, ownerPath), entry]),
+    );
     const retiredClaudeCliPaths = new Set(
         [
             "external-cli-conversation",
@@ -635,6 +821,18 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         ),
     );
     const session = byName.get("@runwield/session-runtime");
+    const savedPlanReviewFiles = new Set(
+        session &&
+            [
+                "direct-plan-review.ts",
+                "plan-execution.ts",
+                "plan-review-recovery.ts",
+                "saved-plan-review.ts",
+                "runtime/saved-plan-review.ts",
+            ].map((file) => join(session.directory, file)),
+    );
+    const runtimeWorkflows = session && join(session.directory, "runtime", "workflows.ts");
+    const loadPlanCommand = join(apps, "cli", "cmd", "load-plan");
     const liveHostFiles = new Set(
         session && ["host.ts", "connection.ts", "resume-list.ts"].map((file) => join(session.directory, "live", file)),
     );
@@ -672,6 +870,29 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const nativePiHookDirectory = session && join(session.directory, "native-pi-hooks");
     const isNativePiHookFile = (file: string) =>
         file === nativePiHookEntry || Boolean(nativePiHookDirectory && contains(nativePiHookDirectory, file));
+    const nativeFileShellEntryFile = session && join(session.directory, "native-file-shell-tools.ts");
+    const nativeFileShellDirectory = session && join(session.directory, "native-file-shell-tools");
+    const isNativeFileShellFile = (file: string) =>
+        file === nativeFileShellEntryFile ||
+        Boolean(nativeFileShellDirectory && contains(nativeFileShellDirectory, file));
+    const nativePlanSubmissionFile = session && join(session.directory, "plan-written-tool.ts");
+    const nativePlanSubmissionDirectory = session && join(session.directory, "plan-written-tool");
+    const isNativePlanSubmissionFile = (file: string) =>
+        file === nativePlanSubmissionFile ||
+        Boolean(nativePlanSubmissionDirectory && contains(nativePlanSubmissionDirectory, file));
+    const userInterviewEntry = session && join(session.directory, "user-interview-tool.ts");
+    const nativeAgentTurnsFile = session && join(session.directory, "native-agent-turns.ts");
+    const nativeSessionFile = session && join(session.directory, "native-session.ts");
+    const nativeCompositionPaths = session
+        ? ["native-session.ts", "native-tools", "native-images.ts", "native-images"].map((file) =>
+              join(session.directory, file),
+          )
+        : [];
+    const isNativeCompositionFile = (file: string) =>
+        nativeCompositionPaths.some((path) => path === file || contains(path, file));
+    const nativeAgentTurnSupportFiles = new Set(
+        session && ["native-pi-prompt.ts", "execution-backend.ts"].map((file) => join(session.directory, file)),
+    );
     const sessionRolloverFile = session && join(session.directory, "segment-rollover.ts");
     const nativeRecorderFiles = new Set(
         session && ["agent-workflow-step.ts", "work-record-recorder.ts"].map((file) => join(session.directory, file)),
@@ -679,6 +900,12 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const pi = byName.get("@runwield/pi-ai");
     const nativePlanReviewFiles = new Set(
         session && ["plan-review.ts", "plan-review-conversation.ts"].map((file) => join(session.directory, file)),
+    );
+    const nativeEpicGateFiles = new Set(
+        session &&
+            ["runtime/epic-gate.ts", "review-complete-tool.ts", "validation-reviewer.ts"].map((file) =>
+                join(session.directory, file),
+            ),
     );
     const nativeCommandFile = session && join(session.directory, "native-commands.ts");
     const nativeCommandDirectory = session && join(session.directory, "native-commands");
@@ -702,12 +929,41 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
     const workflowJournal = byName.get("@runwield/workflow-metrics-journal");
     const checkoutTransitionMetric = workflowJournal && join(workflowJournal.directory, "checkout-transition.ts");
     const workflowPreferences = workflow && join(workflow.directory, "execution-preferences.ts");
+    const workflowPlanActions = workflow && join(workflow.directory, "plan-actions.ts");
     const workflowValidationContext = workflow && join(workflow.directory, "validation-execution-context.ts");
     const workflowSetup = workflow && join(workflow.directory, "execution-setup.ts");
-    const nativeExecutionSetup = new Set([workflowSetup, session && join(session.directory, "execution-setup.ts")]);
+    const workflowStart = workflow && join(workflow.directory, "execution-start.ts");
+    const nativeExecutionSetup = new Set([
+        workflowSetup,
+        workflowStart,
+        session && join(session.directory, "execution-setup.ts"),
+    ]);
     const workflowValidationComposition = workflow && join(workflow.directory, "validation-host-composition.ts");
     const workflowValidationRecovery = workflow && join(workflow.directory, "validation-recovery.ts");
+    const workflowValidationExecution = new Set(
+        workflow &&
+            [
+                "epic-continuation.ts",
+                "epic-integration.ts",
+                "host-turn.ts",
+                "isolated-publication.ts",
+                "project-context-publication.ts",
+                "publication-lifecycle.ts",
+                "review-settings.ts",
+                "validation-context.ts",
+                "validation-engine.ts",
+                "validation-human-review.ts",
+                "validation-mechanical.ts",
+                "validation-merge-repair.ts",
+                "validation-publication.ts",
+                "validation-semantic.ts",
+                "validation-state-errors.ts",
+                "validation-supervisor.ts",
+                "validation-types.ts",
+            ].map((file) => join(workflow.directory, file)),
+    );
     const plans = byName.get("@runwield/plans");
+    const checkoutEpicDelivery = plans && join(plans.directory, "checkout-epic-delivery.ts");
     const projectRuntime = byName.get("@runwield/project-runtime");
     const executionEvidenceFiles = new Set([
         ...(plans
@@ -804,7 +1060,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         const astro = file.endsWith(".astro");
         if (
             !isTestFile(file) &&
-            ((astro && contains(workspace, importer)) ||
+            ((astro && (contains(workspace, importer) || contains(browserReview, importer))) ||
                 importer === workspaceReactRenderer ||
                 workspaceBrowserDirectories.some((directory) => contains(directory, importer)))
         ) {
@@ -812,6 +1068,30 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         }
         const references = sourceModuleReferences(file, source);
         const diagnostics: PackageDiagnostic[] = [];
+        const retiredWorkflowMessage =
+            "Use the owning package or application outside the retired src/shared/workflow directory.";
+        if (contains(retiredWorkflowDirectory, importer))
+            diagnostics.push({ file, line: 1, message: retiredWorkflowMessage });
+        if (importer === nativeAgentTurnsFile) {
+            const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+            for (const statement of tree.statements) {
+                if (
+                    ts.isImportDeclaration(statement) ||
+                    ts.isExportDeclaration(statement) ||
+                    ts.isFunctionDeclaration(statement) ||
+                    ts.isInterfaceDeclaration(statement) ||
+                    ts.isTypeAliasDeclaration(statement)
+                )
+                    continue;
+                const { line } = tree.getLineAndCharacterOfPosition(statement.getStart(tree));
+                diagnostics.push({
+                    file,
+                    line: line + 1,
+                    message:
+                        "Native Agent turn entry allows only imports, re-exports, functions, and types at module scope.",
+                });
+            }
+        }
         const nativeImports: PackageDiagnostic[] = [];
         const edges = new Map<string, ModuleDependency>();
         for (const reference of references.sort((left, right) => left.offset - right.offset)) {
@@ -820,7 +1100,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             const { named, entries, direct, actual } = resolveImport(reference, importer);
             const line = source.slice(0, offset).split("\n").length;
             const target = actual ? packageAt(actual) : undefined;
-            const applicationReexport = reexport && contains(rootSource, importer);
+            const applicationReexport = reexport && (contains(rootSource, importer) || contains(apps, importer));
             if ((direct && retiredHttpServerPaths.has(direct)) || (actual && retiredHttpServerPaths.has(actual))) {
                 diagnostics.push({
                     file,
@@ -852,6 +1132,18 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     message: "Use the Session Runtime native Pi hooks host entry.",
                 });
             }
+            const workflowHostGuidance =
+                (direct && retiredWorkflowHostPaths.get(direct)) || (actual && retiredWorkflowHostPaths.get(actual));
+            if (workflowHostGuidance) diagnostics.push({ file, line, message: workflowHostGuidance });
+            const retiredHostPath =
+                (direct && retiredHostPaths.get(direct)) || (actual && retiredHostPaths.get(actual));
+            const hostPackageEntry = actual && hostPackageEntries.get(actual);
+            if (
+                retiredHostPath ||
+                (hostPackageEntry && owner !== target && specifier.replace(/[?#].*$/, "") !== hostPackageEntry)
+            ) {
+                diagnostics.push({ file, line, message: `Import from ${retiredHostPath || hostPackageEntry}.` });
+            }
             if (
                 (direct && retiredWorkflowPromptPaths.has(direct)) ||
                 (actual && retiredWorkflowPromptPaths.has(actual))
@@ -861,6 +1153,15 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     line,
                     message: "Import Workflow prompts from @runwield/workflow/prompts.",
                 });
+            }
+            if (
+                !retiredHostPath &&
+                !workflowHostGuidance &&
+                !(direct && retiredWorkflowPromptPaths.has(direct)) &&
+                !(actual && retiredWorkflowPromptPaths.has(actual)) &&
+                [direct, actual].some((path) => path && contains(retiredWorkflowDirectory, path))
+            ) {
+                diagnostics.push({ file, line, message: retiredWorkflowMessage });
             }
             if (
                 workflowJournal &&
@@ -898,6 +1199,16 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     file,
                     line,
                     message: "Workflow segment handoffs cannot import Session Runtime.",
+                });
+            }
+            if (
+                importer === runtimeWorkflows &&
+                ((actual && contains(loadPlanCommand, actual)) || (direct && contains(loadPlanCommand, direct)))
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Session workflows cannot import the load-plan command.",
                 });
             }
             if (
@@ -997,6 +1308,39 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 destinations.push(direct);
             }
             if (actual) destinations.push(actual);
+            if (
+                contains(packageSources, importer) &&
+                ((direct && contains(apps, direct)) || destinations.some((destination) => contains(apps, destination)))
+            ) {
+                diagnostics.push({ file, line, message: "Packages cannot import apps/." });
+            }
+            if (
+                nativeAgentTurnsFile &&
+                destinations.includes(nativeAgentTurnsFile) &&
+                specifier !== nativeAgentTurnsEntry
+            ) {
+                diagnostics.push({ file, line, message: `Import from ${nativeAgentTurnsEntry}.` });
+            }
+            if (
+                nativeSessionFile &&
+                nativeEpicGateFiles.has(importer) &&
+                destinations.includes(nativeSessionFile) &&
+                specifier !== nativeSessionEntry
+            ) {
+                diagnostics.push({ file, line, message: `Import from ${nativeSessionEntry}.` });
+            }
+            if (
+                importer === nativeAgentTurnsFile &&
+                destinations.some(isNativeCompositionFile) &&
+                !typeOnly &&
+                (!reference.deferredImport || specifier !== nativeSessionEntry)
+            ) {
+                diagnostics.push({
+                    file,
+                    line,
+                    message: "Native Agent turns load Session composition on invocation.",
+                });
+            }
             if (browser && !typeOnly) {
                 const path = specifier.split(/[?#]/)[0];
                 if (
@@ -1090,6 +1434,44 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         message: "Built-in Pi hooks are available only to native Session hosts.",
                     });
                 }
+                if (destinations.some(isNativeFileShellFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "File and Bash tool bindings are available only to native Session hosts.",
+                    });
+                }
+                if (
+                    path === nativeAgentTurnsEntry ||
+                    (nativeAgentTurnsFile && destinations.includes(nativeAgentTurnsFile))
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Native Agent turns are available only to native Session hosts.",
+                    });
+                }
+                if (destinations.some(isNativeCompositionFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Native Session composition is available only to native Session hosts.",
+                    });
+                }
+                if (destinations.some(isNativePlanSubmissionFile)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "The Plan submission tool is available only to native Session hosts.",
+                    });
+                }
+                if (destinations.some((destination) => destination === userInterviewEntry)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "The interview tool binding is available only to native Session hosts.",
+                    });
+                }
                 if (destinations.some((destination) => nativeRecorderFiles.has(destination))) {
                     nativeImports.push({
                         file,
@@ -1117,6 +1499,24 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                             "Mechanical Validation commands and their Session host are available only to native hosts.",
                     });
                 }
+                if (destinations.some((destination) => destination === workflowPlanActions)) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow Plan actions are available only to native hosts.",
+                    });
+                }
+                if (
+                    destinations.some(
+                        (destination) => nativeEpicGateFiles.has(destination) || destination === checkoutEpicDelivery,
+                    )
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Epic delivery evidence and live gate composition are available only to native hosts.",
+                    });
+                }
                 if (destinations.some((destination) => destination === workflowValidationContext)) {
                     nativeImports.push({
                         file,
@@ -1128,7 +1528,8 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     nativeImports.push({
                         file,
                         line,
-                        message: "Worktree setup and its Session interaction are available only to native hosts.",
+                        message:
+                            "Checkout execution preparation and its Session interactions are available only to native hosts.",
                     });
                 }
                 if (
@@ -1141,6 +1542,22 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         file,
                         line,
                         message: "Workflow metrics storage is available only to native hosts.",
+                    });
+                }
+                if (
+                    workflow &&
+                    destinations.some(
+                        (destination) =>
+                            workflowValidationExecution.has(destination) ||
+                            ["validation-attempt.ts", "validation-lifecycle.ts"].some(
+                                (entry) => destination === join(workflow.directory, entry),
+                            ),
+                    )
+                ) {
+                    nativeImports.push({
+                        file,
+                        line,
+                        message: "Workflow validation ownership is available only to native hosts.",
                     });
                 }
                 if (destinations.some((destination) => destination === workflowValidationRecovery)) {
@@ -1183,8 +1600,15 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
             }
             for (const destination of destinations) {
                 const existing = edges.get(destination);
-                if (!existing || (existing.typeOnly && !typeOnly) || (!existing.browser && browser && !typeOnly))
-                    edges.set(destination, { importer, target: destination, line, typeOnly, browser });
+                if (!existing || (existing.typeOnly && !typeOnly) || (!existing.browser && browser && !typeOnly)) {
+                    edges.set(destination, {
+                        importer,
+                        target: destination,
+                        line,
+                        typeOnly,
+                        browser,
+                    });
+                }
             }
         }
         workspaceNativeImports.set(importer, nativeImports);
@@ -1214,6 +1638,9 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     !nativeSystemPromptFiles.has(target) &&
                     !isNativeCapabilityFile(target) &&
                     !isNativePiHookFile(target) &&
+                    !isNativeFileShellFile(target) &&
+                    target !== nativeAgentTurnsFile &&
+                    !isNativeCompositionFile(target) &&
                     target !== workflowPreferences &&
                     !mechanicalValidation.has(target) &&
                     !nativeExecutionSetup.has(target) &&
@@ -1262,7 +1689,7 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
         const graph = new Map(
             packages.map((boundary) => [boundary, packageDependencies(boundary, filesByOwner.get(boundary) ?? [])]),
         );
-        return packages.flatMap((boundary) => {
+        const diagnostics = packages.flatMap((boundary) => {
             const files = filesByOwner.get(boundary) ?? [];
             if (boundary.name === "@runwield/session-runtime") {
                 const persistence = join(boundary.directory, "persistence");
@@ -1278,6 +1705,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 ]);
                 // Recovery consumes established host contracts. The checkout start and publication
                 // mutation graphs still have their own application adapters.
+                // Review uses the established Session host contracts and workflow owners.
+                const reviewHostContracts = new Set([
+                    ...nativeHostDependencies,
+                    ...["host.ts", "persistence.ts", "runtime/types.ts", "session-runtime.ts"].map((file) =>
+                        join(boundary.directory, file),
+                    ),
+                ]);
                 const recoveryHostContracts = new Set([
                     ...nativeHostDependencies,
                     ...(workflow
@@ -1294,6 +1728,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 // Follow executable imports to keep the native worker and bridge independent.
                 const runtimeDependencies = new Map(
                     [...fileDependencies].map(([file, edges]) => [file, edges.filter((edge) => !edge.typeOnly)]),
+                );
+                // A type reference to an existing host contract does not load its managed implementation.
+                const nativeBuilderDependencies = new Map(
+                    [...fileDependencies].map(([file, edges]) => [
+                        file,
+                        edges.filter(({ target, typeOnly }) => !typeOnly || !nativeHostDependencies.has(target)),
+                    ]),
                 );
                 const sshDirectory = join(boundary.directory, "remote");
                 const sshEntries = files.filter(
@@ -1317,6 +1758,20 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         fileDependencies,
                     ),
                     ...checkRootSourceDependencies(root, rootSource, boundary, sshEntries, runtimeDependencies),
+                    ...[
+                        { directory: rootSource, label: "root src/" },
+                        { directory: apps, label: "apps/" },
+                    ].flatMap(({ directory, label }) =>
+                        checkRootSourceDependencies(
+                            root,
+                            directory,
+                            boundary,
+                            files.filter((file) => savedPlanReviewFiles.has(file)),
+                            fileDependencies,
+                            (target) => contains(boundary.directory, target) && !reviewHostContracts.has(target),
+                            label,
+                        ),
+                    ),
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,
@@ -1375,6 +1830,101 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         files.filter((file) => isNativePiHookFile(file) && !isTestFile(file)),
                         runtimeDependencies,
                     ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(isNativeFileShellFile),
+                        fileDependencies,
+                    ),
+                    ...[nativeFileShellEntryFile, nativeFileShellDirectory].flatMap((target) =>
+                        target
+                            ? checkRootSourceDependencies(
+                                  root,
+                                  target,
+                                  boundary,
+                                  leanSessionEntries,
+                                  runtimeDependencies,
+                                  () => true,
+                                  "native file and Bash tool bindings",
+                              )
+                            : [],
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === userInterviewEntry),
+                        fileDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => file === nativeAgentTurnsFile || isNativeCompositionFile(file)),
+                        nativeBuilderDependencies,
+                        (target) => !nativeAgentTurnSupportFiles.has(target),
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter((file) => nativeAgentTurnSupportFiles.has(file)),
+                        nativeBuilderDependencies,
+                    ),
+                    ...(nativeAgentTurnsFile
+                        ? checkRootSourceDependencies(
+                              root,
+                              nativeAgentTurnsFile,
+                              boundary,
+                              leanSessionEntries,
+                              runtimeDependencies,
+                              () => true,
+                              "native Agent turns",
+                          )
+                        : []),
+                    ...nativeCompositionPaths.flatMap((target) =>
+                        checkRootSourceDependencies(
+                            root,
+                            target,
+                            boundary,
+                            leanSessionEntries,
+                            runtimeDependencies,
+                            () => true,
+                            "native Session composition",
+                        ),
+                    ),
+                    ...(userInterviewEntry
+                        ? checkRootSourceDependencies(
+                              root,
+                              userInterviewEntry,
+                              boundary,
+                              leanSessionEntries,
+                              runtimeDependencies,
+                              () => true,
+                              "native Session interview execution",
+                          )
+                        : []),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
+                        files.filter(isNativePlanSubmissionFile),
+                        fileDependencies,
+                    ),
+                    ...[nativePlanSubmissionFile, nativePlanSubmissionDirectory].flatMap((target) =>
+                        target
+                            ? checkRootSourceDependencies(
+                                  root,
+                                  target,
+                                  boundary,
+                                  leanSessionEntries,
+                                  runtimeDependencies,
+                                  () => true,
+                                  "native Plan submission",
+                              )
+                            : [],
+                    ),
                     ...[nativePiHookEntry, nativePiHookDirectory].flatMap((target) =>
                         target
                             ? checkRootSourceDependencies(
@@ -1426,6 +1976,13 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         root,
                         rootSource,
                         boundary,
+                        files.filter((file) => nativeEpicGateFiles.has(file)),
+                        runtimeDependencies,
+                    ),
+                    ...checkRootSourceDependencies(
+                        root,
+                        rootSource,
+                        boundary,
                         attemptAndCheckpointOwners,
                         fileDependencies,
                         (target) => !nativeHostDependencies.has(target),
@@ -1470,26 +2027,37 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                     "checkout-progress.ts",
                     "execution-preferences.ts",
                     "execution-setup.ts",
+                    "execution-start.ts",
                     "implementation-checkpoint.ts",
                     "metrics.ts",
                     "plan-actions.ts",
                     "prompts.ts",
                     "publication-runtime.ts",
                     "segment-handoff.ts",
+                    "validation-attempt.ts",
                     "validation-command.ts",
                     "validation-execution-context.ts",
                     "validation-feedback.ts",
                     "validation-host-composition.ts",
                     "validation-host-evidence.ts",
                     "validation-host-recorder.ts",
+                    "validation-lifecycle.ts",
                     "validation-recovery.ts",
                 ].map((entry) => join(boundary.directory, entry));
+                const workerEntries = ["checkout.ts", "project-host.ts", "legacy-checkout.ts"].map((entry) =>
+                    join(boundary.directory, entry),
+                );
+                const validationExecutionFiles = files.filter(
+                    (file) => workflowValidationExecution.has(file) || isTestFile(file),
+                );
                 return [
                     ...checkRootSourceDependencies(
                         root,
                         rootSource,
                         boundary,
-                        files.filter((file) => independentEntries.includes(file)),
+                        files.filter(
+                            (file) => independentEntries.includes(file) || validationExecutionFiles.includes(file),
+                        ),
                         fileDependencies,
                     ),
                     ...(session
@@ -1499,14 +2067,23 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                               boundary,
                               files.filter(
                                   (file) =>
+                                      workerEntries.includes(file) ||
                                       workflowMetricsFiles.has(file) ||
+                                      validationExecutionFiles.includes(file) ||
                                       file === join(boundary.directory, "implementation-checkpoint.ts") ||
+                                      file === workflowPlanActions ||
                                       file === workflowValidationComposition ||
                                       file === workflowSetup ||
+                                      file === workflowStart ||
                                       file === workflowValidationContext ||
                                       file === workflowValidationRecovery ||
-                                      file === join(boundary.directory, "validation-feedback.ts") ||
-                                      file === join(boundary.directory, "validation-host-recorder.ts"),
+                                      [
+                                          "validation-attempt.ts",
+                                          "validation-feedback.ts",
+                                          "validation-host-evidence.ts",
+                                          "validation-host-recorder.ts",
+                                          "validation-lifecycle.ts",
+                                      ].some((entry) => file === join(boundary.directory, entry)),
                               ),
                               fileDependencies,
                               undefined,
@@ -1519,9 +2096,6 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                         boundary,
                         files.filter((file) => file === workflowCheckout),
                         fileDependencies,
-                        (target) =>
-                            target !== join(boundary.directory, "project-host.ts") &&
-                            target !== join(boundary.directory, "legacy-checkout.ts"),
                     ),
                 ];
             }
@@ -1531,6 +2105,28 @@ export async function createPackageBoundaryLint(repoRoot: string, files: readonl
                 ...checkPackageCycles(root, boundary, graph),
             ];
         });
+
+        // Keep the narrower diagnostics for restricted host surfaces. Check
+        // every file in Session Runtime and Workflow for additional root edges.
+        for (const boundary of [session, workflow]) {
+            if (!boundary) continue;
+            const rootEdges = new Set(
+                diagnostics
+                    .filter(({ message }) => message.startsWith(`${boundary.name} depends on root src/:`))
+                    .map(({ file, line }) => `${file}:${line}`),
+            );
+            for (const diagnostic of checkRootSourceDependencies(
+                root,
+                rootSource,
+                boundary,
+                filesByOwner.get(boundary) ?? [],
+                fileDependencies,
+            )) {
+                if (!rootEdges.has(`${diagnostic.file}:${diagnostic.line}`)) diagnostics.push(diagnostic);
+            }
+            diagnostics.push(...checkPackageCycles(root, boundary, graph));
+        }
+        return diagnostics;
     }
 
     return {

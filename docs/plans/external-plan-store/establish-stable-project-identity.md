@@ -141,13 +141,13 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 Use the Bun version in the checkout’s root `.bun-version` and run `./scripts/with-bun.sh run install:locked` before checks. Existing focused regression command:
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts packages/projects/directory.test.ts packages/projects/registration.test.ts src/shared/owner-coordination/projects.test.ts src/shared/remote/personal-resources.test.ts
+./scripts/with-bun.sh scripts/run-tests.ts packages/projects/directory.test.ts packages/projects/registration.test.ts packages/owner-coordination/projects.test.ts src/shared/remote/personal-resources.test.ts
 ```
 
 Add and run these focused behavior tests (new files, not an existing passing inventory):
 
 ```sh
-./scripts/with-bun.sh scripts/run-tests.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts src/shared/project-identity.integration.test.ts src/shared/project-runtime-entry.integration.test.ts src/shared/project-runtime-passive-access.test.ts
+./scripts/with-bun.sh scripts/run-tests.ts packages/projects/identity.test.ts packages/projects/identity.integration.test.ts test-support/integration/projects/project-identity.integration.test.ts test-support/integration/project-runtime/project-runtime-entry.integration.test.ts test-support/integration/project-runtime/project-runtime-passive-access.test.ts
 ```
 
 Use `defineGitFixture`, real stores/repositories, disposable homes, and child processes for concurrent admission.

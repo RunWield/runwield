@@ -1,7 +1,7 @@
-import type { RunWieldPackageInstall } from "../src/shared/package-install.ts";
-import { getCwd } from "../src/constants.ts";
+import type { RunWieldPackageInstall } from "@runwield/resources/runtime-install";
+import { getCwd } from "@runwield/resources/home";
 import { type NativeSpawnOptions, spawnNativeProcess } from "@runwield/resources/process";
-import { collectProcessOutput } from "../src/testing/subprocess-output.ts";
+import { collectProcessOutput } from "../test-support/subprocess-output.ts";
 import { tmpdir } from "node:os";
 import {
     mkdir as fsMkdir,
@@ -17,7 +17,7 @@ import process from "node:process";
  */
 
 import { basename, join } from "node:path";
-import { makeManagedSessionFixture } from "../src/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 
 function usage() {
     return "Usage: package-windows-check.js --package <wld-*-windows-x64.zip>";

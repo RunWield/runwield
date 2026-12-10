@@ -1,4 +1,4 @@
-import { PlanAccessMismatchError } from "./store-errors.ts";
+import { PlanAccessMismatchError, TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
 import { effectiveDeliveryBranch, isPublicationCleanupPending } from "@runwield/workflow-publication-format";
 import {
@@ -9,21 +9,40 @@ import {
 } from "@runwield/project-runtime/retained-worktrees";
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { enterProjectRuntime, inspectProjectRuntimeReadAccess } from "@runwield/project-runtime/layout";
-import { canonicalizeStoredPlanName, isCompletedPlanStatus, isSequencePlan } from "./format.ts";
+import {
+    canonicalizeStoredPlanName,
+    isCompletedPlanStatus,
+    isPlannedChangeClassification,
+    isSequencePlan,
+} from "./format.ts";
 import type { PlanFrontMatter } from "./document.ts";
-import { inspectPlanTextStrict, loadPlan, storedCheckoutPlanPath } from "./checkout-plan-read.ts";
+import type { LoadedPlan } from "./project-plan-catalog.ts";
+import { inspectPlanTextStrict, loadPlan, loadPlanStrict, storedCheckoutPlanPath } from "./checkout-plan-read.ts";
 import {
     assertControllerDocumentAvailable,
     inspectControllerDocumentWorktrees,
     listControllerDocumentWorktrees,
+    type ControllerDocumentWorktree,
 } from "./workflow-controller.ts";
 import {
     findMissingExecutionSnapshot,
     readMissingExecutionSnapshot,
     type ExecutionPlanSnapshotSource,
 } from "./execution-git-snapshot.ts";
-import { findTargetBranchPlan } from "./target-plan-read.ts";
-import { readLegacyEpicBranch } from "./epic-branch.ts";
+import {
+    findTargetBranchPlan,
+    loadTargetPlan,
+    readPublishedEpicChildNames,
+    resolveExistingTargetSnapshot,
+    type RetainedEpicBranchSource,
+} from "./target-plan-read.ts";
+import {
+    defaultEpicBranchName,
+    epicTargetBranch,
+    isProjectEpic,
+    readLegacyEpicBranch,
+    sameEpicTarget,
+} from "./epic-branch.ts";
 
 interface RetainedPlanLocationOptions {
     loadFromTarget?: boolean;
@@ -59,6 +78,96 @@ function inferParentPlanName(planName: string): string {
     return segments.join("/");
 }
 
+interface SavedChildRoute {
+    plan: LoadedPlan;
+    publishedSnapshot: boolean;
+}
+
+interface SavedRouteParent extends RetainedEpicBranchSource {
+    name: string;
+}
+
+async function readRouteParent(documentRoot: string, name: string): Promise<SavedRouteParent | undefined> {
+    const plan = await loadPlan(documentRoot, name);
+    return plan ? { name, documentRoot, plan } : undefined;
+}
+
+async function readRegisteredRouteParent(entry: ControllerDocumentWorktree): Promise<SavedRouteParent> {
+    assertControllerDocumentAvailable(entry);
+    const parent = await readRouteParent(entry.path, entry.planName);
+    const detail = `The registered parent Plan ${entry.planName} is missing or has a different identity.`;
+    if (!parent || (entry.planId && !parent.plan.attrs.planId)) throw new Error(detail);
+    if (entry.planId && parent.plan.attrs.planId !== entry.planId) throw new PlanAccessMismatchError(detail);
+    return parent;
+}
+
+/** Prefer a verified published name before resolving a saved child's independent route. */
+async function readSavedChildRoute(
+    cwd: string,
+    name: string,
+    registryRoot: string,
+    registeredDocuments: readonly ControllerDocumentWorktree[],
+    observedParent?: SavedRouteParent,
+): Promise<SavedChildRoute | undefined> {
+    const read = await loadPlanStrict(cwd, name);
+    if (read.kind !== "loaded" && read.kind !== "not_found") return;
+    const saved = read.kind === "loaded" ? read : undefined;
+    const parentName = saved ? saved.attrs.parentPlan : observedParent?.name;
+    if (!parentName) return;
+    const independent = saved?.attrs.inheritEpicTargetBranch === false;
+    const savedRoute = saved && independent ? { plan: saved, publishedSnapshot: false } : undefined;
+    if ((saved && !isPlannedChangeClassification(saved.attrs.classification)) || !(await isGitRepository(registryRoot)))
+        return savedRoute;
+    const parent = observedParent ?? (await readRouteParent(cwd, parentName));
+    if (!parent || parent.name !== parentName || !isProjectEpic(parent.plan.attrs)) return savedRoute;
+    // Routing compares against the authored destination even before the Epic branch exists.
+    const epicTarget =
+        epicTargetBranch(parent.plan.attrs) ||
+        (isSequencePlan(parent.plan.attrs) ? "" : defaultEpicBranchName(parent.name));
+    if (!epicTarget) return savedRoute;
+    const ownTarget = saved && effectiveDeliveryBranch(saved.attrs);
+    const inferIndependent = !independent && ownTarget && !(await sameEpicTarget(registryRoot, ownTarget, epicTarget));
+    if (saved && !saved.attrs.planId && !inferIndependent) return savedRoute;
+
+    try {
+        const snapshot = await resolveExistingTargetSnapshot(registryRoot, epicTarget);
+        const publishedNames = await readPublishedEpicChildNames(registryRoot, parent.name, snapshot.baseRef, parent);
+        if (!saved) return;
+        const publishedName = saved.attrs.planId && publishedNames?.get(saved.attrs.planId);
+        if (publishedName && publishedName !== name) {
+            throw new PlanAccessMismatchError(
+                `This Plan is now named ${publishedName}. Load that name to continue; the older checkout copy is unchanged.`,
+            );
+        }
+        // A stale planning name cannot prevent the published name from reaching the
+        // worktree refresh, which owns migration of the saved planning edits.
+        const followsPublishedRename =
+            publishedName === name &&
+            registeredDocuments.some(
+                (entry) =>
+                    entry.planId === saved.attrs.planId && entry.planName !== name && entry.status === "planning",
+            );
+        if (!inferIndependent && !followsPublishedRename) return savedRoute;
+        const published = await loadTargetPlan(registryRoot, name, snapshot.baseRef);
+        if (published) {
+            if (
+                !publishedNames ||
+                !saved.attrs.planId ||
+                published.attrs.planId !== saved.attrs.planId ||
+                published.attrs.parentPlan !== parent.name
+            ) {
+                throw new PlanAccessMismatchError(`Target Plan ${name} has a different or unverified Epic identity.`);
+            }
+            return { plan: published, publishedSnapshot: true };
+        }
+    } catch (error) {
+        if (!(error instanceof TargetBranchSnapshotUnavailableError && error.reason === "missing_ref")) throw error;
+    }
+    return saved && inferIndependent
+        ? { plan: { ...saved, attrs: { ...saved.attrs, inheritEpicTargetBranch: false } }, publishedSnapshot: false }
+        : savedRoute;
+}
+
 /** Resolve the original checkout document and its checked Git authority. */
 export async function resolveRetainedPlanLocation(cwd: string, planName: string, options: RetainedPlanLocationOptions) {
     planName = canonicalizeStoredPlanName(planName).name;
@@ -68,6 +177,8 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
         return { registryRoot, documentRoot: cwd, plan: await loadPlan(cwd, planName) };
     }
     let registeredParentTarget = "";
+    let observedParent: SavedRouteParent | undefined;
+    let registeredDocuments: ControllerDocumentWorktree[];
     const attempt = await readLegacyActiveCheckoutWorktree(registryRoot, planName);
     if (attempt && !isPublicationCleanupPending(attempt.publication)) {
         // A missing execution checkout can use separate Git recovery evidence, never foreign bytes.
@@ -102,13 +213,29 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
     } else {
         // Planning and reopened documents are document authorities too. They do
         // not supply execution identity, but primary cannot shadow them.
-        const registered = (await listControllerDocumentWorktrees(registryRoot)).find(
-            (entry) => entry.planName === planName,
-        );
+        registeredDocuments = await listControllerDocumentWorktrees(registryRoot);
+        const registered = registeredDocuments.find((entry) => entry.planName === planName);
         if (registered) {
             assertControllerDocumentAvailable(registered);
             const plan = await loadPlan(registered.path, planName);
             if (plan && (!registered.planId || plan.attrs.planId === registered.planId)) {
+                if (registered.status === "planning" && plan.attrs.parentPlan) {
+                    const parentName = plan.attrs.parentPlan;
+                    const parentEntry = registeredDocuments.find((entry) => entry.planName === parentName);
+                    const parent = parentEntry
+                        ? await readRegisteredRouteParent(parentEntry)
+                        : (await readRouteParent(cwd, parentName)) ||
+                          (await readRouteParent(registered.path, parentName));
+                    const route = await readSavedChildRoute(
+                        registered.path,
+                        planName,
+                        registryRoot,
+                        registeredDocuments,
+                        parent,
+                    );
+                    if (route && !route.publishedSnapshot)
+                        return { registryRoot, documentRoot: registered.path, plan: route.plan };
+                }
                 return { registryRoot, documentRoot: registered.path, plan };
             }
             if (await loadPlan(registered.path, `archived/${planName}`)) {
@@ -121,24 +248,25 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
             throw new WorkflowPlanDocumentUnavailable(detail);
         }
         const parentName = inferParentPlanName(planName);
-        const parentEntry =
-            parentName &&
-            (await listControllerDocumentWorktrees(registryRoot)).find((entry) => entry.planName === parentName);
+        const parentEntry = parentName && registeredDocuments.find((entry) => entry.planName === parentName);
         if (parentEntry) {
-            assertControllerDocumentAvailable(parentEntry);
-            const parent = await loadPlan(parentEntry.path, parentName);
-            const detail = `The registered parent Plan ${parentName} is missing or has a different identity.`;
-            if (!parent) throw new Error(detail);
-            if (parentEntry.planId && parent.attrs.planId !== parentEntry.planId) {
-                if (!parent.attrs.planId) throw new Error(detail);
-                throw new PlanAccessMismatchError(detail);
-            }
+            observedParent = await readRegisteredRouteParent(parentEntry);
+            const { plan: parent } = observedParent;
             registeredParentTarget = await readLegacyEpicBranch(registryRoot, parentName, parent.attrs);
-            // Sequence review saves the whole group in its parent's document. Epic siblings use the published branch.
+            // Sequence review saves its group in the parent's checkout. An Epic child that opted
+            // out of the Epic branch can also have its authoritative draft in that checkout.
+            const route = await readSavedChildRoute(
+                parentEntry.path,
+                planName,
+                registryRoot,
+                registeredDocuments,
+                observedParent,
+            );
             const child =
-                options.loadFromTarget || !isSequencePlan(parent.attrs)
-                    ? null
-                    : await loadPlan(parentEntry.path, planName);
+                route?.plan ??
+                (!options.loadFromTarget && isSequencePlan(parent.attrs)
+                    ? await loadPlan(parentEntry.path, planName)
+                    : null);
             if (child?.attrs.parentPlan === parentName) {
                 const planningNotStarted = requiresTargetCheckout(child.attrs);
                 if (planningNotStarted && !options.readOnly) throw new PlanningNotStartedError(planName);
@@ -146,23 +274,36 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
                     registryRoot,
                     documentRoot: parentEntry.path,
                     plan: child,
-                    parentDocument: true,
+                    parentDocument: !route?.publishedSnapshot,
+                    publishedSnapshot: route?.publishedSnapshot,
                     planningNotStarted,
                 };
             }
         }
     }
-    if (options.loadFromTarget && !registeredParentTarget) {
+    if (!observedParent) {
         const parentName = inferParentPlanName(planName);
-        const parent = parentName ? await loadPlan(cwd, parentName) : null;
-        if (parentName) registeredParentTarget = await readLegacyEpicBranch(registryRoot, parentName, parent?.attrs);
+        if (parentName) observedParent = await readRouteParent(cwd, parentName);
+        if (options.loadFromTarget && observedParent) {
+            registeredParentTarget = await readLegacyEpicBranch(
+                registryRoot,
+                observedParent.name,
+                observedParent.plan.attrs,
+            );
+        }
     }
-    // A checkout child is not an input once its parent's branch is known.
-    const plan = options.loadFromTarget && registeredParentTarget ? null : await loadPlan(cwd, planName);
+    // An Epic child's independent route keeps its own saved checkout or target authoritative.
+    const route = await readSavedChildRoute(cwd, planName, registryRoot, registeredDocuments, observedParent);
+    if (route?.publishedSnapshot) {
+        const planningNotStarted = requiresTargetCheckout(route.plan.attrs);
+        if (planningNotStarted && !options.readOnly) throw new PlanningNotStartedError(planName);
+        return { registryRoot, documentRoot: cwd, plan: route.plan, publishedSnapshot: true, planningNotStarted };
+    }
+    const plan =
+        route?.plan || (options.loadFromTarget && registeredParentTarget ? null : await loadPlan(cwd, planName));
+    const explicitlyIndependent = Boolean(plan?.attrs.parentPlan && plan.attrs.inheritEpicTargetBranch === false);
     if (plan?.attrs.planId) {
-        const registered = (await listControllerDocumentWorktrees(registryRoot)).find(
-            (entry) => entry.planId === plan.attrs.planId,
-        );
+        const registered = registeredDocuments.find((entry) => entry.planId === plan.attrs.planId);
         if (registered && registered.planName !== planName) {
             throw new PlanAccessMismatchError(
                 `This Plan is now named ${registered.planName}. Load that name to continue; the older primary copy is unchanged.`,
@@ -176,23 +317,32 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
         typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim()
             ? plan.attrs.parentPlan.trim()
             : inferParentPlanName(planName);
-    let targetBranch = registeredParentTarget || localTargetBranch;
-    if (!targetBranch && parentPlanName) {
+    let targetBranch = explicitlyIndependent ? localTargetBranch : registeredParentTarget || localTargetBranch;
+    if (!targetBranch && parentPlanName && !explicitlyIndependent) {
         const parentPlan = await loadPlan(cwd, parentPlanName);
         targetBranch = await readLegacyEpicBranch(registryRoot, parentPlanName, parentPlan?.attrs);
     }
     if (targetBranch && (parentPlanName || plan?.attrs.deliveryBranch)) {
         const targetPlan = await findTargetBranchPlan(registryRoot, targetBranch, planName);
         if (targetPlan) {
+            if (
+                explicitlyIndependent &&
+                targetPlan.path !== plan?.path &&
+                (!plan?.attrs.planId || targetPlan.attrs.planId !== plan.attrs.planId)
+            ) {
+                throw new PlanAccessMismatchError(
+                    `Target Plan ${planName} has a different or unverified Plan ID. Your files were not changed.`,
+                );
+            }
             // Reading a published child must not start a fresh planning attempt after its worktree was cleaned up.
             if (!requiresTargetCheckout(targetPlan.attrs)) {
+                const loadPublishedChild = options.loadFromTarget && parentPlanName && !explicitlyIndependent;
                 return {
                     registryRoot,
                     documentRoot: cwd,
-                    // Explicit child loading reads the published snapshot; document
-                    // operations and standalone Plans retain their local lifecycle state.
-                    plan: options.loadFromTarget && parentPlanName ? targetPlan : plan || targetPlan,
-                    publishedSnapshot: Boolean(options.loadFromTarget && parentPlanName) || !plan,
+                    // The independent branch can prove delivery, while the saved Plan owns its current claim.
+                    plan: loadPublishedChild ? targetPlan : plan || targetPlan,
+                    publishedSnapshot: Boolean(loadPublishedChild) || !plan,
                 };
             }
             if (options.readOnly) {
@@ -206,14 +356,14 @@ export async function resolveRetainedPlanLocation(cwd: string, planName: string,
             }
             throw new PlanningNotStartedError(planName);
         }
-        if (options.loadFromTarget && parentPlanName && targetPlan === null) {
+        if (options.loadFromTarget && parentPlanName && targetPlan === null && !explicitlyIndependent) {
             throw new Error(
                 `Plan ${planName} does not exist on target ${targetBranch}. The current checkout is not used.`,
             );
         }
         // A saved Plan can name a branch this checkout has not fetched yet.
         // Session preparation fetches it; lookup only returns the saved metadata.
-        if (targetPlan === undefined && plan && requiresTargetCheckout(plan.attrs)) {
+        if ((targetPlan === undefined || explicitlyIndependent) && plan && requiresTargetCheckout(plan.attrs)) {
             if (!options.readOnly) throw new PlanningNotStartedError(planName);
             return { registryRoot, documentRoot: cwd, plan, planningNotStarted: true };
         }

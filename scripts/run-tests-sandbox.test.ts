@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { createSandboxEnv } from "./run-tests.ts";
-import { withProcessGlobalTestLock } from "../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../test-support/process-global-lock.ts";
 
 for (const installed of [true, false]) {
     test(`sandbox preserves database isolation with ML dependencies ${installed ? "installed" : "absent"}`, async () => {

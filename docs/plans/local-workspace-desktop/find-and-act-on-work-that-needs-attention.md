@@ -3,11 +3,11 @@ classification: "PLANNED_CHANGE"
 workKind: "FEATURE"
 complexity: "MEDIUM"
 affectedPaths:
-    - "src/ui/workspace/server/owner-dashboard.ts"
-    - "src/ui/workspace/components/OwnerDashboard.astro"
-    - "src/ui/workspace/static/workspace-shell.ts"
-    - "src/ui/workspace/browser/workspace-notifications.ts"
-    - "src/ui/workspace/browser/session-tab-notifications.ts"
+    - "apps/workspace/server/owner-dashboard.ts"
+    - "apps/workspace/components/OwnerDashboard.astro"
+    - "packages/browser-review/static/workspace-shell.ts"
+    - "apps/workspace/browser/workspace-notifications.ts"
+    - "apps/workspace/browser/session-tab-notifications.ts"
     - "src/shared/session/notification-content.ts"
     - "src/acp/"
     - "src/ui/desktop/"
@@ -69,7 +69,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Verification Plan
 
-- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts src/ui/workspace/owner-dashboard-stream.test.ts src/ui/workspace/owner-dashboard-loading.test.tsx src/ui/workspace/owner-dashboard-zero-projects.test.ts src/ui/workspace/owner-dashboard-ui.test.ts src/ui/workspace/browser/session-tab-notifications.test.ts`.
+- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts apps/workspace/owner-dashboard-stream.test.ts apps/workspace/owner-dashboard-loading.test.tsx apps/workspace/owner-dashboard-zero-projects.test.ts apps/workspace/owner-dashboard-ui.test.ts apps/workspace/browser/session-tab-notifications.test.ts`.
 - Planner defines new real-process dashboard observation tests. Exercise two Projects with one delayed/unavailable, state changes during navigation, stale snapshots, large sidebar lists, and reconnect without duplicate attention items.
 - Headed verification uses desktop Dashboard -> each section's destination -> return, plus sidebar pagination and native notification click while the window is closed. Discover and record the desktop dev command and URL/origin.
 - Confirm keyboard/screen-reader orientation, distinct loading/empty/error states, focused-window notification suppression, and private-content policy. Platform-native delivery is qualified on each OS in the final child.

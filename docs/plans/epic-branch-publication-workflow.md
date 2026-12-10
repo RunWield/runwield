@@ -6,14 +6,14 @@ affectedPaths:
     - "docs/plans/"
     - "src/shared/worktree.ts"
     - "src/shared/worktree-registry.js"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/shared/epic-artifacts.ts"
     - "src/plan-store.ts"
     - "src/plan-front-matter.js"
     - "src/cmd/plans/"
     - "src/tools/"
     - "src/ui/tui/"
-    - "src/ui/workspace/"
+    - "apps/workspace/"
     - "docs/plan-lifecycle.md"
     - "docs/domain-language.md"
     - "docs/prd/runwield-core-prd.md"
@@ -79,10 +79,9 @@ choosing it.
 
 ## Vertical Slice Findings
 
-Today publication is a child-level concept. `src/shared/worktree.ts` owns worktree creation, merge synthesis, and the
-target reference update; `src/shared/workflow/validation-merge-repair.ts` owns conflict continuation; and
-`src/shared/workflow/validation-delivery-hierarchy.ts` owns Delivery Evidence. All of it is reached from the validation
-loop of an executing Plan, and an Epic never executes.
+Today publication is a child-level concept. Project Runtime owns worktree creation, merge synthesis and target ref
+updates. Workflow owns conflict continuation and verifies the integration commit and delivery artifacts on the target.
+An executing Plan enters publication through the validation loop.
 
 The target boundary is a separate owner-triggered workflow that reuses those mechanics without entering the validation
 loop:
@@ -131,7 +130,7 @@ Three existing invariants constrain the design and are not open for renegotiatio
 - `src/shared/worktree.ts` and `src/shared/worktree-registry.js` — generalize publication worktree synthesis,
   compare-and-swap target update, retry-on-moved-head, and registry lifecycle so an Epic can use them outside the
   validation loop.
-- `src/shared/workflow/` — add the publication workflow, its resumable stages, bounded conflict repair dispatch,
+- `packages/workflow/` — add the publication workflow, its resumable stages, bounded conflict repair dispatch,
   integrated re-validation, and Delivery Evidence at Epic level.
 - `src/shared/epic-artifacts.ts` — record the publication result beside the Epic's other artifacts.
 - `src/plan-store.ts` and `src/plan-front-matter.js` — add the `published` status, its transition, publication-attempt
@@ -139,7 +138,7 @@ Three existing invariants constrain the design and are not open for renegotiatio
 - `src/cmd/plans/` — the owner-facing publication command, its confirmation, and its resume path.
 - `src/tools/` — a typed publication-conflict completion boundary for the bounded repair role, separate from
   implementation and validation completion.
-- `src/ui/tui/` and `src/ui/workspace/` — offer publication on a verified Epic, show publication progress and stage, and
+- `src/ui/tui/` and `apps/workspace/` — offer publication on a verified Epic, show publication progress and stage, and
   present a failed or interrupted attempt with concrete owner actions.
 - `docs/plan-lifecycle.md`, `docs/domain-language.md`, and `docs/prd/runwield-core-prd.md` — define `published`, the
   publication workflow, and its owner-facing behavior.

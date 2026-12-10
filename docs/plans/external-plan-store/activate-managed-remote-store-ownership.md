@@ -12,7 +12,7 @@ affectedPaths:
     - "src/plan-store/"
     - "src/shared/project-runtime-layout.ts"
     - "src/shared/worktree-registry.js"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "docs/prd/runwield-core-prd.md"
     - "docs/adr/017-remote-ssh-local-personal-authority.md"
     - "docs/adr/019-home-project-state-and-launch-mode-ownership.md"
@@ -123,7 +123,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `scripts/check-plan-store-boundary.ts` and isolated test inventory — enforce the owner interface and include new tests
 - `src/shared/project-runtime-layout.ts` — cross-host adoption and owner-aware runtime paths
 - `src/shared/worktree-registry.js` — personal-owner scoped attempts and repository-level Git coordination
-- `src/shared/workflow/` — cross-host lifecycle/publication reconciliation
+- `packages/workflow/` — cross-host lifecycle/publication reconciliation
 - `docs/prd/runwield-core-prd.md` — managed remote acceptance and project runtime scope
 - `docs/adr/017-remote-ssh-local-personal-authority.md`, `019-home-project-state-and-launch-mode-ownership.md` and
   affected ADR-017/ADR-016 clauses — reconcile host placement, adoption and proof without competing current guidance

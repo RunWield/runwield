@@ -165,6 +165,8 @@ Implement approved work, inspect the evidence, and distinguish successful checks
 - Open active or archived plan details read-only in the browser with `wld plans read <name-or-id>`.
 - Archive verified or closed plans with `wld plans archive <name-or-id>`.
 - Force archive other safe statuses when explicitly requested.
+- Force archive an imported Plan whose original execution worktree and branch are gone. RunWield records that
+  execution as abandoned, then archives the saved Plan.
 - Bulk archive active plans by exact status with `wld plans archive --all --status <status>`.
 - List archived plans with `wld plans archive`.
 - Restore archived Plans with `wld plans archive restore <name-or-id>` and keep their saved names and IDs.

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { projects, type ProjectIdentity } from "@runwield/projects";
+import { projects, resolveStandardGitCheckout, type ProjectIdentity } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import type { PublicationAttempt } from "@runwield/workflow-publication-format";
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -224,14 +224,33 @@ export async function inspectAttachedWorktreeHead(
         const matches = locations.filter(({ branch }) => branch === entry.branch);
         if (matches.length !== 1 || (await realpath(matches[0].path)) !== path)
             return unattached("Git does not attach the recorded branch at the recorded path.");
-        const [top, commonDir, checkoutCommonDir, gitDirectory, branch, headCommit] = await Promise.all([
-            git(path, ["rev-parse", "--show-toplevel"]),
-            git(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
-            git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
-            git(path, ["rev-parse", "--absolute-git-dir"]),
-            git(path, ["symbolic-ref", "HEAD"]),
-            git(path, ["rev-parse", "--verify", "HEAD"]),
-        ]);
+        const fastWorktree = resolveStandardGitCheckout(path);
+        const fastProject = resolveStandardGitCheckout(await realpath(projectRoot));
+        let top: string;
+        let commonDir: string;
+        let checkoutCommonDir: string;
+        let gitDirectory: string;
+        let branch: string;
+        let headCommit: string;
+        if (fastWorktree?.kind === "git" && fastProject?.kind === "git") {
+            top = fastWorktree.root;
+            checkoutCommonDir = fastWorktree.common;
+            gitDirectory = fastWorktree.admin;
+            commonDir = fastProject.common;
+            [branch, headCommit] = await Promise.all([
+                git(path, ["symbolic-ref", "HEAD"]),
+                git(path, ["rev-parse", "--verify", "HEAD"]),
+            ]);
+        } else {
+            [top, commonDir, checkoutCommonDir, gitDirectory, branch, headCommit] = await Promise.all([
+                git(path, ["rev-parse", "--show-toplevel"]),
+                git(projectRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+                git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+                git(path, ["rev-parse", "--absolute-git-dir"]),
+                git(path, ["symbolic-ref", "HEAD"]),
+                git(path, ["rev-parse", "--verify", "HEAD"]),
+            ]);
+        }
         if (
             (await realpath(top.trimEnd())) !== path ||
             (await realpath(commonDir.trimEnd())) !== (await realpath(checkoutCommonDir.trimEnd())) ||
@@ -276,12 +295,35 @@ export async function inspectEntryGit(
     if (head.kind !== "attached") return head;
     const { path, headCommit } = head;
     try {
-        const [headTree, baseCommit, baseTree, status] = await Promise.all([
-            git(path, ["rev-parse", "--verify", `${headCommit}^{tree}`]),
-            git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{commit}`]),
-            git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{tree}`]),
-            git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
-        ]);
+        let headTree: string;
+        let baseCommit: string;
+        let baseTree: string;
+        let status: string;
+        const hexSha = /^[0-9a-f]{40,64}$/i;
+        if (hexSha.test(headCommit) && hexSha.test(entry.baseCommit)) {
+            let batched: string;
+            [batched, status] = await Promise.all([
+                git(path, [
+                    "rev-parse",
+                    `${headCommit}^{tree}`,
+                    `${entry.baseCommit}^{commit}`,
+                    `${entry.baseCommit}^{tree}`,
+                ]),
+                git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
+            ]);
+            const resolved = batched.trim().split("\n");
+            if (resolved.length !== 3 || !resolved.every((line) => hexSha.test(line))) {
+                throw new Error("Unexpected git rev-parse output while inspecting worktree entry.");
+            }
+            [headTree, baseCommit, baseTree] = resolved;
+        } else {
+            [headTree, baseCommit, baseTree, status] = await Promise.all([
+                git(path, ["rev-parse", "--verify", `${headCommit}^{tree}`]),
+                git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{commit}`]),
+                git(path, ["rev-parse", "--verify", "--end-of-options", `${entry.baseCommit}^{tree}`]),
+                git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
+            ]);
+        }
         if (
             baseCommit.trimEnd() !== entry.baseCommit ||
             (entry.baseTree && baseTree.trimEnd() !== entry.baseTree) ||

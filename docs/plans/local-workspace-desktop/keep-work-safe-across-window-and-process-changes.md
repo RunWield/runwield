@@ -6,9 +6,9 @@ affectedPaths:
     - "src/ui/desktop/"
     - "src/acp/"
     - "src/shared/session/"
-    - "src/shared/owner-coordination/"
-    - "src/ui/workspace/browser/"
-    - "src/ui/workspace/static/workspace-shell.ts"
+    - "packages/owner-coordination/"
+    - "apps/workspace/browser/"
+    - "packages/browser-review/static/workspace-shell.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/runwield-workspace-prd.md"
 executionAgent: "engineer"
@@ -52,7 +52,7 @@ An always-on service after explicit Quit would need different requirements and i
 The boundaries this change is expected to touch. This list is guidance, not an allowlist: verify the real footprint during implementation and change whatever the Implementation Steps need, including files not named here. Stop and report only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
 - `src/ui/desktop/` — per-user instance/supervisor, window restoration, native menus/shortcuts, preferences, Quit and crash paths.
-- `src/acp/`, `src/shared/session/`, `src/shared/owner-coordination/` — bounded observation snapshots and authoritative cancellation/recovery integration.
+- `src/acp/`, `src/shared/session/`, `packages/owner-coordination/` — bounded observation snapshots and authoritative cancellation/recovery integration.
 - Existing renderer-lifecycle/operation-memory coverage and `static/workspace-shell.ts` preferences — preserve current user state without using projections as authority.
 - Core/Workspace/ACP owning scenarios and ADR-020 — actual lifetime and recovery evidence.
 
@@ -73,7 +73,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Verification Plan
 
-- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts src/ui/workspace/workspace-renderer-lifecycle.test.ts src/ui/workspace/workspace-operation-memory.test.ts src/acp/managed-session.integration.test.ts`.
+- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts apps/workspace/workspace-renderer-lifecycle.test.ts apps/workspace/workspace-operation-memory.test.ts src/acp/managed-session.integration.test.ts`.
 - Planner defines built-host process tests for window close/reopen, renderer kill, main kill, runtime kill, two simultaneous Projects, a blocked cancellation, and observation overflow/gaps. Actual process death is required; a mocked transcript cannot prove survival.
 - Assert uncertain accepted actions are not resubmitted on restart. Inspect canonical records and effect counts, not only labels. Verify cancellation settles before owned process exit and ordinary idle TUI continuation still works.
 - Use headed Electron verification for close/reopen, native Quit choices, restored navigation, shortcuts, and interrupted-state recovery. Discover and record the normal desktop dev command and renderer URL/origin.

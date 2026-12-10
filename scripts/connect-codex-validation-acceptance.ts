@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { AcceptanceWorld } from "../src/attached/codex/acceptance/world.ts";
-import { field, type JsonMap } from "../src/attached/codex/acceptance/evidence.ts";
-import { ReviewPage } from "../src/attached/claude/acceptance/review.ts";
+import { AcceptanceWorld } from "../test-support/connect/codex/acceptance/world.ts";
+import { field, type JsonMap } from "../test-support/connect/codex/acceptance/evidence.ts";
+import { ReviewPage } from "../test-support/connect/claude/acceptance/review.ts";
 
 /** Native installed-plugin qualification. No workflow writers or synthesized receipts. */
 const root = await mkdtemp(join(tmpdir(), "runwield-native-validation-"));

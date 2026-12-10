@@ -1,13 +1,13 @@
 import { mkdir as fsMkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
-import { remoteBackgroundTaskLogDirectory } from "./background-task-logs.ts";
+import { remoteBackgroundTaskLogDirectory } from "@runwield/resources/remote-background-task-logs";
 import { spawnForegroundShell } from "@runwield/resources/process";
 import { extractAssistantOutput } from "./session-agent-output.ts";
 import type { DelegatedAgentSessionOptions } from "./delegated-agent.ts";
 import type { HostedSession } from "./hosted-session.ts";
+import type { BackgroundTaskState } from "./events.ts";
 
-export type BackgroundTaskState = "running" | "completed" | "failed" | "cancelled" | "timed_out";
 export type BackgroundTaskKind = "shell" | "delegate";
 export interface BackgroundTaskStatus {
     task_id: string;
@@ -371,7 +371,7 @@ export class BackgroundTasks {
                     finalState = "cancelled";
                     return;
                 }
-                const { runIsolatedAgentSession } = await import("./runtime/isolated-agent.ts");
+                const { runIsolatedAgentSession } = await import("@runwield/session-runtime/host/native-agent-turns");
                 const messages = await runIsolatedAgentSession({
                     ...options,
                     hostedSession: this.session,

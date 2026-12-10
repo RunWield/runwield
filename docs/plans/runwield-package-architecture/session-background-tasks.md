@@ -37,18 +37,17 @@ legacy assistant and tool-result records. It reads the last usable assistant tex
 `task_completed` message when the transcript has no usable assistant text.
 [Typed delegation](../../../packages/session-runtime/delegated-agent.ts) ·
 [Task registry](../../../packages/session-runtime/background-tasks.ts) ·
-[Tool bindings](../../../src/tools/background-task.ts) · [Delegation binding](../../../src/tools/delegate-agent.ts)
+[Tool bindings](../../../packages/session-runtime/native-tools/background-task.ts) · [Delegation binding](../../../packages/session-runtime/native-tools/delegate-agent.ts)
 
 ## Execution, logs, and result delivery
 
 Each Hosted Session reserves a maximum of five active tasks before asynchronous setup. Up to three delegated
 readers share the lease with foreground read delegation. Failed lease acquisition releases the reserved task
 slot. Running tasks settle after their streams and logs close. The delegate releases its lease before
-publishing settlement. Cancellation aborts the owned shell process tree or isolated Agent turn. Native Agent
-construction and turn execution still run through the Session's temporary
-[isolated Agent bridge](../../../packages/session-runtime/runtime/isolated-agent.ts) to
-[the native Session host](../../../src/shared/session/session.ts). This is the remaining direct repository source
-edge from the extracted task execution path.
+publishing settlement. Cancellation aborts the owned shell process tree or isolated Agent turn. Session Runtime
+runs the isolated turn and settles its request and execution records. The same native turn entry asks the
+application to construct the selected backend and bind its tools.
+[Native Agent turns](session-turn-control.md#native-agent-turns)
 
 Local logs use `~/.wld/sessions/<project>/<session>/<task>.out.log` and `.err.log`. The project component is
 `local` for an unmanaged Session. Managed Sessions use their stable Session ID. Remote Sessions use a private
@@ -56,7 +55,7 @@ temporary root outside the remote account's `~/.wld`. Remote Workflow validation
 connection-owned root. Log files keep the raw bytes. Status counts stored bytes and lines across stdout and
 stderr, including an unterminated final line in either stream. Up to 8,192 bytes of UTF-8 output are shown inline
 with terminal controls removed. Larger results include the log paths and counts.
-[Remote log lifecycle](../../../packages/session-runtime/background-task-logs.ts)
+[Remote log lifecycle](../../../packages/resources/remote-background-task-logs.ts)
 
 Runtime emits `background_task_settled` with the task ID and state. During a turn it steers the root Agent and
 acknowledges delivery when the input leaves the steering queue and appears in the transcript. Pending results
@@ -66,5 +65,5 @@ reaches the model. Ordinary turn completion, view closure, and root dehydrate pr
 Explicit Stop, accepted Task Completion, and host shutdown suppress late delivery. Task Completion clears its
 queued task steering and awaits cancellation before recording acceptance.
 [Runtime delivery](../../../packages/session-runtime/runtime/turns.ts) ·
-[Workspace owner retention](../../../src/ui/workspace/server/session-continuation.ts) ·
-[SSH cleanup](../../../src/shared/remote/entry.ts)
+[Workspace owner retention](../../../apps/workspace/server/session-continuation.ts) ·
+[SSH terminal cleanup](../../../apps/tui/remote-view-entry.ts)

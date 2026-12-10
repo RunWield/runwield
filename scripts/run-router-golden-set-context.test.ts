@@ -1,11 +1,11 @@
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import { test } from "node:test";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../src/cmd/testing/runtime-command-fixture.ts";
-import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
+import { withRuntimeCommandFixture } from "../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
 import {
     main,
     mergeGoldenRowsWithResultRows,

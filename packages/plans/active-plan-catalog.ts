@@ -1,5 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { extractComparableYaml } from "@runwield/parsing/front-matter";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import {
     inspectProjectRuntimeReadAccess,
@@ -15,6 +17,7 @@ import {
     collectPlans,
     collectPlansForAction,
     documentDiagnostic,
+    getPlanDocumentRoot,
     loadPlan,
     loadPlanFileStrict,
     PlanFileIssueError,
@@ -25,7 +28,10 @@ import {
 import {
     canonicalizeStoredPlanName,
     comparePlansForList,
+    compareChildPlansByOrder,
     isProjectPlan,
+    isPlannedChangeClassification,
+    parsePlanFrontMatter,
     isSequencePlan,
     normalizePlanId,
     PlanFrontMatterParseError,
@@ -35,6 +41,11 @@ import {
 import type { PlanFrontMatter } from "./document.ts";
 import { readLegacyEpicBranch } from "./epic-branch.ts";
 import { readLocalHomeStore } from "./local-plan-owner.ts";
+import {
+    epicPublicationCommits,
+    recordedPublicationAtCommit,
+    withRecordedPublicationEvidence,
+} from "./recorded-publication.ts";
 import type {
     PlanDocumentDiagnostic,
     PlanListEntry,
@@ -50,12 +61,16 @@ import {
     RegisteredPlanDocumentUnavailableError,
     RetainedPlanSearchUnavailableError,
     TargetBranchSnapshotUnavailableError,
+    targetEpicChildIdentityMismatchMessage,
 } from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
 import type { ProjectPlanCatalog, ProjectPlanDocument } from "./store.ts";
 import {
     findTargetBranchPlansByParent,
     findTargetBranchPlansForAction,
+    readRetainedEpicTarget,
+    registeredEpicMemberName,
+    type RetainedEpicBranchSource,
     readTargetBranchPlanCatalogByParent,
     loadTargetPlan,
 } from "./target-plan-read.ts";
@@ -180,6 +195,152 @@ export async function listPlansWithTargetChildren(cwd: string, onlyEpic: string 
     return (await readPlansWithTargetChildren(cwd, onlyEpic, false)).plans;
 }
 
+export interface RetainedEpicFamilyTarget {
+    branch: string;
+    head: string;
+}
+
+interface RetainedEpicFamilyRead {
+    /** Delivery must use the exact commit it will review. */
+    target?: RetainedEpicFamilyTarget;
+}
+
+/** Observe a retained Epic family, including an existing default branch without a saved branch name. */
+export async function listRetainedEpicDecompositionFamily(
+    cwd: string,
+    epicName: string,
+    observed: RetainedEpicBranchSource["plan"] | null,
+    delivery?: RetainedEpicFamilyRead,
+) {
+    const authority = observed ? { documentRoot: cwd, plan: observed, targetCommit: delivery?.target?.head } : null;
+    const catalog = await readPlansWithTargetChildren(cwd, epicName, false, undefined, authority, delivery);
+    const children = catalog.plans.filter((plan) => plan.attrs.parentPlan === epicName).sort(compareChildPlansByOrder);
+    const {
+        occupiedTargetPlans,
+        archivedTargetIdentities,
+        unverifiedCheckoutNames,
+        committedTarget,
+        targetEpicMissing,
+        exactCommittedChildren,
+    } = catalog;
+    let { targetOwned, targetConflict } = catalog;
+    if (targetOwned) {
+        // Verify both sides after every checkout overlay. Filtering on the selected
+        // parent alone could otherwise remove a committed child from the family.
+        const selectedNames = new Set<string>();
+        for (const [index, child] of children.entries()) {
+            if (!isPlannedChangeClassification(child.attrs.classification)) continue;
+            selectedNames.add(child.name);
+            const published = occupiedTargetPlans.get(child.name);
+            if (published === undefined) continue;
+            if (!delivery) {
+                const committed = parsePlanFrontMatter(published).attrs;
+                if (child.attrs.planId && committed.planId && child.attrs.planId !== committed.planId) {
+                    const sameEpic =
+                        committed.parentPlan === epicName && isPlannedChangeClassification(committed.classification);
+                    throw new PlanAccessMismatchError(
+                        sameEpic
+                            ? publishedEpicChildConflict(child.name)
+                            : targetEpicChildIdentityMismatchMessage(child.name),
+                    );
+                }
+                continue;
+            }
+            const checked = await verifyCommittedEpicChild(child, epicName, published, committedTarget);
+            if (!checked) {
+                targetConflict = publishedEpicChildConflict(child.name);
+                targetOwned = false;
+                break;
+            }
+            if (checked.path === child.path || !committedTarget) continue;
+            const authored = parsePlanFrontMatter(published).attrs;
+            children[index] = {
+                ...checked,
+                publicationCommits: epicPublicationCommits(authored, checked.attrs),
+                attrs: await withLegacyPublication(
+                    projects.checkout.primaryRoot(cwd),
+                    committedTarget,
+                    authored,
+                    checked.attrs,
+                    exactCommittedChildren?.has(child.name) ?? false,
+                ),
+            };
+        }
+        if (targetOwned) {
+            for (const [name, markdown] of occupiedTargetPlans) {
+                if (selectedNames.has(name)) continue;
+                const committed = parsePlanFrontMatter(markdown).attrs;
+                if (committed.parentPlan !== epicName || !isPlannedChangeClassification(committed.classification))
+                    continue;
+                if (committed.planId && archivedTargetIdentities.get(name) === committed.planId) continue;
+                targetConflict = publishedEpicChildConflict(name);
+                if (!delivery) throw new PlanAccessMismatchError(targetConflict);
+                targetOwned = false;
+                break;
+            }
+        }
+    }
+    return {
+        children,
+        unverifiedCheckoutNames,
+        occupiedTargetPlans,
+        committedTarget,
+        targetOwned,
+        targetEpicMissing,
+        targetConflict,
+    };
+}
+
+function publishedEpicChildConflict(name: string): string {
+    return `Published Epic child ${name} conflicts with the selected Plan at that name. Check the Plan ID and Epic membership of both documents.`;
+}
+
+async function withLegacyPublication(
+    primaryRoot: string,
+    head: string,
+    authored: PlanFrontMatter,
+    effective: PlanFrontMatter,
+    exactCommittedChild: boolean,
+): Promise<PlanFrontMatter> {
+    const attrs = withRecordedPublicationEvidence(authored, effective);
+    if (
+        authored.status !== "validated" ||
+        !isPlannedChangeClassification(attrs.classification) ||
+        attrs.inheritEpicTargetBranch === false ||
+        attrs.worktreeId ||
+        authored.worktreeId
+    )
+        return attrs;
+    const commits = epicPublicationCommits(authored, effective);
+    const published =
+        exactCommittedChild && (await recordedPublicationAtCommit(primaryRoot, head, attrs, true, commits));
+    return { ...attrs, status: published ? "verified" : "reviewed" };
+}
+
+/** Check the committed occupant against a selected local, registered, or published member. */
+async function verifyCommittedEpicChild(
+    child: PlanListEntry,
+    parentName: string,
+    markdown: string,
+    committedTarget: string | undefined,
+): Promise<PlanListEntry | undefined> {
+    const committed = parsePlanFrontMatter(markdown).attrs;
+    if (committed.parentPlan !== parentName || !isPlannedChangeClassification(committed.classification)) return;
+    if (child.attrs.planId || committed.planId) return child.attrs.planId === committed.planId ? child : undefined;
+    if (!committedTarget) return;
+    const path = `${committedTarget}:${PLANS_DIR_NAME}/${child.name}.md`;
+    if (child.path === path) return child;
+    const saved = await loadPlan(getPlanDocumentRoot(child.path), child.name);
+    if (saved?.markdown === markdown) return { ...child, path };
+    // An older unstarted draft can have local prose edits before it gets a durable ID.
+    // Match its full authored header and creation time, and keep local draft status and prose.
+    if (saved && committed.status === "draft" && committed.createdAt) {
+        const authored = extractComparableYaml(saved.markdown)?.attrs;
+        const published = extractComparableYaml(markdown)?.attrs;
+        if (authored && published && isDeepStrictEqual(authored, published)) return child;
+    }
+}
+
 /** Resolve retained ID matches only when the available target snapshots can establish absence. */
 export async function listRetainedWorkflowPlansById(cwd: string, planId: string): Promise<PlanListEntry[]> {
     const {
@@ -224,10 +385,21 @@ async function readPlansWithTargetChildren(
     onlyEpic: string | null,
     display: boolean,
     actionPlanId?: string,
+    epicAuthority?: RetainedEpicBranchSource | null,
+    delivery?: RetainedEpicFamilyRead,
 ) {
     return await withProjectRuntimeReadScope(async () => {
         const dir = join(cwd, PLANS_DIR_NAME);
         const results: Array<PlanListEntry> = [];
+        let unverifiedCheckoutNames = new Set<string>();
+        let occupiedTargetPlans = new Map<string, string>();
+        const archivedTargetIdentities = new Map<string, string>();
+        let publishedNamesById = new Map<string, string>();
+        let targetOwned: boolean | undefined;
+        let committedTarget: string | undefined;
+        let targetEpicMissing: boolean | undefined;
+        let targetConflict: string | undefined;
+        let exactCommittedChildren: ReadonlySet<string> | undefined;
         const parseIssues: PlanParseIssue[] = [];
         const diagnostics: Map<string, PlanDocumentDiagnostic> = new Map();
         let hasUnavailableDocuments = false;
@@ -252,17 +424,31 @@ async function readPlansWithTargetChildren(
             if (!display && parseIssues.length) throw parseIssues[0].error;
             if (actionPlanId && !results.some(({ attrs }) => matchesRetainedPlanId(attrs.planId, actionPlanId)))
                 throw new ProjectRuntimeReadPendingError();
-            return { plans: results.sort(comparePlansForList), diagnostics: parseIssues.map(documentDiagnostic) };
+            return {
+                plans: results.sort(comparePlansForList),
+                diagnostics: parseIssues.map(documentDiagnostic),
+                unverifiedCheckoutNames,
+                occupiedTargetPlans,
+                archivedTargetIdentities,
+                targetOwned,
+                committedTarget,
+                targetEpicMissing,
+                targetConflict,
+                exactCommittedChildren,
+            };
         }
         const unavailableTargets = new Map<string | undefined, string>();
         const boundNames = new Set<string>();
         async function addTargetChildren(projectPlan: PlanListEntry) {
-            if (!isProjectPlan(projectPlan.attrs) || (onlyEpic !== null && projectPlan.name !== onlyEpic)) return;
-            const directTarget =
-                typeof projectPlan.attrs.targetBranch === "string" ? projectPlan.attrs.targetBranch.trim() : "";
-            const targetBranch = actionPlanId
-                ? await readLegacyEpicBranch(projects.checkout.primaryRoot(cwd), projectPlan.name, projectPlan.attrs)
-                : directTarget;
+            if (epicAuthority === null || (onlyEpic !== null && projectPlan.name !== onlyEpic)) return;
+            const attrs = epicAuthority?.plan.attrs ?? projectPlan.attrs;
+            if (!isProjectPlan(attrs)) return;
+            const directTarget = typeof attrs.targetBranch === "string" ? attrs.targetBranch.trim() : "";
+            const targetBranch =
+                delivery?.target?.branch ??
+                (actionPlanId || epicAuthority
+                    ? await readLegacyEpicBranch(projects.checkout.primaryRoot(cwd), projectPlan.name, attrs)
+                    : directTarget);
             if (!targetBranch) return;
             const repository = await probeGitRepository(cwd);
             if (repository.state === "not_git") return;
@@ -278,13 +464,37 @@ async function readPlansWithTargetChildren(
                         const index = findCatalogPlanIndex(results, diagnostic.name, diagnostic.planId);
                         if (index >= 0) results.splice(index, 1);
                     }
+                } else if (epicAuthority) {
+                    const target = await readRetainedEpicTarget(cwd, targetBranch, parentDocument, epicAuthority);
+                    targetChildren = target.plans;
+                    exactCommittedChildren = target.exactCommittedChildren;
+                    targetOwned = target.targetOwned;
+                    committedTarget = target.committedTarget;
+                    targetEpicMissing = target.targetEpicMissing;
+                    unverifiedCheckoutNames = target.unverifiedCheckoutNames;
+                    occupiedTargetPlans = target.occupiedTargetPlans;
+                    publishedNamesById = target.publishedNamesById;
+                    for (let index = results.length - 1; index >= 0; index--) {
+                        const child = results[index];
+                        const publishedName = child.attrs.planId && publishedNamesById.get(child.attrs.planId);
+                        if (
+                            child.attrs.parentPlan === projectPlan.name &&
+                            (unverifiedCheckoutNames.has(child.name) || (publishedName && publishedName !== child.name))
+                        ) {
+                            results.splice(index, 1);
+                        }
+                    }
                 } else {
-                    const findTargetChildren = actionPlanId
-                        ? findTargetBranchPlansForAction
-                        : findTargetBranchPlansByParent;
-                    targetChildren = await findTargetChildren(cwd, targetBranch, parentDocument);
+                    targetChildren = actionPlanId
+                        ? await findTargetBranchPlansForAction(cwd, targetBranch, parentDocument)
+                        : await findTargetBranchPlansByParent(cwd, targetBranch, parentDocument);
                 }
             } catch (error) {
+                if (delivery && error instanceof PlanAccessMismatchError) {
+                    targetConflict ??= error.message;
+                    targetOwned = false;
+                    return;
+                }
                 if (error instanceof TargetBranchSnapshotUnavailableError) {
                     unavailableTarget ??= error;
                     unavailableTargets.set(projectPlan.name, `${WORKFLOW_DETAILS_PENDING} ${error.message}`);
@@ -293,19 +503,32 @@ async function readPlansWithTargetChildren(
                 throw error;
             }
             for (const child of targetChildren) {
+                const publishedName = child.attrs.planId && publishedNamesById.get(child.attrs.planId);
+                if (publishedName && publishedName !== child.name) continue;
                 const index = findCatalogPlanIndex(results, child.name, child.attrs.planId);
+                const local = index < 0 ? undefined : results[index];
                 if (
-                    index >= 0 &&
-                    results[index].name === child.name &&
-                    results[index].attrs.planId &&
-                    child.attrs.planId &&
-                    results[index].attrs.planId !== child.attrs.planId
+                    local?.name === child.name &&
+                    (local.attrs.planId || child.attrs.planId) &&
+                    local.attrs.planId !== child.attrs.planId
                 ) {
-                    throw new PlanAccessMismatchError(
-                        `Target Plan ${child.name} has a different Plan ID. Your files have not been changed.`,
-                    );
+                    if (delivery) continue;
+                    if (local.attrs.planId && child.attrs.planId)
+                        throw new PlanAccessMismatchError(
+                            `Target Plan ${child.name} has a different Plan ID. Your files have not been changed.`,
+                        );
                 }
+                // Keep comparable anonymous local evidence until the committed occupant is checked.
+                if (delivery && local?.name === child.name && !local.attrs.planId && !child.attrs.planId) continue;
                 if (boundNames.has(child.name)) continue;
+                if (
+                    delivery &&
+                    local?.name === child.name &&
+                    local.attrs.inheritEpicTargetBranch === false &&
+                    child.attrs.planId &&
+                    local.attrs.planId === child.attrs.planId
+                )
+                    continue;
                 if (display) {
                     diagnostics.delete(child.name);
                     for (let i = parseIssues.length - 1; i >= 0; i--) {
@@ -316,7 +539,23 @@ async function readPlansWithTargetChildren(
                     storedCheckoutPlanPath(cwd, `${PLANS_DIR_NAME}/${child.name}.md`),
                     child.attrs,
                 );
-                const item = { name: child.name, path: child.path, ...metadata };
+                const item = {
+                    name: child.name,
+                    path: child.path,
+                    ...metadata,
+                    ...(committedTarget
+                        ? { publicationCommits: epicPublicationCommits(child.attrs, metadata.attrs) }
+                        : {}),
+                    attrs: committedTarget
+                        ? await withLegacyPublication(
+                              projects.checkout.primaryRoot(cwd),
+                              committedTarget,
+                              child.attrs,
+                              metadata.attrs,
+                              exactCommittedChildren?.has(child.name) ?? false,
+                          )
+                        : metadata.attrs,
+                };
                 if (index < 0) results.push(item);
                 else results[index] = item;
             }
@@ -325,6 +564,11 @@ async function readPlansWithTargetChildren(
         const attempts = await listControllerDocumentWorktrees(cwd);
         for (const attempt of attempts) {
             boundNames.add(attempt.planName);
+            const name = registeredEpicMemberName(attempt, publishedNamesById);
+            if (!name) continue;
+            const publishedRename = name !== attempt.planName;
+            boundNames.add(name);
+            if (attempt.path === cwd && unverifiedCheckoutNames.has(attempt.planName)) continue;
             if (attempts.filter((entry) => entry.planName === attempt.planName).length !== 1) {
                 if (actionPlanId) {
                     const error = new RegisteredPlanDocumentUnavailableError({
@@ -333,6 +577,10 @@ async function readPlansWithTargetChildren(
                     });
                     if (matchesRetainedPlanId(attempt.planId, actionPlanId)) throw error;
                     hasUnavailableDocuments = true;
+                }
+                if (publishedRename && delivery) {
+                    targetConflict ??= `More than one registered worktree claims published Epic child ${name}.`;
+                    targetOwned = false;
                 }
                 continue;
             }
@@ -365,6 +613,28 @@ async function readPlansWithTargetChildren(
                 continue;
             }
             if (display) diagnostics.delete(attempt.planName);
+            if (!execution && (delivery || publishedRename || (targetOwned && occupiedTargetPlans.has(name)))) {
+                const selectedIndex = results.findIndex(
+                    ({ name, attrs }) =>
+                        attrs.parentPlan === onlyEpic &&
+                        (attempt.planId ? attrs.planId === attempt.planId : name === attempt.planName),
+                );
+                if (selectedIndex >= 0) {
+                    const archived =
+                        !attempt.documentUnavailable && attempt.planId
+                            ? await loadPlan(attempt.path, `archived/${attempt.planName}`)
+                            : null;
+                    if (archived?.attrs.planId !== attempt.planId || archived?.attrs.parentPlan !== onlyEpic) {
+                        if (!delivery) throw new RegisteredPlanDocumentUnavailableError(attempt);
+                        if (archived) targetConflict ??= publishedEpicChildConflict(results[selectedIndex].name);
+                        targetOwned = false;
+                    } else if (archived?.attrs.planId) {
+                        archivedTargetIdentities.set(results[selectedIndex].name, archived.attrs.planId);
+                    }
+                    results.splice(selectedIndex, 1);
+                }
+                continue;
+            }
             if (!execution) {
                 // A missing or archived authority cannot expose a stale primary copy.
                 // Direct Plan loading owns the recovery error, not the project catalog.
@@ -374,17 +644,59 @@ async function readPlansWithTargetChildren(
                 if (issueIndex >= 0) parseIssues.splice(issueIndex, 1);
                 continue;
             }
+            const index = findCatalogPlanIndex(results, name, attempt.planId);
+            const selected = index < 0 ? undefined : results[index];
             if (attempt.planId && execution.attrs.planId && execution.attrs.planId !== attempt.planId) {
+                if (delivery && (publishedRename || selected?.attrs.parentPlan === onlyEpic)) {
+                    targetConflict ??= publishedEpicChildConflict(name);
+                    targetOwned = false;
+                    continue;
+                }
                 throw new PlanAccessMismatchError(
                     `The execution directory contains a different Plan at ${execution.path}. Your files have not been changed.`,
                 );
             }
-            const index = findCatalogPlanIndex(results, attempt.planName, attempt.planId);
+            if (
+                publishedRename &&
+                (selected?.name !== name ||
+                    selected.attrs.planId !== attempt.planId ||
+                    execution.attrs.planId !== attempt.planId ||
+                    execution.attrs.parentPlan !== onlyEpic ||
+                    !isPlannedChangeClassification(execution.attrs.classification))
+            ) {
+                if (!delivery) {
+                    throw new PlanAccessMismatchError(
+                        `Registered Plan ${attempt.planName} does not match the published Epic child ${name}.`,
+                    );
+                }
+                targetConflict ??= publishedEpicChildConflict(name);
+                targetOwned = false;
+                continue;
+            }
+            if (
+                delivery &&
+                selected?.attrs.parentPlan === onlyEpic &&
+                execution.attrs.parentPlan !== onlyEpic &&
+                (!selected.attrs.planId || selected.attrs.planId !== execution.attrs.planId)
+            ) {
+                targetConflict ??= publishedEpicChildConflict(name);
+                targetOwned = false;
+                continue;
+            }
             const item = {
-                name: attempt.planName,
+                name,
                 path: execution.path,
                 attrs: execution.attrs,
                 readAvailability: execution.readAvailability,
+                ...(epicAuthority
+                    ? {
+                          publicationCommits: epicPublicationCommits(
+                              parsePlanFrontMatter(execution.markdown).attrs,
+                              execution.attrs,
+                          ),
+                      }
+                    : {}),
+                ...(publishedRename ? { documentName: attempt.planName } : {}),
             };
             if (index < 0) results.push(item);
             else results[index] = item;
@@ -426,6 +738,14 @@ async function readPlansWithTargetChildren(
         return {
             plans: results.sort(comparePlansForList),
             diagnostics: [...diagnostics.values()],
+            unverifiedCheckoutNames,
+            occupiedTargetPlans,
+            archivedTargetIdentities,
+            targetOwned,
+            committedTarget,
+            targetEpicMissing,
+            targetConflict,
+            exactCommittedChildren,
             unavailableTarget,
             hasUnavailableDocuments,
             unavailableDirectories,

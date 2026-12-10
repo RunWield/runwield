@@ -5,9 +5,12 @@ affectedPaths:
     - "packages/"
     - "packages/agents/definitions/"
     - "src/tools/"
-    - "src/shared/owner-coordination/"
+    - "packages/owner-coordination/"
     - "src/plan-store.ts"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
+    - "packages/workflow-presentation/"
+    - "apps/cli/metrics-export/"
+    - "test-support/integration/workflow/"
     - "src/shared/session/"
     - "src/acp/"
     - "src/ui/"
@@ -49,6 +52,23 @@ tool implementation so importing Tools never loads Agents or starts a Session.
 
 ### Migration status
 
+**December 6, 2026 app extraction.** The completed stack removes the root `src/` directory. At the start
+of this pass, `main` at `7b04b39ae` still tracked 1,453 files there, including 747 tests. The CLI,
+TUI, personal Workspace and self-hosted Plan Server now live in `apps/`. ACP remains a package with
+a stdio host in the CLI. The native desktop integration remains separate.
+
+Plans owns storage and collaboration. Workflow owns transitions. Connect's CLI and browser callers use
+one durable coordinator. Core ships the plugin sources in `plugins/` and the distribution repository packages
+them from a Core release. Session Runtime owns persistence. The CLI starts SSH sessions and mounts the Plan
+Store. Integration tests that span these owners live in `test-support/`. The isolated Bun inventory retains
+all 1,022 preexisting entries.
+
+The root-layout check rejects a reintroduced `src/`. The package boundary check enforces public package
+entries and follows imports for cycles. Release qualification selects tests and assets from the candidate
+checkout so historic release tags can still be built.
+[Root layout check](../../scripts/check-owned-runtime.ts) · [Package boundaries](../../scripts/check-package-boundaries.ts)
+· [Native workflow interface](runwield-package-architecture/session-workflow-invocations.md)
+
 The December 3, 2026 baseline at `87d56b109` had published interfaces for all eight domains. Git tracked no
 files under `apps/` and 1,986 files under root `src/`, including 893 TypeScript test files. Workflow had 55
 direct production module references to root `src/`. Session Runtime had 248 plus one JSDoc type reference.
@@ -74,8 +94,8 @@ into Pi-AI reduced it to 39.
 Moving the [native workflow invocation contracts](runwield-package-architecture/session-workflow-invocations.md)
 into Session Runtime removed three more references. At the December 5 main checkpoint `d464f64b4`, Session Runtime
 had 36 direct production references into root `src/` and Workflow had 13. Plans, Pi-AI and ACP had zero direct
-production or test references into root `src/`. The remaining Workflow and Session Runtime references and the move
-into `apps/` are still open.
+production or test references into root `src/`. At that checkpoint Workflow and Session Runtime still had root imports,
+and the application move into `apps/` remained open.
 
 CI now checks Plans, Pi-AI, Bundled Assets, Parsing, Resources, and Session Files alongside Tools, Agents,
 Projects, Project Runtime, Plan Document Format, Plan Storage Format, and Workflow Publication Format. It
@@ -90,12 +110,11 @@ and wires local search. [Boundary check](../../scripts/check-package-boundaries.
 Resources owns the [native HTTP listener](runwield-package-architecture/native-http-server.md). Workspace, remote
 commands, the native Agent MCP bridge, and package smoke checks import its public entry point.
 
-Pi-AI owns model selection for an invocation. Session Runtime owns native Session persistence and live transport.
-Its native hosts still import root code for Pi Session construction, agent switching, validation and execution
-composition, and Plan lifecycle operations. Workflow still imports root validation, execution start, publication
-composition, and Plan lifecycle code. ACP has zero direct references to root `src/`, and its dependency on Session
-Runtime still reaches root code. Moving the remaining implementations to their owners makes full independence checks
-possible for Workflow, Session Runtime, and ACP. [Invocation model selection](#invocation-model-selection) ·
+Pi-AI owns model selection for an invocation. Session Runtime owns native Session composition, persistence, and
+live transport. Workflow's validation, execution start, and publication entry points run from packages.
+Application entry points coordinate native hosts and Plan lifecycle operations. The native Session builders and
+their dependencies run from packages, including when the native Epic gate invokes a Reviewer.
+[Invocation model selection](#invocation-model-selection) ·
 [Live Session transport](runwield-package-architecture/session-live-transport.md) ·
 [Workflow host binding](../../packages/workflow/project-host.ts) · [ACP connections](#acp-connections)
 
@@ -108,8 +127,8 @@ at code reachable from public Session Runtime entry points.
 Native persistence keeps its full transitive check. Moving the native host implementations will let the check
 follow the remaining production imports.
 [Segment persistence](../../packages/session-runtime/segment-persistence.test.ts) ·
-[Managed rollover](../../src/shared/session/segment-rollover.test.ts) ·
-[SSH records and reconnect](../../src/shared/remote/remote-runtime-workflows-records-reads.test.ts)
+[Managed rollover](../../test-support/integration/session/segment-rollover.test.ts) ·
+[SSH records and reconnect](../../apps/cli/cmd/remote/remote-runtime-workflows-records-reads.test.ts)
 
 Workflow owns command observations, outcome identity, observation redaction, the local write queue, the Project
 metrics journal, its recording and history boundaries, and durable export bookkeeping through
@@ -134,6 +153,33 @@ their tests and assets. Update build, packaging, and release paths. Verify the c
 over stdio, the TUI, Workspace, and Connect through their shipped entry points. Verify bundled assets after
 moving the executable and check that release packages resolve the new paths. The app move is complete when
 those checks pass and root `src/` is gone.
+
+### CLI application
+
+[`apps/cli/cli.ts`](../../apps/cli/cli.ts) selects how `wld` runs. It handles private process entry points,
+selects ACP stdio for `wld --mode acp`, and dispatches positional commands or starts the interactive Router.
+The [command registry](../../apps/cli/cmd/registry.ts) declares which commands each surface can use. The TUI and
+Workspace also use the registry for slash commands. The [ACP command](../../apps/cli/cmd/acp/index.ts)
+connects stdin and stdout to the ACP server. The command names, arguments, and executable name stay the same.
+
+### Self-hosted Plan Server
+
+The [Plan Server](../../apps/plan-server/remote-server.ts) serves encrypted Shared Spaces. It owns the
+[HTTP routes](../../apps/plan-server/routes/remote-api.ts), [SQLite storage](../../apps/plan-server/server/remote-db.ts),
+and [browser review](../../apps/plan-server/react/RemotePlanReview.tsx). CLI and desktop clients can use the
+[Plans collaboration protocol](../../packages/plans/plan-server.ts). The server stores encrypted revisions and
+capability hashes. Reviewers open `/p/<spaceId>`; their browser reads the capability and decryption key from the link fragment.
+
+The [runtime build](../../scripts/build-plan-server-runtime.ts) packages the server with the shared Astro renderer and
+browser assets in `dist/plan-server/`. The server can run with the existing SQLite database and share URLs.
+
+### TUI application
+
+The [TUI](../../apps/tui/chat-session.ts) owns interactive startup, terminal rendering, prompts, and the
+[remote terminal view](../../apps/tui/remote-view-entry.ts). The [`wld` dispatcher](../../apps/cli/cli.ts)
+selects the mode. Router, Resume, and Onboard use the [interactive Session port](../../apps/tui/interactive-session-port.ts).
+Load Plan and Plans Pull can start the TUI directly and use its Session-ready callback to continue the Plan operation.
+Session Runtime owns Session state, and Workflow owns transitions. The [Golden scenarios](../../apps/tui/golden-scenarios) exercise the app through its terminal harness.
 
 ## Tools registry
 
@@ -177,7 +223,7 @@ A consumer can import the registry and use a tool's input checks and result prep
 
 The host still authorizes delegation, opens files, runs commands, and persists workflow decisions. Workflow checks review findings against its ledger. TUI and Workspace share the list of tool calls to expand in Session history. That presentation list includes the historical `slicer_finalize` name so older transcripts keep their appearance.
 
-The package boundary check starts with Tools. It follows imports, re-exports and type references across workspace packages and reports the path when a dependency reaches root `src/` or forms a package cycle. Each later independence change adds its package to the same check. [Boundary check](../../scripts/check-package-boundaries.ts) · [Registry](../../packages/tools/registry.ts) · [Session history presentation](../../src/ui/workflow-tool-presentation.ts)
+The package boundary check starts with Tools. It follows imports, re-exports and type references across workspace packages and reports the path when a dependency reaches root `src/` or forms a package cycle. Each later independence change adds its package to the same check. [Boundary check](../../scripts/check-package-boundaries.ts) · [Registry](../../packages/tools/registry.ts) · [Session history presentation](../../packages/workflow-presentation/workflow-tools.ts)
 
 ## Agents registry
 
@@ -395,16 +441,12 @@ authoring. Workspace uses the lifecycle rules to show the actions available for 
 
 ### Project-bound Plan lifecycle
 
-Apps bind the lifecycle and the store to the same Project. Use `openProjectPlanLifecycle(projectId)` for Plan
-transitions and `openProjectPlanStore(projectId)` for ordinary reads and content edits. Workflow owns its execution
-attempts and publication receipts. It asks Plans to change a Plan. [Lifecycle contract](../../packages/plans/lifecycle.ts) · [Project binding](../../src/plan-store/project-lifecycle.ts)
-
-| Lifecycle method | Caller input | Result |
-| --- | --- | --- |
-| `applyEvent` | Plan ID, event, observed revision and applicable evidence | The Plan ID and committed revision. |
-| `applyEvent` for approval or feedback | Plan ID, event, displayed review version, user decision fields and edits | The review outcome and committed revision when applicable. |
-| `archive` | Plan ID, observed revision and archive options | The Plan ID and committed archive revision. |
-| `restore` | Plan ID and observed revision | The original Plan ID and committed restore revision. The saved name is preserved. |
+Apps bind the lifecycle and store to the same Project. Use `openProjectPlanLifecycle(projectId, options?)`
+from `@runwield/plans/project-lifecycle` for named events, decisions, archive, and restore.
+Commands and Workflow use `checkoutPlanLifecycle` from the same Plans entry point for a checkout-bound
+handle, passive observation, and transitions. Workflow owns execution attempts and publication receipts.
+[Project and checkout Plan lifecycle](runwield-package-architecture/project-plan-lifecycle.md) ·
+[TypeScript entry point](../../packages/plans/project-lifecycle.ts)
 
 An acknowledgement identifies the generation the store committed. Replaying a retained operation after losing its
 reply returns its original outcome, even if another writer has since changed the Plan. A fresh transition checks its
@@ -418,12 +460,12 @@ owner receipts handle managed retries. If the Session ends after the owner commi
 individual or Sequence answer through a read-only lookup. Plans checks the displayed revision, answer digest, and
 saved result for that operation. Older receipts without this evidence require reopening the review.
 History, storage paths, and commit coordination belong to the owner.
-[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Live review adapter](../../src/plan-store/lifecycle-review.ts)
+[Retained review versions](../../packages/plans/retained-plan-review.ts) · [Checkout Plan review decisions](runwield-package-architecture/checkout-plan-review.md)
 
 Plans captures the reviewed documents and workflow evidence under the family lock. It commits an individual
 decision or the entire Sequence, and records the evidence needed to recognize an interrupted write. Recovery checks
 the durable journal against the stored documents and controller state before completing or rolling back the operation.
-A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. The host admits the checkout and delivers the Session handoff after the commit. Plans reads the admitted
+A retry preserves a file that someone edited after the decision. A reconnect reads the committed decision from the same mounted store. Plans rechecks the admitted checkout. The host delivers the Session handoff after the commit. Plans reads the admitted
 worktree evidence through Project Runtime while capturing the Sequence.
 [Individual decisions](../../packages/plans/individual-review.ts) · [Sequence decisions](../../packages/plans/sequence-review.ts) ·
 [Recovery journal](../../packages/plans/transition-journal.ts)
@@ -503,6 +545,7 @@ version for a later review.
 
 | Intent | Interface | Contract |
 | --- | --- | --- |
+| Read saved prose before revising | `readPlanSubmissionRevision(cwd, name, options)` | Resolve the active authored Plan in the checkout’s Project. Check `expectedProjectId` and the exact `expectedPlanId` when supplied. Return the saved `name`, `body`, and `revision` together. Return `undefined` when no Project is admitted and no Project ID is required, or when a name-only lookup finds no authored Plan. A required Project ID must match. In the bound Project, a required Plan ID must identify an existing Plan with the requested name. The read leaves Project state and review untouched and does not enter the workflow. |
 | Select and optionally author the Plan | `withPlanSubmission(cwd, reference, options, run)` | Canonicalize the name and check the optional `expectedProjectId` and `expectedPlanId`. With `requirePlanningStarted`, check the selected planning checkout before authoring. `prepareAuthor` supplies optional prose and the observed revision. Prose authoring requires the canonical Project owner. Invoke the host operation inside the admitted workflow or verified retained source. Return `undefined` if the active document is absent. |
 | Use the selected Plan | `document.plan`, `document.planId`, `document.cwd`, `document.documentRoot` | Provide the selected document snapshot and any durable ID, plus the directories used for workflow and review presentation. |
 | Reread before a write or review | `document.readPlan()` | Read the current document from the same source. Check its bound ID or, for an anonymous retained Plan, the exact observed or saved revision. |
@@ -521,15 +564,16 @@ through execution preparation, the reservation of reviewed inputs, and the retai
 validation. Workflow runs checkout preparation and verification using those records.
 [Deliberate workflow preparation](runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
 
+Slicer finalization and repair child authoring use [checkout Epic decomposition](runwield-package-architecture/checkout-epic-decomposition.md).
 Plans owns [checkout Epic branch preparation and child delivery routing](runwield-package-architecture/checkout-epic-branches.md).
 
 Plans owns checkout-bound document reads, editor and review evidence, linked documents, and Session artifact
 resolution for native, managed and retained sources. `checkoutPlanUpdates` owns checked document and definition
 edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also checks the exact Plan document for setup recovery and handles formatting-only recovery of an attached publication copy. Workflow owns the setup receipt and its recovery rules, along with publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
-Workflow owns [checkout Plan action evidence](runwield-package-architecture/workflow-plan-actions.md) for TUI, Workspace, Session Runtime, and SSH.
-It matches the observed Plan generation to the accepted approval and the Project Runtime registry. Plans commits
-the accepted actions through its checkout transaction journal.
+Workflow owns [checkout Plan action execution](runwield-package-architecture/workflow-plan-actions.md#workflow-plan-action-execution)
+for TUI, Workspace, Session Runtime, and SSH. It checks the caller's evidence against the current Plan generation and
+Project Runtime registry. Plans supplies the observation and commits accepted actions through its checkout transaction journal.
 [Plan checkout transactions](runwield-package-architecture/checkout-plan-transactions.md)
 
 Workflow composes the [triage displays and Agent handoff prompts](runwield-package-architecture/workflow-prompts.md) from caller-supplied facts. Plans supplies canonical document parsing and approved deviations. Agents supplies role IDs and system prompts.
@@ -581,7 +625,7 @@ publishing the family and replays the original result after the matching receipt
 Plans also decides whether a change to reviewed text, definition, or family references reopens approval. Authoring,
 document edits, and history restore use the same comparison and commit the review update with the changed data.
 Callers comparing a saved review source import `reviewSourceStillMatches` from `@runwield/plans/review-markdown`.
-PostgreSQL remains a future driver. [Store operations](../../src/plan-store/index.ts)
+PostgreSQL remains a future driver. [Plan store operations](../../packages/plans/README.md)
 
 Workflow opens retained Git publication copies through `retainedPublicationCopiesForCheckout(root)` in the
 [Plans publication-copies entry point](../../packages/plans/publication-copies.ts). Plans compares the sealed
@@ -684,7 +728,7 @@ push and its reply was lost, retrying returns the accepted revision.
 The host opens the store for the selected Project. Plans owns the portable connection, encryption, and link protocol.
 The Plan store records the remote space and revision. Plans owns the shared write lock and its redacted errors.
 The existing share, pull, push, and unshare handlers keep their lock bypasses.
-[Sharing contract](../../packages/plans/sharing.ts) · [Plan Server connection](../../packages/plans/plan-server/connection.ts) · [Host opener](../../src/plan-store/collaboration/sharing.ts) · [Sharing decision](../adr/008-remote-canonical-collaborative-shared-spaces.md)
+[Sharing contract](../../packages/plans/sharing.ts) · [Plan Server connection](../../packages/plans/plan-server/connection.ts) · [Checkout sharing](../../packages/plans/collaboration/entry.ts) · [Sharing decision](../adr/008-remote-canonical-collaborative-shared-spaces.md)
 · [Shared Plan lock](../../packages/plans/collaboration-lock.ts)
 
 Plans owns the filesystem journal for pending shares. The personal host binds it to an admitted Project, then uses
@@ -712,7 +756,7 @@ The filesystem collection uses one Markdown format and case-insensitive ID looku
 opens the personal owner without a selected Plan. The caller supplies the selected file or directory and the Mnemoteca
 process port. Relative paths resolve from the checkout. With an existing owner scope, the selected checkout must
 match that scope. A home registration without a checkout cannot import. The CLI owns arguments and prints the returned paths and
-warnings. [Checkout interface](../../packages/plans/checkout-work-records.ts) · [CLI](../../src/cmd/wr/index.ts)
+warnings. [Checkout interface](../../packages/plans/checkout-work-records.ts) · [CLI](../../apps/cli/cmd/wr/index.ts)
 
 Plans accepts regular Markdown files and rejects symlinks, including symlinks in the selected path's ancestors.
 It preserves the input bytes, identity, and status. A retry reuses identical canonical content and repairs missing
@@ -723,7 +767,7 @@ and names the failed path. Earlier imports remain committed and later files are 
 Each returned `WorkRecordImportResult` contains the saved `recordId`, canonical `path`, and an optional
 `indexWarning`. Plans skips pending-verification records when indexing. It saves the record and source location
 before indexing, so a warning can be retried by importing the same file again.
-[Import driver](../../packages/plans/work-records/import.ts) · [Import scenarios](../../src/shared/work-records/package-import.test.ts)
+[Import driver](../../packages/plans/work-records/import.ts) · [Import scenarios](../../test-support/integration/work-records/package-import.test.ts)
 
 #### Recorder generation and explicit retry
 
@@ -863,7 +907,14 @@ A client opens a Workflow for the selected Plan in its Project. Starting or resu
 | Tool adapters and Session runners | Publish, claim, wait for and settle typed reports through a Session-bound queue. An accepted root report stays in the existing Session outbox until settled. Isolated agent reports keep their invocation scope. |
 | Publication and recovery | Open the publication attempt in its Project to prepare copies, advance with evidence, reconcile or finish cleanup. Plans supplies the frozen documents. Workflow owns the publication transition and its receipt. |
 
-The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plans owns Project Store binding and access scopes. The validation engine and Session execution still use runtime code under `src/`. The independence pass moves those implementations to their owners. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
+The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plans owns Project Store binding and access scopes. Workflow owns the validation engine and execution start. Session Runtime owns native Plan execution, and the application binds the interactive Session ports. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
+
+Workflow aggregates usage and clears retained history through
+[`@runwield/workflow/usage-reporting`](../../packages/workflow/usage-reporting.ts). The CLI app owns exporter grants,
+scheduler lifetime, and the bundled exporter worker. TUI and Workspace use the same
+[presentation package](../../packages/workflow-presentation/workflow-presentation.ts) to turn workflow facts into
+labels and actions. [Workflow integration qualification](../../test-support/integration/workflow) covers the host
+paths with real subprocesses, Git, and persisted Plans.
 
 ### Project-bound Workflow contract
 
@@ -960,40 +1011,61 @@ preference remains readable and writable. Confirmed publication still settles it
 Plans owns archive retention and the Plan import’s one-time choice. Workflow commits that answer with its delivery setting in the same Project file, so an interrupted import can recover the choice. Review and validation command
 settings retain their existing owners. [Workflow execution preferences](../../packages/workflow/execution-preferences.ts)
 
+### Checkout execution preparation
+
+`Workflow.startOrResume` binds an attempt through the admitted Project or a retained checkout. Both paths
+use `startActiveExecutionWorkflow` from `@runwield/workflow/execution-start` for execution admission, worktree
+and target selection, Plan materialization, setup, baseline capture, and verification. Workflow asks Plans
+to authorize and record Plan transitions and Project Runtime to create or reopen a worktree and checkpoint it.
+Session Runtime also uses `reconcileExecutionPreparationLocation` to repair an interrupted start before reopening
+saved approval evidence. [Execution preparation](../../packages/workflow/execution-start.ts)
+
+A native Session binds the following host operations with `sessionExecutionPreparationHost(session)`. An attached
+or headless start supplies a checkout and can proceed with saved consent and configured setup. A non-Git
+headless start without saved consent still throws `TypeError` and leaves a ready Plan ready for work. It now
+reports the missing interactive host explicitly in place of the earlier JavaScript runtime error text.
+
+| Host capability                                                 | Contract                                                                                                             |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `cwd` and `assertLive()`                                        | Supply the Session launch checkout when needed and uphold the managed operation's authority before new effects.      |
+| `getActiveWorkflow()`                                           | Read the live workflow for same-attempt continuation. Workflow checks it against the recorded checkout and baseline. |
+| `setWorkflowContext(details)` and `setActiveWorkflow(workflow)` | Update the Session's Plan context during preparation and publish the active attempt after preparation settles.       |
+| `recordPlanAssociation(details)`                                | Save the Plan and retained review-attempt association when the Session has a managed operation.                      |
+| `requestInteraction(request)`                                   | Ask whether to proceed in place when Git is unavailable and the Project has no saved consent.                        |
+| `emitStatus(message, level)`                                    | Present execution preparation progress and warnings.                                                                 |
+| `setupInteraction`                                              | Prompt for the worktree setup command, report its output, and register cancellation with the Session's Stop action.  |
+
 ### Worktree setup
 
 Workflow owns command selection and approval, setup effects, and the receipt for the selected execution checkout.
-The native execution coordinator calls `workflowExecutionSetup` through `@runwield/workflow/execution-setup`.
-It supplies the checkout and the paths of the materialized Plans. A host with a live Session can bind
-`sessionExecutionSetupInteraction(session)` through `@runwield/session-runtime/execution-setup`. The adapter
-presents the text prompt and command status through the existing Session events and registers the operation with Stop.
-A host without a Session can run configured setup. An unconfigured hook prerequisite or an uncompleted attempt
-that still needs confirmation pauses execution.
+Execution preparation supplies `workflowExecutionSetup` with the checkout and materialized Plan paths. A configured
+command can run headlessly. An unconfigured hook prerequisite or an uncompleted attempt that needs confirmation
+pauses execution.
 
-| Operation | When the execution coordinator calls it | Result |
-| --- | --- | --- |
-| `readStatus(cwd)` | When checking whether a failed start left setup work in a newly created checkout | `pending`, `ready`, `prepared`, or `null` when there is no receipt |
-| `reconcileRetry(cwd)` | Before reconciling or writing a retained checkout's Plan | Finishes the recorded settings write if interrupted, checks checkout and commit evidence, and returns the resulting setup status |
-| `prepare(cwd, options)` | After materializing the Plan and before lifecycle changes or Git commit hooks | Runs the configured or approved command and records successful setup |
-| `recordLifecycle(cwd, path, updates)` | Before applying the native checkout Plan's lifecycle update | Saves the expected Plan bytes using Plans' document evidence operation |
-| `recordCheckpoint(cwd, materializedPlanPaths)` | Before asking Project Runtime to commit preparation | Saves the tree and returns the preparation token to include in the commit when setup has a receipt |
-| `complete(cwd)` | After the execution preparation transition commits | Marks the existing receipt prepared |
+| Operation                                      | When the execution coordinator calls it                                          | Result                                                                                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `readStatus(cwd)`                              | When checking whether a failed start left setup work in a newly created checkout | `pending`, `ready`, `prepared`, or `null` when there is no receipt                                                               |
+| `reconcileRetry(cwd)`                          | Before reconciling or writing a retained checkout's Plan                         | Finishes the recorded settings write if interrupted, checks checkout and commit evidence, and returns the resulting setup status |
+| `prepare(cwd, options)`                        | After materializing the Plan and before lifecycle changes or Git commit hooks    | Runs the configured or approved command and records successful setup                                                             |
+| `recordLifecycle(cwd, path, updates)`          | Before applying the native checkout Plan's lifecycle update                      | Saves the expected Plan bytes using Plans' document evidence operation                                                           |
+| `recordCheckpoint(cwd, materializedPlanPaths)` | Before asking Project Runtime to commit preparation                              | Saves the tree and returns the preparation token to include in the commit when setup has a receipt                               |
+| `complete(cwd)`                                | After the execution preparation transition commits                               | Marks the existing receipt prepared                                                                                              |
 
 The private `execution-setup.json` receipt stays in the selected checkout's internal runtime storage and retains its
 existing fields. Workflow records settings intent before updating the primary and execution checkout settings. It
 checks saved working tree, Plan, index, and HEAD evidence before retrying setup. A preparation commit can settle an
 interrupted receipt when the saved token, parent, and changed paths establish ownership. Git hooks may format the
 owned paths. Project Runtime commits preparation and records its worktree evidence. Resources runs the existing
-foreground shell and captures bounded output. The import check follows Workflow setup through its dependencies
-and rejects references into root application code or Session Runtime. Both setup entries are restricted to native hosts.
+foreground shell and captures bounded output. The import check follows execution preparation and setup through their dependencies and rejects references into root
+application code or Session Runtime. The execution, setup, and Session interaction entries are available to native hosts.
 [Workflow setup](../../packages/workflow/execution-setup.ts) · [Session interaction](../../packages/session-runtime/execution-setup.ts)
-· [Execution start and recovery tests](../../src/shared/workflow/execution-setup.test.ts)
+· [Execution start and recovery tests](../../test-support/integration/workflow/execution-setup.test.ts)
 
 ### Validation contract
 
-Workflow owns the phase inputs, phase decisions, progress record, and host evidence checks used by validation. It
-composes the validation host that advances saved requests. The application binds the separate live Session adapter.
-Plans owns the saved checkpoint and decisions. [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
+Workflow owns validation admission and process claims, checkpoint settlement and repair receipts, phase inputs,
+progress, host evidence checks, and the phase loop. The application supplies the live Session ports after Workflow
+claims an attempt. Workflow also runs saved host turns without a Session. Plans owns the saved checkpoint and decisions. [Validation attempt ownership](runwield-package-architecture/workflow-validation.md#validation-attempt-ownership) · [Workflow validation contract](runwield-package-architecture/workflow-validation.md) · [Host checkpoints and reviewer evidence](runwield-package-architecture/workflow-validation.md#host-checkpoints-and-reviewer-evidence)
 
 ### Review and delivery reports
 
@@ -1052,7 +1124,7 @@ without Session state, a transcript, or status events. Both paths await each obs
 Project recording queue before returning the successful selection or throwing the original selection error.
 [Hosted model selection](../../packages/session-runtime/invocation-model-host.ts) ·
 [Workflow recording](runwield-package-architecture/langfuse-exporter.md#workflow-metrics) ·
-[Bounded SSH recording test](../../src/shared/remote/see-image-usage.test.ts)
+[Bounded SSH recording test](../../apps/cli/cmd/remote/see-image-usage.test.ts)
 
 Moving hosted invocation model selection and Prompt Template settings into Session Runtime removed three of its
 direct production references to root `src/` after the [December 5 checkpoint](#migration-status).
@@ -1061,17 +1133,29 @@ The Session chooses the Agent, prompt, allowed tools, and collaboration policy. 
 
 The host admits MCP servers and chooses which connections travel through the laptop. Pi-AI starts discovery, binds tools to a root session, handles MCP commands, and closes connections. The remote model binding carries the catalog and provider stream across the existing connection. [MCP interface](../../packages/pi-ai/mcp.ts) · [Remote model binding](../../packages/pi-ai/remote-models.ts)
 
+Pi-AI owns [installed Pi code extension discovery](runwield-package-architecture/pi-package-code-extensions.md).
+The native Session uses the accepted paths, and the install command uses the same compatibility check for consent and its summary.
+
+Resources owns [runtime installation metadata, bundled helper exposure, and binary availability](runwield-package-architecture/runtime-helpers.md).
+Native callers choose when to expose or check helpers.
+
 ## Session Runtime and the Factory worker
 
 The interactive Session Runtime owns the live session, its writer, queued messages, subscriptions, and pending interactions. TUI, ACP, and Workspace use the same implementation. Clients call `createSession` to open a new Session, optionally selecting its initial agent. For a local project, `resumeSession` accepts either the stable RunWield Session ID or the Pi transcript ID and returns the reopened Session with its replay events. Omitting the ID selects the most recent unarchived Session. If none is available, the call returns `null`, so the TUI can start a new Session. [Session contract](../../packages/session-runtime/contract.ts)
 
 The root factory opens the personal session store by default. Interactive hosts use the services entry when they need to compose storage or run host-specific operations. Browser clients can load the event and interaction contracts independently. The transcript entry exposes the existing history readers. Session Runtime owns the [local file store and persistence contracts](runwield-package-architecture/session-persistence.md), including native writer lifetime, root Session locators, lineage recovery, and the file evidence read by the SSH laptop. The Runtime also owns [background tasks, result delivery, and logs](runwield-package-architecture/session-background-tasks.md). Session Runtime also owns the [managed SSH save bridge and worker](runwield-package-architecture/session-persistence.md#native-save-entry). SSH admission and some Workflow orchestration still live in `src/`. [Interactive services](../../packages/session-runtime/services.ts) · [Events](../../packages/session-runtime/events.ts) · [Interactions](../../packages/session-runtime/interactions.ts) · [Transcripts](../../packages/session-runtime/transcript.ts)
 
+Session Runtime owns [native Session composition](runwield-package-architecture/session-native-composition.md).
+Its native host entries build the selected backend, bind tools and run installed root and disposable turns. Plans
+supplies the guarded Plan file operations and Work Record storage contracts.
+
 Session Runtime owns [installed root Agent state](runwield-package-architecture/session-turn-control.md#installed-root-agent-state), including the rebuild configuration and context reads used by Session snapshots and reports.
 
 Session Runtime owns [live turn control and queue delivery](runwield-package-architecture/session-turn-control.md). Interactive clients use the Runtime contract and queue events. In-process host code uses the Agent turn controls when it needs to settle an outgoing root or stop the Agents it owns.
 
 Session Runtime assembles the [built-in native Pi hooks](runwield-package-architecture/session-native-pi-hooks.md) for each Agent. This includes Codemode usage recording, Plan re-anchoring after compaction, and optional Snip command rewriting. The application supplies its MCP binding and checks for Snip before loading the factories.
+
+Native Pi hosts register the [Session Runtime file and Bash bindings](runwield-package-architecture/session-native-file-shell-tools.md) for read, grep, edit, the Markdown-only edit and write tools, and Bash. Parsing supplies the shared Bash command policy, and Resources finds Git Bash on Windows.
 
 Native Pi hosts use a separate entry to preserve the SDK's tool-call hook and enforce request-scoped loop limits. [Native Pi request guards](runwield-package-architecture/session-turn-control.md#native-pi-request-guards)
 
@@ -1090,6 +1174,8 @@ Session Runtime owns [MCP configuration and admission](runwield-package-architec
 Session Runtime owns [native Claude CLI execution](runwield-package-architecture/session-claude-cli-execution.md)
 for root and isolated turns. The application admits the backend and composes the Agent’s eligible tools.
 Session Runtime also owns [per-turn MCP tool serving and host prompt guidance](runwield-package-architecture/session-mcp-turn.md).
+Session Runtime binds [native `user_interview` execution](runwield-package-architecture/session-native-interview.md)
+for Pi and Claude CLI. Tools owns the shared definition and answer rules, and each interaction adapter presents the questions.
 Session Runtime binds the [native Memory, code intelligence, and web tools](runwield-package-architecture/session-native-capabilities.md)
 for Pi and Claude CLI. The personal SSH host uses the same Memory engine behind its connection and receipt handling.
 The package owns [native command discovery and named invocation](runwield-package-architecture/session-native-commands.md) and [native validation feedback](runwield-package-architecture/session-validation-feedback.md).
@@ -1100,9 +1186,14 @@ Its native startup dependencies stay behind a separate entry for hosted sessions
 
 Session Runtime owns the keyboard help shown by interactive clients. Each successful `requestSessionHelp` call emits a `keyboard_help` event with a fresh list of shortcuts for the requested Session. The TUI renders the title and items from the event payload. [Events](../../packages/session-runtime/events.ts)
 
-Session Runtime owns [native Plan Review conversations](runwield-package-architecture/session-plan-review-conversations.md).
-A Session keeps one live conversation per reviewed Plan. The terminal review launcher owns the browser server and
-binds its close operation to that conversation. Plans retains document revision and review decision authority.
+Session Runtime binds [native Plan submission](runwield-package-architecture/session-native-plan-submission.md)
+to Pi, Claude CLI, and the Session's saved-Plan review command. Tools owns the registration and schema. Plans
+owns the authoring transaction and accepted review receipts. Workflow interprets the resulting handoff.
+
+Session Runtime owns [saved-Plan review, continuation, and live review conversations](runwield-package-architecture/session-plan-review-conversations.md).
+It shares the direct review flow with `load-plan` and reopens the Session’s prior review through the interaction
+broker. The terminal review launcher owns the browser server and binds its close operation to the conversation.
+Plans retains identity, approval, lifecycle, and review evidence.
 
 Session Runtime owns [native workflow invocation options](runwield-package-architecture/session-workflow-invocations.md) for planning, Epic decomposition, and validation.
 
@@ -1336,13 +1427,13 @@ and Sessions. The caller remains responsible for the Runtime. [Server binding](.
 The `wld --mode acp` app owns stdin, stdout, stderr diagnostics, process signals, and the lifetime of local resources.
 Its host binding opens and closes the file Session store and interactive Runtime, and supplies CLI command, model,
 authentication, Project admission, and browser review services. This keeps the binding usable with byte streams and
-host services chosen by another caller. [Stdio entry](../../src/cmd/acp/index.ts) · [Local host binding](../../src/cmd/acp/server.ts)
+host services chosen by another caller. [Stdio entry](../../apps/cli/cmd/acp/index.ts) · [Local host binding](../../apps/cli/cmd/acp/server.ts)
 
 Package tests cover wire schemas, codecs, Session mapping, events, and interactions. The app's wire suite covers
 Artifact Review over the actual local browser service. Its serialized-frame test helper also lives with the host
 fixtures. Keep ACP out of the transitive independence check until the Session Runtime dependencies close. The root
 and services types are reached through public Runtime entries that still reference local Session construction and
-storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../src/acp/server.test.ts) · [Frame helper](../../src/testing/acp-schema.ts) ·
+storage. The event and interaction contracts use the Workflow report and review types and the Session persistence types. [App wire suite](../../apps/cli/cmd/acp/server.test.ts) · [Frame helper](../../test-support/integration/acp/acp-schema.ts) ·
 [Runtime entry](../../packages/session-runtime/index.ts) · [Runtime services](../../packages/session-runtime/services.ts) ·
 [Runtime events](../../packages/session-runtime/events.ts) · [Runtime interactions](../../packages/session-runtime/interactions.ts)
 

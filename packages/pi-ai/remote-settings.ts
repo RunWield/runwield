@@ -21,13 +21,28 @@ interface UpdateReceipt {
 
 let remoteConnection: RemoteSettingsConnection | undefined;
 let receiptSnapshot: { mountedBefore: string | undefined; snapshot: string } | undefined;
+let mountedInCurrentJob: { settings: string | undefined } | undefined;
 
 /** A receipt is authoritative until the mounted view changes. A fresh connection never inherits one. */
 export function readRemoteSettingsSnapshot(): string | undefined {
-    const mounted = mountedSettings();
+    const mounted = mountedSettingsForCurrentJob();
     if (receiptSnapshot && mounted === receiptSnapshot.mountedBefore) return receiptSnapshot.snapshot;
     receiptSnapshot = undefined;
     return mounted;
+}
+
+/**
+ * Each mounted read is several blocking SSHFS round trips, and one TUI render reads
+ * many settings. Share one read until the current synchronous job ends.
+ */
+function mountedSettingsForCurrentJob(): string | undefined {
+    if (mountedInCurrentJob) return mountedInCurrentJob.settings;
+    const settings = mountedSettings();
+    mountedInCurrentJob = { settings };
+    queueMicrotask(() => {
+        mountedInCurrentJob = undefined;
+    });
+    return settings;
 }
 
 function mountedSettings(): string | undefined {

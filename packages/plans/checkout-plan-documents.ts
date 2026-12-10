@@ -19,6 +19,7 @@ import {
     readPlanResourceCatalog as readLocalResourceCatalog,
 } from "./project-plan-catalog.ts";
 import { listRetainedWorkflowPlansById } from "./active-plan-catalog.ts";
+import { checkoutEpicBranches } from "./checkout-epic-branches.ts";
 import type {
     ArchivedPlanDocument,
     ArchivedPlanEntry,
@@ -569,6 +570,18 @@ async function readSiblingDependencies(
     dependencies: PlanDependencyInput,
 ): Promise<PlanDependencyState[]> {
     const { name: parentPlanName } = canonicalizeStoredPlanName(parentPlan);
+    if (hasRetainedCheckoutSource(cwd)) {
+        const family = await checkoutEpicBranches.inspectRetainedFamily(cwd, parentPlanName);
+        if (family) {
+            if (family.targetConflict) throw new PlanAccessMismatchError(family.targetConflict);
+            if (family.targetOwned === false && !family.targetEpicMissing) {
+                throw new PlanAccessMismatchError(
+                    `The target branch has a different or unverified Epic at ${parentPlanName}.`,
+                );
+            }
+            return resolveSiblingChildPlanDependencyStates(parentPlanName, dependencies, family.children);
+        }
+    }
     const siblings = await findLocalPlanChildren(cwd, parentPlanName);
     return resolveSiblingChildPlanDependencyStates(parentPlanName, dependencies, siblings);
 }

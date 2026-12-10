@@ -4,12 +4,12 @@ classification: "PLANNED_CHANGE"
 workKind: "FEATURE"
 complexity: "MEDIUM"
 affectedPaths:
-    - "src/shared/workflow/validation-local-ci.ts"
-    - "src/shared/workflow/process-output.ts"
-    - "src/shared/workflow/validation-log.ts"
+    - "packages/workflow/validation-command.ts"
+    - "packages/resources/process-output.ts"
+    - "packages/workflow/validation-log.ts"
     - "src/shared/project-runtime-layout.ts"
-    - "src/shared/workflow/validation-mechanical.ts"
-    - "src/shared/workflow/validation-local-ci.test.ts"
+    - "packages/workflow/validation-mechanical.ts"
+    - "test-support/integration/workflow/validation-local-ci.test.ts"
     - "docs/prd/runwield-core-prd.md"
 executionAgent: "engineer"
 collaborationRecommendation: "autonomous"
@@ -40,7 +40,7 @@ Engineer feedback from a real repair:
 > Keep the complete test output as a file, not only the truncated tail. This will expose the first errors and separate
 > direct failures from failures caused by earlier timeouts.
 
-Today `runValidationCommand` (`src/shared/workflow/validation-local-ci.ts`) reads stdout and stderr through
+Today `runValidationCommand` (`packages/workflow/validation-command.ts`) reads stdout and stderr through
 `captureProcessStreamTail` with a 1 MiB budget per stream. `formatCapturedProcessOutput` joins the stdout tail and the
 stderr tail, so the two streams also lose their order. The result `output` string then travels everywhere:
 
@@ -129,16 +129,16 @@ Implementation Steps need, including files not named here. Stop and report only 
 — the change reaches another subsystem, public behavior or architecture shifts, migration or compatibility risk grows,
 or the Verification Plan no longer proves the objective.
 
-- `src/shared/workflow/process-output.ts` — add a combined-stream capture that keeps one tail in arrival order and
+- `packages/resources/process-output.ts` — add a combined-stream capture that keeps one tail in arrival order and
   passes each chunk to an optional sink. The tail is bounded by bytes during capture and trimmed to whole lines at the end.
-- `src/shared/workflow/validation-log.ts` (new) — owns log naming, retention, open/append/close, and the output footer.
+- `packages/workflow/validation-log.ts` (new) — owns log naming, retention, open/append/close, and the output footer.
 - `src/shared/project-runtime-layout.ts` — adds `selected.validationLogsDir`.
-- `src/shared/workflow/validation-local-ci.ts` — `runValidationCommand` uses the log and the combined capture. Update
+- `packages/workflow/validation-command.ts` — `runValidationCommand` uses the log and the combined capture. Update
   its module comment, which describes the tail-only design.
-- `src/shared/workflow/validation-mechanical.ts` — the `dispatchCiRepair` instruction tells the Agent how to use the
+- `packages/workflow/validation-mechanical.ts` — the `dispatchCiRepair` instruction tells the Agent how to use the
   log.
-- `src/shared/workflow/validation-helpers.ts` — the QUICK_FIX repair instruction gets the same sentence.
-- `src/shared/workflow/validation-local-ci.test.ts`, a new `validation-log.test.ts`, and the repair prompt tests —
+- `packages/session-runtime/validation-feedback.ts` — the QUICK_FIX repair instruction gets the same sentence.
+- `test-support/integration/workflow/validation-local-ci.test.ts`, a new `validation-log.test.ts`, and the repair prompt tests —
   behavior coverage.
 - `docs/prd/runwield-core-prd.md#validation` — new requirement and scenario.
 
@@ -147,7 +147,7 @@ Deliberately out of scope: worktree setup output (`execution-setup.ts`) and Epic
 
 ## Reuse Opportunities
 
-- `captureProcessStreamTail` in `src/shared/workflow/process-output.ts` — the byte-tail logic to extend for the
+- `captureProcessStreamTail` in `packages/resources/process-output.ts` — the byte-tail logic to extend for the
   combined capture.
 - `resolveProjectRuntimeLayout` in `src/shared/project-runtime-layout.ts` — the only owner of `.wld/internal` paths.
 - `spawnForegroundShell` — unchanged; cancellation still settles both pipes before the log closes.
@@ -156,21 +156,21 @@ Deliberately out of scope: worktree setup output (`execution-setup.ts`) and Epic
 
 - `src/shared/project-runtime-layout.ts`: `SelectedProjectRuntimeLayout` has `validationLogsDir`, equal to
   `<selected internalRoot>/validation-logs`.
-- `src/shared/workflow/process-output.ts` exports a capture function that reads stdout and stderr concurrently, passes
+- `packages/resources/process-output.ts` exports a capture function that reads stdout and stderr concurrently, passes
   every chunk to an optional sink in arrival order, and returns one combined tail of at most the given byte count plus
   the total byte count and a truncated flag. A helper trims that tail to its last N complete lines. Existing `captureProcessStreamTail` callers keep their behavior.
-- `src/shared/workflow/validation-log.ts` exports the validation log owner:
+- `packages/workflow/validation-log.ts` exports the validation log owner:
     - Opening a log creates `validationLogsDir` for the given checkout, deletes all but the newest 19 `*.log` files, and
       creates a new file named `<UTC timestamp>-<random id>.log`.
     - Appends are serialized, so the file holds every byte in arrival order.
     - A failure to create, prune, or write records the reason and stops further writes. It never throws to the caller.
     - A formatter returns the tail, a truncation notice when truncated, and either the "Full validation output saved to
       <absolute path>. Read it from the start to find the first failure." line or the "could not be saved: <reason>" line.
-- `runValidationCommand` in `src/shared/workflow/validation-local-ci.ts` writes each run's complete output to a new log
+- `runValidationCommand` in `packages/workflow/validation-command.ts` writes each run's complete output to a new log
   and returns `output` from the formatter with a tail of at most 200 lines and 16,384 bytes. Completed, canceled, and timed-out runs all include the
   log path. Spawn failures and `command_missing` results keep their current messages and create no log.
-- `dispatchCiRepair` in `src/shared/workflow/validation-mechanical.ts` and the QUICK_FIX repair request in
-  `src/shared/workflow/validation-helpers.ts` tell the Agent that the output below is a tail, that the full log path is
+- `dispatchCiRepair` in `packages/workflow/validation-mechanical.ts` and the QUICK_FIX repair request in
+  `packages/session-runtime/validation-feedback.ts` tell the Agent that the output below is a tail, that the full log path is
   at its end, and to read the log from the start when the tail shows timeouts, interrupted checks, or failures that
   could be caused by an earlier error.
 - `docs/prd/runwield-core-prd.md#validation` has a requirement "Keep the complete validation output" and an acceptance
@@ -182,7 +182,7 @@ Deliberately out of scope: worktree setup output (`execution-setup.ts`) and Epic
 
 Automated (`bun scripts/run-tests.ts <paths>`):
 
-- `src/shared/workflow/validation-local-ci.test.ts`:
+- `test-support/integration/workflow/validation-local-ci.test.ts`:
     - A command prints `FIRST-ERROR` on stderr, then 2,000 numbered lines on stdout, then `LAST-LINE`. `result.output` contains
       `LAST-LINE`, does not contain `FIRST-ERROR`, holds at most 200 output lines and 16,384 output bytes before the
       notices, and ends with the log path. The file at that path contains
@@ -196,7 +196,7 @@ Automated (`bun scripts/run-tests.ts <paths>`):
       `output` contains the tail and the "could not be saved" line.
     - Update the existing `[RunWield] stdout truncated;` assertion to the new combined truncation notice. The protected
       behavior is unchanged: a truncated tail is never shown as complete output.
-- `src/shared/workflow/validation-log.test.ts`: with 25 existing logs, opening a new log leaves exactly 20 `*.log` files,
+- `packages/workflow/validation-log.test.ts`: with 25 existing logs, opening a new log leaves exactly 20 `*.log` files,
   the newest 19 plus the new one. Non-log files in the directory remain.
 - Repair prompt coverage (`validation-completion-gating.test.ts` or the existing `dispatchCiRepair` test fixture): a
   failing CI run produces a repair request that contains the log path and the instruction to read the log from the

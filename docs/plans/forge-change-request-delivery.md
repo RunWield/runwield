@@ -10,13 +10,13 @@ affectedPaths:
     - "src/plan-front-matter.js"
     - "src/plan-store.ts"
     - "src/shared/ticket-references.ts"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/shared/worktree-registry.js"
     - "src/shared/isolated-publication.ts"
     - "src/shared/work-records/"
     - "src/cmd/load-plan/"
     - "src/ui/tui/"
-    - "src/ui/workspace/"
+    - "apps/workspace/"
     - "src/testing/"
 createdAt: "2026-08-28T16:06:55-04:00"
 origin: "internal"
@@ -325,11 +325,11 @@ conform to the same application state model rather than create parallel lifecycl
   terminal Forge delivery evidence while keeping attempt state out of Markdown.
 - `src/shared/ticket-references.ts` — retain provider-neutral URL relations and safe display behavior; no issue schema
   or synchronized state enters this module.
-- `src/shared/workflow/validation-engine.ts`, `validation-publication.ts`, and related workflow modules — branch at
+- `packages/workflow/validation-engine.ts`, `validation-publication.ts`, and related workflow modules — branch at
   local readiness, coordinate candidate generations, feedback repair, merge proof, and finalization without changing
   Direct Delivery semantics.
-- `src/shared/workflow/publication-attempt.ts`, `publication-machine.ts`, and new Forge delivery modules under
-  `src/shared/workflow/` — reuse proof-bearing, monotonic, compare-and-swap publication patterns for long-lived
+- `packages/workflow/publication-attempt.ts`, `publication-machine.ts`, and new Forge delivery modules under
+  `packages/workflow/` — reuse proof-bearing, monotonic, compare-and-swap publication patterns for long-lived
   delivery.
 - `src/shared/worktree-registry.js` and `src/shared/isolated-publication.ts` — retain candidate worktrees and source
   refs, support Plan or QUICK_FIX delivery identity, publish with leases, and clean up only after final proof.
@@ -339,22 +339,22 @@ conform to the same application state model rather than create parallel lifecycl
   explain closed, stale, inaccessible, and failed outcomes.
 - `src/ui/tui/` — select delivery/review presets, display the change-request URL and exact phase, refresh state, select
   feedback, resume repair, and distinguish merged code from complete finalization.
-- `src/ui/workspace/` — show the same application read model through current RunWield browser design-system primitives;
+- `apps/workspace/` — show the same application read model through current RunWield browser design-system primitives;
   do not create a Workspace-only lifecycle authority.
 - `src/testing/`, Git fixtures, workflow integration tests, and authentic TUI/Workspace journeys — prove provider
   contracts, process-loss recovery, revision staleness, proof, finalization, and Direct Delivery regression safety.
 
 ## Reuse Opportunities
 
-- `src/shared/workflow/validation-engine.ts` and validation checkpoints — reuse phase selection, resumable repair, and
+- `packages/workflow/validation-engine.ts` and validation checkpoints — reuse phase selection, resumable repair, and
   existing validation authorities.
-- `src/shared/workflow/validation-semantic.ts`, `validation-human-review.ts`, and repair-resume integration tests —
+- `packages/workflow/validation-semantic.ts`, `validation-human-review.ts`, and repair-resume integration tests —
   reuse bounded repair and complete revalidation rather than add a Forge-controlled repair Agent.
-- `src/shared/workflow/publication-attempt.ts` and `publication-machine.ts` — reuse immutable evidence, monotonic
+- `packages/workflow/publication-attempt.ts` and `publication-machine.ts` — reuse immutable evidence, monotonic
   phases, compare-and-swap writes, effect reconciliation, and cleanup discipline from ADR-016.
 - `src/shared/isolated-publication.ts` — reuse remote resolution, leases, isolated Git work, and target-movement safety;
   do not reuse its assumption that the target ref is updated immediately after local validation.
-- `src/shared/workflow/controller-registry.ts` and `controller-state.ts` — retain validation checkpoints and final
+- `packages/plans/workflow-controller.ts` and `controller-state.ts` — retain validation checkpoints and final
   delivery receipts outside Plan Markdown.
 - `src/shared/worktree-registry.js` — retain live execution and publication identity until finalization and cleanup are
   proven.

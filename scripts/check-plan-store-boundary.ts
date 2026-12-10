@@ -10,9 +10,26 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const configuration = ts.readConfigFile(resolve(root, "tsconfig.bun.json"), ts.sys.readFile);
 const compilerOptions = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root).options;
 const projectStoreSurface = "packages/plans/store.ts";
+const agentFiles = "packages/plans/agent-files.ts";
 const checkoutPlanStore = "packages/plans/checkout-plan-store.ts";
+const projectPlanLifecycle = "packages/plans/project-lifecycle.ts";
+const checkoutLifecycleEvents = "packages/plans/checkout-lifecycle-events.ts";
+const projectPlanLifecycleExports = ["checkoutPlanLifecycle", "openProjectPlanLifecycle"];
+const projectPlanLifecycleTypes = ["CheckoutPlanObservationInput", "ObservedCheckoutPlan", "WorkflowPlanEvent"];
+const retiredProjectPlanLifecycle = "src/plan-store/project-lifecycle.ts";
+const movedProjectPlanLifecycleMembers = new Set([
+    ...projectPlanLifecycleExports,
+    ...projectPlanLifecycleTypes,
+    "applyObservedPlanEvent",
+    "applyObservedPlanEventAndRead",
+    "applyObservedPlanEventCommit",
+    "applyWorkflowPlanEvent",
+    "observeCheckoutPlan",
+    "openPlanLifecycleForCheckout",
+]);
 const checkoutPlanSubmission = "packages/plans/checkout-plan-submission.ts";
 const checkoutPlanSubmissionMembers = [
+    "readPlanSubmissionRevision",
     "withPlanSubmission",
     "DefinitionSnapshot",
     "PlanSubmissionDocument",
@@ -22,26 +39,27 @@ const checkoutPlanSubmissionMembers = [
 ];
 const movedCheckoutPlanSubmissionMembers = new Set(checkoutPlanSubmissionMembers);
 const checkoutPlanSubmissionHosts = new Set([
-    "src/tools/plan-written.ts",
-    "src/shared/attached/coordinator.ts",
-    "src/plan-store/checkout-plan-store.test.ts",
+    "packages/session-runtime/plan-written-tool.ts",
+    "packages/connect/coordinator.ts",
+    "test-support/integration/plans/checkout-plan-store.test.ts",
 ]);
 const checkoutPlanStoreHosts = new Set([
-    "src/cmd/load-plan/index.integration.test.ts",
-    "src/cmd/load-plan/index.ts",
-    "src/cmd/plans/history.ts",
-    "src/plan-store-passive-reads.test.ts",
-    "src/plan-store/artifacts.test.ts",
-    "src/plan-store/checkout-plan-store.test.ts",
-    "src/plan-store/checkout-presentation.ts",
-    "src/plan-store/project-lifecycle.ts",
-    "src/plan-store/sequence-review.test.ts",
-    "src/shared/testing/plan-query-fixture.ts",
-    "src/shared/workflow/package-generated-artifact.test.ts",
-    "src/shared/workflow/plan-executor.integration.test.ts",
-    "src/shared/workflow/validation-loop-delivery.test.ts",
-    "src/tools/artifact-written.test.ts",
-    "src/ui/workspace/session-artifact-route.integration.test.ts",
+    "apps/cli/cmd/load-plan/index.integration.test.ts",
+    "apps/cli/cmd/load-plan/index.ts",
+    "apps/cli/cmd/plans/history.ts",
+    "test-support/integration/plans/plan-store-passive-reads.test.ts",
+    "test-support/integration/plans/artifacts.test.ts",
+    "test-support/integration/plans/checkout-plan-store.test.ts",
+    "packages/plans/checkout-plan-presentation.ts",
+    "test-support/integration/plans/sequence-review-handoff.test.ts",
+    "test-support/integration/plans/sequence-review-start.test.ts",
+    "test-support/integration/plans/sequence-review.test.ts",
+    "test-support/integration/plans/testing/plan-query-fixture.ts",
+    "test-support/integration/workflow/package-generated-artifact.test.ts",
+    "test-support/integration/workflow/plan-executor.integration.test.ts",
+    "test-support/integration/workflow/validation-loop-delivery.test.ts",
+    "test-support/integration/tools/artifact-written.test.ts",
+    "apps/workspace/session-artifact-route.integration.test.ts",
 ]);
 const publicationCopiesSurface = "packages/plans/publication-copies.ts";
 const checkoutPublication = "packages/plans/checkout-publication.ts";
@@ -116,7 +134,7 @@ const workRecordStore = "packages/plans/work-record-store.ts";
 const preparedWorkRecord = "packages/plans/prepared-work-record.ts";
 const preparedWorkRecordImports: Readonly<Record<string, readonly string[]>> = {
     [retentionOperations]: ["unfinishedRecordingPins"],
-    "src/shared/work-records/package-store.test.ts": ["reservePreparedPackageRecord"],
+    "test-support/integration/work-records/package-store.test.ts": ["reservePreparedPackageRecord"],
 };
 const workRecordSupersession = "packages/plans/work-record-supersession.ts";
 const workRecordFiles = "packages/plans/work-record-files.ts";
@@ -129,10 +147,22 @@ const planMaintenance = "packages/plans/maintenance.ts";
 const planningTarget = "packages/plans/planning-target.ts";
 const retainedPlanningFixture = "packages/plans/testing/retained-planning.ts";
 const retainedPlanningFixtureTests = new Set([
-    "src/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts",
-    "src/shared/workflow/epic-branch-planning.integration.test.ts",
-    "src/shared/workflow/planning-worktree.test.ts",
+    "apps/cli/cmd/load-plan/reopen-plan-review-worktree.integration.test.ts",
+    "test-support/integration/workflow/epic-branch-planning.integration.test.ts",
+    "test-support/integration/workflow/planning-worktree.test.ts",
 ]);
+const checkoutEpicDecomposition = "packages/plans/checkout-epic-decomposition.ts";
+const decompositionChildren = "packages/plans/decomposition-children.ts";
+const retiredDecompositionMembers = new Set([
+    "authorPackageChildren",
+    "finalizePlanDecomposition",
+    "MaterializePlanChildrenOptions",
+    "materializePlanChildren",
+    "materializeSlicerDraft",
+    "resolveChildPlanNames",
+    "saveChildFeaturePlans",
+]);
+const retiredEpicDecomposition = new Set(["src/plan-store/children.ts", "src/plan-store/decomposition.ts"]);
 const checkoutPlanning = "packages/plans/checkout-planning.ts";
 const planningSiblingScopes = "packages/plans/planning-sibling-scopes.ts";
 const retiredSiblingScopeMembers = new Set([
@@ -156,6 +186,44 @@ const retiredPlanningPreparation = new Set([
 const publishedSources = "packages/plans/published-sources.ts";
 const publishedRecordingSource = "packages/plans/published-recording-source.ts";
 const workflowObservations = "packages/plans/workflow-observations.ts";
+const checkoutPlanReview = "packages/plans/checkout-plan-review.ts";
+const reviewContractTypes = ["PlanReviewOperationReference", "ReviewDecision"];
+const checkoutPlanReviewTypes = [
+    ...reviewContractTypes,
+    "AcceptedPlanReview",
+    "AcceptedPlanReadiness",
+    "AcceptedSequenceApproval",
+    "ApprovedExecutionReceipt",
+    "LivePlanReviewReplay",
+    "NativeSequenceHandoff",
+    "ReadySequenceMember",
+    "RetainedApprovedExecutionPlan",
+    "RetainedReviewExecutionOperation",
+    "SequenceApprovalHandoff",
+    "SequenceApprovalMember",
+];
+const checkoutPlanReviewExports = [
+    "checkoutPlanReview",
+    "checkoutPlanApproval",
+    "AcceptedPlanReviewSupersededError",
+    "RetainedPlanReviewWriteInterruptedError",
+    "SAVED_APPROVAL_CHANGED",
+];
+const reviewObservationContracts = new Map([
+    ["packages/plans/workflow-observations.ts", "ExpectedPlanActionEvidence"],
+    ["packages/plans/review-markdown.ts", "ReviewDocumentSource"],
+]);
+const retiredCheckoutReviewModules = new Set([
+    "src/plan-store/approval-readiness.ts",
+    "src/plan-store/lifecycle-review.ts",
+    "src/plan-store/review.ts",
+    "src/plan-store/sequence-review.ts",
+    "src/shared/workflow/accepted-plan-review.ts",
+]);
+const individualReview = "packages/plans/individual-review.ts";
+const sequenceReview = "packages/plans/sequence-review.ts";
+const approvalReadiness = "packages/plans/approval-readiness.ts";
+const checkoutReviewDrivers = [individualReview, sequenceReview, approvalReadiness];
 const reviewDisplay = "packages/plans/native-review-display.ts";
 const reviewSnapshots = "packages/plans/review-snapshots.ts";
 const reviewVersions = "packages/plans/retained-review-versions.ts";
@@ -172,6 +240,7 @@ const projectPlanArtifacts = "packages/plans/project-plan-artifacts.ts";
 const workflowEpicArtifacts = "packages/plans/workflow-epic-artifacts.ts";
 const epicBranch = "packages/plans/epic-branch.ts";
 const checkoutEpicBranches = "packages/plans/checkout-epic-branches.ts";
+const checkoutEpicDelivery = "packages/plans/checkout-epic-delivery.ts";
 const managedRetainedFiles = "packages/plans/managed-retained-execution-files.ts";
 const managedRetainedLocation = "packages/plans/managed-retained-execution-location.ts";
 const checkoutAccessSurface = "packages/plans/checkout-access.ts";
@@ -192,15 +261,15 @@ const checkoutAccessOperations: Readonly<Record<string, readonly string[]>> = {
     [checkoutAccessHost]: ["retainLocalPlanAccess", "selectLocalPlanAccess"],
 };
 const checkoutWorkflowHostImports: Readonly<Record<string, readonly string[]>> = {
-    "src/plan-store/access.ts": ["retainLocalPlanAccess"],
-    "src/plan-store/collaboration/operations.ts": ["selectLocalPlanAccess"],
-    "src/shared/workflow/package-execution.integration.test.ts": ["retainLocalPlanAccess"],
-    "src/shared/workflow/package-lifecycle.integration.test.ts": ["retainLocalPlanAccess"],
-    "src/shared/workflow/package-lifecycle-recovery.test.ts": ["retainLocalPlanAccess"],
+    "packages/plans/checkout-plan-import.ts": ["retainLocalPlanAccess"],
+    "packages/plans/collaboration/operations.ts": ["selectLocalPlanAccess"],
+    "test-support/integration/workflow/package-execution.integration.test.ts": ["retainLocalPlanAccess"],
+    "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["retainLocalPlanAccess"],
+    "test-support/integration/workflow/package-lifecycle-recovery.test.ts": ["retainLocalPlanAccess"],
 };
 const projectWorkflowAccess = "packages/plans/project-workflow-access.ts";
 const retainedPlanLocation = "packages/plans/retained-plan-location.ts";
-const workRecordProcessFixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
+const workRecordProcessFixture = "test-support/integration/work-records/test-fixtures/package-record-process.ts";
 const workflowScopeMembers = [
     "currentPackageProject",
     "currentPackageSelection",
@@ -216,6 +285,7 @@ const scopeImportsByOwner: Readonly<Record<string, readonly string[]>> = {
     [reviewDisplay]: ["currentPackageSelection"],
     [reviewSnapshots]: ["currentPackageSelection"],
     [sequenceReviewDisplay]: ["currentPackageSelection"],
+    [sequenceReview]: ["currentPackageSelection", "samePackageWorkflowOwner"],
     [checkoutPlanIdentity]: ["currentPackageProject"],
     [checkoutPublication]: ["currentPackageProject", "currentPackageSelection", "samePackageWorkflowOwner"],
     [projectWorkflowAccess]: ["preparePackageWorkflow", "PackageWorkflowSelection"],
@@ -253,9 +323,9 @@ const workRecordFileTypes = [
 const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     [projectWorkflowScope]: ["withWorkRecordOwner", "withoutWorkRecordOwner"],
     [checkoutPublication]: ["workRecordFiles"],
-    "src/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
-    "src/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
-    "src/plan-store/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
+    "apps/cli/cmd/plans/prune.test.ts": ["workRecordOwnerLayout"],
+    "apps/cli/cmd/wr/index.ts": ["workRecordOwnerLayout", "WorkRecordReadError"],
+    "test-support/integration/plans/project-work-records.test.ts": ["withWorkRecordOwner", "workRecordFiles"],
     [projectStoreCollections]: [
         "ownedWorkRecordFiles",
         "requireOwnedWorkRecordFiles",
@@ -264,12 +334,12 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
     ],
     [retentionDirectory + "effects.ts"]: ["workRecordOwnerLayout"],
     [retentionOperations]: ["withWorkRecordMutation"],
-    "src/shared/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/publication-lifecycle.test.ts": ["withWorkRecordOwner"],
     [recordGeneration]: ["currentWorkRecordOwner", "requireOwnedWorkRecordFiles", "workRecordFiles"],
     [workRecordImport]: ["currentWorkRecordOwner", "withWorkRecordMutation", "withWorkRecordOwner"],
     [workRecordIndexStorage]: ["workRecordOwnerLayout"],
-    "src/shared/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
-    "src/shared/work-records/package-index.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/work-records/package-import.test.ts": ["withWorkRecordOwner", "workRecordOwnerLayout"],
+    "test-support/integration/work-records/package-index.test.ts": ["withWorkRecordOwner"],
     [preparedWorkRecord]: [
         "currentWorkRecordOwner",
         "requireOwnedWorkRecordFiles",
@@ -277,7 +347,7 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "workRecordFiles",
     ],
     [packageRecording]: ["requireOwnedWorkRecordFiles", "withWorkRecordMutation"],
-    "src/shared/work-records/package-store.test.ts": [
+    "test-support/integration/work-records/package-store.test.ts": [
         "withWorkRecordMutation",
         "withWorkRecordOwner",
         "workRecordFiles",
@@ -290,11 +360,11 @@ const workRecordFileImports: Readonly<Record<string, readonly string[]>> = {
         "workRecordFiles",
     ],
     [workRecordSupersession]: ["currentWorkRecordOwner", "withWorkRecordMutation"],
-    "src/shared/work-records/work-records.test.ts": ["workRecordFiles"],
-    "src/shared/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
-    "src/shared/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
-    "src/shared/workflow/package-work-record-recovery.test.ts": ["withWorkRecordOwner"],
-    "src/shared/workflow/testing/package-recording-resume-scenario.ts": ["withWorkRecordOwner"],
+    "test-support/integration/work-records/work-records.test.ts": ["workRecordFiles"],
+    "test-support/integration/workflow/package-project.integration.test.ts": ["currentWorkRecordOwner"],
+    "test-support/integration/workflow/package-work-record-delivery.integration.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/package-work-record-recovery.test.ts": ["withWorkRecordOwner"],
+    "test-support/integration/workflow/testing/package-recording-resume-scenario.ts": ["withWorkRecordOwner"],
 };
 const projectBindingImports: Readonly<Record<string, readonly string[]>> = {
     "packages/workflow/workflow-project.ts": ["bindProjectWorkflowPlans"],
@@ -307,7 +377,9 @@ const checkoutDocumentFiles = "packages/plans/checkout-plan-document-files.ts";
 const planSessionArtifacts = "packages/plans/session-artifacts.ts";
 const checkoutDocumentCatalog = "packages/plans/checkout-plan-documents.ts";
 const checkoutPlanUpdates = "packages/plans/checkout-plan-updates.ts";
-const checkoutMutations = "src/plan-store/checkout-mutations.ts";
+const planImportFixture = "packages/plans/testing/plan-import.ts";
+const checkoutMutationFixture = "packages/plans/testing/checkout-plan-mutations.ts";
+const checkoutMutations = "packages/plans/checkout-plan-mutations.ts";
 const storeOperationImports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
     [workRecordBackfill]: {
         [checkoutWorkRecords]: ["previewBackfill"],
@@ -342,55 +414,61 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         "packages/workflow/checkout.ts": ["resolveCheckoutWorkflowReference", "CheckoutWorkflowReference"],
     },
     [checkoutPlanWrites]: {
+        [checkoutMutationFixture]: ["saveRetainedCheckoutPlan"],
+        [decompositionChildren]: ["inspectWritableCheckoutPlan", "planIssueMessage", "saveRetainedCheckoutPlan"],
         [recordingBacklink]: ["updateArchivedPlanFrontMatter", "updatePlanFrontMatter"],
         [checkoutArchiveOperations]: ["prepareControllerMetadata"],
         [checkoutPlanIdentity]: ["prepareStoredPlan", "writePlanMarkdownWithRevision", "PlanIdentityPrecondition"],
         [reviewDisplay]: ["PlanIdentityPrecondition"],
         [sequenceReviewDisplay]: ["PlanIdentityPrecondition"],
-        "src/plan-store.ts": [
-            "inspectWritableCheckoutPlan",
+        "packages/plans/checkout-plan-mutations.ts": [
             "saveRestoredPlan",
             "saveRetainedCheckoutPlan",
             "saveRetainedCheckoutBodyById",
-            "planIssueMessage",
             "prepareControllerMetadata",
             "prepareStoredPlan",
             "writePlanMarkdownWithRevision",
         ],
         [publishedRecordingSource]: ["saveRestoredPlan"],
-        "src/plan-store.test.ts": [
+        "test-support/integration/plans/plan-store.test.ts": [
             "saveRestoredPlan",
             "updatePlanFrontMatter",
             "updateArchivedPlanFrontMatter",
             "writePlanMarkdownWithRevisionLocked",
         ],
-        "src/plan-store-archive-preparation.test.ts": ["updateArchivedPlanFrontMatter"],
-        "src/shared/local-home-store.integration.test.ts": ["updateArchivedPlanFrontMatter"],
-        "src/plan-store-locks.test.ts": ["saveRestoredPlan"],
-        "src/shared/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
-        "src/shared/workflow/state-transition.test.ts": ["saveRestoredPlan"],
-        "src/shared/workflow/validation-test-helpers.ts": ["saveRestoredPlan"],
-        "src/plan-store/agent-files.ts": [
+        "test-support/integration/plans/plan-store-archive-preparation.test.ts": ["updateArchivedPlanFrontMatter"],
+        "test-support/integration/plans/local-home-store.integration.test.ts": ["updateArchivedPlanFrontMatter"],
+        "test-support/integration/plans/plan-store-locks.test.ts": ["saveRestoredPlan"],
+        "test-support/integration/workflow/controller-registry.integration.test.ts": ["saveRestoredPlan"],
+        "test-support/integration/workflow/state-transition.test.ts": ["saveRestoredPlan"],
+        "test-support/integration/workflow/validation-test-helpers.ts": ["saveRestoredPlan"],
+        "packages/plans/agent-files.ts": [
             "createRetainedAgentPlanFile",
             "inspectWritableCheckoutPlan",
             "writePlanMarkdownWithRevisionLocked",
         ],
-        "src/plan-store/approval-readiness.ts": ["updateRetainedPlanFrontMatter"],
-        "src/plan-store/decomposition.ts": ["writePlanMarkdownWithRevision"],
+        [approvalReadiness]: ["updateRetainedPlanFrontMatter"],
+        [checkoutEpicBranches]: ["updateRetainedPlanFrontMatter"],
+        [checkoutPlanning]: ["updateRetainedPlanFrontMatter"],
         [checkoutPlanUpdates]: ["assertDefinitionChanges", "savePlanProse", "updatePlanFrontMatter"],
         [checkoutPlanSubmission]: ["saveCheckoutSubmissionDefinition"],
         [checkoutWorkflowPreparation]: ["writePlanMarkdownWithRevisionLocked"],
-        "src/plan-store/epic-context.ts": ["writePlanMarkdownWithRevisionLocked"],
-        "packages/plans/checkout-lifecycle-events.ts": ["updatePlanFrontMatter", "updateRetainedPlanFrontMatter"],
+        "packages/plans/epic-review-context.ts": ["writePlanMarkdownWithRevisionLocked"],
+        [checkoutLifecycleEvents]: [
+            "prepareControllerMetadata",
+            "updatePlanFrontMatter",
+            "updateRetainedPlanFrontMatter",
+        ],
         [checkoutExecution]: ["updatePlanFrontMatter"],
         "packages/plans/checkout-recovery.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
-        "src/plan-store/resolution.ts": ["updatePlanFrontMatter"],
+        "packages/plans/checkout-plan-resolution.ts": ["updatePlanFrontMatter"],
         [planningSiblingScopes]: ["saveRetainedCheckoutPlan", "updatePlanFrontMatter"],
         "packages/plans/checkout-transitions.ts": ["updatePlanFrontMatter", "writePlanMarkdownWithRevision"],
         [checkoutPublication]: ["updatePlanFrontMatter"],
-        "src/shared/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
+        "test-support/integration/plans/testing/plan-state-fixture.ts": ["saveRestoredPlan", "updatePlanFrontMatter"],
     },
     [checkoutMarkdown]: {
+        [checkoutEpicDecomposition]: ["readExactRetainedPlanMarkdown", "writeExactRetainedPlanMarkdown"],
         [workRecordBackfill]: ["readExactRetainedPlanMarkdown"],
         [checkoutArchiveOperations]: ["readExactRetainedPlanMarkdown"],
         [checkoutExecutionDocuments]: ["writeObservedCheckoutMarkdown"],
@@ -403,6 +481,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "writeRetainedPlanMarkdown",
         ],
         [checkoutPlanRead]: ["readCheckoutMarkdown", "CheckoutReadIssue"],
+        [checkoutWorkflowPreparation]: ["readExactRetainedPlanMarkdown"],
         "packages/plans/checkout-rollback.ts": [
             "getRecordedPlanWriteRevision",
             "getRecordedPlanWriteFrontMatterRevision",
@@ -419,36 +498,35 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
     },
     [checkoutDocumentFiles]: {
         [checkoutDocumentCatalog]: ["checkoutPlanDocumentFiles"],
-        "src/plan-store.ts": ["checkoutPlanDocumentFiles"],
+        "packages/plans/checkout-plan-mutations.ts": ["checkoutPlanDocumentFiles"],
         [planMaintenance]: ["checkoutPlanDocumentFiles"],
         [reviewSnapshots]: ["checkoutPlanDocumentFiles"],
-        "src/plan-store.test.ts": ["checkoutPlanDocumentFiles"],
+        "test-support/integration/plans/plan-store.test.ts": ["checkoutPlanDocumentFiles"],
     },
     [checkoutPlanReadAccess]: {
         [workflowObservations]: ["bindCheckoutPlanRead"],
         [checkoutDocumentCatalog]: ["bindCheckoutPlanRead", "readWorkflowPlanStrict"],
     },
     [projectPlanCatalog]: {
+        [decompositionChildren]: ["listPlans"],
         "packages/plans/planning-source.ts": ["isPrimaryTargetCheckout", "loadTargetPlan"],
         [checkoutPlanIdentity]: ["assertNoDuplicatePlanIds", "groupExistingPlanIds", "listPlans", "PlanResource"],
         [checkoutPlanWrites]: ["findPlanById", "readLocalArchivedPlan"],
-        "src/plan-store/checkout-presentation.ts": ["readProjectPlanDisplayCatalog"],
+        "packages/plans/checkout-plan-presentation.ts": ["readProjectPlanDisplayCatalog"],
         [planMaintenance]: ["getArchivedPlansDir", "inspectTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
         [planningTarget]: ["isPrimaryTargetCheckout", "readTargetBranchPlansByParent", "resolveExistingTargetSnapshot"],
-        "src/plan-store/import-source.ts": ["readTargetPlanMarkdown"],
+        "packages/plans/import-source.ts": ["readTargetPlanMarkdown"],
         [checkoutWorkflowPreparation]: ["findTargetBranchPlan"],
-        "src/shared/workflow/epic-integration.ts": ["findTargetBranchPlansByParent"],
-        "src/cmd/load-plan/plan-epic-flow.ts": ["findTargetBranchPlansByParent"],
-        "src/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
-        "src/plan-identity-registry.integration.test.ts": ["findTargetBranchPlansByParent"],
-        "src/plan-store-display-catalog.test.ts": [
+        "apps/cli/cmd/plans/doctor.test.ts": ["inspectTargetBranchPlansByParent"],
+        "test-support/integration/plans/plan-identity-registry.integration.test.ts": ["findTargetBranchPlansByParent"],
+        "test-support/integration/plans/plan-store-display-catalog.test.ts": [
             "findTargetBranchPlansByParent",
             "readTargetBranchPlanCatalogByParent",
         ],
-        "src/plan-store-passive-reads.test.ts": ["findTargetBranchPlan", "loadTargetPlan"],
-        "src/shared/workflow/epic-branch-planning.integration.test.ts": ["findTargetBranchPlansByParent"],
-        "src/shared/workflow/planning-worktree.test.ts": ["findTargetBranchPlansByParent"],
-        "src/shared/workflow/planning-worktree-inspection.test.ts": [
+        "test-support/integration/plans/plan-store-passive-reads.test.ts": ["findTargetBranchPlan", "loadTargetPlan"],
+        "test-support/integration/workflow/epic-branch-planning.integration.test.ts": ["findTargetBranchPlansByParent"],
+        "test-support/integration/workflow/planning-worktree.test.ts": ["findTargetBranchPlansByParent"],
+        "test-support/integration/workflow/planning-worktree-inspection.test.ts": [
             "findTargetBranchPlan",
             "findTargetBranchPlansByParent",
             "inspectTargetBranchPlansByParent",
@@ -466,7 +544,7 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "readLocalArchivedPlan",
             "readPlanResourceCatalog",
         ],
-        "src/plan-store.ts": [
+        "packages/plans/checkout-plan-mutations.ts": [
             "ARCHIVED_DIR_NAME",
             "assertNoDuplicatePlanIds",
             "groupExistingPlanIds",
@@ -502,40 +580,52 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
     },
     [workflowEpicArtifacts]: {
-        "src/plan-store/artifacts.test.ts": ["workflowEpicArtifacts"],
-        "src/shared/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
-        "src/shared/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
-        "src/shared/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
-        "src/shared/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
-        "src/tools/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
+        "test-support/integration/plans/artifacts.test.ts": ["workflowEpicArtifacts"],
+        "packages/workflow/epic-integration.ts": ["workflowEpicArtifacts"],
+        "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["workflowEpicArtifacts"],
+        "packages/workflow/validation-publication.ts": ["workflowEpicArtifacts"],
+        "test-support/integration/work-records/auto-generation.test.ts": ["workflowEpicArtifacts"],
+        "packages/session-runtime/qa-checklist-generated.ts": ["workflowEpicArtifacts"],
     },
     [projectWorkflowAccess]: {
         [checkoutPublication]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog"],
         [checkoutPlanLocations]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog"],
         [projectPlanArtifacts]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
         [checkoutWorkflowAccess]: ["lookupLocalPlanWorkflow", "readSettledWorkflowCatalog", "withPackageWorkflow"],
-        "src/plan-store/operations.test.ts": ["withPackageWorkflow"],
-        "src/plan-store/testing/review-contention.ts": ["withPackageWorkflow"],
-        "src/shared/attached/document-host-fixture.ts": ["withPackageWorkflow"],
-        "src/shared/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-lifecycle.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-project.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-publication.integration.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/package-session-validation.test.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/package-publication-fixture.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/package-recording-process.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/package-source-process.ts": ["withPackageWorkflow"],
-        "src/shared/workflow/testing/publication-process-driver.ts": ["withPackageWorkflow"],
-        "src/ui/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
+        "test-support/integration/plans/operations.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/plans/testing/review-contention.ts": ["withPackageWorkflow"],
+        "apps/cli/cmd/attached/document-host-fixture.ts": ["withPackageWorkflow"],
+        "test-support/integration/plans/testing/plan-package-process-driver.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-execution.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-lifecycle-recovery.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-lifecycle.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-project.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-publication.integration.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/package-session-validation.test.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/package-publication-fixture.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/package-recording-process.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/package-source-process.ts": ["withPackageWorkflow"],
+        "test-support/integration/workflow/testing/publication-process-driver.ts": ["withPackageWorkflow"],
+        "apps/workspace/package-surface-qa.ts": ["withPackageWorkflow"],
     },
     [epicBranch]: {
+        [decompositionChildren]: ["defaultEpicBranchName", "sameEpicTarget"],
         [activePlanCatalog]: ["readLegacyEpicBranch"],
-        [retainedPlanLocation]: ["readLegacyEpicBranch"],
-        "src/cmd/load-plan/plan-epic-flow.ts": ["defaultEpicBranchName", "readLegacyEpicBranch"],
-        [checkoutEpicBranches]: ["defaultEpicBranchName", "epicTargetBranch", "isProjectEpic", "isSequenceEpic"],
-        "src/shared/workflow/epic-integration.ts": ["defaultEpicBranchName"],
+        [retainedPlanLocation]: [
+            "defaultEpicBranchName",
+            "epicTargetBranch",
+            "isProjectEpic",
+            "readLegacyEpicBranch",
+            "sameEpicTarget",
+        ],
+        [checkoutEpicBranches]: [
+            "defaultEpicBranchName",
+            "epicTargetBranch",
+            "isProjectEpic",
+            "isSequenceEpic",
+            "sameEpicTarget",
+        ],
+        [checkoutEpicDelivery]: ["defaultEpicBranchName"],
     },
     [retainedPlanLocation]: {
         [checkoutPlanning]: ["recoverMissingExecutionCheckoutForPlanning"],
@@ -549,13 +639,13 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         ],
         [projectWorkflowAccess]: ["resolveRetainedPlanLocation"],
         [checkoutDocumentCatalog]: ["resolveRetainedPlanLocation"],
-        "src/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
-        "src/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
-        "src/shared/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
-        "src/plan-store/plan-actions.ts": ["PlanningNotStartedError"],
-        "src/shared/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
+        "apps/cli/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
+        "apps/cli/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
+        "test-support/integration/workflow/epic-branch-planning.integration.test.ts": ["PlanningNotStartedError"],
+        "packages/workflow/plan-actions.ts": ["PlanningNotStartedError"],
+        "test-support/integration/workflow/planning-worktree.test.ts": ["PlanningNotStartedError"],
         [workflowObservations]: ["resolveRetainedPlanLocation"],
-        "src/plan-store/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
+        "packages/plans/import-source.ts": ["WorkflowPlanDocumentUnavailable"],
     },
     [managedRetainedFiles]: {
         [projectWorkflowAccess]: ["readRetainedManagedAttempt"],
@@ -569,13 +659,13 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
         [workRecordIndexStorage]: ["workRecordCollections"],
         [workRecordSearch]: ["workRecordCollections"],
         "packages/workflow/publication-revalidation.ts": ["workRecordCollections"],
-        "src/cmd/wr/index.ts": ["workRecordCollections"],
-        "src/plan-store/project-work-records.test.ts": ["workRecordCollections"],
+        "apps/cli/cmd/wr/index.ts": ["workRecordCollections"],
+        "test-support/integration/plans/project-work-records.test.ts": ["workRecordCollections"],
         [workRecordSupersession]: ["workRecordCollections"],
-        "src/ui/tui/tutorial-guidance.ts": ["workRecordCollections"],
-        "src/ui/workspace/package-surface-qa.ts": ["workRecordCollections"],
-        "src/ui/workspace/server/project-artifacts.ts": ["workRecordCollections"],
-        "src/ui/workspace/server/workspace-search.ts": ["workRecordCollections"],
+        "apps/tui/tutorial-guidance.ts": ["workRecordCollections"],
+        "apps/workspace/package-surface-qa.ts": ["workRecordCollections"],
+        "apps/workspace/server/project-artifacts.ts": ["workRecordCollections"],
+        "apps/workspace/server/workspace-search.ts": ["workRecordCollections"],
     },
     [publishedRecordingSource]: {
         [recording]: ["preparePublishedWorkRecordSource"],
@@ -604,28 +694,25 @@ const checkoutTransitionQualification = "packages/plans/testing/checkout-transit
 const transitionJournalAccess = "packages/plans/transition-journal-access.ts";
 const transitionJournalImports: Readonly<Record<string, readonly string[]>> = {
     "src/plan-store/doctor.ts": ["getTransitionJournalDir"],
-    "src/plan-store/lifecycle-review.ts": ["recoverAcceptedSequenceReview", "recoverOwnerReviewAnswer"],
 };
 const checkoutTransitionImports: Readonly<Record<string, readonly string[]>> = {
-    "src/plan-store.ts": ["writePlanDocumentAndController"],
-    "src/plan-store/decomposition.ts": ["runEpicDecompositionFinalizeTransition"],
-    "src/shared/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
-    "src/shared/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
-    "src/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/plan-recovery-reset.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/user-verification-completion.ts": ["runRecoveryTransition"],
-    "src/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
-    "src/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
-    "src/shared/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
-    "src/shared/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
-    "src/shared/workflow/state-transition.test.ts": [
+    "packages/plans/checkout-plan-mutations.ts": ["writePlanDocumentAndController"],
+    "packages/workflow/execution-start.ts": ["runExecutionPreparationTransition"],
+    "packages/workflow/validation-human-review.ts": ["recordPlanHumanReview"],
+    "apps/cli/cmd/load-plan/plan-hold.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/plan-recovery-actions.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/plan-recovery-reset.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/user-verification-completion.ts": ["runRecoveryTransition"],
+    "apps/cli/cmd/load-plan/transition-failure.ts": ["TransitionFailure"],
+    "apps/cli/cmd/plans/doctor.test.ts": ["runExecutionPreparationTransition"],
+    "test-support/integration/work-records/published-delivery-source.test.ts": ["recordPlanHumanReview"],
+    "test-support/integration/workflow/planning-worktree.test.ts": ["runExecutionPreparationTransition"],
+    "test-support/integration/workflow/state-transition.test.ts": [
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
         "TransitionResult",
     ],
-    "src/shared/workflow/workflow-transition-attribution.test.ts": [
-        "runEpicDecompositionFinalizeTransition",
+    "test-support/integration/workflow/workflow-transition-attribution.test.ts": [
         "runExecutionPreparationTransition",
         "runRecoveryTransition",
     ],
@@ -638,8 +725,9 @@ const privateMembers = new Set([
     checkoutTransitionQualification,
     transitionJournalAccess,
     "packages/plans/checkout-transitions.ts",
+    checkoutEpicBranches,
     "packages/plans/checkout-completion-family.ts",
-    "packages/plans/checkout-lifecycle-events.ts",
+    checkoutLifecycleEvents,
     "packages/plans/checkout-recovery.ts",
     "packages/plans/work-records/checkout-sources.ts",
     recording,
@@ -670,6 +758,9 @@ const privateMembers = new Set([
     checkoutPlanLocations,
     checkoutWorkflowPreparation,
     checkoutPlanning,
+    checkoutEpicDecomposition,
+    checkoutEpicDelivery,
+    decompositionChildren,
     ...privatePlanningPreparation,
     checkoutPlanUpdates,
     planSessionArtifacts,
@@ -679,8 +770,8 @@ const privateMembers = new Set([
     targetPlanRead,
     "packages/plans/checkout-locks.ts",
     "packages/plans/checkout-lock-access.ts",
-    "packages/plans/individual-review.ts",
-    "packages/plans/sequence-review.ts",
+    checkoutPlanReview,
+    ...checkoutReviewDrivers,
     "packages/plans/lifecycle-metadata.ts",
     "packages/plans/transition-journal.ts",
     "packages/plans/workflow-controller.ts",
@@ -688,12 +779,16 @@ const privateMembers = new Set([
     "packages/plans/retained-publication-completion.ts",
     "packages/plans/package-publication-coverage.ts",
     projectStoreSurface,
+    projectPlanLifecycle,
     checkoutPlanStore,
     checkoutPlanSubmission,
     "packages/plans/catalog-lifecycle.ts",
     "packages/plans/live-review.ts",
     "packages/plans/retained-plan-review.ts",
-    "src/plan-store.ts",
+    checkoutMutations,
+    "packages/plans/checkout-plan-import.ts",
+    "packages/plans/import-packages.ts",
+    "packages/plans/import-source.ts",
     "packages/plans/file-snapshots.ts",
     "packages/plans/history-files.ts",
     "packages/plans/local-history.ts",
@@ -741,61 +836,65 @@ const ownerTypeImports: Readonly<Record<string, NamedTypeImports>> = {
     },
 };
 const planAuthoringImports: Readonly<Record<string, readonly string[]>> = {
+    [decompositionChildren]: ["authoredPackageDefinition"],
     [checkoutPlanWrites]: ["saveLocalPlan"],
     [checkoutPlanStore]: ["bindProjectPlanStoreOperations"],
     [projectStoreSurface]: ["bindProjectPlanStoreOperations"],
-    "src/plan-store.ts": ["saveLocalPlan", "saveLocalPulledPlan"],
-    "src/plan-store/children.ts": ["authoredPackageDefinition"],
-    "src/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
-    "src/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
-    "src/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
-    "src/plan-store/operations.test.ts": ["authorCheckoutPlan"],
-    "src/shared/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
-    "src/shared/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
-    "src/shared/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
-    "src/tools/__tests__/multi-file-edit.test.ts": ["authorCheckoutPlan"],
-    "src/tools/plan-written.test.ts": ["authorCheckoutPlan"],
-    "src/ui/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
-    "src/ui/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
+    [checkoutMutations]: ["saveLocalPulledPlan"],
+    [checkoutMutationFixture]: ["saveLocalPlan"],
+    "apps/cli/cmd/load-plan/reopen-plan-review-live.test.ts": ["authorCheckoutPlan"],
+    "apps/cli/cmd/plans/archive.test.ts": ["authorCheckoutPlan"],
+    "apps/cli/cmd/plans/index.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/plans/operations.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/plans/local-home-store.integration.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/workflow/composed-store-recording.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/workflow/package-authoring.integration.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/tools/contracts/multi-file-edit.test.ts": ["authorCheckoutPlan"],
+    "test-support/integration/tools/plan-written.test.ts": ["authorCheckoutPlan"],
+    "apps/workspace/server/workspace-search.test.ts": ["authorCheckoutPlan"],
+    "apps/workspace/workspace-passive-reads.test.ts": ["authorCheckoutPlan"],
 };
 const localPlanOwnerImports: Readonly<Record<string, readonly string[]>> = {
+    [checkoutEpicDecomposition]: ["inspectLocalHomeStore", "withLocalProjectAction"],
     [checkoutPublication]: ["readLocalHomeStore"],
     [checkoutPlanWrites]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     "packages/plans/transition-journal.ts": ["inspectLocalHomeStore"],
     [projectPlanAuthoring]: ["inspectLocalHomeStore"],
     [checkoutPlanStore]: ["withLocalProjectAction"],
-    "src/cmd/wr/index.test.ts": ["withLocalProjectAction"],
-    "src/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
+    "apps/cli/cmd/wr/index.test.ts": ["withLocalProjectAction"],
+    "apps/cli/cmd/wr/index.ts": ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkflowAccess]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [checkoutPlanLocations]: ["inspectLocalHomeStore"],
     [planningSiblingScopes]: ["inspectLocalHomeStore"],
-    "src/plan-store/access.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/agent-files.ts": ["inspectLocalHomeStore"],
+    "packages/plans/checkout-plan-import.ts": ["inspectLocalHomeStore"],
+    "packages/plans/agent-files.ts": ["inspectLocalHomeStore"],
     [checkoutArchiveOperations]: ["inspectLocalHomeStore", "readLocalHomeStore", "withLocalProjectAction"],
     [workflowEpicArtifacts]: ["inspectLocalHomeStore"],
-    "src/plan-store/children.ts": ["withLocalProjectAction"],
-    "src/plan-store/continuation.ts": ["inspectLocalHomeStore"],
-    "src/plan-store/decomposition.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
+    "packages/plans/checkout-plan-continuation.ts": ["inspectLocalHomeStore"],
     [planMaintenance]: ["withLocalProjectAction", "readLocalHomeStore"],
-    "src/plan-store/imports.ts": ["inspectLocalHomeStore"],
+    "packages/plans/plan-import.ts": ["inspectLocalHomeStore"],
     [checkoutDocumentCatalog]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [recordingBacklink]: ["withLocalProjectAction"],
     "packages/plans/checkout-transitions.ts": ["inspectLocalHomeStore", "withLocalProjectAction"],
-    "src/plan-store.ts": ["inspectLocalHomeStore", "withLocalProjectAction", "readLocalHomeStore"],
-    "src/shared/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
+    "packages/plans/checkout-plan-mutations.ts": [
+        "inspectLocalHomeStore",
+        "withLocalProjectAction",
+        "readLocalHomeStore",
+    ],
+    "test-support/integration/plans/testing/plan-controller-fixture.ts": ["inspectLocalHomeStore"],
     [workRecordStore]: ["withLocalProjectAction", "readLocalHomeStore"],
     [checkoutWorkRecords]: ["withLocalProjectAction"],
     [workRecordBackfill]: ["inspectLocalHomeStore", "readLocalHomeStore"],
     [workRecordImport]: ["withLocalProjectAction"],
-    "src/ui/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
-    "src/ui/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
-    "src/ui/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
+    "apps/tui/testing/published-plan-fixture.ts": ["inspectLocalHomeStore"],
+    "apps/tui/testing/scenario-runner.ts": ["inspectLocalHomeStore"],
+    "apps/workspace/package-review-links.test.ts": ["withLocalProjectAction"],
     [projectPlanCatalog]: ["readLocalHomeStore"],
     [activePlanCatalog]: ["readLocalHomeStore"],
     [checkoutPlanRead]: ["readLocalHomeStore"],
-    "src/cmd/plans/archive.ts": ["readLocalHomeStore"],
-    "src/cmd/plans/index.ts": ["readLocalHomeStore"],
-    "src/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
+    "apps/cli/cmd/plans/archive.ts": ["readLocalHomeStore"],
+    "apps/cli/cmd/plans/index.ts": ["readLocalHomeStore"],
+    "apps/cli/cmd/plans/prune.test.ts": ["readLocalHomeStore"],
     [checkoutWorktreeRegistry]: ["readLocalHomeStore"],
     [retentionOperations]: ["readLocalHomeStore"],
     [planSessionArtifacts]: ["readLocalHomeStore"],
@@ -807,32 +906,70 @@ const planDocumentImports: Readonly<Record<string, readonly string[]>> = {
     [checkoutPlanWrites]: ["projectPlanDocuments"],
     "packages/plans/individual-review.ts": ["projectPlanDocuments"],
     "packages/plans/sequence-review.ts": ["projectPlanDocuments"],
-    "src/plan-store.ts": ["projectPlanDocuments"],
-    "src/plan-store/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
+    "packages/plans/checkout-plan-mutations.ts": ["projectPlanDocuments"],
+    "packages/plans/agent-files.ts": ["projectPlanDocuments", "PreparedPlanDocumentEdit"],
     [checkoutDocumentCatalog]: ["projectPlanDocuments", "PlanDocumentView", "PlanEditorDocument"],
     [checkoutPlanUpdates]: ["projectPlanDocuments", "PlanDocumentView"],
     [projectPlanAuthoring]: ["projectPlanDocuments"],
-    "src/plan-store/registered-documents.ts": ["projectPlanDocuments"],
+    "packages/plans/registered-documents.ts": ["projectPlanDocuments"],
 };
 const collaborationBypassCallers = new Set([
-    "src/cmd/plans/collaboration-commands.integration.test.ts",
-    "src/plan-store.test.ts",
-    "src/plan-store.ts",
-    "src/plan-store/collaboration/operation-state.ts",
-    "src/plan-store/collaboration/pull.ts",
-    "src/plan-store/collaboration/push.ts",
-    "src/plan-store/collaboration/share.ts",
-    "src/plan-store/collaboration/unshare.ts",
-    "src/shared/workflow/epic-branch-planning.integration.test.ts",
-    "src/shared/workflow/plan-document-authority.integration.test.ts",
+    "apps/cli/cmd/plans/collaboration-commands.integration.test.ts",
+    "test-support/integration/plans/plan-store.test.ts",
+    "packages/plans/checkout-plan-mutations.ts",
+    "packages/plans/collaboration/operation-state.ts",
+    "packages/plans/collaboration/pull.ts",
+    "packages/plans/collaboration/push.ts",
+    "packages/plans/collaboration/share.ts",
+    "packages/plans/collaboration/unshare.ts",
+    "test-support/integration/workflow/epic-branch-planning.integration.test.ts",
+    "test-support/integration/workflow/plan-document-authority.integration.test.ts",
 ]);
 const collaborationLockUiImports: Readonly<Record<string, readonly string[]>> = {
-    "src/ui/review/plan-review.ts": ["assertSharedPlanWriteAllowed"],
-    "src/ui/workspace/server/plan-adapter.ts": ["isSharedPlanLocked", "SHARED_PLAN_LOCK_REPAIR", "SharedPlanLockError"],
+    "packages/browser-review/plan-review.ts": ["assertSharedPlanWriteAllowed"],
+    "apps/workspace/server/plan-adapter.ts": ["isSharedPlanLocked", "SHARED_PLAN_LOCK_REPAIR", "SharedPlanLockError"],
 };
 const plansSurface = "packages/plans/index.ts";
 const pureSurface = "packages/plans/format.ts";
 const publicSurface = "src/plan-store/index.ts";
+const legacyStoreFile = /^src\/plan-store\.(?:[mc])?[jt]sx?$/;
+const movedCheckoutPlanEntries: Readonly<Record<string, readonly string[]>> = {
+    "packages/plans/checkout-plan-editing.ts": ["onboardExternalPlan", "savePlanBodyById", "PlanWriteOptions"],
+    "packages/plans/checkout-plan-resolution.ts": [
+        "discoverPlanDocumentRoot",
+        "resolvePlanWithPrimaryRecovery",
+        "LoadPlanResolution",
+        "readPlanPublicationCleanupTarget",
+    ],
+    "packages/plans/checkout-plan-continuation.ts": ["hasPlanDeliveryEvidence", "readPlanRecordingContinuation"],
+    "packages/plans/checkout-plan-rename.ts": ["renamePlan"],
+    "packages/plans/checkout-plan-presentation.ts": ["editCheckoutPlanBody", "readCheckoutPlanDisplayCatalog"],
+    "packages/plans/registered-documents.ts": ["openRegisteredPlanDocuments"],
+    "packages/plans/plan-import.ts": [
+        "importPlans",
+        "importedPlanCopyChoice",
+        "PlanImportRefusedError",
+        "commitPlanImportCopyPreference",
+    ],
+    "packages/plans/collaboration/entry.ts": [
+        "openPlanSharing",
+        "sharePlanForReview",
+        "SharePlanForReviewOptions",
+        "SharedPlanReviewLink",
+        "pushPlanRevision",
+        "PushPlanRevisionOptions",
+        "pullPlanForRevision",
+        "PullPlanForRevisionOptions",
+        "OwnedPlanPullResult",
+        "unsharePlan",
+        "UnsharePlanOptions",
+        "UnsharedPlan",
+    ],
+    "packages/plans/collaboration/settings.ts": ["getDefaultPlanServerUrl", "setDefaultPlanServerUrl"],
+};
+const workflowPlanActions = "packages/workflow/plan-actions.ts";
+const workflowPlanActionEntry = "@runwield/workflow/plan-actions";
+const movedPlanActionMembers = new Set(["executePlanAction"]);
 const retiredPublicationFacade = "src/plan-store/publication.ts";
 const movedPublicationMembers = new Set([
     "preparePlanInPlacePublication",
@@ -874,19 +1011,11 @@ const movedCheckoutDocumentMembers = new Set([
 const lifecycleDrivers = new Set([
     packageStorage,
     "packages/plans/live-review.ts",
-    "src/plan-store.ts",
     checkoutMutations,
-    "packages/plans/checkout-lifecycle-events.ts",
     checkoutArchiveOperations,
-    "src/plan-store/project-lifecycle.ts",
-    "src/plan-store/lifecycle-review.ts",
-    "src/plan-store/review.ts",
-    "src/plan-store/sequence-review.ts",
     "packages/plans/catalog-lifecycle.ts",
 ]);
 const privateLifecycleMembers = new Set([
-    "applyWorkflowPlanEvent",
-    "WorkflowPlanEvent",
     "archiveSavedPlan",
     "restoreSavedPlan",
     "archivePlanPackage",
@@ -897,8 +1026,6 @@ const privateLifecycleMembers = new Set([
     "archiveManagedPlan",
     "restoreManagedPlan",
     "catalogPlanLifecycle",
-    "recordPlanEvent",
-    "RecordPlanEventRequest",
     "SharedPlanReviewActionOptions",
     "SharedPlanReviewEvidence",
     "SequenceReviewDocument",
@@ -931,11 +1058,13 @@ export interface PlanStoreBoundaryViolation {
 }
 function ownerMember(path: string): boolean {
     return (
+        path === agentFiles ||
         path === checkoutDocumentCatalog ||
         path === checkoutDocumentFiles ||
         path === planMaintenance ||
         path.startsWith(retentionDirectory) ||
-        path.startsWith("src/plan-store/") ||
+        path.startsWith("packages/plans/collaboration/") ||
+        movedCheckoutPlanEntries[path] !== undefined ||
         privateMembers.has(path)
     );
 }
@@ -943,64 +1072,6 @@ function relativeName(path: string): string {
     return relative(root, path).replaceAll("\\", "/");
 }
 
-const workflowLifecycleCallers = new Set([
-    "packages/session-runtime/runtime/workflows.ts",
-    "packages/workflow/implementation-checkpoint.ts",
-    "src/shared/workflow/epic-continuation.ts",
-    "src/shared/workflow/epic-integration.ts",
-    "src/shared/workflow/execution-start.ts",
-    "src/shared/workflow/plan-executor.ts",
-    "src/shared/workflow/validation-context.ts",
-    "src/shared/workflow/validation-types.ts",
-]);
-
-function isWorkflowLifecycleImport(file: string, specifier: ts.Node): boolean {
-    if (!workflowLifecycleCallers.has(file)) return false;
-    const statement = specifier.parent;
-    if (ts.isImportDeclaration(statement)) {
-        const bindings = statement.importClause?.namedBindings;
-        return (
-            !statement.importClause?.name &&
-            !!bindings &&
-            ts.isNamedImports(bindings) &&
-            bindings.elements.length === 1 &&
-            (bindings.elements[0].propertyName ?? bindings.elements[0].name).text === "applyWorkflowPlanEvent"
-        );
-    }
-    if (ts.isLiteralTypeNode(statement) && ts.isImportTypeNode(statement.parent))
-        return statement.parent.qualifier?.getText() === "applyWorkflowPlanEvent";
-    if (!ts.isCallExpression(statement) || !ts.isAwaitExpression(statement.parent)) return false;
-    const assignment = statement.parent.parent;
-    if (!ts.isVariableDeclaration(assignment) || !ts.isObjectBindingPattern(assignment.name)) return false;
-    const [binding] = assignment.name.elements;
-    return (
-        assignment.name.elements.length === 1 &&
-        !binding.dotDotDotToken &&
-        (binding.propertyName ?? binding.name).getText() === "applyWorkflowPlanEvent"
-    );
-}
-
-const attachedPlanLifecycle = "src/plan-store/project-lifecycle.ts";
-
-function isPrivateReviewHandoffImport(file: string, specifier: ts.Node): boolean {
-    const expected =
-        file === "src/shared/attached/coordinator.ts"
-            ? "applyAttachedPlanReview"
-            : file === "src/cmd/load-plan/plan-review-flow.ts" ||
-                file === "src/tools/plan-written.ts" ||
-                file === "src/plan-store/lifecycle-review.test.ts"
-              ? "applySequencePlanReviewForWorkflow"
-              : undefined;
-    if (!expected) return false;
-    const statement = specifier.parent;
-    if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
-    const bindings = statement.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || bindings.elements.length !== 1) return false;
-    const [binding] = bindings.elements;
-    return (binding.propertyName ?? binding.name).text === expected;
-}
-
-const liveReviewTransport = "src/plan-store/lifecycle-review.ts";
 const liveReviewEvidence = "packages/plans/live-review.ts";
 const retainedPlanReview = "packages/plans/retained-plan-review.ts";
 const liveSessionConnection = "packages/session-runtime/live/connection.ts";
@@ -1010,17 +1081,17 @@ const retainedReviewWireOperations = [
     "serializePlanReviewVersion",
 ];
 const retainedReviewTestImports: Record<string, string[]> = {
-    "src/plan-store/lifecycle-review.test.ts": retainedReviewWireOperations,
-    "src/plan-store/sequence-review.test.ts": ["serializePlanReviewVersion"],
-    "src/shared/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
-    "src/shared/workflow/package-lifecycle-recovery.test.ts": [
+    "test-support/integration/plans/lifecycle-review.test.ts": retainedReviewWireOperations,
+    "test-support/integration/plans/sequence-review-persistence.test.ts": ["serializePlanReviewVersion"],
+    "test-support/integration/session/session-runtime.test.ts": ["serializePlanReviewVersion"],
+    "test-support/integration/workflow/package-lifecycle-recovery.test.ts": [
         "restorePlanReviewVersion",
         "serializePlanReviewVersion",
     ],
 };
 const retainedReviewRestoreFixtures = new Set([
-    "src/shared/testing/plan-package-process-driver.ts",
-    "src/shared/testing/retained-sequence-process-driver.ts",
+    "test-support/integration/plans/testing/plan-package-process-driver.ts",
+    "test-support/integration/plans/testing/retained-sequence-process-driver.ts",
 ]);
 
 const reviewDisplayOperations = [
@@ -1037,8 +1108,27 @@ const reviewDisplayOperations = [
     "validatePlanReviewSequence",
 ];
 
-function isAllowedReviewImport(specifier: ts.Node, allowed: readonly string[]): boolean {
-    if (isAllowedNamedImport(specifier, allowed)) return true;
+function isAllowedReviewImport(
+    specifier: ts.Node,
+    allowed: readonly string[],
+    typeOnly: readonly string[] = [],
+): boolean {
+    if (isAllowedNamedImport(specifier, [...allowed, ...typeOnly])) {
+        const statement = specifier.parent;
+        if (!ts.isImportDeclaration(statement)) return false;
+        const clause = statement.importClause;
+        const bindings = clause?.namedBindings;
+        return (
+            !!bindings &&
+            ts.isNamedImports(bindings) &&
+            bindings.elements.every(
+                (member) =>
+                    !typeOnly.includes((member.propertyName ?? member.name).text) ||
+                    clause.isTypeOnly ||
+                    member.isTypeOnly,
+            )
+        );
+    }
     const call = specifier.parent;
     if (!ts.isCallExpression(call) || !ts.isAwaitExpression(call.parent)) return false;
     const declaration = call.parent.parent;
@@ -1054,79 +1144,23 @@ function isAllowedReviewImport(specifier: ts.Node, allowed: readonly string[]): 
 function isRetainedPlanReviewImport(file: string, specifier: ts.Node): boolean {
     const allowed = [...reviewDisplayOperations];
     if (file === liveSessionConnection) allowed.push(...retainedReviewWireOperations, "projectSequenceReviewDocument");
-    if (file === "src/plan-store/lifecycle-review.ts")
-        allowed.push(
-            "checkedVersion",
-            "inReviewCheckout",
-            "planReviewOperationForDisplay",
-            "reviewOwner",
-            "staleReview",
-            "InternalProjectPlanReviewEventResult",
-            "PlanReviewOperationReference",
-            "ReviewDecision",
-        );
-    if (file === "src/plan-store/project-lifecycle.ts" || file === "src/plan-store/approval-readiness.ts")
-        allowed.push("InternalProjectPlanReviewEventResult");
     if (retainedReviewRestoreFixtures.has(file)) allowed.push("restorePlanReviewVersion");
     if (isTestCaller(file)) allowed.push("getPlanReviewOperationReference");
     allowed.push(...(retainedReviewTestImports[file] ?? []));
-    return isAllowedReviewImport(specifier, allowed);
+    return isAllowedReviewImport(specifier, allowed, reviewContractTypes);
 }
 
 const liveReviewTransportTypes = new Set(["LegacyPlanReviewMetadata", "SerializedPlanReviewVersion"]);
-const workspaceReviewReceiptMembers = new Set([
-    "hasCommittedPlanReviewAnswer",
-    "recoverPlanReviewResult",
-    "recoverSubmittedPlanReview",
-]);
-
-function isLiveReviewTransportImport(file: string, target: string, specifier: ts.Node): boolean {
-    if (
-        target === liveReviewEvidence &&
-        ["src/shared/attached/coordinator.ts", "src/shared/workflow/execution-start.ts"].includes(file)
-    )
-        return isAllowedNamedImport(specifier, ["readRetainedApprovalControllerEvidence"]);
-    if (target === liveReviewEvidence && file === "packages/session-runtime/hosted-session.ts")
+function isLiveReviewTransportImport(file: string, specifier: ts.Node): boolean {
+    if (file === "packages/session-runtime/hosted-session.ts")
         return isAllowedNamedImport(specifier, ["PlanReviewSubmissionSource"]);
-    if (target === liveReviewEvidence && file === "packages/session-runtime/interaction-broker.ts")
+    if (file === "packages/session-runtime/interaction-broker.ts")
         return isAllowedNamedImport(specifier, [
             "PlanReviewSubmissionSource",
             "planReviewSubmissionMatchesInteraction",
         ]);
-    const isWorkspaceReceipt = file === "src/ui/workspace/server/session-continuation.ts";
-    const isWorkspaceReceiptFixture = file === "src/ui/workspace/workspace-plan-review.integration.test.ts";
-    if (file !== liveSessionConnection && !isWorkspaceReceipt && !isWorkspaceReceiptFixture) return false;
-    const statement = specifier.parent;
-    if (!ts.isImportDeclaration(statement) || statement.importClause?.name) return false;
-    const bindings = statement.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || !bindings.elements.length) return false;
-    if (isWorkspaceReceiptFixture)
-        return (
-            target === liveReviewTransport &&
-            bindings.elements.every((member) => {
-                const name = (member.propertyName ?? member.name).text;
-                return (
-                    name === "getPlanReviewOperationReference" ||
-                    (file === "src/ui/workspace/workspace-plan-review.integration.test.ts" &&
-                        name === "recoverPlanReviewResult")
-                );
-            })
-        );
-    if (isWorkspaceReceipt)
-        return (
-            target === liveReviewTransport &&
-            bindings.elements.every((member) =>
-                workspaceReviewReceiptMembers.has((member.propertyName ?? member.name).text),
-            )
-        );
-    return (
-        target === liveReviewEvidence &&
-        bindings.elements.every(
-            (member) =>
-                (statement.importClause?.isTypeOnly || member.isTypeOnly) &&
-                liveReviewTransportTypes.has((member.propertyName ?? member.name).text),
-        )
-    );
+    if (file !== liveSessionConnection) return false;
+    return isAllowedNamedTypeImport(specifier, [...liveReviewTransportTypes]);
 }
 
 function isCollaborationLockImport(file: string, specifier: ts.Node): boolean {
@@ -1139,6 +1173,7 @@ function isCollaborationLockImport(file: string, specifier: ts.Node): boolean {
     return bindings.elements.every((member) => {
         const name = (member.propertyName ?? member.name).text;
         if (uiImports) return uiImports.includes(name);
+        if (file === "packages/plans/epic-review-context.ts") return name === "SharedPlanLockError";
         if (name === "COLLABORATION_LOCK_BYPASS") return collaborationBypassCallers.has(file);
         return qualified || (ownerMember(file) && !isTestCaller(file));
     });
@@ -1238,8 +1273,8 @@ function isWorkflowSnapshotImport(file: string, target: string, specifier: ts.No
     const name = (member.propertyName ?? member.name).text;
     return (
         name === "TargetBranchSnapshotUnavailableError" &&
-        (file === "src/cmd/load-plan/plan-epic-flow.ts" ||
-            file === "src/shared/workflow/planning-worktree-inspection.test.ts")
+        (file === "apps/cli/cmd/load-plan/plan-epic-flow.ts" ||
+            file === "test-support/integration/workflow/planning-worktree-inspection.test.ts")
     );
 }
 
@@ -1266,6 +1301,53 @@ function isAllowedStoreExport(statement: ts.Statement): boolean {
         ts.isInterfaceDeclaration(statement) ||
         ts.isTypeAliasDeclaration(statement) ||
         (ts.isFunctionDeclaration(statement) && statement.name?.text === "openProjectPlanStore")
+    );
+}
+
+const checkoutEntryReexports: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+    "packages/plans/checkout-plan-editing.ts": {
+        "./checkout-plan-mutations.ts": ["onboardExternalPlan", "savePlanBodyById", "PlanWriteOptions"],
+    },
+    "packages/plans/collaboration/entry.ts": {
+        "./sharing.ts": ["openPlanSharing", "sharePlanForReview", "SharePlanForReviewOptions"],
+        "./share.ts": ["SharedPlanReviewLink"],
+        "./push.ts": ["pushPlanRevision", "PushPlanRevisionOptions"],
+        "./pull.ts": ["pullPlanForRevision", "PullPlanForRevisionOptions", "OwnedPlanPullResult"],
+        "./unshare.ts": ["unshareCheckoutPlan as unsharePlan", "UnsharePlanOptions", "UnsharedPlan"],
+    },
+};
+
+function isAllowedCheckoutEntryExport(file: string, statement: ts.Statement, allowed: readonly string[]): boolean {
+    if (ts.isExportDeclaration(statement)) {
+        if (
+            !statement.moduleSpecifier ||
+            !ts.isStringLiteral(statement.moduleSpecifier) ||
+            !statement.exportClause ||
+            !ts.isNamedExports(statement.exportClause)
+        )
+            return false;
+        const members = checkoutEntryReexports[file]?.[statement.moduleSpecifier.text];
+        return (
+            !!members &&
+            statement.exportClause.elements.every((member) =>
+                members.includes(
+                    member.propertyName ? `${member.propertyName.text} as ${member.name.text}` : member.name.text,
+                ),
+            )
+        );
+    }
+    if (ts.isExportAssignment(statement)) return false;
+    if (!ts.canHaveModifiers(statement)) return true;
+    const modifiers = ts.getModifiers(statement) ?? [];
+    if (!modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) return true;
+    return (
+        !modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword) &&
+        (ts.isFunctionDeclaration(statement) ||
+            ts.isClassDeclaration(statement) ||
+            ts.isTypeAliasDeclaration(statement) ||
+            ts.isInterfaceDeclaration(statement)) &&
+        !!statement.name &&
+        allowed.includes(statement.name.text)
     );
 }
 
@@ -1315,6 +1397,17 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
         }
     }
+    const entryMembers = movedCheckoutPlanEntries[file];
+    if (entryMembers) {
+        for (const statement of parsed.statements) {
+            if (!isAllowedCheckoutEntryExport(file, statement, entryMembers))
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(statement.getStart(parsed)).line + 1,
+                    message: "The checkout entry point must expose only its named operations and types.",
+                });
+        }
+    }
     if (file === publicSurface) {
         for (const statement of parsed.statements) {
             if (
@@ -1347,6 +1440,48 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             resolved || path.startsWith(".") || isAbsolute(path)
                 ? relativeName(resolved ?? resolve(dirname(absolute), path))
                 : "";
+        const movedEntryMembers = movedCheckoutPlanEntries[target];
+        if (movedEntryMembers && !file.startsWith("packages/plans/")) {
+            const entry =
+                target === "packages/plans/collaboration/entry.ts"
+                    ? "@runwield/plans/checkout-plan-sharing"
+                    : target === "packages/plans/collaboration/settings.ts"
+                      ? "@runwield/plans/collaboration-settings"
+                      : target.replace("packages/", "@runwield/").replace(/\.ts$/, "");
+            if (
+                specifier !== entry ||
+                (!isAllowedNamedImport(node, movedEntryMembers) &&
+                    !PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(target))
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: `Import the named checkout operation from ${entry}.`,
+                });
+            }
+            return;
+        }
+        if (target === agentFiles) {
+            if (
+                specifier !== "@runwield/plans/agent-files" ||
+                (!isAllowedNamedImport(node, [
+                    "operatePlanFile",
+                    "savePlanFileBatch",
+                    "resolvePlanFileTarget",
+                    "isCanonicalPlanMarkdownPath",
+                    "PlanFileCommand",
+                    "PlanFileResult",
+                ]) &&
+                    !(isTestCaller(file) && ts.isCallExpression(node.parent)))
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Use the named Plan file operations from @runwield/plans/agent-files.",
+                });
+            }
+            return;
+        }
         if (
             target === checkoutArchive ||
             target === checkoutArchiveOperations ||
@@ -1394,7 +1529,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 violations.push({
                     file,
                     line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
-                    message: "Plan journals expose only the named diagnostic and review recovery operations.",
+                    message: "Plan journals expose only the named diagnostic operation.",
                 });
             }
             return;
@@ -1416,6 +1551,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             retiredRetentionFacades.has(target) ||
             ([
                 publicSurface,
+                checkoutMutations,
                 "src/plan-store.ts",
                 "src/plan-store/checkout-mutations.ts",
                 "src/shared/settings.ts",
@@ -1432,6 +1568,20 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
                 message:
                     "Import retention through @runwield/plans/retention. Retention policy, selection, and effects are private to Plans.",
+            });
+            return;
+        }
+        if (
+            target === "src/plan-store/plan-actions.ts" ||
+            (target === publicSurface && importsNamedMember(node, movedPlanActionMembers)) ||
+            (target === workflowPlanActions &&
+                !file.startsWith("packages/workflow/") &&
+                (specifier !== workflowPlanActionEntry || ts.isExportDeclaration(node.parent)))
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: `Import Plan action execution directly from ${workflowPlanActionEntry}.`,
             });
             return;
         }
@@ -1458,11 +1608,96 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             return;
         }
         if (
+            target === retiredProjectPlanLifecycle ||
+            (target === publicSurface && importsNamedMember(node, movedProjectPlanLifecycleMembers)) ||
+            (target === projectPlanLifecycle &&
+                (file === publicSurface ||
+                    file === plansSurface ||
+                    (!file.startsWith("packages/plans/") &&
+                        (specifier !== "@runwield/plans/project-lifecycle" ||
+                            !isAllowedReviewImport(node, projectPlanLifecycleExports, projectPlanLifecycleTypes)))))
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message:
+                    "Import Project and checkout lifecycle operations directly from @runwield/plans/project-lifecycle.",
+            });
+            return;
+        }
+        if (target === projectPlanLifecycle) return;
+        if (retiredCheckoutReviewModules.has(target)) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Import checkout Plan review decisions from their Plans entry point.",
+            });
+            return;
+        }
+        const reviewContract = reviewObservationContracts.get(target);
+        if (
+            reviewContract &&
+            !file.startsWith("packages/plans/") &&
+            importsNamedMember(node, new Set([reviewContract]))
+        ) {
+            const declaration = node.parent;
+            const contractImport = ts.isImportDeclaration(declaration) && declaration.importClause;
+            const bindings = contractImport && contractImport.namedBindings;
+            const direct = specifier === target.replace("packages/", "@runwield/").replace(/\.ts$/, "");
+            if (
+                !direct ||
+                !bindings ||
+                !ts.isNamedImports(bindings) ||
+                bindings.elements.some(
+                    (member) =>
+                        (member.propertyName ?? member.name).text === reviewContract &&
+                        !contractImport.isTypeOnly &&
+                        !member.isTypeOnly,
+                )
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import review contracts as types from their Plans entry point.",
+                });
+            return;
+        }
+        if (target === checkoutPlanReview) {
+            if (
+                file === publicSurface ||
+                file === plansSurface ||
+                (!file.startsWith("packages/plans/") &&
+                    (specifier !== "@runwield/plans/checkout-plan-review" ||
+                        !isAllowedReviewImport(node, checkoutPlanReviewExports, checkoutPlanReviewTypes)))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Import checkout Plan review decisions directly from their Plans entry point.",
+                });
+            return;
+        }
+        if (checkoutReviewDrivers.includes(target) && (!file.startsWith("packages/plans/") || file === plansSurface)) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Raw checkout review decisions are private to Plans.",
+            });
+            return;
+        }
+        if (
             file.startsWith("packages/plans/") &&
             (target.startsWith("src/") || /^@runwield\/workflow(?:\/|$)/.test(specifier)) &&
-            [reviewDisplay, reviewSnapshots, reviewVersions, sequenceReviewDisplay, planActionObservations].includes(
-                file,
-            )
+            [
+                checkoutPlanReview,
+                ...checkoutReviewDrivers,
+                reviewFixture,
+                reviewDisplay,
+                reviewSnapshots,
+                reviewVersions,
+                sequenceReviewDisplay,
+                planActionObservations,
+            ].includes(file)
         ) {
             violations.push({
                 file,
@@ -1476,10 +1711,17 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 specifier !== "@runwield/plans/testing/retained-review" ||
                 !isTestCaller(file) ||
                 !isAllowedReviewImport(node, [
+                    "applySharedPlanReviewDecision",
+                    "commitSequenceReview",
+                    "SequenceReviewCommit",
                     "capturePlanReviewInput",
                     "prepareSequenceReview",
                     "snapshotSequenceReview",
                     "validateSequenceReviewDecision",
+                    "withUnavailableSequenceApprovalAuthority",
+                    "withMissingSequenceOperationRecords",
+                    "withLegacySequenceApproval",
+                    "listPlanReviewInputBundles",
                 ])
             )
                 violations.push({
@@ -1504,7 +1746,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         if (target === checkoutPlanIdentity) {
             const allowed =
-                file === "src/plan-store.ts"
+                file === "packages/plans/checkout-plan-mutations.ts"
                     ? ["ensurePlanIdentity", "ensurePlanIdentityLocked"]
                     : ["ensurePlanIdentity"];
             if (
@@ -1531,7 +1773,11 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
         }
         const ownerTypes = ownerTypeImports[file]?.[target];
         const allowedOwnerType = ownerTypes !== undefined && isAllowedNamedTypeImport(node, ownerTypes);
-        if (file.startsWith("packages/plans/") && target.startsWith("src/") && !isTestCaller(file))
+        if (
+            file.startsWith("packages/plans/") &&
+            (target.startsWith("src/") || target.startsWith("apps/")) &&
+            !isTestCaller(file)
+        )
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
@@ -1552,7 +1798,24 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     message: "Project Plan access bindings are private to the Plan store.",
                 });
         }
-        if (file === publicSurface && lifecycleDrivers.has(target) && ts.isExportDeclaration(node.parent)) {
+        if (target === checkoutLifecycleEvents && !file.startsWith("packages/plans/")) {
+            if (
+                specifier !== "@runwield/plans/checkout-lifecycle-events" ||
+                (!isAllowedNamedImport(node, ["stageValidationPassedInExecutionWorktree"]) &&
+                    !PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(target))
+            )
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Raw Plan event writes are private to Plans. Use the Project or checkout lifecycle.",
+                });
+            return;
+        }
+        if (
+            (file === publicSurface || movedCheckoutPlanEntries[file] !== undefined) &&
+            lifecycleDrivers.has(target) &&
+            ts.isExportDeclaration(node.parent)
+        ) {
             const { exportClause } = node.parent;
             if (
                 exportClause &&
@@ -1602,12 +1865,12 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             return;
         }
         if (target === checkoutPlanStore) {
-            const submissionUsesOwner =
-                file === checkoutPlanSubmission &&
+            const plansOwner =
+                (file === checkoutPlanSubmission || file === projectPlanLifecycle) &&
                 specifier === "./checkout-plan-store.ts" &&
                 isAllowedNamedImport(node, ["checkoutPlanStore"]);
             if (
-                !submissionUsesOwner &&
+                !plansOwner &&
                 (!checkoutPlanStoreHosts.has(file) ||
                     specifier !== "@runwield/plans/checkout-plan-store" ||
                     !isAllowedNamedImport(node, ["checkoutPlanStore", "CheckoutPlanStore"]))
@@ -1683,6 +1946,26 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             return;
         }
         if (
+            retiredEpicDecomposition.has(target) ||
+            ([
+                publicSurface,
+                "packages/plans/checkout-plan-mutations.ts",
+                "packages/session-runtime/interactive-workflow.ts",
+            ].includes(target) &&
+                importsNamedMember(node, retiredDecompositionMembers)) ||
+            (target === decompositionChildren && file !== checkoutEpicDecomposition) ||
+            (target === checkoutEpicDecomposition &&
+                (specifier !== "@runwield/plans/checkout-epic-decomposition" ||
+                    !isAllowedNamedImport(node, ["checkoutEpicDecomposition", "EpicDecompositionIdentity"])))
+        ) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "Import Epic draft materialization and finalization directly from the Plans entry point.",
+            });
+            return;
+        }
+        if (
             target === checkoutPlanning ||
             privatePlanningPreparation.includes(target) ||
             retiredPlanningPreparation.has(target) ||
@@ -1738,7 +2021,10 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
-        if (file === "src/shared/workflow/validation-supervisor.ts" && target === "src/cmd/plans/doctor.ts") {
+        if (
+            ["packages/workflow/validation-supervisor.ts", "packages/workflow/validation-attempt.ts"].includes(file) &&
+            target === "apps/cli/cmd/plans/doctor.ts"
+        ) {
             violations.push({
                 file,
                 line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
@@ -1832,7 +2118,7 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             const documents = target === checkoutExecutionDocuments;
             const entry = documents ? "checkout-execution-documents" : "checkout-implementation";
             const members = documents
-                ? ["checkoutExecutionDocuments", "ExecutionPlanFileResult"]
+                ? ["checkoutExecutionDocuments", "ExecutionPlanFileResult", "LoadedCanonicalExecutionPlanSource"]
                 : [
                       "checkoutImplementation",
                       "CheckoutImplementationExecution",
@@ -1983,7 +2269,9 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                     file !== checkoutPublication &&
                     file !== recording &&
                     file !== recordingAuthority) ||
-                (!ownerMember(file) && !isTestCaller(file) && file !== "src/cmd/load-plan/plan-recovery-flow.ts") ||
+                (!ownerMember(file) &&
+                    !isTestCaller(file) &&
+                    file !== "apps/cli/cmd/load-plan/plan-recovery-flow.ts") ||
                 !isAllowedNamedImport(node, ["planPublicationRecovery"])
             )
                 violations.push({
@@ -2011,6 +2299,40 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
                 });
             return;
         }
+        if (legacyStoreFile.test(target) || target.startsWith("src/plan-store/")) {
+            violations.push({
+                file,
+                line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                message: "The legacy Plan store paths are retired. Use the owning package entry point.",
+            });
+            return;
+        }
+        if (
+            target === checkoutMutationFixture ||
+            target === planImportFixture ||
+            target === "packages/plans/collaboration/secrets.ts"
+        ) {
+            const specifierName =
+                target === checkoutMutationFixture
+                    ? "@runwield/plans/testing/checkout-plan-mutations"
+                    : target === planImportFixture
+                      ? "@runwield/plans/testing/plan-import"
+                      : "@runwield/plans/testing/collaboration-secrets";
+            if (
+                !(
+                    target === "packages/plans/collaboration/secrets.ts" &&
+                    file.startsWith("packages/plans/collaboration/")
+                ) &&
+                (specifier !== specifierName || !PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(target))
+            ) {
+                violations.push({
+                    file,
+                    line: parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1,
+                    message: "Only qualified Plan tests can open storage fixtures.",
+                });
+            }
+            return;
+        }
         if (isTestCaller(target) && !isTestCaller(file))
             violations.push({
                 file,
@@ -2026,28 +2348,45 @@ export function inspectPlanStoreImports(file: string, source: string): PlanStore
             target !== publicSurface &&
             target !== projectStoreSurface &&
             !(target === workRecordIndex && specifier === "@runwield/plans/work-record-index") &&
+            target !== checkoutEpicDecomposition &&
+            !(
+                target === checkoutEpicDelivery &&
+                specifier === "@runwield/plans/checkout-epic-delivery" &&
+                isAllowedNamedImport(
+                    node,
+                    file === "packages/workflow/epic-integration.ts"
+                        ? [
+                              "EpicDeliveryState",
+                              "isIntegrationRepairChild",
+                              "observeEpicDelivery",
+                              "observeReviewedEpicDelivery",
+                              "readEpicIntegrationReview",
+                              "resolveEpicBranch",
+                              "resolveEpicDeliveryTarget",
+                              "reviewedEpicPublication",
+                          ]
+                        : ["readEpicDeliveryState"],
+                )
+            ) &&
+            !(
+                target === checkoutEpicBranches &&
+                specifier === "@runwield/plans/checkout-epic-branches" &&
+                isAllowedNamedImport(node, ["checkoutEpicBranches"])
+            ) &&
             target !== publicationCopiesSurface &&
             target !== workflowObservations &&
             target !== publishedSources &&
             target !== pureSurface &&
             target !== transitionRecovery &&
             !(
-                (target === "packages/plans/checkout-lifecycle-events.ts" ||
-                    target === "packages/plans/checkout-completion-family.ts" ||
+                (target === "packages/plans/checkout-completion-family.ts" ||
                     target === "packages/plans/checkout-recovery.ts") &&
                 specifier === target.replace("packages/", "@runwield/").replace(/\.ts$/, "")
             ) &&
             ownerMember(target) &&
             !(target === projectStoreBinding && isAllowedNamedImport(node, projectBindingImports[file])) &&
             !isWorkflowSnapshotImport(file, target, node) &&
-            !(
-                target === attachedPlanLifecycle &&
-                (isPrivateReviewHandoffImport(file, node) || isWorkflowLifecycleImport(file, node))
-            ) &&
-            !(
-                (target === liveReviewTransport || target === liveReviewEvidence) &&
-                isLiveReviewTransportImport(file, target, node)
-            ) &&
+            !(target === liveReviewEvidence && isLiveReviewTransportImport(file, node)) &&
             !allowedOwnerType &&
             !PLAN_STORE_QUALIFICATIONS[file]?.modules.includes(target)
         )
@@ -2138,7 +2477,12 @@ export function inspectPlanFormatGraph(sources: ReadonlyMap<string, string>): Pl
                     : specifier.startsWith(".")
                       ? relativeName(resolve(root, dirname(file), specifier))
                       : specifier;
-                if (ownerMember(target) || /^(?:node:)?(?:fs|child_process|process)(?:\/|$)/.test(specifier))
+                if (
+                    ownerMember(target) ||
+                    legacyStoreFile.test(target) ||
+                    target.startsWith("src/plan-store/") ||
+                    /^(?:node:)?(?:fs|child_process|process)(?:\/|$)/.test(specifier)
+                )
                     reject(
                         node,
                         `Plan format runtime graph reaches persistence or environment I/O through ${specifier}.`,
@@ -2157,7 +2501,9 @@ export function inspectPlanFormatGraph(sources: ReadonlyMap<string, string>): Pl
 function isTestCaller(file: string): boolean {
     return (
         /\.(?:test|integration)\.[^.]+$/.test(file) ||
-        file.startsWith("src/plan-store/testing/") ||
+        file === checkoutMutationFixture ||
+        file === planImportFixture ||
+        file.startsWith("test-support/integration/plans/testing/") ||
         PLAN_TEST_SUPPORT.has(file)
     );
 }
@@ -2273,8 +2619,7 @@ export async function checkPlanStoreProductionBoundary(): Promise<PlanStoreBound
     const violations: PlanStoreBoundaryViolation[] = [];
     const sources = new Map<string, string>();
     for (const file of await listCiFiles(root)) {
-        if ((!file.startsWith("src/") && !file.startsWith("packages/")) || !/\.(?:[cm]?[jt]sx?|astro)$/.test(file))
-            continue;
+        if (!/^(?:src|packages|apps)\//.test(file) || !/\.(?:[cm]?[jt]sx?|astro)$/.test(file)) continue;
         const bytes = await readFile(resolve(root, file), "utf8");
         const source = file.endsWith(".astro")
             ? "\n" + (bytes.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/)?.[1] || "")

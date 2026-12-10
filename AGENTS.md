@@ -51,9 +51,8 @@ Installation uses separate frozen locks for the root and docs dependency graphs 
 
 Two rules keep tests safe:
 
-- Resolve home and cwd through `getHomeDir()` and `getCwd()` in
-  `src/constants.ts`. Never read `Deno.env.get("HOME")` or `Deno.cwd()` directly
-  in `src/`, and never cache either in a module-level `const`.
+- Resolve home and cwd through `getHomeDir()` and `getCwd()` from
+  `@runwield/resources/home`. Always resolve the current home and cwd through these accessors.
 - Wrap any test that mutates `HOME` or the working directory in
   `withProcessGlobalTestLock` (`test-support/process-global-lock.ts`).
 

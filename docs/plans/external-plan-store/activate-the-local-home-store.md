@@ -8,14 +8,14 @@ affectedPaths:
     - "src/cmd/plans/"
     - "src/cmd/load-plan/"
     - "src/tools/plan-written.ts"
-    - "src/tools/plan-safe-file-tools.ts"
+    - "test-support/integration/tools/plan-safe-file-tools.ts"
     - "src/agent-definitions/"
     - "src/shared/project-runtime-layout.ts"
     - "src/plan-store.js"
-    - "src/shared/workflow/package-workflow.ts"
+    - "packages/plans/project-workflow-access.ts"
     - "src/shared/work-records/owner.ts"
     - "src/cmd/wr/"
-    - "src/shared/attached/"
+    - "apps/cli/cmd/attached/"
     - "docs/adr/019-home-project-state-and-launch-mode-ownership.md"
     - "docs/domain-language.md"
     - "docs/prd/runwield-core-prd.md"
@@ -120,16 +120,16 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/cmd/plans/` — import/list/read/archive/doctor command behavior
 - `src/cmd/load-plan/` — path loading as explicit import and live package continuation
 - `src/tools/plan-written.ts` — package-aware authoring handoff
-- `src/tools/plan-safe-file-tools.ts` — protect metadata while exposing authorized document edits
+- `test-support/integration/tools/plan-safe-file-tools.ts` — protect metadata while exposing authorized document edits
 - `src/agent-definitions/` — canonical paths, split metadata and removal of front-matter write assumptions
 - `src/shared/project-runtime-layout.ts`, `src/shared/project-identity.ts`, `src/plan-store.js` and
-  `src/shared/workflow/package-workflow.ts` — one Project format owner, passive catalog access, selected lifecycle
+  `packages/plans/project-workflow-access.ts` — one Project format owner, passive catalog access, selected lifecycle
   admission and narrowly authorized legacy continuation
 - `src/shared/plan-package-store.ts` and `src/shared/plan-package-import.ts` — reuse canonical creation/import; extend
   only where public authoring or settled continuation needs owner-controlled mutations
 - `src/shared/work-records/owner.ts` and `src/cmd/wr/index.ts` — select canonical records without requiring a Plan;
   expose existing explicit import/list/read/search/rebuild through ordinary entry
-- `src/shared/attached/`, `src/acp/`, `src/ui/workspace/` and `src/ui/review/` — connect normal public entry to child 9's
+- `apps/cli/cmd/attached/`, `src/acp/`, `src/ui/workspace/` and `src/ui/review/` — connect normal public entry to child 9's
   resource/revision contracts, preserving independent request authorization
 - settings and command-help owners — persist the one-time folder-import answer and separate delivery-copy settings
 - `docs/adr/019-home-project-state-and-launch-mode-ownership.md` and affected ADR-004/015/016/017/018 clauses — reconcile
@@ -201,9 +201,9 @@ checkout guidance names `.ts`; use the stable supported `bun run test` entrypoin
 runner path. RunWield runs full CI after implementation. For this child, run:
 
 ```sh
-bun run test src/shared/local-home-store.integration.test.ts src/cmd/plans/import.test.ts src/cmd/load-plan/local-home-store.integration.test.ts src/shared/workflow/local-home-cutover.integration.test.ts
-bun run test src/plan-package-import.test.ts src/plan-package-import-evidence.test.ts src/plan-package-import-recovery.test.ts src/shared/workflow/package-lifecycle.integration.test.ts src/shared/workflow/package-publication.integration.test.ts src/shared/workflow/package-work-record-delivery.integration.test.ts
-bun run test src/cmd/plans/index.test.ts src/cmd/load-plan/index.integration.test.ts src/tools/plan-written.test.ts src/tools/plan-safe-file-tools.test.ts src/shared/project-runtime-entry.integration.test.ts src/shared/work-records/package-import.test.ts
+bun run test test-support/integration/plans/local-home-store.integration.test.ts src/cmd/plans/import.test.ts src/cmd/load-plan/local-home-store.integration.test.ts test-support/integration/workflow/local-home-cutover.integration.test.ts
+bun run test src/plan-package-import.test.ts src/plan-package-import-evidence.test.ts src/plan-package-import-recovery.test.ts test-support/integration/workflow/package-lifecycle.integration.test.ts test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-work-record-delivery.integration.test.ts
+bun run test src/cmd/plans/index.test.ts src/cmd/load-plan/index.integration.test.ts test-support/integration/tools/plan-written.test.ts src/tools/plan-safe-file-tools.test.ts test-support/integration/project-runtime/project-runtime-entry.integration.test.ts test-support/integration/work-records/package-import.test.ts
 ```
 
 The first four files are **new behavioral suites to implement**, not claims of existing passing coverage. Adapt nearby

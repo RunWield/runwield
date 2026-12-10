@@ -10,10 +10,10 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
-import { git } from "../src/shared/git-test-fixture.ts";
+import { git } from "../test-support/git-test-fixture.ts";
 import {
     decoder,
     docsFixture,
@@ -694,18 +694,21 @@ esac
     }
 });
 
-const goldenReleaseSourceExtensions = [
-    ["js", "js"],
-    ["ts", "js"],
-    ["ts", "ts"],
+const goldenReleaseSources = [
+    ["js", "js", "src/ui/tui"],
+    ["ts", "js", "src/ui/tui"],
+    ["ts", "ts", "src/ui/tui"],
+    ["ts", "ts", "apps/tui"],
 ];
 
-for (const [versionExtension, runnerExtension] of goldenReleaseSourceExtensions) {
-    test(`release recovery runs Golden preparation with ${versionExtension} version writer and ${runnerExtension} runner`, async () => {
+for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
+    test(`release recovery runs ${tui} with ${versionExtension} version writer and ${runnerExtension} runner`, async () => {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-golden-compat-"));
         try {
             const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release.yml"), "utf8");
             const command = stepRun(jobBlock(workflow, "golden-shards"), "Run Golden TUI release gate");
+            await fsMkdir(join(root, tui, "testing"), { recursive: true });
+            await fsMkdir(join(root, tui, "golden-scenarios"));
             await write(join(root, `scripts/write-version.${versionExtension}`), 'console.log("VERSION-PREPARED");\n');
             await write(
                 join(root, `scripts/run-tests.${runnerExtension}`),
@@ -715,7 +718,74 @@ for (const [versionExtension, runnerExtension] of goldenReleaseSourceExtensions)
             assertEquals(result.code, 0, decoder.decode(result.stderr));
             const output = decoder.decode(result.stdout);
             assertStringIncludes(output, "VERSION-PREPARED\nGOLDEN-RUN --isolated");
-            assertStringIncludes(output, "src/ui/tui/testing src/ui/tui/golden-scenarios --fail-fast");
+            assertStringIncludes(
+                output,
+                `${tui}/testing ${tui}/golden-scenarios --fail-fast --timings-file .ci-cache/golden-timings.json`,
+            );
+        } finally {
+            await fsRm(root, { recursive: true });
+        }
+    });
+}
+
+for (const [runnerExtension, loadPlan, ownerDatabase] of [
+    ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.js"],
+    ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.ts"],
+    ["ts", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.ts"],
+    ["ts", "apps/cli/cmd/load-plan", "packages/owner-coordination/database.test.ts"],
+]) {
+    test(`Windows release qualifies the ${loadPlan} and ${ownerDatabase} with the ${runnerExtension} runner`, async () => {
+        const root = await fsMkdtemp(join(tmpdir(), "runwield-windows-release-compat-"));
+        try {
+            const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-windows.yml"), "utf8");
+            const name = "Qualify native locking, process trees and compiled identity";
+            assertStringIncludes(stepBlock(workflow, name), "shell: bash");
+            const command = stepRun(workflow, name);
+            await fsMkdir(join(root, loadPlan), { recursive: true });
+            await write(join(root, ownerDatabase), "export {};\n");
+            await write(
+                join(root, `scripts/run-tests.${runnerExtension}`),
+                "console.log(JSON.stringify(process.argv.slice(2)));\n",
+            );
+            const result = await runShell(command, {}, root);
+            assertEquals(result.code, 0, decoder.decode(result.stderr));
+            const paths: string[] = JSON.parse(decoder.decode(result.stdout));
+            assertEquals(
+                paths.filter((path) => path.includes("/owner-coordination/")),
+                [ownerDatabase],
+            );
+            assertEquals(
+                paths.filter((path) => path.includes("/load-plan/")),
+                [
+                    "reopen-plan-review-worktree.integration.test.ts",
+                    "primary-plan-recovery.test.ts",
+                    "plan-authority.integration.test.ts",
+                    "legacy-validation.integration.test.ts",
+                ].map((file) => `${loadPlan}/${file}`),
+            );
+        } finally {
+            await fsRm(root, { recursive: true });
+        }
+    });
+}
+
+for (const workspace of ["src/ui/workspace", "apps/workspace"]) {
+    test(`the container release qualifies Astro development from ${workspace}`, async () => {
+        const root = await fsMkdtemp(join(tmpdir(), "runwield-container-source-"));
+        try {
+            const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-containers.yml"), "utf8");
+            const command = stepRun(workflow, "Qualify migrated tooling and Astro development without Deno");
+            const workspaceTest = `${workspace}/workspace-dev-imports.integration.test.ts`;
+            await write(join(root, workspaceTest), "export {};\n");
+            await write(join(root, "package.json"), JSON.stringify({ scripts: { "test:suite": "bun runner.ts" } }));
+            await write(join(root, "runner.ts"), "console.log(JSON.stringify(process.argv.slice(2)));\n");
+            const result = await runShell(command, {}, root);
+            assertEquals(result.code, 0, decoder.decode(result.stderr));
+            const paths: string[] = JSON.parse(decoder.decode(result.stdout));
+            assertEquals(
+                paths.filter((path) => path.endsWith("/workspace-dev-imports.integration.test.ts")),
+                [workspaceTest],
+            );
         } finally {
             await fsRm(root, { recursive: true });
         }

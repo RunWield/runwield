@@ -1,6 +1,6 @@
-import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executable-fixture.ts";
+import { removeExecutableFixtureDirectory } from "../test-support/runtime-executable-fixture.ts";
 import { captureScriptProcess } from "./script-process.ts";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { type NativeProcess, spawnNativeProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { tmpdir } from "node:os";

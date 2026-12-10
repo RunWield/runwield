@@ -66,8 +66,8 @@ Commit and push only when the repository owner requests them.
 ## Public and bundled copies
 
 Review and Write Tests each have two distribution paths. Maintain their portable packages in `skills/review/` and
-`skills/write-tests/`. Carry each change into the matching runtime directory under `src/skills/` in the same change.
-The compiler embeds `src/skills/`; it does not use the public submodule at runtime. RunWield extracts those assets to
+`skills/write-tests/`. Carry each change into the matching runtime directory under `packages/bundled-assets/skills/` in the same change.
+The compiler embeds `packages/bundled-assets/skills/`; it does not use the public submodule at runtime. RunWield extracts those assets to
 `~/.wld/bundled-skills/`, where `/skill:write-tests` is available without a separate public Skills installation.
 
 Catalog tests compare both copies independently of the accepted sync hashes. The only accepted instruction-file

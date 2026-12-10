@@ -1,6 +1,6 @@
-import { realpath as fsRealpath } from "node:fs/promises";
+import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 /**
- * @module shared/package-resources
+ * @module package-resources
  * Helpers for consuming Pi package resources through RunWield policy.
  */
 
@@ -8,9 +8,10 @@ import { DefaultPackageManager, SettingsManager as PiSettingsManager } from "@ea
 import type { PackageSource, ResolvedPaths, ResolvedResource, SettingsManager } from "@earendil-works/pi-coding-agent";
 export type { PathMetadata, ResolvedPaths, ResolvedResource } from "@earendil-works/pi-coding-agent";
 
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, parse, relative } from "node:path";
 import { getCwd } from "@runwield/resources/home";
-import { getSettingsDir, getSettingsManager } from "@runwield/pi-ai/settings";
+import { getSettingsDir, getSettingsManager } from "./settings.ts";
+import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import {
     assertPersonalResourcePath,
     personalPackageRoots,
@@ -30,9 +31,90 @@ export interface PackageResourceCounts {
     skills: number;
 }
 
-export function isEnabledPackageResource(resource: ResolvedResource) {
+function isEnabledPackageResource(resource: ResolvedResource) {
     return resource.enabled === true && resource.metadata?.origin === "package";
 }
+
+/** Pi settings used for installed code extension discovery. */
+export interface WldExtensionResourceOptions {
+    /** Directory for Pi's Project resource resolution. Defaults to the current working directory. */
+    cwd?: string;
+    /** Directory for Pi's personal resources. Defaults to RunWield's global settings directory. */
+    agentDir?: string;
+    /** Settings snapshot to resolve. Defaults to RunWield's current settings. */
+    settingsManager?: SettingsManager;
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+    try {
+        const stat = await fsStat(filePath);
+        return stat.isFile();
+    } catch {
+        return false;
+    }
+}
+
+async function findNearestPackageRoot(startDir: string): Promise<string | null> {
+    let current = startDir;
+    while (true) {
+        if (await fileExists(join(current, "package.json"))) return current;
+        const parent = dirname(current);
+        if (parent === current || parse(current).root === current) return null;
+        current = parent;
+    }
+}
+
+async function findPackageRootForExtensionResource(resource: ResolvedResource): Promise<string | null> {
+    const baseDir = resource.metadata?.baseDir;
+    if (baseDir && (await fileExists(join(baseDir, "package.json")))) return baseDir;
+    return await findNearestPackageRoot(dirname(resource.path));
+}
+
+function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
+    return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function hasCompatibleExtensionManifest(packageRoot: string): Promise<boolean> {
+    try {
+        const raw = await fsReadFile(join(packageRoot, "package.json"), "utf8");
+        const manifest: JsonValue = JSON.parse(raw);
+        if (!isJsonRecord(manifest) || !isJsonRecord(manifest.pi) || !isJsonRecord(manifest.pi.wld)) return false;
+        const marker = manifest.pi.wld;
+        return marker.compatible === true && marker.extensionApi === 1 && marker.kind === "code-extension";
+    } catch {
+        return false;
+    }
+}
+
+async function filterCompatibleCodeExtensions(resources: readonly ResolvedResource[]): Promise<ResolvedResource[]> {
+    const compatible: ResolvedResource[] = [];
+    for (const resource of resources) {
+        if (!isEnabledPackageResource(resource)) continue;
+        const packageRoot = await findPackageRootForExtensionResource(resource);
+        if (packageRoot && (await hasCompatibleExtensionManifest(packageRoot))) compatible.push(resource);
+    }
+    return compatible;
+}
+
+/** Discover executable resources for native Pi hosts. Host code owns consent and loading. */
+export const packageCodeExtensions = {
+    /**
+     * Keep enabled package extensions whose package declares WLD compatibility for API 1 and code-extension kind.
+     * Returns the original resource records in input order and reads package manifests without executing code.
+     */
+    filterCompatible: filterCompatibleCodeExtensions,
+
+    /** Resolve compatible resources using Pi's configured package scopes and filters, skipping missing packages. */
+    async resolveInstalled(options: WldExtensionResourceOptions = {}): Promise<ResolvedResource[]> {
+        const packageManager = new DefaultPackageManager({
+            cwd: options.cwd || getCwd(),
+            agentDir: options.agentDir || getSettingsDir("global"),
+            settingsManager: options.settingsManager || getSettingsManager(),
+        });
+        const resolved = await packageManager.resolve(() => Promise.resolve("skip"));
+        return await filterCompatibleCodeExtensions(resolved.extensions);
+    },
+};
 
 /**
  * Resolve installed package prompt resources without installing missing packages.
@@ -169,4 +251,41 @@ export function resolveConfiguredUserPackageSource(source: string, options: Pack
                     (pkg.source === normalizedSource || Boolean(requestedPath && pkg.installedPath === requestedPath)),
             )?.source || normalizedSource
     );
+}
+
+/** Read Pi's extension entries without loading them. */
+export async function packageExtensionPaths(packageRoot: string): Promise<string[]> {
+    const manager = new DefaultPackageManager({
+        cwd: packageRoot,
+        agentDir: packageRoot,
+        settingsManager: PiSettingsManager.inMemory(),
+    });
+    const resources = await manager.resolveExtensionSources([packageRoot]);
+    return resources.extensions.map(({ path }) => path);
+}
+
+export interface ConfiguredPersonalPackage {
+    source: string;
+    installedPath?: string;
+}
+
+/** List installed personal packages using the laptop inventory when mounted. */
+export async function listConfiguredPersonalPackages(
+    options: PackagePromptResourceOptions = {},
+): Promise<ConfiguredPersonalPackage[]> {
+    const settings = options.settingsManager || getSettingsManager(options.cwd);
+    if (!options.settingsManager) await settings.reload();
+    if (remotePersonalResourcesActive()) {
+        const roots = personalPackageRoots();
+        return (settings.getGlobalSettings().packages || []).map((entry) => {
+            const source = typeof entry === "string" ? entry : entry.source;
+            return { source, installedPath: roots[source] };
+        });
+    }
+    const manager = new DefaultPackageManager({
+        cwd: options.cwd || getCwd(),
+        agentDir: options.agentDir || getSettingsDir("global"),
+        settingsManager: settings,
+    });
+    return manager.listConfiguredPackages().filter(({ scope }) => scope === "user");
 }

@@ -48,32 +48,32 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 2. [ ] **Needs Plan — Respect browser Pair decisions.** Stop and revision feedback must never become permission to
        continue autonomously. Check the real Workspace checkpoint experience against TUI behavior. Evidence:
        [Pair checkpoint](packages/session-runtime/pair-checkpoint-tool.ts),
-       [browser interaction](src/ui/workspace/components/SessionTimeline.tsx).
+       [browser interaction](apps/workspace/components/SessionTimeline.tsx).
 
 3. [ ] **Needs Plan — Require consent before enabling package extensions.** Interrupted or failed theme-package
        installation must not leave executable extensions enabled without consent. Evidence:
-       [package installation](src/cmd/install/index.ts).
+       [package installation](apps/cli/cmd/install/index.ts).
 
 4. [ ] **Needs Plan — Keep unpublished workflows recoverable.** Automatically repair internal records and recover from
        unexpected Reviewer failures. User verification must preserve delivery continuation. Hold must remain available
        for unpublished validated work. End only after proven publication or deliberate abandonment; preserve unmerged
-       work. Evidence: [recovery actions](src/cmd/load-plan/plan-recovery-actions.ts),
+       work. Evidence: [recovery actions](apps/cli/cmd/load-plan/plan-recovery-actions.ts),
        [validation recovery](packages/workflow/validation-recovery.ts),
        [lifecycle](packages/plans/lifecycle.ts).
 
 5. [ ] **Needs Plan — Recover malformed Plan metadata without blocking other Plans.** Preserve the latest user body and
        existing decisions. One damaged Plan must not disable the entire listing or require users to edit internal
-       fields. Evidence: [Plan store](src/plan-store.ts), [Plan loading](src/cmd/load-plan/index.ts).
+       fields. Evidence: [Plan store](packages/plans/README.md), [Plan loading](apps/cli/cmd/load-plan/index.ts).
 
 6. [ ] **Quick win — Preserve annotation locations.** Matching free-text feedback must not remove an annotation's file
        and line reference. Keep this separate from the larger review work below. Evidence:
-       [human review feedback](src/shared/workflow/validation-human-review.ts).
+       [human review feedback](packages/workflow/validation-human-review.ts).
 
 7. [ ] **Needs Plan — Make review match its promised checks.** Require the second whole-change review, distinguish
        reading changed code from listing filenames, and retain useful human-review conversation through repair and
-       checks. Evidence: [semantic review](src/shared/workflow/validation-semantic.ts),
+       checks. Evidence: [semantic review](packages/workflow/validation-semantic.ts),
        [diff inspection](packages/session-runtime/review-diff-tool.ts),
-       [human review](src/shared/workflow/validation-human-review.ts).
+       [human review](packages/workflow/validation-human-review.ts).
 
 8. [ ] **Needs Plan — Retain image access across Session handoffs.** Planning attachments must remain available after
        execution, repair, and resume without exposing another Session's images. Evidence:
@@ -87,7 +87,7 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 10. [ ] **Needs Plan — Keep optional vision settings local to the correct Project.** Broken fallback setup must not
         block text-only conversation. Workspace must use the Session Project's settings, not the server's working
-        directory. Evidence: [vision settings](src/shared/settings.ts), [Agent setup](src/shared/session/session.ts).
+        directory. Evidence: [vision settings](packages/plans/collaboration/settings.ts), [Agent setup](packages/session-runtime/native-session.ts).
 
 11. [ ] **Needs Plan — Isolate malformed Work Records.** Listing, reading, search, backfill, and index rebuild must
         remain useful when an unrelated record is malformed. Report the affected record without treating it as approved
@@ -101,11 +101,11 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 13. [ ] **Quick win — Back up the correct memories during Sleep.** In a linked worktree, use the same project collection
         as normal memory operations. Coordinate with the Project separation work above if it changes first. Evidence:
-        [Sleep](src/cmd/sleep/index.ts), [memory collection](packages/project-runtime/memory-collection.ts).
+        [Sleep](apps/cli/cmd/sleep/index.ts), [memory collection](packages/project-runtime/memory-collection.ts).
 
 14. [ ] **Quick win — Restore the visible theme when preview is cancelled.** If the saved theme is missing, cancelling a
         preview must return to the previous usable theme, not leave the preview active. Keep the saved choice unchanged.
-        Evidence: [theme selection](src/cmd/theme/index.ts), [theme registry](src/ui/theme/theme-registry.ts).
+        Evidence: [theme selection](apps/cli/cmd/theme/index.ts), [theme registry](packages/terminal-theme/theme-registry.ts).
 
 Order favors restoring today's broken retrieval, honoring user control, and protecting workflow completion before
 context and polish. Quick wins can ship independently; the order is a priority recommendation, not a dependency chain.

@@ -3,11 +3,11 @@ classification: "PLANNED_CHANGE"
 workKind: "FEATURE"
 complexity: "MEDIUM"
 affectedPaths:
-    - "src/ui/workspace/server/owner-usage.ts"
-    - "src/ui/workspace/server/owner-usage-settings.ts"
-    - "src/ui/workspace/react/UsageReport.tsx"
-    - "src/ui/workspace/react/UsageSettings.tsx"
-    - "src/shared/workflow/"
+    - "apps/workspace/server/owner-usage.ts"
+    - "apps/workspace/server/owner-usage-settings.ts"
+    - "apps/workspace/react/UsageReport.tsx"
+    - "apps/workspace/react/UsageSettings.tsx"
+    - "packages/workflow/"
     - "src/acp/"
     - "src/ui/desktop/"
     - "docs/prd/runwield-workspace-prd.md"
@@ -54,7 +54,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Reuse Opportunities
 
-- `loadOwnerUsageReport`, Core `src/shared/workflow/usage-reporting.ts`, and existing aggregation semantics.
+- `loadOwnerUsageReport`, Core `packages/workflow/usage-reporting.ts`, and existing aggregation semantics.
 - `loadUsageSettings`, `mutateUsageSettings`, layered settings, metrics grants, credentials, scheduler, and journal owners.
 - Existing export-journey, scale, and settings integration fixtures.
 
@@ -69,7 +69,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Verification Plan
 
-- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts src/ui/workspace/owner-usage-report.integration.test.ts src/ui/workspace/owner-usage-scale.integration.test.ts src/ui/workspace/owner-usage-settings.integration.test.ts src/ui/workspace/owner-usage-settings-remote.integration.test.ts src/ui/workspace/usage-export-journey.integration.test.ts`.
+- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`. Run `bun scripts/run-tests.ts apps/workspace/owner-usage-report.integration.test.ts apps/workspace/owner-usage-scale.integration.test.ts apps/workspace/owner-usage-settings.integration.test.ts apps/workspace/owner-usage-settings-remote.integration.test.ts apps/workspace/usage-export-journey.integration.test.ts`.
 - Planner defines new real-process protocol tests for exact report parity, alias deduplication, unauthorized Project rejection, duplicate mutations, write-only credentials, explicit export approval, destination changes, revocation, and clear-history confirmation.
 - Headed verification uses desktop Usage -> period/filter -> linked work, then Settings -> recording -> approved export -> credential replacement -> revoke/clear selected history. Discover and record the desktop dev command and URL/origin.
 - Verify no secret appears in renderer read payloads, diagnostics, persisted UI preferences, or screenshots. Test canceled destructive confirmation and an in-flight delivery warning.

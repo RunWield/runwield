@@ -527,7 +527,7 @@ export class RuntimeLifecycleLoading {
         sessionId: string,
         request: import("../interactions.ts").RuntimeInteractionRequest,
         signal?: AbortSignal,
-    ): Promise<import("./types.ts").RuntimeInteractionResult> {
+    ): Promise<import("../interactions.ts").RuntimeInteractionResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { outcome: "unsupported", message: "Session not found." };
         session.localInputSurface = this.services.ownerProcessKind;

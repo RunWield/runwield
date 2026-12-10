@@ -1,6 +1,10 @@
 /** Current evidence contradicts the saved Plan, repository, attempt, or personal owner. */
 export class PlanAccessMismatchError extends Error {}
 
+export function targetEpicChildIdentityMismatchMessage(name: string): string {
+    return `Target child Plan ${name} has a different or unverified Epic identity.`;
+}
+
 /** The retained owner cannot be checked while the original checkout is unavailable. */
 export class RetainedCheckoutSourceUnavailableError extends Error {
     constructor(cause?: Error) {
@@ -41,8 +45,8 @@ export class StalePlanBodyError extends Error {
 }
 
 export class PlanNotFoundError extends Error {
-    constructor(planId: string) {
-        super(`Plan not found for planId: ${planId}`);
+    constructor(planId: string, message = `Plan not found for planId: ${planId}`) {
+        super(message);
         this.name = "PlanNotFoundError";
     }
 }

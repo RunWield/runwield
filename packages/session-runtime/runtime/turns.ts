@@ -131,6 +131,12 @@ export class RuntimeTurns {
         return cleanup;
     }
 
+    /** Remove this task's queued steering if the Agent has not consumed it yet. */
+    async withdrawBackgroundSteering(session: import("../host.ts").HostedSession, taskId: string): Promise<void> {
+        if (this.steeringResults.get(session.id)?.taskId !== taskId) return;
+        await this.clearBackgroundSteering(session);
+    }
+
     /** Register once on the owning HostedSession; it remains registered after root dehydrate. */
     registerBackgroundDelivery(sessionId: string): void {
         const session = this.services.sessionHost.getSession(sessionId);
