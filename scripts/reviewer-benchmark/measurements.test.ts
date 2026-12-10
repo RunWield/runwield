@@ -2,7 +2,7 @@ import { workflowMetrics } from "@runwield/workflow/metrics";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { readReviewMeasurements } from "./measurements.ts";

@@ -65,10 +65,10 @@ Workspace claims interaction support
 
 **Evidence:**
 
-- `WorkspaceSessionContinuationService.createInteractionAdapter` in `src/ui/workspace/server/session-continuation.ts`
+- `WorkspaceSessionContinuationService.createInteractionAdapter` in `apps/workspace/server/session-continuation.ts`
   supplies the Workspace interaction adapter.
 - `src/tools/pair-checkpoint.ts:173`: checkpoint request; `:226`: selected-only decision extraction; `:295`: fallback.
-- `sessionInteractionTypedResponse` and `SessionInteractionCard` in `src/ui/workspace/components/SessionTimeline.tsx`
+- `sessionInteractionTypedResponse` and `SessionInteractionCard` in `apps/workspace/components/SessionTimeline.tsx`
   map typed answers and render the generic interaction card.
 
 **Failure example:** The user types “stop” or asks for a visual revision. The answer is not treated as that decision;
@@ -435,7 +435,7 @@ worktree behavior. If group 12 ships first, follow its current collection rules.
 ### 14. Cancel theme preview back to the visible theme
 
 `src/cmd/theme/index.ts:72` captures the saved theme name. Cancellation at `:89` reapplies it. If that theme is missing,
-`src/ui/theme/theme-registry.ts:75–78` leaves the current preview active. The saved setting stays unchanged, but the
+`packages/terminal-theme/theme-registry.ts:75–78` leaves the current preview active. The saved setting stays unchanged, but the
 screen does not return to the usable fallback it showed before preview.
 
 Example: start with a missing saved theme, preview an installed theme, then cancel. Restore the previous visible theme
@@ -452,7 +452,7 @@ Useful evidence includes:
 
 - Routing and QUICK_FIX validation: `src/shared/workflow/orchestrator.ts:342–353,473–504`.
 - Agent persistence: `agent-switching.js:173–213`, `active-agent-session.js:53–79,150–176` under `src/shared/session/`.
-- Session continuation integration: `src/ui/workspace/session-continuation.integration.test.ts:263,731,945`.
+- Session continuation integration: `apps/workspace/session-continuation.integration.test.ts:263,731,945`.
 - Plan review: `plan-review-actions.ts` and its tests under `src/shared/workflow/`.
 - Epic decomposition: `workflow-slicer.ts`, its integration tests, and `plan-epic-flow.ts`.
 - Customization: `src/shared/session/agents.js:511–519,564–568` and Session tool-policy tests.

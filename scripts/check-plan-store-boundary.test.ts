@@ -57,6 +57,24 @@ test("Plan boundary permits public operations, pure formatting and explicit priv
     );
 });
 
+const epicDeliveryEntry = "@runwield/plans/checkout-epic-delivery";
+const epicDeliveryMenu = "apps/cli/cmd/load-plan/plan-epic-flow.ts";
+const epicIntegrationWorkflow = "packages/workflow/epic-integration.ts";
+
+test("Epic delivery exposes the passive state read to the checkout menu", () => {
+    const read = `import { readEpicDeliveryState } from "${epicDeliveryEntry}";`;
+    equal(inspectPlanStoreImports(epicDeliveryMenu, read).length, 0);
+    equal(inspectPlanStoreImports(epicDeliveryMenu, `export * from "${epicDeliveryEntry}";`).length, 1);
+});
+
+for (const operation of ["observeEpicDelivery", "readEpicIntegrationReview"]) {
+    test(`Epic delivery reserves ${operation} for the integration workflow`, () => {
+        const proof = `import { ${operation} } from "${epicDeliveryEntry}";`;
+        equal(inspectPlanStoreImports(epicDeliveryMenu, proof).length, 1);
+        equal(inspectPlanStoreImports(epicIntegrationWorkflow, proof).length, 0);
+    });
+}
+
 test("checkout workflow preparation has one public Plans entry point", () => {
     const file = "src/tools/example.ts";
     const entry = "@runwield/plans/checkout-workflow-preparation";
@@ -74,13 +92,13 @@ test("only named checkout write adapters can import their assigned write operati
     const entry = "@runwield/plans/checkout-plan-writes";
     for (const [file, source] of [
         ["packages/plans/checkout-lifecycle-events.ts", `import { updatePlanFrontMatter } from "${entry}";`],
-        ["src/plan-store/agent-files.ts", `import { writePlanMarkdownWithRevisionLocked } from "${entry}";`],
+        ["packages/plans/agent-files.ts", `import { writePlanMarkdownWithRevisionLocked } from "${entry}";`],
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 0, source);
     }
     for (const [file, source] of [
-        ["src/plan-store/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
-        ["src/ui/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
+        ["packages/plans/agent-files.ts", `import { updateRetainedPlanFrontMatter } from "${entry}";`],
+        ["apps/workspace/example.ts", `import { updatePlanFrontMatter } from "${entry}";`],
         ["src/plan-store/index.ts", `export { updatePlanFrontMatter } from "${entry}";`],
         ["packages/plans/checkout-lifecycle-events.ts", `await import("${entry}");`],
         [
@@ -96,18 +114,18 @@ test("checkout transaction hosts only import their named effects and qualificati
     const entry = "@runwield/plans/checkout-transitions";
     const qualification = "@runwield/plans/testing/checkout-transitions";
     for (const [file, source] of [
-        ["src/shared/workflow/execution-start.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
+        ["packages/workflow/execution-start.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
         [
-            "src/shared/workflow/state-transition.test.ts",
+            "test-support/integration/workflow/state-transition.test.ts",
             `import { runPlanFrontMatterTransition } from "${qualification}";`,
         ],
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 0, source);
     }
     for (const [file, source] of [
-        ["src/shared/workflow/execution-start.ts", `import { runRecoveryTransition } from "${entry}";`],
-        ["src/ui/workspace/browser/example.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
-        ["src/shared/workflow/execution-start.ts", `await import("${entry}");`],
+        ["packages/workflow/execution-start.ts", `import { runRecoveryTransition } from "${entry}";`],
+        ["apps/workspace/browser/example.ts", `import { runExecutionPreparationTransition } from "${entry}";`],
+        ["packages/workflow/execution-start.ts", `await import("${entry}");`],
         ["src/plan-store/index.ts", `export { runRecoveryTransition } from "${entry}";`],
         ["src/tools/example.ts", `import { runPlanFrontMatterTransition } from "${qualification}";`],
         [
@@ -119,21 +137,16 @@ test("checkout transaction hosts only import their named effects and qualificati
     }
 });
 
-test("Plan journals expose diagnosis and review recovery without raw writers", async () => {
+test("Plan journals expose the diagnostic location without recovery drivers", async () => {
     const entry = "@runwield/plans/transition-journal";
     equal(
         inspectPlanStoreImports("src/plan-store/doctor.ts", `import { getTransitionJournalDir } from "${entry}";`)
             .length,
         0,
     );
-    equal(
-        inspectPlanStoreImports(
-            "src/plan-store/lifecycle-review.ts",
-            `import { recoverOwnerReviewAnswer, recoverAcceptedSequenceReview } from "${entry}";`,
-        ).length,
-        0,
-    );
     for (const member of [
+        "recoverOwnerReviewAnswer",
+        "recoverAcceptedSequenceReview",
         "writeJournal",
         "removeJournal",
         "compensateSequenceMetadata",
@@ -150,7 +163,7 @@ test("Plan journals expose diagnosis and review recovery without raw writers", a
         Object.keys(await import("@runwield/plans/transition-journal"))
             .sort()
             .join(","),
-        "getTransitionJournalDir,recoverAcceptedSequenceReview,recoverOwnerReviewAnswer",
+        "getTransitionJournalDir",
     );
 });
 
@@ -165,14 +178,14 @@ test("applications import Plan catalog types through the package entry", () => {
 });
 
 test("project Work Record and publication operations are restricted to their named adapters", async () => {
-    const store = "src/plan-store/checkout-presentation.ts";
-    const reads = "src/cmd/wr/index.ts";
+    const store = "packages/plans/checkout-plan-presentation.ts";
+    const reads = "apps/cli/cmd/wr/index.ts";
     const collections = "@runwield/plans/project-store-collections";
     for (const [adapter, entry, member] of [[reads, collections, "workRecordCollections"]]) {
         const named = `import { ${member} as operation } from "${entry}";`;
         const relative = adapter.startsWith("packages/plans/")
             ? entry.replace("@runwield/plans/", "./") + ".ts"
-            : entry.replace("@runwield/", adapter === reads ? "../../../packages/" : "../../packages/") + ".ts";
+            : entry.replace("@runwield/", adapter === reads ? "../../../../packages/" : "../../packages/") + ".ts";
         equal(inspectPlanStoreImports(adapter, named).length, 0, named);
         equal(
             inspectPlanStoreImports(adapter, named.replace(entry, relative)).length,
@@ -218,29 +231,23 @@ test("project Work Record and publication operations are restricted to their nam
     equal(exported.join(","), "bindProjectPlanStoreCollections,workRecordCollections");
 });
 
-test("direct lifecycle writes cannot be reexported through the Plan store", () => {
-    const surface = "src/plan-store/index.ts";
+test("public Plan entries reject direct lifecycle writes and renamed reexports", () => {
+    const cases = [
+        'export { archivePlan as archive } from "./checkout-archive/operations.ts";',
+        'export { archivePlan as archive } from "./barrel.ts";',
+        'export { archivePlan as openProjectPlanStore } from "./barrel.ts";',
+        'export { onboardExternalPlan } from "./barrel.ts";',
+        'export * from "./barrel.ts";',
+        'import { archivePlan } from "./barrel.ts"; export { archivePlan as archive };',
+        'export { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";',
+    ];
+    for (const file of ["packages/plans/store.ts", "packages/plans/checkout-plan-editing.ts"])
+        for (const source of cases) equal(inspectPlanStoreImports(file, source).length > 0, true, source);
     equal(
-        inspectPlanStoreImports(surface, 'export { archivePlan as archive } from "./checkout-mutations.ts";').length,
-        1,
-    );
-    equal(inspectPlanStoreImports(surface, 'export * from "./checkout-mutations.ts";').length, 1);
-    equal(
-        inspectPlanStoreImports(surface, 'export { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";')
-            .length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(surface, 'export { serializePlanReviewVersion } from "./lifecycle-review.ts";').length,
-        1,
-    );
-    equal(
-        inspectPlanStoreImports(surface, 'export { applyAttachedPlanReview } from "./project-lifecycle.ts";').length,
-        1,
-    );
-    equal(inspectPlanStoreImports(surface, 'export { listPlanDocuments } from "./checkout-mutations.ts";').length, 0);
-    equal(
-        inspectPlanStoreImports(surface, 'export { openProjectPlanLifecycle } from "./project-lifecycle.ts";').length,
+        inspectPlanStoreImports(
+            "packages/plans/checkout-plan-editing.ts",
+            'export { onboardExternalPlan } from "./checkout-plan-mutations.ts";',
+        ).length,
         0,
     );
 });
@@ -265,10 +272,37 @@ test("the Plan facade rejects aliased or private owner exports", () => {
     for (const source of forbidden) equal(inspectPlanStoreImports(facade, source).length > 0, true, source);
     equal(
         inspectPlanStoreImports(
-            "src/cmd/load-plan/plan-hold.ts",
-            'import { applyWorkflowPlanEvent as apply } from "../../plan-store/project-lifecycle.ts";',
+            "apps/cli/cmd/load-plan/plan-hold.ts",
+            'import { applyWorkflowPlanEvent as apply } from "../../../../src/plan-store/project-lifecycle.ts";',
         ).length,
         1,
+    );
+});
+
+test("Project and checkout lifecycle callers use the public Plans entry point", async () => {
+    const workflow = "src/shared/workflow/validation-context.ts";
+    const runtime = "packages/session-runtime/runtime/workflows.ts";
+    const facade = "src/plan-store/index.ts";
+    for (const [file, source] of [
+        [workflow, 'import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";'],
+        [workflow, 'import type { WorkflowPlanEvent } from "@runwield/plans/project-lifecycle";'],
+        [runtime, 'const { checkoutPlanLifecycle } = await import("@runwield/plans/project-lifecycle");'],
+    ])
+        equal(inspectPlanStoreImports(file, source).length, 0, source);
+    for (const [file, source] of [
+        [workflow, 'import { checkoutPlanLifecycle } from "../../../packages/plans/project-lifecycle.ts";'],
+        [workflow, 'import { openProjectPlanLifecycle } from "../../plan-store/index.ts";'],
+        [workflow, 'type Event = import("../../plan-store/project-lifecycle.ts").WorkflowPlanEvent;'],
+        [runtime, 'const { applyWorkflowPlanEvent } = await import("../../../src/plan-store/project-lifecycle.ts");'],
+        [facade, 'export { checkoutPlanLifecycle as lifecycle } from "@runwield/plans/project-lifecycle";'],
+        [workflow, 'import { recordPlanEvent } from "@runwield/plans/checkout-lifecycle-events";'],
+    ])
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    const lifecycle = await import("@runwield/plans/project-lifecycle");
+    equal(Object.keys(lifecycle).sort().join(","), "checkoutPlanLifecycle,openProjectPlanLifecycle");
+    equal(
+        Object.keys(lifecycle.checkoutPlanLifecycle).sort().join(","),
+        "applyObservedEvent,applyObservedEventAndRead,applyWorkflowEvent,commitObservedEvent,observe,open",
     );
 });
 
@@ -283,8 +317,6 @@ test("only the Plan store can use its filesystem drivers and retained evidence",
         "checkout-plan-read",
         "workflow-controller",
         "lifecycle-metadata",
-        "individual-review",
-        "sequence-review",
         "operation-receipts",
         "collaboration-operation-receipts",
     ]) {
@@ -328,8 +360,8 @@ test("native lock and controller entry points expose only the operations their a
     }
     equal(
         inspectPlanStoreImports(
-            "src/plan-store/review.ts",
-            'import { withOrderedTransitionResources } from "@runwield/plans/checkout-locks";',
+            "packages/plans/individual-review.ts",
+            'import { withOrderedTransitionResources } from "./checkout-locks.ts";',
         ).length,
         0,
     );
@@ -368,7 +400,7 @@ test("checkout execution binding recovery has one Plans entry point", async () =
     deepEqual(Object.keys(execution.checkoutExecutionBindings), ["restoreNonGit", "reconcileWorktree"]);
 });
 
-test("the application facade keeps child receipts private and exposes the child authoring result type", () => {
+test("the application facade keeps child receipts and authoring private", () => {
     const facade = "src/plan-store/index.ts";
     const driver = 'from "@runwield/plans/operation-receipts";';
     for (const statement of [
@@ -376,23 +408,26 @@ test("the application facade keeps child receipts private and exposes the child 
         "export { type SavedChildFeaturePlan, readChildAuthoringResult }",
         "export type { SavedChildFeaturePlan }",
     ])
-        equal(inspectPlanStoreImports(facade, `${statement} ${driver}`).length, 1, statement);
-    equal(inspectPlanStoreImports(facade, 'export type { SavedChildFeaturePlan } from "./children.ts";').length, 0);
+        equal(inspectPlanStoreImports(facade, `${statement} ${driver}`).length > 0, true, statement);
+    equal(inspectPlanStoreImports(facade, 'export type { SavedChildFeaturePlan } from "./children.ts";').length, 1);
 });
 
 test("only the designated Plan document adapters can import the canonical document driver", () => {
     const entry = "@runwield/plans/project-plan-documents";
     const driver = `import { projectPlanDocuments as documents } from "${entry}";`;
     for (const file of [
-        "src/plan-store/agent-files.ts",
-        "src/plan-store/registered-documents.ts",
+        "packages/plans/agent-files.ts",
+        "packages/plans/registered-documents.ts",
         "packages/plans/checkout-plan-documents.ts",
         "packages/plans/checkout-plan-updates.ts",
     ])
         equal(inspectPlanStoreImports(file, driver).length, 0, file);
     equal(inspectPlanStoreImports("src/plan-store/documents.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/managed.ts", driver).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", `await import("${entry}");`).length, 1);
+    equal(
+        inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", `await import("${entry}");`).length,
+        1,
+    );
     equal(inspectPlanStoreImports("packages/plans/project-plan-authoring.ts", driver).length, 0);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", driver.replace("import", "export")).length, 1);
 });
@@ -405,17 +440,17 @@ test("the package composes bound artifacts and legacy workflow callers use the n
     equal(inspectPlanStoreImports(composition, binder).length, 0);
     equal(inspectPlanStoreImports(composition, 'import * as artifacts from "./project-plan-artifacts.ts";').length, 1);
     const appBinder = binder.replace("./project-plan-artifacts.ts", "../../packages/plans/project-plan-artifacts.ts");
-    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", appBinder).length, 1);
-    equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", workflow).length, 0);
-    equal(inspectPlanStoreImports("src/tools/qa-checklist-generated.ts", appBinder).length, 1);
-    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", workflow).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", appBinder).length, 1);
+    equal(inspectPlanStoreImports("packages/session-runtime/qa-checklist-generated.ts", workflow).length, 0);
+    equal(inspectPlanStoreImports("packages/session-runtime/qa-checklist-generated.ts", appBinder).length, 1);
+    equal(inspectPlanStoreImports("apps/workspace/example.ts", workflow).length, 1);
     deepEqual(Object.keys(await import("@runwield/plans/workflow-epic-artifacts")), ["workflowEpicArtifacts"]);
 });
 
 test("Plan authoring adapters import only their named operations", async () => {
     const entry = "@runwield/plans/project-plan-authoring";
     const driver = `import { projectPlanAuthoring as authoring } from "${entry}";`;
-    const legacy = `import { saveLocalPlan, saveLocalPulledPlan } from "${entry}";`;
+    const legacy = `import { saveLocalPulledPlan } from "${entry}";`;
     const checkout = `import { authorCheckoutPlan } from "${entry}";`;
     const unbound = `import { saveCanonicalPlan, canonicalPlanAuthoring } from "${entry}";`;
     const binder = `import { bindProjectPlanStoreOperations as bind } from "${entry}";`;
@@ -423,14 +458,14 @@ test("Plan authoring adapters import only their named operations", async () => {
     const storeFile = "packages/plans/checkout-plan-store.ts";
     equal(inspectPlanStoreImports(hostFile, driver).length, 1);
     equal(inspectPlanStoreImports(hostFile, binder).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", binder).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", binder).length, 1);
     equal(inspectPlanStoreImports(storeFile, binder.replace(entry, "./project-plan-authoring.ts")).length, 0);
     equal(inspectPlanStoreImports(storeFile, driver).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store.ts", legacy).length, 0);
-    equal(inspectPlanStoreImports("src/tools/plan-written.test.ts", checkout).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/access.ts", driver).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-mutations.ts", legacy).length, 0);
+    equal(inspectPlanStoreImports("test-support/integration/tools/plan-written.test.ts", checkout).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-import.ts", driver).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", legacy).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store.ts", unbound).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-mutations.ts", unbound).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", 'export * from "./project-plan-authoring.ts";').length, 1);
     const exports = await import("@runwield/plans/project-plan-authoring");
@@ -501,23 +536,23 @@ test("local Plan owner operations are limited to their named adapters", () => {
     const mutation = `import { withLocalProjectAction as act } from "${entry}";`;
     const reads = "packages/plans/checkout-plan-documents.ts";
     const store = "packages/plans/checkout-plan-store.ts";
-    for (const file of ["src/plan-store/access.ts", reads, "packages/plans/project-plan-authoring.ts"])
+    for (const file of ["packages/plans/checkout-plan-import.ts", reads, "packages/plans/project-plan-authoring.ts"])
         equal(inspectPlanStoreImports(file, inspection).length, 0, file);
     equal(inspectPlanStoreImports(store, mutation).length, 0);
     equal(inspectPlanStoreImports("packages/plans/checkout-archive/operations.ts", mutation).length, 0);
     equal(inspectPlanStoreImports("packages/plans/work-record-store.ts", mutation).length, 0);
     equal(inspectPlanStoreImports(reads, mutation).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/access.ts", mutation).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-import.ts", mutation).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/index.ts", mutation.replace("import", "export")).length, 1);
     equal(
         inspectPlanStoreImports(
-            "src/plan-store/access.ts",
-            inspection.replace(entry, "../../packages/plans/local-plan-owner.ts"),
+            "packages/plans/checkout-plan-import.ts",
+            inspection.replace(entry, "./local-plan-owner.ts"),
         ).length,
-        1,
+        0,
     );
-    equal(inspectPlanStoreImports("src/tools/plan-written.ts", inspection).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/access.ts", `await import("${entry}");`).length, 1);
+    equal(inspectPlanStoreImports("packages/session-runtime/plan-written-tool.ts", inspection).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-import.ts", `await import("${entry}");`).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", 'export * from "./local-plan-owner.ts";').length, 1);
 });
 
@@ -525,10 +560,15 @@ test("the retained execution reader stays private to the Plan owner and independ
     for (const module of ["retained-execution", "checkout-controller", "execution-git-snapshot"]) {
         const reader = `packages/plans/${module}.ts`;
         const relativeImport = `await import("../../${reader}");`;
-        equal(inspectPlanStoreImports("src/plan-store/legacy.ts", relativeImport).length, 0, module);
+        equal(
+            inspectPlanStoreImports("packages/plans/checkout-plan-resolution.ts", `await import("./${module}.ts");`)
+                .length,
+            0,
+            module,
+        );
         equal(inspectPlanStoreImports("src/tools/example.ts", relativeImport).length, 1, module);
         equal(inspectPlanStoreImports("src/tools/example.test.ts", relativeImport).length, 1, module);
-        equal(inspectPlanStoreImports(reader, 'import "../../src/plan-store/index.ts";').length, 1, module);
+        equal(inspectPlanStoreImports(reader, 'import "../../src/plan-store/index.ts";').length > 0, true, module);
         const graph = new Map([["packages/plans/index.ts", `export * from "./${module}.ts";`]]);
         equal(inspectPlanFormatGraph(graph).length, 1, module);
     }
@@ -539,20 +579,20 @@ test("tests in the Plan owner directory require exact driver qualification", () 
     equal(inspectPlanStoreImports("src/plan-store/unqualified.test.ts", specifier).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/unqualified.integration.ts", specifier).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/testing/unqualified.ts", specifier).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/operations.test.ts", specifier).length, 0);
+    equal(inspectPlanStoreImports("test-support/integration/plans/operations.test.ts", specifier).length, 0);
 });
 
 test("only collaboration operations and qualified fixtures can import the shared Plan lock bypass", () => {
     const entry = "@runwield/plans/collaboration-lock";
     const bypass = `import { COLLABORATION_LOCK_BYPASS as bypass } from "${entry}";`;
     const check = `import { assertSharedPlanWriteAllowed } from "${entry}";`;
-    const review = "src/ui/review/plan-review.ts";
-    const workspace = "src/ui/workspace/server/plan-adapter.ts";
-    const share = "src/plan-store/collaboration/share.ts";
+    const review = "packages/browser-review/plan-review.ts";
+    const workspace = "apps/workspace/server/plan-adapter.ts";
+    const share = "packages/plans/collaboration/share.ts";
     equal(inspectPlanStoreImports(share, bypass).length, 0);
-    equal(inspectPlanStoreImports("src/cmd/plans/collaboration-commands.integration.test.ts", bypass).length, 0);
+    equal(inspectPlanStoreImports("apps/cli/cmd/plans/collaboration-commands.integration.test.ts", bypass).length, 0);
     equal(inspectPlanStoreImports("packages/plans/collaboration-lock.test.ts", check).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/access.ts", check).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-import.ts", check).length, 0);
     equal(inspectPlanStoreImports("packages/plans/project-plan-files.ts", check).length, 0);
     equal(inspectPlanStoreImports(review, check).length, 0);
     equal(
@@ -565,8 +605,8 @@ test("only collaboration operations and qualified fixtures can import the shared
     for (const file of [
         review,
         workspace,
-        "src/plan-store/access.ts",
-        "src/plan-store/collaboration/sharing.ts",
+        "packages/plans/checkout-plan-import.ts",
+        "packages/plans/collaboration/sharing.ts",
         "src/plan-store/unqualified.test.ts",
         "src/tools/example.ts",
         "packages/plans/collaboration-lock.test.ts",
@@ -579,11 +619,12 @@ test("only collaboration operations and qualified fixtures can import the shared
         `import * as lock from "${entry}";`,
         `await import("${entry}");`,
         `export { COLLABORATION_LOCK_BYPASS } from "${entry}";`,
-        'export * from "../../../packages/plans/collaboration-lock.ts";',
     ]) {
         equal(inspectPlanStoreImports(review, source).length, 1, source);
         equal(inspectPlanStoreImports(share, source).length, 1, source);
     }
+    equal(inspectPlanStoreImports(review, 'export * from "../plans/collaboration-lock.ts";').length, 1);
+    equal(inspectPlanStoreImports(share, 'export * from "../../../packages/plans/collaboration-lock.ts";').length, 1);
 });
 
 test("the public Project Plan store excludes driver values", async () => {
@@ -611,38 +652,39 @@ test("the public Project Plan store excludes driver values", async () => {
 test("only named checkout hosts can import the grouped checkout Plan store", async () => {
     const entry = "@runwield/plans/checkout-plan-store";
     const source = `import { checkoutPlanStore } from "${entry}";`;
-    const host = "src/plan-store/checkout-presentation.ts";
+    const host = "packages/plans/checkout-plan-presentation.ts";
     equal(inspectPlanStoreImports(host, source).length, 0);
-    equal(inspectPlanStoreImports("src/cmd/plans/history.ts", source).length, 0);
-    equal(inspectPlanStoreImports("src/ui/workspace/example.ts", source).length, 1);
+    equal(inspectPlanStoreImports("apps/cli/cmd/plans/history.ts", source).length, 0);
+    equal(inspectPlanStoreImports("apps/workspace/example.ts", source).length, 1);
     equal(inspectPlanStoreImports("packages/plans/store.ts", source).length, 1);
     equal(
         inspectPlanStoreImports(host, source.replace(entry, "../../packages/plans/checkout-plan-store.ts")).length,
         1,
     );
-    equal(inspectPlanStoreImports(host, source.replace("import", "export")).length, 1);
+    equal(inspectPlanStoreImports(host, source.replace("import", "export")).length > 0, true);
     equal(inspectPlanStoreImports(host, `await import("${entry}");`).length, 1);
     deepEqual(Object.keys(await import("@runwield/plans/checkout-plan-store")), ["checkoutPlanStore"]);
 });
 
 test("only named submission hosts can import the scoped checkout Plan submission entry", async () => {
     const entry = "@runwield/plans/checkout-plan-submission";
-    const source = `import { withPlanSubmission, type PlanSubmissionDocument } from "${entry}";`;
+    const source = `import { readPlanSubmissionRevision, withPlanSubmission, type PlanSubmissionDocument } from "${entry}";`;
     for (const host of [
-        "src/tools/plan-written.ts",
-        "src/shared/attached/coordinator.ts",
-        "src/plan-store/checkout-plan-store.test.ts",
+        "packages/session-runtime/plan-written-tool.ts",
+        "packages/connect/coordinator.ts",
+        "test-support/integration/plans/checkout-plan-store.test.ts",
     ]) {
         equal(inspectPlanStoreImports(host, source).length, 0, host);
         equal(inspectPlanStoreImports(host, `await import("${entry}");`).length, 1, host);
     }
     for (const location of [
-        "../../packages/plans/checkout-plan-submission.ts",
-        "../plan-store/authoring.ts",
-        "../plan-store/index.ts",
+        "../plans/checkout-plan-submission.ts",
+        "../../src/plan-store/authoring.ts",
+        "../../src/plan-store/index.ts",
     ]) {
         equal(
-            inspectPlanStoreImports("src/tools/plan-written.ts", source.replace(entry, location)).length,
+            inspectPlanStoreImports("packages/session-runtime/plan-written-tool.ts", source.replace(entry, location))
+                .length,
             1,
             location,
         );
@@ -653,22 +695,25 @@ test("only named submission hosts can import the scoped checkout Plan submission
     equal(inspectPlanStoreImports("packages/workflow/checkout.ts", source).length, 1);
     equal(
         inspectPlanStoreImports(
-            "src/tools/plan-written.ts",
+            "packages/session-runtime/plan-written-tool.ts",
             'import { saveCheckoutSubmissionDefinition } from "@runwield/plans/checkout-plan-writes";',
         ).length,
         1,
     );
-    deepEqual(Object.keys(await import("@runwield/plans/checkout-plan-submission")), ["withPlanSubmission"]);
+    deepEqual(Object.keys(await import("@runwield/plans/checkout-plan-submission")), [
+        "readPlanSubmissionRevision",
+        "withPlanSubmission",
+    ]);
 });
 
 test("only the Plan store can bind a Project's Plan owner", async () => {
     const entry = "@runwield/plans/project-store-binding";
     const source = `import { bindProjectPlanStore } from "${entry}";`;
-    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", source).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", source).length, 0);
     equal(inspectPlanStoreImports("src/tools/example.ts", source).length, 1);
     equal(inspectPlanStoreImports("packages/plans/index.ts", `export * from "${entry}";`).length, 1);
     const facade = "src/plan-store/index.ts";
-    equal(inspectPlanStoreImports(facade, `export { bindProjectPlanStore } from "${entry}";`).length, 1);
+    equal(inspectPlanStoreImports(facade, `export { bindProjectPlanStore } from "${entry}";`).length > 0, true);
     const workflow = "packages/workflow/workflow-project.ts";
     equal(inspectPlanStoreImports(workflow, `import { bindProjectWorkflowPlans } from "${entry}";`).length, 0);
     equal(inspectPlanStoreImports(workflow, source).length, 1);
@@ -679,7 +724,7 @@ test("only the Plan store can bind a Project's Plan owner", async () => {
 test("only named Plan adapters can prepare or clear a package workflow scope", () => {
     const entry = "@runwield/plans/project-workflow-scope";
     const workflow = "packages/plans/checkout-workflow-access.ts";
-    const store = "src/plan-store/checkout-presentation.ts";
+    const store = "packages/plans/checkout-plan-presentation.ts";
     const journal = "packages/plans/transition-journal.ts";
     const readers = `import { currentPackageProject } from "${entry}";`;
     equal(inspectPlanStoreImports(store, readers).length, 0);
@@ -704,7 +749,7 @@ test("checkout access keeps loose bindings within their host adapters", () => {
     const driver = "./checkout-workflow-access.ts";
     equal(inspectPlanStoreImports(checkoutAccess, `export { checkoutPlanAccess } from "${driver}";`).length, 0);
     equal(inspectPlanStoreImports(checkoutAccess, `export { retainLocalPlanAccess } from "${driver}";`).length, 1);
-    const adapter = "src/plan-store/access.ts";
+    const adapter = "packages/plans/checkout-plan-import.ts";
     const binding = `import { retainLocalPlanAccess } from "${host}";`;
     equal(inspectPlanStoreImports(adapter, binding).length, 0);
     equal(inspectPlanStoreImports("src/tools/example.ts", binding).length, 1);
@@ -715,14 +760,14 @@ test("Work Record authority and filesystem drivers are limited to named imports 
     const entry = "@runwield/plans/work-record-files";
     const source = `import { withWorkRecordOwner as enter, withoutWorkRecordOwner } from "${entry}";`;
     equal(inspectPlanStoreImports("packages/plans/project-workflow-scope.ts", source).length, 0);
-    equal(inspectPlanStoreImports("src/shared/work-records/package-store.test.ts", source).length, 1);
+    equal(inspectPlanStoreImports("test-support/integration/work-records/package-store.test.ts", source).length, 1);
     const requireOwner = `import { requireOwnedWorkRecordFiles as getFiles } from "${entry}";`;
     equal(inspectPlanStoreImports("packages/plans/project-store-collections.ts", requireOwner).length, 0);
-    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", requireOwner).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", requireOwner).length, 1);
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", requireOwner).length, 1);
     const driver = `import { workRecordFiles } from "${entry}";`;
     equal(inspectPlanStoreImports("src/plan-store/project-service.ts", driver).length, 1);
-    equal(inspectPlanStoreImports("src/plan-store/checkout-presentation.ts", driver).length, 1);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-presentation.ts", driver).length, 1);
     const consumer = "src/tools/example.ts";
     for (const name of [
         "currentWorkRecordOwner",
@@ -747,7 +792,7 @@ test("Work Record authority and filesystem drivers are limited to named imports 
         ).length,
         1,
     );
-    const fixture = "src/shared/work-records/test-fixtures/package-record-process.ts";
+    const fixture = "test-support/integration/work-records/test-fixtures/package-record-process.ts";
     const mocked = `const { withWorkRecordOwner } = await import("${entry}");`;
     equal(inspectPlanStoreImports(fixture, mocked).length, 0);
     equal(inspectPlanStoreImports(fixture, `const { workRecordFiles } = await import("${entry}");`).length, 1);
@@ -774,8 +819,8 @@ test("only Plan owners and exact qualifications can select the retained checkout
         equal(inspectPlanStoreImports("src/tools/example.test.ts", source).length, 1, source);
     }
     for (const file of [
-        "src/cmd/load-plan/plan-epic-flow.ts",
-        "src/shared/workflow/planning-worktree-inspection.test.ts",
+        "apps/cli/cmd/load-plan/plan-epic-flow.ts",
+        "test-support/integration/workflow/planning-worktree-inspection.test.ts",
     ]) {
         equal(
             inspectPlanStoreImports(file, `import { TargetBranchSnapshotUnavailableError } from "${entry}";`).length,
@@ -794,11 +839,17 @@ test("only Plan owners and exact qualifications can select the retained checkout
         0,
     );
     const specifier = `import.meta.resolve("${entry}");`;
-    equal(inspectPlanStoreImports("src/plan-store/managed.ts", specifier).length, 0);
-    equal(inspectPlanStoreImports("src/shared/project-runtime-read-denial.test.ts", specifier).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/checkout-plan-resolution.ts", specifier).length, 0);
     equal(
         inspectPlanStoreImports(
-            "src/shared/testing/retained-plan-fixture.ts",
+            "test-support/integration/project-runtime/project-runtime-read-denial.test.ts",
+            specifier,
+        ).length,
+        0,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "test-support/integration/plans/testing/retained-plan-fixture.ts",
             'import { bindProjectPlanStore } from "@runwield/plans/project-store-binding";',
         ).length,
         1,
@@ -807,7 +858,7 @@ test("only Plan owners and exact qualifications can select the retained checkout
 
 test("the Plans package cannot import application code, including type-only imports", () => {
     const file = "packages/plans/lifecycle.ts";
-    const source = 'import type { ArchiveRetentionPolicy } from "../../src/shared/settings.ts";';
+    const source = 'import type { ArchiveRetentionPolicy } from "../../packages/plans/collaboration/settings.ts";';
     equal(inspectPlanStoreImports(file, source).length, 1);
 });
 
@@ -840,21 +891,21 @@ test("test fixtures cannot become a second production persistence API", () => {
     equal(
         inspectPlanStoreImports(
             "src/tools/example.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
+            'import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         1,
     );
     equal(
         inspectPlanStoreImports(
             "src/plan-store/new-operation.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
+            'import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         1,
     );
     equal(
         inspectPlanStoreImports(
             "src/tools/new.test.ts",
-            'import { seedPlan } from "../shared/testing/plan-state-fixture.ts";',
+            'import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         0,
     );
@@ -866,7 +917,7 @@ test("test fixtures cannot become a second production persistence API", () => {
     equal(
         inspectPlanStoreImports(
             "src/tools/fixture-proxy.ts",
-            'export * from "../shared/testing/plan-state-fixture.ts";',
+            'export * from "../../test-support/integration/plans/testing/plan-state-fixture.ts";',
         ).length,
         1,
     );
@@ -901,7 +952,11 @@ test("direct filesystem Plan access is rejected through aliases and local path v
 });
 
 test("the public Plan store omits historical checkout query exports", async () => {
-    const store = await import("../src/plan-store/index.ts");
+    const store = {
+        ...(await import("@runwield/plans/store")),
+        ...(await import("@runwield/plans/checkout-plan-resolution")),
+        ...(await import("@runwield/plans/registered-documents")),
+    };
     for (const name of [
         "loadPlan",
         "listPlans",
@@ -930,14 +985,14 @@ test("the public Plan store omits historical checkout query exports", async () =
 });
 
 test("retention callers use the grouped Plans entry", () => {
-    const caller = "src/cmd/plans/prune.ts";
+    const caller = "apps/cli/cmd/plans/prune.ts";
     for (const source of [
-        'import { projectRetention } from "../../../packages/plans/retention.ts";',
-        'import { selectArchivedPlansForPrune } from "../../../packages/plans/retention/selection.ts";',
-        'const driver = await import("../../plan-store/prune-effects.ts");',
-        'import { confirmPruneRequest } from "../../plan-store/index.ts";',
-        'import { getPlanArchiveRetentionPolicy } from "../../shared/settings.ts";',
-        'import { deleteArchivedPlanUnit } from "../../plan-store.ts";',
+        'import { projectRetention } from "../../../../packages/plans/retention.ts";',
+        'import { selectArchivedPlansForPrune } from "../../../../packages/plans/retention/selection.ts";',
+        'const driver = await import("../../../../src/plan-store/prune-effects.ts");',
+        'import { confirmPruneRequest } from "../../../../src/plan-store/index.ts";',
+        'import { getPlanArchiveRetentionPolicy } from "../../../../src/shared/settings.ts";',
+        'import { deleteArchivedPlanUnit } from "../../../../src/plan-store.ts";',
     ]) {
         const [violation] = inspectPlanStoreImports(caller, source);
         equal(violation?.message.includes("@runwield/plans/retention"), true, source);
@@ -946,14 +1001,14 @@ test("retention callers use the grouped Plans entry", () => {
 });
 
 test("checkout archive callers use only named archive operations", () => {
-    const caller = "src/cmd/plans/archive.ts";
+    const caller = "apps/cli/cmd/plans/archive.ts";
     equal(
         inspectPlanStoreImports(caller, 'import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";')
             .length,
         0,
     );
     for (const source of [
-        'import { archivePlan } from "../../../packages/plans/checkout-archive/operations.ts";',
+        'import { archivePlan } from "../../../../packages/plans/checkout-archive/operations.ts";',
         'import { archivePlan } from "@runwield/plans/testing/checkout-archive";',
         'import { runArchiveTransition } from "@runwield/plans/checkout-transitions";',
         'import * as archive from "@runwield/plans/checkout-archive";',
@@ -964,14 +1019,14 @@ test("checkout archive callers use only named archive operations", () => {
 
 test("only qualification code can import Plan mutation fixtures through test support", () => {
     for (const source of [
-        'import * as fixture from "../shared/testing/plan-query-fixture.ts";',
-        'export * from "../shared/testing/plan-query-fixture.ts";',
-        'const fixture = await import("../shared/testing/plan-query-fixture.ts");',
-        'const fixture = module.require("../shared/testing/plan-query-fixture.js");',
-        'const fixture = module["require"]("../shared/testing/plan-query-fixture.ts");',
-        '/** @import { archivePlan } from "../shared/testing/plan-query-fixture.ts" */\nexport const check = 1;',
-        'import fixture = require("../shared/testing/plan-query-fixture.ts");',
-        'await import("../shared/testing/plan-query-fixture.ts?raw");',
+        'import * as fixture from "../../test-support/integration/plans/testing/plan-query-fixture.ts";',
+        'export * from "../../test-support/integration/plans/testing/plan-query-fixture.ts";',
+        'const fixture = await import("../../test-support/integration/plans/testing/plan-query-fixture.ts");',
+        'const fixture = module.require("../../test-support/integration/plans/testing/plan-query-fixture.js");',
+        'const fixture = module["require"]("../../test-support/integration/plans/testing/plan-query-fixture.ts");',
+        '/** @import { archivePlan } from "../../test-support/integration/plans/testing/plan-query-fixture.ts" */\nexport const check = 1;',
+        'import fixture = require("../../test-support/integration/plans/testing/plan-query-fixture.ts");',
+        'await import("../../test-support/integration/plans/testing/plan-query-fixture.ts?raw");',
     ]) {
         const violations = inspectPlanStoreImports("src/tools/example.ts", source);
         equal(violations.length, 1, source);
@@ -997,14 +1052,14 @@ test("retained execution evidence can inspect Plan documents while writes stay u
 });
 
 test("checkout document readers use the admitted catalog and keep explicit file readers in the host", async () => {
-    const consumer = "src/ui/workspace/example.ts";
+    const consumer = "apps/workspace/example.ts";
     const entry = 'import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";';
     const files = 'import { checkoutPlanDocumentFiles } from "@runwield/plans/checkout-plan-document-files";';
     equal(inspectPlanStoreImports(consumer, entry).length, 0);
     equal(inspectPlanStoreImports(consumer, entry.replace("import", "export")).length, 1);
     const privatePath = entry.replace(
         "@runwield/plans/checkout-plan-documents",
-        "../../../packages/plans/checkout-plan-documents.ts",
+        "../../packages/plans/checkout-plan-documents.ts",
     );
     equal(inspectPlanStoreImports(consumer, privatePath).length, 1);
     equal(inspectPlanStoreImports(consumer, files).length, 1);
@@ -1022,29 +1077,49 @@ test("checkout document readers use the admitted catalog and keep explicit file 
     ]);
 });
 
+test("Plan action execution uses the Workflow entry instead of the Plan Store", () => {
+    const file = "src/shared/workflow/consumer.ts";
+    const entry = "@runwield/workflow/plan-actions";
+    equal(inspectPlanStoreImports(file, `import { executePlanAction } from "${entry}";`).length, 0);
+    for (const source of [
+        'import { executePlanAction as applyAction } from "../../plan-store/index.ts";',
+        'const { executePlanAction } = await import("../../plan-store/index.ts");',
+        'import { executePlanAction } from "../../plan-store/plan-actions.ts";',
+        'import { executePlanAction } from "../../../packages/workflow/plan-actions.ts";',
+        `export { executePlanAction } from "${entry}";`,
+    ]) {
+        equal(inspectPlanStoreImports(file, source).find(({ message }) => message.includes(entry))?.line, 1, source);
+    }
+});
+
 test("CLI and validation import Plan Doctor directly from the Plans entry point", () => {
     const entry = "@runwield/plans/maintenance";
-    for (const file of ["src/cmd/plans/doctor.ts", "src/shared/workflow/validation-supervisor.ts"]) {
+    for (const [file, privatePath, retiredPath] of [
+        [
+            "apps/cli/cmd/plans/doctor.ts",
+            "../../../../packages/plans/maintenance.ts",
+            "../../../../src/plan-store/doctor.ts",
+        ],
+        ["packages/workflow/validation-attempt.ts", "../plans/maintenance.ts", "../../src/plan-store/doctor.ts"],
+    ]) {
         equal(inspectPlanStoreImports(file, `import { planDoctor } from "${entry}";`).length, 0);
         equal(inspectPlanStoreImports(file, `export { planDoctor } from "${entry}";`).length, 1);
+        equal(inspectPlanStoreImports(file, `import { planDoctor } from "${privatePath}";`).length, 1);
+        equal(inspectPlanStoreImports(file, `import { runPlansDoctor } from "${retiredPath}";`).length, 1);
+    }
+    for (const owner of ["validation-supervisor", "validation-attempt"]) {
         equal(
-            inspectPlanStoreImports(file, 'import { planDoctor } from "../../../packages/plans/maintenance.ts";')
-                .length,
+            inspectPlanStoreImports(
+                `packages/workflow/${owner}.ts`,
+                'import { runPlansDoctorCommand } from "../../apps/cli/cmd/plans/doctor.ts";',
+            ).length,
             1,
         );
-        equal(inspectPlanStoreImports(file, 'import { runPlansDoctor } from "../../plan-store/doctor.ts";').length, 1);
     }
-    equal(
-        inspectPlanStoreImports(
-            "src/shared/workflow/validation-supervisor.ts",
-            'import { runPlansDoctorCommand } from "../../cmd/plans/doctor.ts";',
-        ).length,
-        1,
-    );
 });
 
 test("planning uses the grouped checkout target entry point", () => {
-    const file = "src/cmd/plans/doctor.test.ts";
+    const file = "apps/cli/cmd/plans/doctor.test.ts";
     const entry = "@runwield/plans/planning-target";
     equal(
         inspectPlanStoreImports(file, `import { checkoutPlanningTarget, type PlanningPlanAttributes } from "${entry}";`)
@@ -1054,14 +1129,14 @@ test("planning uses the grouped checkout target entry point", () => {
     for (const source of [
         `import { prepareExistingTargetSnapshot } from "${entry}";`,
         `export { checkoutPlanningTarget } from "${entry}";`,
-        'import { checkoutPlanningTarget } from "../../../packages/plans/planning-target.ts";',
+        'import { checkoutPlanningTarget } from "../../../../packages/plans/planning-target.ts";',
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 1, source);
     }
 });
 
 test("checkout planning exports only deliberate operations to hosts", () => {
-    const file = "src/shared/attached/planning.ts";
+    const file = "packages/workflow/attached/planning.ts";
     const entry = "@runwield/plans/checkout-planning";
     equal(
         inspectPlanStoreImports(
@@ -1074,22 +1149,28 @@ test("checkout planning exports only deliberate operations to hosts", () => {
         `export { checkoutPlanning } from "${entry}";`,
         `import { preparePlanningWorktreeForPlan } from "${entry}";`,
         `import { reconcileSiblingScopes } from "${entry}";`,
-        'import { reconcileSiblingScopes } from "../../../packages/plans/planning-sibling-scopes.ts";',
-        'import { prepareEditedSiblingPlans } from "../../plan-store/index.ts";',
-        'import { prepareEditedSiblingPlans } from "../../plan-store/sibling-scopes.ts";',
-        'import { checkoutPlanning } from "../../../packages/plans/checkout-planning.ts";',
-        'import { preparePlanningWorktreeForPlan } from "../../../packages/plans/planning-worktree.ts";',
-        'import { bindPlanningDocument } from "../../../packages/plans/planning-source.ts";',
+        'import { reconcileSiblingScopes } from "../../plans/planning-sibling-scopes.ts";',
+        'import { prepareEditedSiblingPlans } from "../../../src/plan-store/index.ts";',
+        'import { prepareEditedSiblingPlans } from "../../../src/plan-store/sibling-scopes.ts";',
+        'import { checkoutPlanning } from "../../plans/checkout-planning.ts";',
+        'import { preparePlanningWorktreeForPlan } from "../../plans/planning-worktree.ts";',
+        'import { bindPlanningDocument } from "../../plans/planning-source.ts";',
         'import { prepareRetainedPlanningFixture } from "@runwield/plans/testing/retained-planning";',
-        'import { prepareSessionPlanningWorktree } from "../workflow/session-planning-worktree.ts";',
+        'import { prepareSessionPlanningWorktree } from "../../../src/shared/workflow/session-planning-worktree.ts";',
     ]) {
         equal(inspectPlanStoreImports(file, source).length, 1, source);
     }
 });
 
+test("checkout planning can persist legacy routing through the private retained writer", () => {
+    const source = 'import { updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";';
+    equal(inspectPlanStoreImports("packages/plans/checkout-planning.ts", source).length, 0);
+    equal(inspectPlanStoreImports("packages/plans/unrelated.ts", source).length, 1);
+});
+
 test("Workspace consumers import moved checkout document types from the Plans owner", () => {
-    const consumer = "src/ui/workspace/islands/PlanBodyEditor.tsx";
-    const oldEntry = "../../../plan-store/index.ts";
+    const consumer = "apps/workspace/islands/PlanBodyEditor.tsx";
+    const oldEntry = "../../../src/plan-store/index.ts";
     for (const source of [
         `import type { PlanBodyResource as Body } from "${oldEntry}";`,
         `import { type PlanBodyResource, readPlanDocuments } from "${oldEntry}";`,
@@ -1099,8 +1180,8 @@ test("Workspace consumers import moved checkout document types from the Plans ow
         `import { readPlanDocuments, PlanDocumentIdentity } from "${oldEntry}";`,
         `export { savePlanProse } from "${oldEntry}";`,
         `const { readPlanSessionArtifact } = await import("${oldEntry}");`,
-        `import * as resources from "../../../plan-store/resources.ts";`,
-        `type Registration = import("../../../plan-store/session-artifacts.ts").RegisteredPlanSessionProject;`,
+        `import * as resources from "../../../src/plan-store/resources.ts";`,
+        `type Registration = import("../../../src/plan-store/session-artifacts.ts").RegisteredPlanSessionProject;`,
     ]) {
         equal(inspectPlanStoreImports(consumer, source).length, 1, source);
     }
@@ -1114,7 +1195,7 @@ test("Workspace consumers import moved checkout document types from the Plans ow
             consumer,
             artifactEntry.replace(
                 "@runwield/plans/session-artifacts",
-                "../../../../packages/plans/session-artifacts.ts",
+                "../../../packages/plans/session-artifacts.ts",
             ),
         ).length,
         1,
@@ -1125,7 +1206,7 @@ test("private Session review restoration is qualified by caller and operation", 
     const connection = "packages/session-runtime/live/connection.ts";
     const source = 'import { restorePlanReviewVersion } from "@runwield/plans/retained-plan-review";';
     equal(inspectPlanStoreImports(connection, source).length, 0);
-    equal(inspectPlanStoreImports("src/ui/workspace/server/session-continuation.ts", source).length, 1);
+    equal(inspectPlanStoreImports("apps/workspace/server/session-continuation.ts", source).length, 1);
     equal(
         inspectPlanStoreImports(
             connection,
@@ -1143,7 +1224,7 @@ test("private Session review restoration is qualified by caller and operation", 
 });
 
 test("Plan review presentation uses the owner entry and keeps raw source private", () => {
-    const browserHost = "src/ui/workspace/server/session-continuation.ts";
+    const browserHost = "apps/workspace/server/session-continuation.ts";
     const entry = "@runwield/plans/retained-plan-review";
     equal(
         inspectPlanStoreImports(
@@ -1156,10 +1237,14 @@ test("Plan review presentation uses the owner entry and keeps raw source private
         inspectPlanStoreImports(browserHost, `const { preparePlanReviewVersion } = await import("${entry}");`).length,
         0,
     );
+    const authorityFault =
+        'import { withUnavailableSequenceApprovalAuthority } from "@runwield/plans/testing/retained-review";';
+    equal(inspectPlanStoreImports("apps/cli/cmd/attached/sequence-review.test.ts", authorityFault).length, 0);
+    equal(inspectPlanStoreImports(browserHost, authorityFault).length, 1);
     for (const source of [
         `import * as review from "${entry}";`,
         `import { getPlanReviewOperationReference, preparePlanReviewVersion } from "${entry}";`,
-        'import { preparePlanReviewDocument } from "../../../../packages/plans/review-snapshots.ts";',
+        'import { preparePlanReviewDocument } from "../../../packages/plans/review-snapshots.ts";',
         'import { capturePlanReviewInput } from "@runwield/plans/testing/retained-review";',
     ]) {
         equal(inspectPlanStoreImports(browserHost, source).length, 1, source);
@@ -1212,6 +1297,7 @@ test("retained execution document evidence has one Plans entry point", async () 
     deepEqual(Object.keys(checkoutExecutionDocuments), [
         "inspect",
         "materialize",
+        "resolveIndependentBase",
         "prepare",
         "restore",
         "prepareSetupLifecycleEvidence",
@@ -1289,5 +1375,142 @@ test("only Workflow checkout adapters resolve the Plan binding", () => {
         equal(inspectPlanStoreImports(adapter, `import { otherOperation } from "${entry}";`).length, 1);
     }
     equal(inspectPlanStoreImports("packages/workflow/progress.ts", source).length, 1);
-    equal(inspectPlanStoreImports("src/cmd/load-plan/plan-execution.ts", source).length, 1);
+    equal(inspectPlanStoreImports("packages/session-runtime/plan-execution.ts", source).length, 1);
+});
+
+test("checkout Plan review exposes decisions and approval checks through one Plans entry point", async () => {
+    const consumer = "apps/workspace/server/session-continuation.ts";
+    const entry = "@runwield/plans/checkout-plan-review";
+    const grouped = `import { checkoutPlanReview, checkoutPlanApproval, RetainedPlanReviewWriteInterruptedError, type AcceptedPlanReview } from "${entry}";`;
+    equal(inspectPlanStoreImports(consumer, grouped).length, 0);
+    for (const surface of [entry, "@runwield/plans/retained-plan-review"]) {
+        const typeImport = `import type { PlanReviewOperationReference, ReviewDecision } from "${surface}";`;
+        equal(inspectPlanStoreImports(consumer, typeImport).length, 0, surface);
+        equal(inspectPlanStoreImports(consumer, typeImport.replace("import type", "import")).length, 1, surface);
+        equal(inspectPlanStoreImports(consumer, `const { ReviewDecision } = await import("${surface}");`).length, 1);
+    }
+    equal(
+        inspectPlanStoreImports(consumer, `import { checkoutPlanReview, type ReviewDecision } from "${entry}";`).length,
+        0,
+    );
+    for (const [surface, type] of [
+        [entry, "ReadySequenceMember"],
+        [entry, "NativeSequenceHandoff"],
+        [entry, "ApprovedExecutionReceipt"],
+        ["@runwield/plans/workflow-observations", "ExpectedPlanActionEvidence"],
+        ["@runwield/plans/review-markdown", "ReviewDocumentSource"],
+    ]) {
+        const typeImport = `import type { ${type} } from "${surface}";`;
+        equal(inspectPlanStoreImports(consumer, typeImport).length, 0, surface);
+        equal(inspectPlanStoreImports(consumer, typeImport.replace("import type", "import")).length, 1, surface);
+    }
+    for (const source of [
+        grouped.replace(entry, "../../../packages/plans/checkout-plan-review.ts"),
+        grouped.replace("import", "export"),
+        `import { applyProjectPlanReviewEvent } from "${entry}";`,
+        'import { commitSequenceReview } from "../../../packages/plans/sequence-review.ts";',
+        'import { applySharedPlanReviewDecision } from "../../../packages/plans/individual-review.ts";',
+        'import { finishAcceptedIndividualPlanReadiness } from "../../../packages/plans/approval-readiness.ts";',
+        'import { recoverPlanReviewResult } from "../../../src/plan-store/lifecycle-review.ts";',
+        'import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";',
+    ])
+        equal(inspectPlanStoreImports(consumer, source).length, 1, source);
+
+    equal(
+        inspectPlanStoreImports("src/plan-store/index.ts", `export { checkoutPlanReview } from "${entry}";`).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "packages/plans/approval-readiness.ts",
+            'import { readApprovedExecutionEvidence } from "@runwield/workflow/plan-actions";',
+        ).length,
+        1,
+    );
+    equal(
+        inspectPlanStoreImports(
+            "packages/plans/testing/retained-review.ts",
+            'import { checkoutPlanAccess } from "../../../src/plan-store/index.ts";',
+        ).length,
+        1,
+    );
+    const manifest: PlansPackageManifest = JSON.parse(
+        await readFile(new URL("../packages/plans/package.json", import.meta.url), "utf8"),
+    );
+    for (const driver of ["approval-readiness", "individual-review", "sequence-review"])
+        equal(Object.hasOwn(manifest.exports, `./${driver}`), false, driver);
+
+    const { checkoutPlanReview, checkoutPlanApproval } = await import("@runwield/plans/checkout-plan-review");
+    deepEqual(Object.keys(checkoutPlanReview), [
+        "accept",
+        "converse",
+        "applyProject",
+        "applySequence",
+        "recoverNativeSequenceHandoff",
+        "prepareNativeSequenceHandoff",
+        "prepareAttached",
+        "parseAnswerReference",
+        "recoverAccepted",
+        "recoverSubmitted",
+        "recoverResult",
+        "hasCommittedAnswer",
+    ]);
+    deepEqual(Object.keys(checkoutPlanApproval), [
+        "finishReadiness",
+        "finishRetainedExecutionStart",
+        "establishRetainedInPlaceAttempt",
+        "isRetainedExecutionCurrent",
+        "isSequenceApprovalCurrent",
+        "readSequenceHandoff",
+        "readSequenceApprovalByReference",
+        "withSequenceExecutionApproval",
+        "readExecutionEvidence",
+        "controllerEvidenceFor",
+    ]);
+});
+
+test("Epic draft materialization and finalization use the Plans entry point", () => {
+    const file = "packages/session-runtime/slicer.ts";
+    const entry = "@runwield/plans/checkout-epic-decomposition";
+    equal(inspectPlanStoreImports(file, `import { checkoutEpicDecomposition } from "${entry}";`).length, 0);
+    for (const source of [
+        `export { checkoutEpicDecomposition } from "${entry}";`,
+        `import { authorPackageChildren } from "${entry}";`,
+        'import { checkoutEpicDecomposition } from "../plans/checkout-epic-decomposition.ts";',
+        'import { decompositionChildren } from "../plans/decomposition-children.ts";',
+        'import { saveChildFeaturePlans } from "../../src/plan-store/index.ts";',
+        'import { saveChildFeaturePlans } from "../../src/plan-store/children.ts";',
+        'import { runEpicDecompositionFinalizeTransition } from "@runwield/plans/checkout-transitions";',
+    ]) {
+        equal(inspectPlanStoreImports(file, source).length, 1, source);
+    }
+});
+
+test("extracted checkout operations require their owning entry points", () => {
+    const host = "apps/cli/cmd/plans/example.ts";
+    const entry = "@runwield/plans/checkout-plan-sharing";
+    equal(inspectPlanStoreImports(host, `import { pullPlanForRevision } from "${entry}";`).length, 0);
+    for (const source of [
+        `import * as sharing from "${entry}";`,
+        `export { pullPlanForRevision } from "${entry}";`,
+        'import { executeOwnedPlanPull } from "../../../../packages/plans/collaboration/pull.ts";',
+        'import { openPlanSharing } from "../../../../src/plan-store/index.ts";',
+        'import { getSecretRecord } from "@runwield/plans/testing/collaboration-secrets";',
+    ])
+        equal(inspectPlanStoreImports(host, source).length, 1, source);
+});
+
+test("package import qualification uses an exact testing entry and caller", () => {
+    const source = 'import { importPlanPackages } from "@runwield/plans/testing/plan-import";';
+    const fixture = "test-support/integration/plans/plan-package-import.test.ts";
+    equal(inspectPlanStoreImports(fixture, source).length, 0);
+    equal(inspectPlanStoreImports("test-support/integration/plans/new.test.ts", source).length, 1);
+    equal(inspectPlanStoreImports("apps/cli/cmd/plans/import.ts", source).length, 1);
+    equal(
+        inspectPlanStoreImports(
+            fixture,
+            source.replace("@runwield/plans/testing/plan-import", "../../../packages/plans/import-packages.ts"),
+        ).length,
+        1,
+    );
 });

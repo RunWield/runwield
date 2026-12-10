@@ -104,7 +104,7 @@ The legacy SQLite catalog derives its result from `CatalogedSession` without `ar
 and receipt serialization stay in the adapter. Workspace's owner coordination service continues to delegate live
 Session operations to the native store and uses SQLite for registration, device state, and durable receipts.
 The package boundary check rejects Session Runtime imports from the owner coordination adapter, including type imports.
-[Public persistence entry](../../../packages/session-runtime/persistence.ts) · [Runtime adoption](../../../packages/session-runtime/services.ts) · [Workspace composition](../../../src/shared/owner-coordination/index.ts)
+[Public persistence entry](../../../packages/session-runtime/persistence.ts) · [Runtime adoption](../../../packages/session-runtime/services.ts) · [Workspace composition](../../../packages/owner-coordination/index.ts)
 
 ## Native host integration
 
@@ -180,8 +180,8 @@ An optional clock supplies the generation publication time. The writer checks th
 seals its exact bytes. It syncs the successor's versioned Pi transcript and publishes its lineage and generation together.
 A restart reads the committed successor through the file store. A failed write can leave a successor candidate for the
 store's existing lineage inspection and discard operations, which verify ownership before deleting any file. A rejected
-proof cannot settle a valid writer. [Managed rollover](../../../src/shared/session/segment-rollover.test.ts) ·
-[Laptop lock and recovery](../../../src/shared/session/remote-session-lifecycle.test.ts)
+proof cannot settle a valid writer. [Managed rollover](../../../test-support/integration/session/segment-rollover.test.ts) ·
+[Laptop lock and recovery](../../../test-support/integration/session/remote-session-lifecycle.test.ts)
 
 ## Managed SSH Session contract
 
@@ -334,7 +334,7 @@ Prepared Plan evidence contains `planId`, `planName`, `revision`, `status`, and 
 
 [Control client and wire types](../../../packages/session-runtime/remote.ts) · [Payload guards](../../../packages/session-runtime/remote/payloads.ts)
 · [Laptop record projection](../../../packages/session-runtime/remote-session-records.ts) · [Session transcript reads](../../../packages/session-runtime/transcript.ts) · [Workflow continuation](../../../packages/workflow/segment-handoff.ts)
-· [Laptop owner](../../../src/shared/remote/laptop-session-control.ts) · [Save worker launch](../../../packages/session-runtime/remote/session-save-bridge.ts)
+· [Laptop owner](../../../apps/cli/cmd/remote/laptop-session-control.ts) · [Save worker launch](../../../packages/session-runtime/remote/session-save-bridge.ts)
 · [Save worker](../../../packages/session-runtime/remote/session-save-worker.ts) · [Pi adapter](../../../packages/session-runtime/remote/root-session.ts)
 
 ## Caller status and remaining work

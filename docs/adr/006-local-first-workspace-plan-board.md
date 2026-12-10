@@ -28,8 +28,8 @@ on the critical Plan save path until canonical markdown extraction is proven.
 Build the v1 Plan Management UI as a local-first Workspace shell launched by
 `wld plans ui`.
 
-- Production UI code lives under `src/ui/workspace/`.
-- The CLI launch boundary is `src/cmd/plans/ui.ts`, invoked as a subcommand from
+- Production UI code lives under `apps/workspace/`.
+- The CLI launch boundary is `apps/cli/cmd/plans/ui.ts`, invoked as a subcommand from
   the existing `wld plans` command.
 - The UI server is scoped to the current checkout and reads/writes only that
   checkout's canonical `docs/plans/` tree.
@@ -90,7 +90,7 @@ Build the v1 Plan Management UI as a local-first Workspace shell launched by
 
 ## 2026-07 Amendment: Plannotator component reuse spike
 
-Workspace uses React and TypeScript under `src/ui/workspace/` for direct reuse
+Workspace uses React and TypeScript under `apps/workspace/` for direct reuse
 of upstream Plannotator UI modules.
 
 Component reuse follows these boundaries:
@@ -120,7 +120,7 @@ direct component reuse is proven.
 ## 2026-07 Amendment: Astro, React, Radix, and Plannotator Workspace migration
 
 The Plannotator component proof is accepted, and Workspace may now move beyond
-the narrow Fresh/Preact bridge. For `src/ui/workspace/` only, this amendment
+the narrow Fresh/Preact bridge. For `apps/workspace/` only, this amendment
 supersedes the Fresh/Preact/UnoCSS/Zag implementation direction above with an
 Astro SSR application using React islands, Radix-compatible React primitives,
 Tailwind 4, and selective reuse of pinned Plannotator UI source for document,

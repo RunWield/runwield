@@ -9,7 +9,7 @@ affectedPaths:
     - "src/shared/remote/personal-resources.ts"
     - "src/plan-store/"
     - "src/shared/work-records/"
-    - "src/shared/private-json-file.ts"
+    - "packages/resources/private-json-file.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/adr/019-home-project-state-and-launch-mode-ownership.md"
     - "docs/domain-language.md"
@@ -38,10 +38,9 @@ Managed remote execution cannot safely obtain laptop-native lock or SQLite autho
 
 Owning requirements: [Launch ownership](../../prd/runwield-core-prd.md#remote-connection); [Remote connection](../../prd/runwield-core-prd.md#remote-connection). These are target changes; preserve the existing behavior named below.
 
-Plan 10 delivered the single owning [Plan-store interface](../../../src/plan-store/README.md) at
-`src/plan-store/index.ts`. It already hides storage selection, identity, revisions, locks and durable writes.
-`src/plan-store.js` and other implementation files are private. This child extends that owner for transport;
-it must not recreate package persistence or lifecycle policy in a remote service.
+Plan 10 delivered the owning [Plan-store interface](../../../packages/plans/README.md).
+`@runwield/plans/store` hides storage selection, identity, revisions, locks, and durable writes.
+This child extends that owner for transport; the remote service delegates persistence and lifecycle policy to Plans.
 
 `startRemoteControlService` already provides a loopback listener, per-connection credential, matching build/protocol
 handshake, readiness and shutdown admission. Its settings receipts are connection-local memory, so they cannot provide
@@ -120,7 +119,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/plan-store/index.ts` and its private implementation — named owner operations, durable operation identity,
   reconciliation and native locking without exposing persistence choices to consumers
 - `src/shared/work-records/` — reuse canonical record/index ownership, confidence rules and Plan backlinks
-- `src/shared/private-json-file.ts` — reuse private durable replacement; change only if a demonstrated gap requires it
+- `packages/resources/private-json-file.ts` — reuse private durable replacement; change only if a demonstrated gap requires it
 - `scripts/check-plan-store-boundary.ts`, qualification and test inventory — retain enforcement for the new consumers
 - `docs/prd/runwield-core-prd.md`, `docs/adr/019-home-project-state-and-launch-mode-ownership.md`,
   `docs/domain-language.md` and the store README — describe the prepared contract and preserve activation as target
@@ -184,7 +183,7 @@ use the authorized `bun run test` entrypoint rather than inventing a TypeScript 
 Add the proposed tests below to the isolated test inventory and run:
 
 ```sh
-bun run test src/shared/remote/project-store-protocol.test.ts src/shared/remote/project-store.integration.test.ts src/plan-store/remote-operations.test.ts src/shared/remote/control.test.ts src/shared/remote/personal-resources.test.ts src/shared/remote/session-control.test.ts src/plan-store/operations.test.ts src/shared/work-records/package-store.test.ts src/shared/work-records/package-index.test.ts
+bun run test src/shared/remote/project-store-protocol.test.ts src/shared/remote/project-store.integration.test.ts src/plan-store/remote-operations.test.ts src/shared/remote/control.test.ts src/shared/remote/personal-resources.test.ts src/shared/remote/session-control.test.ts src/plan-store/operations.test.ts test-support/integration/work-records/package-store.test.ts test-support/integration/work-records/package-index.test.ts
 bun run plan-store:check
 bun run seams:check
 ```

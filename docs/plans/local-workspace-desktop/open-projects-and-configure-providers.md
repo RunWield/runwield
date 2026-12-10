@@ -5,9 +5,9 @@ complexity: "MEDIUM"
 affectedPaths:
     - "src/ui/desktop/"
     - "src/acp/"
-    - "src/shared/owner-coordination/"
-    - "src/ui/workspace/server/owner-projects.ts"
-    - "src/ui/workspace/islands/ProjectRootForm.tsx"
+    - "packages/owner-coordination/"
+    - "apps/workspace/server/owner-projects.ts"
+    - "apps/workspace/islands/ProjectRootForm.tsx"
     - "docs/prd/runwield-workspace-prd.md"
     - "docs/prd/runwield-acp-protocol-prd.md"
 executionAgent: "frontend-engineer"
@@ -47,7 +47,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 - `src/ui/desktop/` and shared Workspace composition — first-run navigation, native picker, Project management, and setup states.
 - `src/acp/`, `src/cmd/acp/`, and existing login/configuration owners — negotiated admission and provider setup.
-- `src/ui/workspace/server/owner-projects.ts`, `islands/ProjectRootForm.tsx`, `src/shared/owner-coordination/` — extract reusable authoritative behavior without ACP importing UI server code.
+- `apps/workspace/server/owner-projects.ts`, `islands/ProjectRootForm.tsx`, `packages/owner-coordination/` — extract reusable authoritative behavior without ACP importing UI server code.
 - Workspace/ACP PRDs and focused tests — delivered admission/setup scenarios.
 
 ## Reuse Opportunities
@@ -67,7 +67,7 @@ The boundaries this change is expected to touch. This list is guidance, not an a
 
 ## Verification Plan
 
-- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`; run `bun scripts/run-tests.ts src/acp/server.test.ts src/ui/workspace/owner-session-http.test.ts` and focused Project/setup tests selected by Planner.
+- Use the Bun version in the checkout’s root `.bun-version` and `bun run install:locked`; run `bun scripts/run-tests.ts apps/cli/cmd/acp/server.test.ts apps/workspace/owner-session-http.test.ts` and focused Project/setup tests selected by Planner.
 - New real-process cases must fail if the bridge bypasses admission or setup uses a global CLI. Exercise missing paths, unregistered roots, wrong Project references, relink, disable/enable, and removal without deleting repository data.
 - Headed verification uses the desktop first-run, Project management, and provider setup flows. Discover the normal desktop dev command and URL/origin from child 1 and record them before testing.
 - Start with existing credentials, then a disposable empty home. Prove actual setup/default-model selection, canceled setup, provider outage, and saved-history browsing without Workspace connectivity. Use a separately configured provider for the successful real model turn.

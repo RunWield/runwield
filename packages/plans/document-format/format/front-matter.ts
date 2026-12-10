@@ -52,6 +52,7 @@ export const PLAN_FRONT_MATTER_KEYS = Object.freeze({
     worktreeBaseBranch: "worktreeBaseBranch",
     worktreeBaseCommit: "worktreeBaseCommit",
     targetBranch: "targetBranch",
+    inheritEpicTargetBranch: "inheritEpicTargetBranch",
     deliveryBranch: "deliveryBranch",
     validatedCommit: "validatedCommit",
     worktreeStatus: "worktreeStatus",

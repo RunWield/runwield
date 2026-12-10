@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { inspectLocalBranch, inspectTargetCommit } from "@runwield/project-runtime/publication-git";
+import { inspectCommitAtRef, inspectLocalBranch, inspectTargetCommit } from "@runwield/project-runtime/publication-git";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import { getDeclaredPlanStatus, planDocumentMarkdown, type PlanFrontMatter } from "./format.ts";
@@ -21,6 +21,17 @@ async function hasGitDirectory(projectRoot: string): Promise<boolean> {
     }
 }
 
+/** A failed probe of an existing repository is not proof of a non-Git project. */
+export async function isConfirmedNonGitProject(projectRoot: string): Promise<boolean> {
+    if (await hasGitDirectory(projectRoot)) return false;
+    const probe = await captureForegroundProcess("git", {
+        cwd: projectRoot,
+        args: ["rev-parse", "--is-inside-work-tree"],
+        env: { LC_ALL: "C" },
+    }).catch(() => null);
+    return probe?.code === 128 && /^fatal: not a git repository\b/.test(new TextDecoder().decode(probe.stderr));
+}
+
 export interface RecordedPublicationClaim {
     targetBranch?: string;
     commit?: string;
@@ -34,6 +45,42 @@ export function recordedPublicationClaim(attrs: PlanFrontMatter): RecordedPublic
         targetBranch: effectiveDeliveryBranch(attrs) || legacy?.targetBranch,
         commit: attrs.validatedCommit || legacy?.executionCommit,
     };
+}
+
+/** Keep the selected controller claim, with the saved document as legacy evidence. */
+export function withRecordedPublicationEvidence(
+    authored: PlanFrontMatter,
+    effective: PlanFrontMatter,
+): PlanFrontMatter {
+    return { ...effective, deliveryEvidence: effective.deliveryEvidence ?? authored.deliveryEvidence };
+}
+
+/** The validation stamp and delivery record do not mark either claim as superseded. */
+export function epicPublicationCommits(...sources: PlanFrontMatter[]): string[] {
+    const commits = new Set<string>();
+    for (const { validatedCommit, deliveryEvidence } of sources) {
+        if (validatedCommit) commits.add(validatedCommit);
+        if (deliveryEvidence?.mode === "worktree_merge" && deliveryEvidence.executionCommit)
+            commits.add(deliveryEvidence.executionCommit);
+    }
+    return [...commits];
+}
+
+/** A declared commit must be contained. Exact historical bytes can prove unstamped delivery. */
+export async function recordedPublicationAtCommit(
+    projectRoot: string,
+    target: string,
+    attrs: PlanFrontMatter,
+    committedCompletion: boolean,
+    commits = epicPublicationCommits(attrs),
+): Promise<boolean> {
+    if (commits.length) {
+        for (const commit of commits) {
+            if ((await inspectCommitAtRef(projectRoot, target, commit)).kind !== "contained") return false;
+        }
+        return true;
+    }
+    return committedCompletion || attrs.deliveryEvidence?.mode === "non_git_in_place";
 }
 
 export interface RecordedPublicationResult {

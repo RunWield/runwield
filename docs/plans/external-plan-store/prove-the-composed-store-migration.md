@@ -6,10 +6,10 @@ complexity: "HIGH"
 affectedPaths:
     - "src/plan-store/"
     - "scripts/bun-test-files.json"
-    - "src/shared/workflow/"
+    - "test-support/integration/workflow/"
     - "src/shared/session/"
     - "src/shared/remote/"
-    - "src/ui/workspace/"
+    - "apps/workspace/"
     - "src/shared/project-runtime-layout.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/runwield-workspace-prd.md"
@@ -80,12 +80,12 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/shared/workflow/` — composed real-Git migration and recovery fixtures
+- `test-support/integration/workflow/` — composed real-Git migration and recovery fixtures
 - `src/plan-store/` — existing public owner operations only if a composed regression needs repair
 - `scripts/bun-test-files.json` — register each new bounded TypeScript test in the isolated runner
 - `src/shared/session/` — post-delivery rename/resume evidence
 - `src/shared/remote/` — composed owner-mode evidence
-- `src/ui/workspace/` — real Project surface continuation checks
+- `apps/workspace/` — real Project surface continuation checks
 - `src/shared/project-runtime-layout.ts` — audit remaining old runtime writers
 - `docs/prd/runwield-core-prd.md` — cross-capability delivered journeys
 - `docs/prd/runwield-workspace-prd.md` — surface journey consistency
@@ -108,8 +108,8 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 ## Implementation Steps
 
-1. Proposed `src/shared/workflow/composed-store-local.test.ts` proves the complete ordinary-owner journey below through actual import, review/continuation, execution, publication and Session owners. Its sibling edit is read by a later child's planning entry without publishing the sibling. Proposed `src/shared/remote/composed-store-ownership.test.ts` repeats the ownership-sensitive journey with separate laptop/execution homes and production managed bootstrap, plus ordinary/manual-SSH entry while the laptop service is absent.
-2. Proposed `src/shared/workflow/composed-store-recovery.test.ts` and `src/shared/remote/composed-store-recovery.test.ts` prove fresh-process continuation before destination publication, after publication before source retirement, and after real Git publication before owner acknowledgement. Reuse existing process drivers and natural process/transport boundaries; preserve each operation/attempt identity and prevent duplicate effects.
+1. Proposed `test-support/integration/workflow/composed-store-local.test.ts` proves the complete ordinary-owner journey below through actual import, review/continuation, execution, publication and Session owners. Its sibling edit is read by a later child's planning entry without publishing the sibling. Proposed `src/shared/remote/composed-store-ownership.test.ts` repeats the ownership-sensitive journey with separate laptop/execution homes and production managed bootstrap, plus ordinary/manual-SSH entry while the laptop service is absent.
+2. Proposed `test-support/integration/workflow/composed-store-recovery.test.ts` and `src/shared/remote/composed-store-recovery.test.ts` prove fresh-process continuation before destination publication, after publication before source retirement, and after real Git publication before owner acknowledgement. Reuse existing process drivers and natural process/transport boundaries; preserve each operation/attempt identity and prevent duplicate effects.
 3. A runtime-writer audit plus exercised operations finds no new-format live `docs/plans`/delivery-copy fallback and no recreation of `.wld/internal/` or `.wld/plans`.
 4. Existing configuration/override bytes, user source changes and retained repair data are preserved throughout the journey; legacy source documents remain untouched by explicit import.
 5. User guidance states the actual home owner for both SSH modes, explicit import commands, copy defaults and store backup location; it never claims same-disk history is a backup.
@@ -121,9 +121,9 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 Use the Bun version in the checkout’s root `.bun-version` and run `bun run install:locked` before checks. Proposed composed coverage and existing focused regressions:
 
 ```sh
-bun run test src/shared/workflow/composed-store-local.test.ts src/shared/workflow/composed-store-recovery.test.ts
+bun run test test-support/integration/workflow/composed-store-local.test.ts test-support/integration/workflow/composed-store-recovery.test.ts
 bun run test src/shared/remote/composed-store-ownership.test.ts src/shared/remote/composed-store-recovery.test.ts
-bun run test src/shared/workflow/epic-sibling-drafts.test.ts src/shared/session/publication-session-restart.integration.test.ts src/shared/session/project-continuity.test.ts src/shared/attached/project-continuity.test.ts
+bun run test test-support/integration/workflow/epic-sibling-drafts.test.ts src/shared/session/publication-session-restart.integration.test.ts src/shared/session/project-continuity.test.ts apps/cli/cmd/attached/project-continuity.test.ts
 bun run test src/shared/remote/managed-store-activation.test.ts src/shared/remote/managed-store-publication.test.ts src/shared/remote/remote-runtime-workflows-end-to-end.test.ts
 bun run plan-store:check
 bun run seams:check

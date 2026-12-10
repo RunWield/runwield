@@ -1,3 +1,4 @@
+import { BUILD_VERSION_PATH } from "./build-metadata.ts";
 import { spawn } from "node:child_process";
 import { captureScriptProcess, waitForScriptExit } from "./script-process.ts";
 import type { ScriptProcessOptions, ScriptProcessTextOutput } from "./script-process.ts";
@@ -21,7 +22,7 @@ import { join } from "node:path";
 import { PASSIVE_PATHS } from "./compile-bun.ts";
 
 const BUNDLED_AGENT_DEFS_SOURCE_DIR = join("packages", "agents", "definitions");
-const BUNDLED_SKILLS_SOURCE_DIR = join("src", "skills");
+const BUNDLED_SKILLS_SOURCE_DIR = join("packages", "bundled-assets", "skills");
 
 const BUNDLED_EXTRACTED_MARKDOWN_TARGETS = Object.freeze([
     {
@@ -38,10 +39,10 @@ const BUNDLED_EXTRACTED_MARKDOWN_TARGETS = Object.freeze([
 
 const REQUIRED_BUNDLED_BINARY_ASSET_INCLUDES = Object.freeze([
     "packages/agents/definitions/",
-    "src/prompt-templates/",
+    "packages/bundled-assets/prompt-templates/",
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
-    "src/skills/",
-    "src/ui/theme/catppuccin-mocha.json",
+    "packages/bundled-assets/skills/",
+    "packages/terminal-theme/catppuccin-mocha.json",
 ]);
 
 export type RunResult = ScriptProcessTextOutput;
@@ -564,7 +565,7 @@ const SYSTEM_RELEASE_CHECK_EXECUTION_PORT: ReleaseCheckExecutionPort = Object.fr
 export async function runReleaseCheck(options: ReleaseCheckOptions, port: ReleaseCheckExecutionPort) {
     const tempDir = await port.makeTempDir({ prefix: "wld-release-check-" });
     const rootDir = options.rootDir || ".";
-    const versionPath = join(rootDir, "src", "shared", "version.js");
+    const versionPath = join(rootDir, BUILD_VERSION_PATH);
     const versionSnapshot = await snapshotFile(versionPath);
     const binaryName = process.platform === "win32" ? "wld.exe" : "wld";
     const output = join(tempDir, binaryName);

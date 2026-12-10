@@ -8,7 +8,7 @@
             "name": "runwield",
             "source": {
                 "source": "local",
-                "path": "./src/attached/codex/plugin"
+                "path": "./plugins/codex"
             },
             "policy": {
                 "installation": "AVAILABLE",

@@ -9,13 +9,13 @@ import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, writeFi
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { getHomeDir } from "../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import {
     extractReleaseRuntime,
     releaseRuntimeCacheDirectory,
     releaseRuntimeName,
-} from "../src/shared/remote/release-artifact.ts";
-import { remoteHelperPaths, remoteHelperPins } from "../src/shared/remote/helpers.ts";
+} from "../apps/cli/cmd/remote/release-artifact.ts";
+import { remoteHelperPaths, remoteHelperPins } from "../apps/cli/cmd/remote/helpers.ts";
 import { sha256Bytes } from "./build-metadata.ts";
 
 interface ProviderTool {
@@ -468,7 +468,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
             },
             20_000,
         );
-        const { listSavedRemoteSessions } = await import("../src/shared/remote/laptop-session-control.ts");
+        const { listSavedRemoteSessions } = await import("../apps/cli/cmd/remote/laptop-session-control.ts");
         const sessions = listSavedRemoteSessions();
         equal(sessions.length, 1, "Exactly one laptop Session must be saved");
         ok(sessions[0].contents.includes(sentinel));

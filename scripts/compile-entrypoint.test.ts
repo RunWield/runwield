@@ -2,11 +2,11 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executable-fixture.ts";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { removeExecutableFixtureDirectory } from "../test-support/runtime-executable-fixture.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { compileBun } from "./compile-bun.ts";
 import { captureScriptProcess } from "./script-process.ts";
-import { customEntry, makeControlFixture } from "../src/shared/remote/session-save-test-fixture.ts";
+import { customEntry, makeControlFixture } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
 
 test("diagnostic entrypoints compile with the real embedded runtime payload", async () => {
     await mkdir(".ci-cache", { recursive: true });
@@ -20,7 +20,11 @@ test("diagnostic entrypoints compile with the real embedded runtime payload", as
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNWIELD_ROOT } from "../../runtime-root.ts";
-console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync(join(RUNWIELD_ROOT, "brand/logo.svg"), "utf8") }));
+console.log(JSON.stringify({
+    marker: "real-diagnostic-entry",
+    logo: readFileSync(join(RUNWIELD_ROOT, "brand/logo.svg"), "utf8"),
+    sleepPrompt: readFileSync(join(RUNWIELD_ROOT, "apps/cli/cmd/sleep/prompt.md"), "utf8"),
+}));
 `,
         );
         await compileBun(binary, undefined, undefined, undefined, entry);
@@ -41,6 +45,7 @@ console.log(JSON.stringify({ marker: "real-diagnostic-entry", logo: readFileSync
         assertEquals(JSON.parse(new TextDecoder().decode(output.stdout)), {
             marker: "real-diagnostic-entry",
             logo: await readFile("brand/logo.svg", "utf8"),
+            sleepPrompt: await readFile("apps/cli/cmd/sleep/prompt.md", "utf8"),
         });
     } finally {
         await removeExecutableFixtureDirectory(root);

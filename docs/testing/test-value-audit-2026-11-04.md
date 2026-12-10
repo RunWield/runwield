@@ -1,6 +1,6 @@
 # Test contribution audit — November 4, 2026
 
-Reviewed all 966 original first-party test files using the [write-tests skill](../../src/skills/write-tests/SKILL.md).
+Reviewed all 966 original first-party test files using the [write-tests skill](../../packages/bundled-assets/skills/write-tests/SKILL.md).
 Each scenario must protect an independently established promise, exercise real product-owned machinery, detect a
 plausible regression, and contribute protection beyond existing coverage. A small test can satisfy these requirements;
 a large test can fail them.

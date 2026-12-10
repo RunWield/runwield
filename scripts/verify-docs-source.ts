@@ -1,6 +1,6 @@
 import { captureScriptProcess } from "./script-process.ts";
 import process from "node:process";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import { PUBLIC_DOCS } from "./public-docs.ts";
 
 const ALLOWED_PATHS = new Set([

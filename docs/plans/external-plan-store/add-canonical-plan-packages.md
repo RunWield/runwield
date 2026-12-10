@@ -9,8 +9,8 @@ affectedPaths:
     - "src/plan-front-matter.ts"
     - "src/shared/project-runtime-home.ts"
     - "src/shared/epic-artifacts.ts"
-    - "src/shared/workflow/controller-state.ts"
-    - "src/shared/private-json-file.ts"
+    - "packages/plans/controller-state.ts"
+    - "packages/resources/private-json-file.ts"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/plan-store-prd.md"
     - "docs/adr/019-home-project-state-and-launch-mode-ownership.md"
@@ -120,13 +120,13 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 - `src/plan-store.js` and proposed `src/shared/plan-package-store.ts` — explicit package operations with one persistence
   owner; preserve legacy exports and semantics.
-- `src/plan-front-matter.ts` and `src/shared/workflow/controller-state.ts` — reuse field meanings and types while keeping
+- `src/plan-front-matter.ts` and `packages/plans/controller-state.ts` — reuse field meanings and types while keeping
   legacy parsing and projected execution facts outside package document authority. Actual import/routing waits.
 - `src/shared/project-runtime-home.ts` and the identity/layout boundary — reuse established Project/personal-owner
   evidence and centralize package paths without changing child 3's legacy runtime mapping.
 - `src/shared/epic-artifacts.ts` — share reserved-resource rules and support package-owned artifact paths without
   switching existing Epic workflows. Keep `integration-report.md` a non-Plan resource as well as `manual-qa.md`.
-- `src/shared/private-json-file.ts`, `src/shared/native-file-lock.ts`, and package recovery internals — reuse durable
+- `packages/resources/private-json-file.ts`, `packages/resources/native-file-lock.ts`, and package recovery internals — reuse durable
   replacement and real locks; change shared primitives only if the package invariants require it.
 - New package behavior, concurrency, recovery, and snapshot tests; `scripts/bun-test-files.json` — register concrete
   isolated-runner coverage in the normal inventory.
@@ -144,7 +144,7 @@ belongs here. The activation child still owns the public meaning of Plan and Pla
 - Reuse `writeTextAtomically`, `writeJsonAtomically`, and `syncParentDirectory` for complete durable files. These do not
   themselves make several files one transaction; the package owner supplies that ordering.
 - Reuse `openNativeFileLock`, established identity inspection, and the subprocess/real-filesystem fixture patterns in
-  `src/shared/testing/project-runtime-home-process-driver.ts`.
+  `test-support/integration/project-runtime/testing/project-runtime-home-process-driver.ts`.
 - Reuse reserved Epic artifact rules and existing Plan ID validation. Keep body ownership, lifecycle transition policy,
   and controller field ownership with their established owners.
 
@@ -196,7 +196,7 @@ bun scripts/run-tests.js src/plan-package-store.test.ts src/plan-package-concurr
 Existing regressions to preserve:
 
 ```sh
-bun scripts/run-tests.js src/plan-store.test.js src/plan-store-locks.test.ts src/plan-store-passive-reads.test.ts src/plan-store/artifacts.test.ts src/shared/project-runtime-home.integration.test.ts
+bun scripts/run-tests.js src/plan-store.test.js src/plan-store-locks.test.ts src/plan-store-passive-reads.test.ts src/plan-store/artifacts.test.ts test-support/integration/project-runtime/project-runtime-home.integration.test.ts
 ```
 
 Use `defineGitFixture` and `makeValidationProjectRoot` where Git/legacy Plans are involved, disposable homes, and

@@ -135,7 +135,7 @@ test("legacy and current review receipts return only the committed decision fiel
         const compact = { ...result, planId };
         deepEqual(readPlanReviewOperationResult(directory, operationId, planId), compact);
         await writeFile(resultPath, JSON.stringify({ result: legacyResult }));
-        deepEqual(readPlanReviewOperationResult(directory, operationId, planId), compact);
+        equal(readPlanReviewOperationResult(directory, operationId, planId), undefined);
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
@@ -180,6 +180,11 @@ test("the Sequence result driver retains legacy JSON and replays the same decisi
         const saved = await readFile(resultPath, "utf8");
         equal(saved, JSON.stringify({ operationId, digest, planId, result }, null, 2) + "\n");
         throws(() => readSequenceOperationResult(directory, operationId, planId), /has not committed/);
+
+        // Old Sequence receipts had no content hash. The saved result still carries its exact operation binding.
+        const receiptPath = join(directory, "operations", `${operationId}.json`);
+        const { reviewResultDigest: _resultDigest, ...legacyReceipt } = JSON.parse(await readFile(receiptPath, "utf8"));
+        await writeFile(receiptPath, JSON.stringify(legacyReceipt));
 
         await writeFile(
             resultPath,

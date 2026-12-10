@@ -45,7 +45,7 @@ Source:
 
 - [`model-registry.ts`](../../packages/pi-ai/model-registry.ts): `ExecutionBackend`, `RunWieldCredentialStore`,
   `createRunWieldModelRuntime`, `getApiKeyAndHeaders`.
-- [`session.ts`](../../src/shared/session/session.ts): `buildAgentSession`, resource loading, and `createAgentSession`.
+- [`native-session.ts`](../../packages/session-runtime/native-session.ts): `buildAgentSession`, resource loading, and `createAgentSession`.
 - [`Claude command`](../../packages/session-runtime/claude-cli/command.ts): `prepareClaudeCliCommand` explicitly
   enables native project tools and passes `--no-session-persistence`.
 - [`Claude process`](../../packages/session-runtime/claude-cli/process.ts) and
@@ -70,13 +70,13 @@ Official provider documentation confirms that remote browser login is not the sa
 
 - Settings, Agents, skills, and project tools currently share a filesystem context. Skills can contain absolute local
   paths. Copying settings alone does not make those resources or their executable dependencies available remotely.
-  Sources: [`settings.js`](../../src/shared/settings.ts), [`session.ts`](../../src/shared/session/session.ts),
+  Sources: [`settings.js`](../../packages/plans/collaboration/settings.ts), [`native-session.ts`](../../packages/session-runtime/native-session.ts),
   [customization documentation](../user-documentation/customization.md).
 - Project Memory currently uses the primary repository directory name, with a current-directory name fallback. Unrelated
   same-name folders can select the same collection. Core Memory injection and `/sleep` use additional selection paths.
   Remote support must not infer shared project knowledge from a folder name alone. Sources:
   [`resolveProjectCollectionName`](https://github.com/RunWield/runwield/blob/77ec91f369d31a7b4849d9ce4ea9a3dae61bfacc/src/extensions/mnemoteca/tools.ts#L88),
-  [`session.ts`](../../src/shared/session/session.ts), [`sleep`](../../src/cmd/sleep/index.ts).
+  [`native-session.ts`](../../packages/session-runtime/native-session.ts), [`sleep`](../../apps/cli/cmd/sleep/index.ts).
 - MCP servers and helper binaries currently execute against one `cwd`. Some need local credentials; others need remote
   project files. An arbitrary personal integration cannot be assumed portable. Sources:
   [`MCP integration`](../../packages/pi-ai/mcp.ts),
@@ -84,8 +84,8 @@ Official provider documentation confirms that remote browser login is not the sa
   [`helper execution`](../../packages/session-runtime/native-capabilities/helper-binary-exec.ts).
 - Working outside Git is already supported in parts of Core. A remote home directory is not inherently invalid, but
   Git-dependent workflows must retain their existing checks. Sources:
-  [`Session prompt tests`](../../src/shared/session/session-prompt.test.ts),
-  [`execution start`](../../src/shared/workflow/execution-start.ts).
+  [`Session prompt tests`](../../test-support/integration/session/session-prompt.test.ts),
+  [`execution start`](../../packages/workflow/execution-start.ts).
 
 ### Sessions, browser reviews, and disconnects
 
@@ -93,15 +93,15 @@ Official provider documentation confirms that remote browser login is not the sa
   ownership, but current project locators require local paths. The existing live socket explicitly assumes the same user
   and machine/container; it is not already a remote transport. Sources:
   [`local-root-session.ts`](../../packages/session-runtime/persistence/local-root-session.ts),
-  [`file-session-store.ts`](../../src/shared/session/file-session-store.ts),
+  [`file-session-store.ts`](../../packages/session-runtime/persistence/file-session-store.ts),
   [`live-session-connection.ts`](../../packages/session-runtime/live/connection.ts).
 - Reviews currently bind a server to machine-local loopback. Remote reviews need laptop access and must return decisions
-  to the same Session. Sources: [`review server`](../../src/ui/workspace/server.ts),
-  [`review launcher tests`](../../src/ui/review/review-launcher.test.ts).
+  to the same Session. Sources: [`review server`](../../apps/workspace/server.ts),
+  [`review launcher tests`](../../apps/tui/review-launcher.test.ts).
 - RunWield has process-tree cancellation, but this does not prove cleanup after SSH loss. CLI backends, helpers, and MCP
   subprocesses do not all share the same termination path. Sources:
   [`foreground-process.ts`](../../packages/resources/foreground-process.ts),
-  [`foreground-process tests`](../../src/shared/foreground-process.test.ts),
+  [`foreground-process tests`](../../test-support/integration/resources/foreground-process.test.ts),
   [`MCP integration`](../../packages/pi-ai/mcp.ts).
 - Network loss is not instantly detectable. Stopping a process does not undo files already written or an external action
   already accepted. Remote output that never reached local storage cannot be described as saved history.

@@ -1,4 +1,4 @@
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { test, type TestContext } from "node:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

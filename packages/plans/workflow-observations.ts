@@ -221,9 +221,12 @@ export {
     loadPlanActionEvidence,
     observePlanAction,
     planActionAttemptExpectation,
+    planActionEvidenceMismatch,
     planActionStatus,
     readPlanActionCandidate,
     sanitizePlanActionMessage,
+    type ExpectedPlanActionEvidence,
     type PlanActionEvidence,
+    type PlanActionEvidenceMismatch,
     type PlanActionRecovery,
 } from "./workflow-action-observations.ts";

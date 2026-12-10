@@ -1,3 +1,7 @@
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import process from "node:process";
+import { resolveStandardGitCheckout } from "@runwield/projects";
 import { captureForegroundProcess, isMissingExecutableError } from "@runwield/resources/process";
 /**
  * @module shared/git
@@ -46,7 +50,52 @@ function decodeBytes(value: Uint8Array): string {
     return new TextDecoder().decode(value).trim();
 }
 
+interface GitPathCache {
+    pathEnv: string;
+    found: boolean;
+}
+
+let cachedGitOnPath: GitPathCache | undefined;
+
+function hasGitOnPath(): boolean {
+    const pathEnv = process.env.PATH ?? "";
+    if (cachedGitOnPath && cachedGitOnPath.pathEnv === pathEnv) return cachedGitOnPath.found;
+    const candidates = process.platform === "win32" ? ["git.exe", "git.cmd", "git"] : ["git"];
+    let found = false;
+    for (const dir of pathEnv.split(delimiter)) {
+        if (!dir) continue;
+        for (const name of candidates) {
+            try {
+                const info = statSync(join(dir, name));
+                if (info.isFile() && (process.platform === "win32" || (info.mode & 0o111) !== 0)) {
+                    found = true;
+                    break;
+                }
+            } catch {
+                // Missing or unreadable PATH entry; continue checking remaining entries.
+            }
+        }
+        if (found) break;
+    }
+    cachedGitOnPath = { pathEnv, found };
+    return found;
+}
+
 export async function probeGitRepository(cwd: string): Promise<GitRepositoryProbe> {
+    if (hasGitOnPath()) {
+        try {
+            const canonical = realpathSync(cwd);
+            if (lstatSync(canonical).isDirectory()) {
+                const fast = resolveStandardGitCheckout(canonical);
+                if (fast?.kind === "git") return { state: "work_tree", ok: true, cwd };
+                if (fast?.kind === "not-git") {
+                    return { state: "not_git", ok: false, cwd, message: "This directory is not a Git work tree." };
+                }
+            }
+        } catch {
+            // Fall back to Git for unreadable paths or symlink errors.
+        }
+    }
     try {
         const output = await captureForegroundProcess("git", {
             args: ["rev-parse", "--is-inside-work-tree", "--is-bare-repository"],

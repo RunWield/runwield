@@ -5,6 +5,7 @@
 
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanAccess } from "@runwield/plans/checkout-access";
+import { canonicalPlanStatus } from "@runwield/plans/format";
 import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 import type { EpicContinuation, SemanticRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
@@ -27,6 +28,7 @@ export interface RuntimeTriageFields {
     validationCiAttempts?: number;
     validationSemanticRounds?: number;
     worktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
+    expectedWorktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
 }
 export type RuntimePersistedTriageInput = Omit<
     import("@runwield/plans").PlanFrontMatter,
@@ -34,6 +36,7 @@ export type RuntimePersistedTriageInput = Omit<
 > & {
     status?: string;
     worktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
+    expectedWorktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
 };
 /** Plan and routing metadata supplied from memory or read from a persisted Plan. */
 export type RuntimeTriageInput =
@@ -41,6 +44,9 @@ export type RuntimeTriageInput =
     | RuntimePersistedTriageInput
     | import("@runwield/workflow/state").TriageMeta
     | import("@runwield/plans").PlanFrontMatter;
+/** The action requested of a Planner or Architect. Only resume can consume a saved Sequence Run. */
+export type PlanningRequestIntent = "plan" | "review" | "resume";
+
 /** Inputs for a Planner or Architect turn in an existing Session. */
 export interface RuntimePlanningOptions {
     agentName?: string;
@@ -49,6 +55,8 @@ export interface RuntimePlanningOptions {
     images?: Pick<ImageAttachment, "base64" | "mimeType">[];
     /** The Plan already known to a resume, re-review, or Epic child continuation. */
     planName?: string;
+    /** Plan and review start a planning turn. Resume may recover a Run for the named Plan. */
+    intent?: PlanningRequestIntent;
     associationPurpose?: AssociationPurpose;
     cwd?: string;
     signal?: AbortSignal;
@@ -133,6 +141,24 @@ export interface RuntimeValidationResult {
     executionSegmentHandoff?: import("@runwield/workflow/segment-handoff").ExecutionSegmentContinuation;
     epicContinuation?: EpicContinuation;
     semanticRepairHandoff?: SemanticRepairHandoff;
+}
+
+/** Keep saved Plan identity and supported metadata when a historical report contains an old status. */
+export function nativePlanningTriage(input?: RuntimeTriageInput): TriageMeta | undefined {
+    if (!input) return;
+    const { classification, complexity } = input;
+    return {
+        ...input,
+        classification:
+            classification === "QUICK_FIX" || classification === "PLANNED_CHANGE" || classification === "PROJECT"
+                ? classification
+                : undefined,
+        complexity: complexity === "LOW" || complexity === "MEDIUM" || complexity === "HIGH" ? complexity : undefined,
+        status: canonicalPlanStatus(input.status ?? undefined),
+        planId: input.planId ?? undefined,
+        parentPlan: input.parentPlan ?? undefined,
+        revision: "revision" in input ? (input.revision ?? undefined) : undefined,
+    };
 }
 
 export function isValidationTriageMeta(

@@ -120,7 +120,7 @@ Focused automated checks:
 
 - `bun scripts/run-tests.js src/cmd/load-plan/index.integration.test.ts`
 - `bun scripts/run-tests.js src/ui/tui/golden-scenarios/load-plan-epic-workflow.test.ts src/ui/tui/golden-scenarios/load-plan-workflow.test.ts`
-- `bun scripts/run-tests.js src/shared/workflow/epic-branch-planning.integration.test.ts`
+- `bun scripts/run-tests.js test-support/integration/workflow/epic-branch-planning.integration.test.ts`
 - `bun run seams:check`
 - `bun run doc-links:check`
 

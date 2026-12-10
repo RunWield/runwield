@@ -1,0 +1,40 @@
+{
+    "name": "@runwield/design-system",
+    "private": true,
+    "type": "module",
+    "exports": {
+        "./components/react/RunWieldConfirmationDialog": "./components/react/RunWieldConfirmationDialog.tsx",
+        "./components/react/RunWieldDialog": "./components/react/RunWieldDialog.tsx",
+        "./components/react/RunWieldIconButton": "./components/react/RunWieldIconButton.tsx",
+        "./components/react/RunWieldMascot": "./components/react/RunWieldMascot.tsx",
+        "./components/react/RunWieldMenu": "./components/react/RunWieldMenu.tsx",
+        "./components/react/RunWieldPrimitives": "./components/react/RunWieldPrimitives.tsx",
+        "./components/react/RunWieldSearchPrimitives": "./components/react/RunWieldSearchPrimitives.tsx",
+        "./components/react/RunWieldSegmentedControl": "./components/react/RunWieldSegmentedControl.tsx",
+        "./components/react/UsageTrend": "./components/react/UsageTrend.tsx",
+        "./components/react/sidebar-motion": "./components/react/sidebar-motion.ts",
+        "./components/react/useDocumentPrintMode": "./components/react/useDocumentPrintMode.ts",
+        "./components.css": "./components.css",
+        "./fonts.css": "./fonts.css",
+        "./panel-icon": "./panel-icon.ts",
+        "./session-export-html": "./session-export-html.ts",
+        "./sidebar-motion": "./sidebar-motion.ts",
+        "./theme-bridge": "./theme-bridge.ts",
+        "./themes/dark": "./themes/dark.ts",
+        "./tokens.css": "./tokens.css",
+        "./usage.css": "./usage.css"
+    },
+    "dependencies": {
+        "@base-ui/react": "1.9.0",
+        "@radix-ui/react-dialog": "1.3.1",
+        "@radix-ui/react-tabs": "1.1.21",
+        "@runwield/bundled-assets": "workspace:*",
+        "@runwield/session-runtime": "workspace:*",
+        "@zag-js/dialog": "1.48.0",
+        "@zag-js/preact": "1.45.0",
+        "preact": "11.0.1",
+        "quikdown": "1.2.23",
+        "react": "19.3.1",
+        "react-dom": "19.3.1"
+    }
+}

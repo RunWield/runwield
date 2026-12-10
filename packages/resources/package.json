@@ -3,6 +3,18 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./agent-browser-session": "./agent-browser-session.ts",
+        "./browser": "./browser-port.ts",
+        "./clipboard-text": "./clipboard-text.ts",
+        "./clipboard": "./clipboard.ts",
+        "./fetch-request": "./fetch-request.ts",
+        "./resource-exhaustion": "./resource-exhaustion.ts",
+        "./runtime-identity": "./runtime-identity.ts",
+        "./runtime-supervisor": "./runtime-supervisor.ts",
+        "./socket-listener": "./socket-listener.ts",
+        "./stdin-stream": "./stdin-stream.ts",
+        "./update-check": "./update-check.ts",
+        "./build-identity": "./build-identity.ts",
         "./artifact-kind": "./artifact-kind.ts",
         "./canonical-json": "./canonical-json.ts",
         "./cli-name": "./cli-name.ts",
@@ -14,8 +26,13 @@
         "./owner-database": "./owner-database/index.ts",
         "./personal": "./personal.ts",
         "./process": "./process.ts",
+        "./remote-background-task-logs": "./remote-background-task-logs.ts",
+        "./runtime-binaries": "./runtime-binaries.ts",
+        "./runtime-install": "./runtime-install.ts",
         "./runtime-recovery-files": "./runtime-recovery-files.ts",
         "./sqlite": "./sqlite.ts",
+        "./version": "./version.ts",
+        "./windows-bash": "./windows-bash.ts",
         "./workspace-search-refresh": "./workspace-search-refresh.ts"
     }
 }

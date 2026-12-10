@@ -104,6 +104,8 @@ export type PlanDocumentMetadata = {
     deliveryBranch?: string;
     /** User-selected target branch, independent of the current execution attempt */
     targetBranch?: string;
+    /** Explicit opt-out of inheriting a parent Epic branch. */
+    inheritEpicTargetBranch?: false;
     /** Validated implementation commit; durable after runtime cleanup */
     validatedCommit?: string | null;
     /** Current Workflow Validation phase while status stays "implemented" */

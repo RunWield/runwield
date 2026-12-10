@@ -1,7 +1,7 @@
 import { captureScriptProcess } from "./script-process.ts";
 import { delimiter } from "node:path";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
-import { makeTempFile } from "../src/testing/temp-file.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { makeTempFile } from "../test-support/temp-file.ts";
 import { test } from "node:test";
 import {
     chmod as fsChmod,
@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { runBoundedTest, runWithSnip } from "./run-with-snip.ts";
 

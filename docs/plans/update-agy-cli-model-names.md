@@ -107,7 +107,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 - `src/shared/session/backends/agy-cli/image-generation.ts` — shared mapping must still produce a valid concrete supervising-model ID.
 - `src/shared/session/session-transcript-projection.ts` — accept new verified evidence and preserve valid historical Pro facts.
 - `src/cmd/models/index.ts`, `src/shared/session/model-readiness.ts`, `session.ts`, and `runtime/agent-settings.ts` — actionable supported-model errors through each selection path.
-- `src/model-presets/agy.json` and `src/shared/model-presets.test.ts` — replace bundled Pro assignments with Argon and verify resolved Agent settings.
+- `src/model-presets/agy.json` and `test-support/integration/pi-ai/model-presets.test.ts` — replace bundled Pro assignments with Argon and verify resolved Agent settings.
 - Existing model, command, execution, projection, image, pricing, and preset tests — prove current selections and preserve historical coverage.
 - Core PRD and user provider/settings guides — synchronize supported families, effort behavior, preset roles, and compatibility guidance.
 
@@ -139,7 +139,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 
 - `bun scripts/run-tests.ts src/shared/models/agy-cli-models.test.ts src/shared/models/model-price-catalog.test.ts src/cmd/models/index.test.ts`
 - `bun scripts/run-tests.ts src/shared/session/agy-cli-model-selection.test.ts src/shared/session/agy-cli-execution.test.ts src/shared/session/backends/agy-cli/agy-cli-backend.test.ts src/shared/session/session-transcript-projection.test.ts`
-- `bun scripts/run-tests.ts src/tools/create-image.test.ts src/shared/model-presets.test.ts src/shared/session/backends/cli-usage.test.ts src/cmd/resume/index.test.ts`
+- `bun scripts/run-tests.ts test-support/integration/tools/create-image.test.ts test-support/integration/pi-ai/model-presets.test.ts src/shared/session/backends/cli-usage.test.ts src/cmd/resume/index.test.ts`
 
 Use the existing isolated fixtures. Tests that change HOME or cwd use `withProcessGlobalTestLock`; source and tests remain TypeScript with specific types.
 

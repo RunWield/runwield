@@ -3,6 +3,7 @@
     "private": true,
     "type": "module",
     "exports": {
+        "./bash-command-policy": "./bash-command-policy.ts",
         "./front-matter": "./front-matter.ts",
         "./shell-selectors": "./shell-selectors.ts",
         "./jsonc": "./jsonc.ts"

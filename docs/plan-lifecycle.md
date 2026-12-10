@@ -1,8 +1,8 @@
 # Plan Lifecycle
 
 Plan status is the durable state machine for saved Plans. Workflow code records facts as Plan Events, and the Plan
-Lifecycle decides the next status and metadata updates. The [Plan store](../src/plan-store/README.md) owns their
-persistence through `src/plan-store/index.ts`; lifecycle policy is not a second persistence interface.
+Lifecycle decides the next status and metadata updates. The [Plan store](../packages/plans/README.md) owns their
+persistence through `@runwield/plans/store`; lifecycle policy is not a second persistence interface.
 
 The [Core completion requirement](prd/runwield-core-prd.md#execution-validation-and-recovery) distinguishes workflow
 conclusions from implementation statuses: delivery ends only after confirmed publication or deliberate user abandonment.
@@ -328,7 +328,7 @@ caller inputs, locked resources, owned effects, success proof, rollback limit, a
 | `plan_front_matter`                                         | Front Matter updates                                            | Plan                                                                 | Metadata update                                                                    | CAS revision                                                               | None                                                                      | Caller retry                                           |
 | `plan_archive` / `plan_restore`                             | Archive/restore action                                          | Catalog, Plan                                                        | Physical move metadata                                                             | Archive/active path                                                        | Rename CAS only                                                           | Restore/archive retry                                  |
 
-The code-side inventory in `src/shared/workflow/state-transition.test.ts` checks that its semantic writer rows have
+The code-side inventory in `test-support/integration/workflow/state-transition.test.ts` checks that its semantic writer rows have
 inputs, locks, effects, proof, rollback limits, and recovery actions. Publication uses its dedicated attempt record and
 Git reconciliation rather than the retired merge-failure transition journal.
 

@@ -115,9 +115,9 @@ test("original compound task names preserve argument boundaries and prerequisite
                 path: "scripts/run-tests.ts",
                 args: [
                     "--exclude",
-                    "src/ui/tui/golden-scenarios",
+                    "apps/tui/golden-scenarios",
                     "--exclude",
-                    "src/ui/tui/testing",
+                    "apps/tui/testing",
                     "a directory/test.ts",
                     "--filter",
                     "literal [name]",
@@ -134,7 +134,7 @@ test("original compound task names preserve argument boundaries and prerequisite
             args: ["--mode", "test mode"],
             last: {
                 path: "node_modules/astro/bin/astro.mjs",
-                args: ["build", "--config", "src/ui/workspace/astro.config.ts", "--mode", "test mode"],
+                args: ["build", "--config", "apps/workspace/astro.config.ts", "--mode", "test mode"],
             },
         },
         {
@@ -143,6 +143,27 @@ test("original compound task names preserve argument boundaries and prerequisite
             last: {
                 path: "scripts/check-workspace.ts",
                 args: ["--minimumSeverity", "error"],
+            },
+        },
+        {
+            task: "workspace:remote",
+            args: [],
+            last: { path: "apps/plan-server/remote-server.ts", args: [] },
+        },
+        {
+            task: "workspace:test",
+            args: ["--filter", "remote"],
+            last: {
+                path: "scripts/run-tests.ts",
+                args: [
+                    "--isolated",
+                    "apps/workspace",
+                    "apps/plan-server",
+                    "packages/browser-review",
+                    "apps/cli/cmd/plans/ui.test.ts",
+                    "--filter",
+                    "remote",
+                ],
             },
         },
         {
@@ -178,7 +199,7 @@ test("original compound task names preserve argument boundaries and prerequisite
     ];
     try {
         await writeFile(join(root, "package.json"), JSON.stringify(await packageConfig()));
-        await mkdir(join(root, "src/ui/workspace"), { recursive: true });
+        await mkdir(join(root, "apps/workspace"), { recursive: true });
         for (const path of paths) {
             await mkdir(dirname(join(root, path)), { recursive: true });
             await writeFile(

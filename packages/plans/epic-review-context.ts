@@ -1,0 +1,197 @@
+import { checkoutPlanLocations } from "./checkout-plan-locations.ts";
+import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
+import { projects } from "@runwield/projects";
+/**
+ * @module workflow/epic-review-context
+ * What a child's Semantic Review needs from its Epic, and where its notes go.
+ *
+ * A child of an Epic with its own branch is reviewed for its own correctness.
+ * The request carries an `### Epic Context` section — the Epic's objective and
+ * what each sibling owns — so work a sibling owns is not mistaken for a gap.
+ * What only the assembled Epic can show is recorded as Integration Notes in a
+ * RunWield-managed `### Integration Notes` subsection of the Epic's
+ * Verification Plan, which the Integration Reviewer reads as places to look.
+ */
+
+import { writePlanMarkdownWithRevisionLocked } from "./checkout-plan-writes.ts";
+import {
+    compareChildPlansByOrder,
+    isEpicPlan,
+    readPlanDeviations,
+    formatPlanDeviationForPrompt,
+    isPlannedChangeClassification,
+} from "./format.ts";
+
+import type { PlanFrontMatter } from "./index.ts";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
+import { checkoutPlanningTarget } from "./planning-target.ts";
+
+import { SharedPlanLockError } from "./collaboration-lock.ts";
+import { withEpicChildBlock } from "./epic-projection.ts";
+
+interface EpicIntegrationNote {
+    check: string;
+    where?: string;
+}
+
+/** The Epic a child belongs to, and the request section that describes it. */
+export interface EpicReviewContext {
+    epicPlanName: string;
+    section: string;
+}
+
+function hasEpicBranch(attrs: Partial<PlanFrontMatter>): boolean {
+    return (
+        attrs.classification === "PROJECT" &&
+        attrs.type !== "sequence" &&
+        typeof attrs.targetBranch === "string" &&
+        attrs.targetBranch.trim() !== ""
+    );
+}
+
+/** The body of one `## Heading` section, without its heading. */
+function markdownSection(markdown: string, heading: string): string {
+    const lines = markdown.split(/\r?\n/);
+    const start = lines.findIndex((line) => line.trim().toLowerCase() === `## ${heading}`.toLowerCase());
+    if (start < 0) return "";
+    const rest = lines.slice(start + 1);
+    const end = rest.findIndex((line) => /^##\s/.test(line));
+    return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+}
+
+/** The Epic family as the Epic branch and registered worktrees see it, falling back to the document checkout. */
+async function epicChildren(primaryRoot: string, epicPlanName: string, epic: PlanFrontMatter) {
+    const branch = String(epic.targetBranch || "").trim();
+    const family =
+        branch && (await isGitRepository(primaryRoot))
+            ? await checkoutPlanningTarget.prepareChildren(primaryRoot, branch, epicPlanName).catch(() => null)
+            : null;
+    return (family || (await checkoutPlanDocuments.open(primaryRoot).children(epicPlanName)))
+        .filter((child) => isPlannedChangeClassification(child.attrs.classification))
+        .sort(compareChildPlansByOrder);
+}
+
+/**
+ * Build the `### Epic Context` request section for a child of an Epic with its
+ * own branch. Returns null for a standalone Plan, a Sequence child, or an Epic
+ * without a branch, which keep the ordinary review.
+ */
+export async function loadEpicReviewContext(
+    projectRoot: string,
+    childPlanName: string,
+    childAttrs: Partial<PlanFrontMatter> | undefined,
+): Promise<EpicReviewContext | null> {
+    const epicPlanName = typeof childAttrs?.parentPlan === "string" ? childAttrs.parentPlan.trim() : "";
+    if (!epicPlanName) return null;
+    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+    const epic = (await checkoutPlanLocations.inspect(primaryRoot, epicPlanName)).plan;
+    if (!epic || !hasEpicBranch(epic.attrs)) return null;
+    const objective = markdownSection(epic.markdown, "Objective") || "(The Epic has no Objective section.)";
+    const siblings = (await epicChildren(primaryRoot, epicPlanName, epic.attrs)).map((child) => {
+        const marker = child.name === childPlanName ? " ← this Plan" : "";
+        const summary = child.attrs.summary ? `: ${child.attrs.summary}` : "";
+        return `- ${child.name} (${child.attrs.status})${summary}${marker}`;
+    });
+    return {
+        epicPlanName,
+        section: [
+            "### Epic Context",
+            "",
+            `This Plan is one child of the Epic ${epicPlanName}. Review only whether this child's work is correct for this`,
+            "child's Plan. Work a sibling owns is not a finding. Record anything only the assembled Epic can show as",
+            "`integrationNotes`, or leave them out.",
+            "",
+            "#### Epic Objective",
+            "",
+            objective,
+            "",
+            "#### Children",
+            "",
+            ...(siblings.length ? siblings : ["- (none listed)"]),
+        ].join("\n"),
+    };
+}
+
+/** Place one child's notes in the Epic's managed Verification Plan subsection. */
+export function withIntegrationNotes(
+    markdown: string,
+    childPlanName: string,
+    notes: ReadonlyArray<EpicIntegrationNote>,
+): string {
+    return withEpicChildBlock(
+        markdown,
+        "integration-notes",
+        childPlanName,
+        notes.map((note) => `- ${note.check}${note.where ? ` (${note.where})` : ""}`),
+    );
+}
+
+/** Rebuild the Epic projection from the authoritative child in this checkout. */
+export async function syncEpicChildPlanDeviations(checkoutRoot: string, childPlanName: string): Promise<string | null> {
+    const child = await checkoutPlanDocuments.open(checkoutRoot).load(childPlanName);
+    // Epic projections belong on the inherited delivery branch.
+    if (child?.attrs.inheritEpicTargetBranch === false) return null;
+    const epicPlanName = child?.attrs.parentPlan?.trim();
+    if (!epicPlanName) return null;
+    const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
+    if (!epic) throw new Error(`Parent Plan ${epicPlanName} is unavailable for the child deviation projection.`);
+    if (!isEpicPlan(epic.attrs)) return null;
+
+    const next = withEpicChildBlock(
+        epic.markdown,
+        "child-plan-deviations",
+        childPlanName,
+        readPlanDeviations(child?.attrs.planDeviations).map((entry, index) =>
+            formatPlanDeviationForPrompt(entry, index + 1),
+        ),
+    );
+    if (next === epic.markdown) return null;
+    try {
+        await writePlanMarkdownWithRevisionLocked(
+            checkoutRoot,
+            epicPlanName,
+            epic.path,
+            next,
+            epic.revision,
+            "generated-epic-projection",
+        );
+    } catch (error) {
+        if (error instanceof SharedPlanLockError) return null;
+        throw error;
+    }
+    return `docs/plans/${epicPlanName}.md`;
+}
+
+/**
+ * Write a child reviewer's Integration Notes into its Epic. Nothing to note
+ * writes nothing. Returns the Epic-relative description of what changed, or
+ * null when nothing was written.
+ */
+export async function recordIntegrationNotes(
+    checkoutRoot: string,
+    epicPlanName: string,
+    childPlanName: string,
+    notes: ReadonlyArray<EpicIntegrationNote> | undefined,
+): Promise<string | null> {
+    if (!notes || notes.length === 0) return null;
+    const epic = await checkoutPlanDocuments.open(checkoutRoot).load(epicPlanName);
+    if (!epic) return null;
+
+    const next = withIntegrationNotes(epic.markdown, childPlanName, notes);
+    if (next === epic.markdown) return null;
+    try {
+        await writePlanMarkdownWithRevisionLocked(
+            checkoutRoot,
+            epicPlanName,
+            epic.path,
+            next,
+            epic.revision,
+            "generated-epic-projection",
+        );
+    } catch (error) {
+        // A shared Epic is written through collaboration; the notes stay in the review result instead.
+        if (error instanceof SharedPlanLockError) return null;
+        throw error;
+    }
+    return `docs/plans/${epicPlanName}.md`;
+}

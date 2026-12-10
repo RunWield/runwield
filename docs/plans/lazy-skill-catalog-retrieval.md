@@ -4,7 +4,7 @@ classification: "PLANNED_CHANGE"
 complexity: "MEDIUM"
 summary: "Keep skill names and mandatory triggers resident while retrieving relevant descriptions and bodies through a deterministic skill catalog."
 affectedPaths:
-    - "src/shared/session/session.ts"
+    - "packages/session-runtime/native-session.ts"
     - "src/shared/session/SYSTEM_PROMPT_TEMPLATE.md"
     - "packages/session-runtime/session-context-report.ts"
     - "packages/tools/registry.ts"

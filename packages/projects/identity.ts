@@ -223,9 +223,12 @@ interface GitIdentityConfig {
 // Cache only Git's parsing of exact bytes. Every access still checks the current file,
 // checkout binding, launch owner, and home record; no identity decision is retained.
 const parsedIdentityConfigs = new Map<string, GitIdentityConfig>();
-function identityConfig(cwd: string, file: string): GitIdentityConfig {
-    if (!regularFile(file)) throw new Error(`Missing Project Git config: ${file}`);
-    const content = readFileSync(file);
+function identityConfig(cwd: string, file: string, preloadedContent?: Buffer): GitIdentityConfig {
+    let content = preloadedContent;
+    if (!content) {
+        if (!regularFile(file)) throw new Error(`Missing Project Git config: ${file}`);
+        content = readFileSync(file);
+    }
     const key = `${process.env.PATH}\0${content.toString("base64")}`;
     const cached = parsedIdentityConfigs.get(key);
     if (cached) return cached;
@@ -309,8 +312,14 @@ function linkedCheckoutIds(common: string): string[] {
     }
     return entries.flatMap((entry) => {
         if (!entry.isDirectory()) return [];
-        const checkoutId = checkoutIdAt(join(directory, entry.name));
-        return checkoutId ? [checkoutId] : [];
+        try {
+            const checkoutId = checkoutIdAt(join(directory, entry.name));
+            return checkoutId ? [checkoutId] : [];
+        } catch (error) {
+            // Git can remove a sibling's ID after checkoutIdAt checks the file but before it reads it.
+            if (error instanceof Error && missing(error)) return [];
+            throw error;
+        }
     });
 }
 function registeredRepository(
@@ -395,6 +404,130 @@ function recoverPrimaryMarker(
     }
     return recovered;
 }
+export type StandardGitCheckout =
+    { kind: "not-git" } | { kind: "git"; root: string; common: string; admin: string; configBytes: Buffer };
+
+const GIT_OVERRIDE_ENV_VARS = [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+] as const;
+
+function hasStandardGitAdminDirs(common: string): boolean {
+    return (
+        lstatSync(join(common, "objects"), { throwIfNoEntry: false })?.isDirectory() === true &&
+        lstatSync(join(common, "refs"), { throwIfNoEntry: false })?.isDirectory() === true
+    );
+}
+
+/**
+ * Resolve standard Git worktree directories from live filesystem metadata without spawning Git.
+ * Returns `null` for any non-standard, overridden, bare, symlinked, or ambiguous layout so Git resolves it.
+ */
+export function resolveStandardGitCheckout(cwd: string): StandardGitCheckout | null {
+    for (const name of GIT_OVERRIDE_ENV_VARS) {
+        if (process.env[name]) return null;
+    }
+    const cwdStat = lstatSync(cwd);
+    const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
+    for (let ancestor = cwd; ; ancestor = dirname(ancestor)) {
+        const ancestorStat = lstatSync(ancestor);
+        if (ancestorStat.dev !== cwdStat.dev) return null;
+        const gitPath = join(ancestor, ".git");
+        const gitStat = lstatSync(gitPath, { throwIfNoEntry: false });
+        if (!gitStat) {
+            if (lstatSync(join(ancestor, "HEAD"), { throwIfNoEntry: false })) return null;
+            if (dirname(ancestor) === ancestor) return { kind: "not-git" };
+            continue;
+        }
+        if (gitStat.isSymbolicLink()) return null;
+        if (currentUid !== null && (ancestorStat.uid !== currentUid || gitStat.uid !== currentUid)) return null;
+        let admin: string;
+        let common: string;
+        if (gitStat.isDirectory()) {
+            admin = gitPath;
+            common = gitPath;
+            if (
+                !lstatSync(join(admin, "HEAD"), { throwIfNoEntry: false })?.isFile() ||
+                !hasStandardGitAdminDirs(common)
+            ) {
+                return null;
+            }
+        } else if (gitStat.isFile()) {
+            const gitdirMatch = /^gitdir:[ \t]+([^\r\n]+)\r?\n?$/.exec(readFileSync(gitPath, "utf8"));
+            if (!gitdirMatch || gitdirMatch[1] !== gitdirMatch[1].trim()) return null;
+            try {
+                admin = realpathSync(resolve(ancestor, gitdirMatch[1]));
+            } catch {
+                return null;
+            }
+            const adminStat = lstatSync(admin, { throwIfNoEntry: false });
+            if (!adminStat || !adminStat.isDirectory() || adminStat.isSymbolicLink()) return null;
+            if (currentUid !== null && adminStat.uid !== currentUid) return null;
+            if (!lstatSync(join(admin, "HEAD"), { throwIfNoEntry: false })?.isFile()) return null;
+            const commondirPath = join(admin, "commondir");
+            const commondirStat = lstatSync(commondirPath, { throwIfNoEntry: false });
+            if (!commondirStat) {
+                common = admin;
+            } else if (commondirStat.isFile() && !commondirStat.isSymbolicLink()) {
+                const target = readFileSync(commondirPath, "utf8").replace(/\r?\n$/, "");
+                if (!target || target.includes("\r") || target.includes("\n")) return null;
+                try {
+                    common = realpathSync(resolve(admin, target));
+                } catch {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+            const commonStat = lstatSync(common, { throwIfNoEntry: false });
+            if (!commonStat || !commonStat.isDirectory() || commonStat.isSymbolicLink()) return null;
+            if (currentUid !== null && commonStat.uid !== currentUid) return null;
+            if (!hasStandardGitAdminDirs(common)) return null;
+        } else {
+            return null;
+        }
+        const configPath = join(common, "config");
+        const configStat = lstatSync(configPath, { throwIfNoEntry: false });
+        if (!configStat || !configStat.isFile() || configStat.isSymbolicLink()) return null;
+        const configBytes = readFileSync(configPath);
+        const configText = configBytes.toString("latin1");
+        if (
+            /^\s*(?:worktree|worktreeconfig)\b/im.test(configText) ||
+            /^\s*bare\s*(?:=\s*(?:true|yes|on|1)|$|[#;])/im.test(configText) ||
+            /^\s*\[include/im.test(configText)
+        ) {
+            return null;
+        }
+        return { kind: "git", root: ancestor, common, admin, configBytes };
+    }
+}
+
+function nonGitEvidence(cwd: string): IdentityEvidence {
+    let root = cwd;
+    for (let ancestor = cwd; ; ancestor = dirname(ancestor)) {
+        if (regularFile(join(ancestor, ".wld-project.json"))) {
+            root = ancestor;
+            break;
+        }
+        if (dirname(ancestor) === ancestor) break;
+    }
+    const marker = markerAt(join(root, ".wld-project.json"));
+    return {
+        cwd,
+        root,
+        marker,
+        projectId: marker?.projectId ?? null,
+        repositoryId: marker?.repositoryId ?? null,
+        checkoutId: marker?.checkoutId ?? null,
+        remote: null,
+    };
+}
+
 function hasGitDirectory(path: string): boolean {
     if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR || process.env.GIT_WORK_TREE) return true;
     for (let ancestor = path; ; ancestor = dirname(ancestor)) {
@@ -413,47 +546,41 @@ function hasGitDirectory(path: string): boolean {
 function evidence(path: string, context: ProjectLaunchContext): IdentityEvidence {
     const cwd = realpathSync(path);
     if (!lstatSync(cwd).isDirectory()) throw new Error("Project root must be a directory");
-    // A non-repository exit is distinguished from other Git failures by filesystem evidence.
-    const probe = hasGitDirectory(cwd)
-        ? spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], {
-              encoding: "utf8",
-              timeout: 10000,
-          })
-        : { status: 1, stdout: "", stderr: "not a git repository", error: undefined };
-    if (probe.error) throw probe.error;
-    if (probe.status !== 0 && !probe.stderr.includes("not a git repository"))
-        throw new Error(`Cannot inspect Project Git directory: ${probe.stderr}`);
-    const directories = probe.stdout.trim().split("\n");
-    // Newlines in a checkout path make the combined response ambiguous; ask each path separately then.
-    const combined = probe.status === 0 && directories.length === 3;
-    let root =
-        probe.status === 0
-            ? realpathSync(combined ? directories[0] : git(cwd, ["rev-parse", "--show-toplevel"])!)
-            : cwd;
-    if (probe.status !== 0) {
-        for (let ancestor = cwd; ; ancestor = dirname(ancestor)) {
-            if (regularFile(join(ancestor, ".wld-project.json"))) {
-                root = ancestor;
-                break;
-            }
-            if (dirname(ancestor) === ancestor) break;
-        }
+    const fast = resolveStandardGitCheckout(cwd);
+    if (fast?.kind === "not-git") return nonGitEvidence(cwd);
+    let root: string;
+    let common: string;
+    let admin: string;
+    let marker: IdentityMarker | null;
+    let preloadedConfig: Buffer | undefined;
+    if (fast?.kind === "git") {
+        root = fast.root;
+        common = fast.common;
+        admin = fast.admin;
+        marker = markerAt(join(root, ".wld-project.json"));
+        preloadedConfig = fast.configBytes;
+    } else {
+        // A non-repository exit is distinguished from other Git failures by filesystem evidence.
+        const probe = hasGitDirectory(cwd)
+            ? spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], {
+                  encoding: "utf8",
+                  timeout: 10000,
+              })
+            : { status: 1, stdout: "", stderr: "not a git repository", error: undefined };
+        if (probe.error) throw probe.error;
+        if (probe.status !== 0 && !probe.stderr.includes("not a git repository"))
+            throw new Error(`Cannot inspect Project Git directory: ${probe.stderr}`);
+        if (probe.status !== 0) return nonGitEvidence(cwd);
+        const directories = probe.stdout.trim().split("\n");
+        // Newlines in a checkout path make the combined response ambiguous; ask each path separately then.
+        const combined = directories.length === 3;
+        root = realpathSync(combined ? directories[0] : git(cwd, ["rev-parse", "--show-toplevel"])!);
+        marker = markerAt(join(root, ".wld-project.json"));
+        common = realpathSync(resolve(cwd, combined ? directories[1] : git(cwd, ["rev-parse", "--git-common-dir"])!));
+        admin = realpathSync(resolve(cwd, combined ? directories[2] : git(cwd, ["rev-parse", "--git-dir"])!));
     }
-    const marker = markerAt(join(root, ".wld-project.json"));
-    if (probe.status !== 0)
-        return {
-            cwd,
-            root,
-            marker,
-            projectId: marker?.projectId ?? null,
-            repositoryId: marker?.repositoryId ?? null,
-            checkoutId: marker?.checkoutId ?? null,
-            remote: null,
-        };
-    const common = realpathSync(resolve(cwd, combined ? directories[1] : git(cwd, ["rev-parse", "--git-common-dir"])!));
-    const admin = realpathSync(resolve(cwd, combined ? directories[2] : git(cwd, ["rev-parse", "--git-dir"])!));
     const file = join(common, "config");
-    const { projectId, repositoryId, remote } = identityConfig(cwd, file);
+    const { projectId, repositoryId, remote } = identityConfig(cwd, file, preloadedConfig);
     const checkoutId = checkoutIdAt(admin);
     if (repositoryId !== null) requireId(repositoryId, "Git repository ID");
     if (!projectId && repositoryId) throw new Error("Git repository binding has no Project ID");

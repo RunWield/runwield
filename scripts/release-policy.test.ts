@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { match as assertMatch } from "node:assert/strict";
 import { load } from "js-yaml";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 
 interface ReleaseStep {
     name?: string;
@@ -40,7 +40,7 @@ function checkout(job: ReleaseJob): ReleaseStep {
 }
 
 test("release prompt starts with the three release choices before policy discovery", async () => {
-    const prompt = await fsReadFile(new URL("../src/prompt-templates/release.md", import.meta.url), "utf8");
+    const prompt = await fsReadFile(new URL("../packages/bundled-assets/prompt-templates/release.md", import.meta.url), "utf8");
     const choiceIndex = prompt.indexOf("What kind of release operation should I run?");
     const discoveryIndex = prompt.indexOf("Discover the repository's release policy");
 
@@ -114,7 +114,7 @@ test("recovery qualifies immutable tagged product with current workflow tooling"
     assertStringIncludes(script(jobs["golden-shards"]), "runner=scripts/run-tests.js");
     assertStringIncludes(
         script(jobs["golden-shards"]),
-        'bun "$runner" --isolated src/ui/tui/testing src/ui/tui/golden-scenarios',
+        'bun "$runner" --isolated "$tui/testing" "$tui/golden-scenarios"',
     );
     assertStringIncludes(script(jobs["release-check"]), "--runtime bun --binary-only");
     assertStringIncludes(

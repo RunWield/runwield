@@ -10,8 +10,8 @@ affectedPaths:
     - "src/shared/work-records/generation.js"
     - "src/shared/work-records/published-source.ts"
     - "src/shared/work-records/supersession.ts"
-    - "src/shared/workflow/package-publication.ts"
-    - "src/shared/workflow/validation-publication.ts"
+    - "packages/plans/checkout-publication.ts"
+    - "packages/workflow/validation-publication.ts"
     - "src/shared/plan-package-store.ts"
     - "src/cmd/wr/index.ts"
     - "src/shared/settings.js"
@@ -170,7 +170,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   exact retained-source generation, eligibility, retries and proof-dependent approval after delivery.
 - `src/shared/work-records/supersession.ts` and the relevant layout owner — shared native record locks and recoverable
   relationships across linked checkouts, with no lock-path split between admitted callers.
-- `src/shared/workflow/package-publication.ts`, `publication-machine.ts`, `validation-publication.ts`,
+- `packages/plans/checkout-publication.ts`, `publication-machine.ts`, `validation-publication.ts`,
   `validation-host-recorder.ts` and `src/shared/plan-package-store.ts` — prepared record retention, one immutable copies
   payload, post-proof canonical settlement and durable failed/pending recording references.
 - `src/cmd/wr/index.ts` and shared Work Record tool adapters — import/retrieval wiring through explicit internal
@@ -243,7 +243,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 inventory. These new suites are implementation deliverables, not tests claimed to exist or pass now:
 
 ```sh
-bun scripts/run-tests.js src/shared/work-records/package-store.test.ts src/shared/work-records/package-import.test.ts src/shared/work-records/package-index.test.ts src/shared/workflow/package-work-record-delivery.integration.test.ts src/shared/workflow/package-work-record-recovery.test.ts
+bun scripts/run-tests.js test-support/integration/work-records/package-store.test.ts test-support/integration/work-records/package-import.test.ts test-support/integration/work-records/package-index.test.ts test-support/integration/workflow/package-work-record-delivery.integration.test.ts test-support/integration/workflow/package-work-record-recovery.test.ts
 ```
 
 - **`package-store.test.ts`:** exercise real admitted read/write/list/replace and supersession from linked checkouts.
@@ -290,7 +290,7 @@ bun scripts/run-tests.js src/shared/work-records/package-store.test.ts src/share
 Focused preservation suites (existing files):
 
 ```sh
-bun scripts/run-tests.js src/shared/work-records/work-records.test.js src/shared/work-records/supersession.test.ts src/shared/work-records/auto-generation.test.ts src/shared/work-records/passive-index.test.ts src/shared/work-records/remote-index.test.ts src/shared/work-records/package-published-source.test.ts src/shared/workflow/validation-work-record-handoff.test.ts src/shared/workflow/package-publication.integration.test.ts src/shared/workflow/package-publication-recovery.test.ts src/shared/workflow/publication-index-recovery.test.ts src/cmd/wr/index.test.ts
+bun scripts/run-tests.js src/shared/work-records/work-records.test.js test-support/integration/work-records/supersession.test.ts test-support/integration/work-records/auto-generation.test.ts test-support/integration/work-records/passive-index.test.ts test-support/integration/work-records/remote-index.test.ts test-support/integration/work-records/package-published-source.test.ts test-support/integration/workflow/validation-work-record-handoff.test.ts test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-publication-recovery.test.ts test-support/integration/workflow/publication-index-recovery.test.ts src/cmd/wr/index.test.ts
 bun run seams:check
 ```
 

@@ -26,7 +26,14 @@ import type {
     ValidationRecoveryResult,
 } from "@runwield/plans/controller-state";
 
-import type { TriageMeta, ValidationPosition, ValidationProgressRecord, ValidationWorkflowState } from "./state.ts";
+import type { ExecutionSetupInteraction } from "./execution-setup.ts";
+import type {
+    ActiveExecutionWorkflow,
+    TriageMeta,
+    ValidationPosition,
+    ValidationProgressRecord,
+    ValidationWorkflowState,
+} from "./state.ts";
 import type { ValidationInteractionType } from "./validation-policy.ts";
 
 export type ValidationReviewerIdentity = ValidationHostIdentity & {
@@ -470,6 +477,31 @@ export interface ValidationLocalCIOptions {
 /** Execute the CI command and report its outcome. */
 export interface ValidationLocalCIPort<Options extends ValidationLocalCIOptions = ValidationLocalCIOptions> {
     run(args: Options): Promise<ValidationLocalCIResult>;
+}
+
+/** Host presentation and managed Session evidence for checkout execution preparation. */
+export interface ExecutionPreparationHost {
+    readonly cwd: string;
+    readonly setupInteraction: ExecutionSetupInteraction;
+    assertLive(): void;
+    getActiveWorkflow(): ActiveExecutionWorkflow | null;
+    setActiveWorkflow(workflow: ActiveExecutionWorkflow): void;
+    setWorkflowContext(details: { planName: string; triageMeta: Partial<PlanFrontMatter> }): void;
+    recordPlanAssociation(details: {
+        planId: string;
+        planName: string;
+        purpose: "execution";
+        reviewOperationId?: string;
+        reviewAttemptId?: string;
+    }): void;
+    emitStatus(message: string, level: "info" | "warning"): void;
+    requestInteraction(request: ExecutionPreparationDecision): Promise<ValidationInteractionResponse>;
+}
+
+interface ExecutionPreparationDecision {
+    type: "select";
+    prompt: string;
+    options: { value: string; label: string }[];
 }
 
 /** Severity of status published by validation. */

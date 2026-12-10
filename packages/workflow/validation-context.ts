@@ -1,0 +1,190 @@
+import { validationHostEvidence } from "./validation-host-evidence.ts";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { BasicPlanEvent, PlanHumanReviewMetadata, PlanStatus } from "@runwield/plans/lifecycle";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+
+/**
+ * @module workflow/validation-context
+ * Phase-context resolution and shared lifecycle helpers for the
+ * session-independent engine.
+ *
+ * `resolvePhaseContext` turns a loop call into the concrete execution facts a phase
+ * runs against; the front-matter readers and the lifecycle recorder are the engine's
+ * read/write surface onto the durable Plan.
+ */
+
+import { extractYaml } from "@runwield/parsing/front-matter";
+import { recordValidationLifecycleEvent } from "./validation-lifecycle.ts";
+import { workflowValidationContext } from "./validation-execution-context.ts";
+import {
+    normalizeLedger,
+    readValidationReviewState,
+    type SemanticRoundState,
+    type ValidationPhaseName,
+    type ValidationWorkflowState,
+} from "./state.ts";
+import type { PhaseContext, ValidationLoopArgs, ValidationPhaseResult } from "./validation-types.ts";
+import { emitHalted } from "./validation-feedback.ts";
+import { buildValidationUserMessage, executionRoles } from "./decisions.ts";
+
+export async function resolvePhaseContext(
+    args: ValidationLoopArgs,
+): Promise<{ kind: "ok"; context: PhaseContext } | { kind: "blocked"; result: ValidationPhaseResult }> {
+    const projectRoot = getProjectRoot(args);
+    if (checkoutPlanAccess.requiresWorkflow(projectRoot))
+        return await checkoutPlanAccess.withWorkflow(projectRoot, args.planName, () => resolvePhaseContext(args));
+    const activeWorkflow = args.session.getActiveWorkflow();
+    const resolution = await workflowValidationContext.resolve({
+        projectRoot,
+        planName: args.planName,
+        triageMeta: args.triageMeta,
+        explicitContext: args.executionContext,
+        activeWorkflow,
+    });
+    if (resolution.kind === "blocked") {
+        // Say it out loud. This path used to record the failure and return, emitting
+        // nothing: the workflow ended mid-run with no message, which is the exact
+        // shape of a strand — the user watches an Agent finish and then nothing
+        // happens, ever.
+        emitHalted(
+            args,
+            buildValidationUserMessage({ kind: "context_blocked", planName: args.planName }),
+            resolution.message,
+        );
+        await recordValidationLifecycleEvent(
+            args,
+            projectRoot,
+            "validation_failed",
+            args.triageMeta.status as PlanStatus | undefined,
+            resolution.message,
+        );
+        return {
+            kind: "blocked",
+            result: { kind: "failed", planName: args.planName, projectRoot, reason: resolution.message },
+        };
+    }
+    const context = resolution.context;
+    const policyAgent = activeWorkflow?.executionAgent || args.executionContext?.executionAgent;
+    const executionAgent = executionRoles.isPlanPolicyOwner(policyAgent) ? policyAgent : "engineer";
+    const workflowBase: ValidationWorkflowState = {
+        ...(activeWorkflow || {}),
+        planName: args.planName,
+        triageMeta: args.triageMeta,
+        executionAgent,
+        ...(activeWorkflow?.projectRoot || context.projectRoot !== args.session.cwd
+            ? { projectRoot: context.projectRoot }
+            : {}),
+        executionCwd: context.executionCwd,
+        validationContinuation: true,
+        ...(context.executionMode === "worktree"
+            ? {
+                  executionMode: "worktree",
+                  baselineTree: context.baselineTree,
+                  worktreeId: context.worktreeId,
+                  worktreeBranch: context.worktreeBranch,
+                  ...(context.worktreeBaseBranch ? { worktreeBaseBranch: context.worktreeBaseBranch } : {}),
+                  worktreeBaseRef: context.worktreeBaseRef,
+              }
+            : { executionMode: "non_git_in_place", nonGitInPlace: true }),
+    };
+    return {
+        kind: "ok",
+        context: {
+            args,
+            projectRoot: context.projectRoot,
+            executionContext: context,
+            baselineTree: context.executionMode === "worktree" ? context.baselineTree : undefined,
+            executionCwd: context.executionCwd,
+            executionAgent,
+            worktreeId: context.executionMode === "worktree" ? context.worktreeId : undefined,
+            worktreeBranch: context.executionMode === "worktree" ? context.worktreeBranch : undefined,
+            worktreeBaseBranch: context.executionMode === "worktree" ? context.worktreeBaseBranch : undefined,
+            worktreeBaseRef: context.executionMode === "worktree" ? context.worktreeBaseRef : undefined,
+            nonGitInPlace: context.executionMode === "non_git_in_place",
+            workflowBase,
+        },
+    };
+}
+
+export function getProjectRoot(args: ValidationLoopArgs): string {
+    const activeWorkflow = args.session.getActiveWorkflow();
+    const projectRoot = activeWorkflow?.projectRoot || args.executionContext?.projectRoot || args.session.cwd;
+    if (!projectRoot) throw new Error("runValidationLoop: hostedSession or active workflow projectRoot is required");
+    return projectRoot;
+}
+
+export function readSemanticRoundState(args: ValidationLoopArgs, context: PhaseContext): SemanticRoundState {
+    const activeWorkflow = context.workflowBase;
+    const durableReview = readValidationReviewState(args.validationCheckpoint || args.triageMeta.validationCheckpoint);
+    if (durableReview) {
+        return {
+            semanticRound: durableReview.semanticRound,
+            reviewLedger: durableReview.reviewLedger,
+            repairBaselineTree: durableReview.repairBaselineTree,
+            lastRepairReport: durableReview.lastRepairReport || "",
+        };
+    }
+    return {
+        semanticRound: validationHostEvidence.reviewer.readLegacyRound(args.triageMeta),
+        reviewLedger: normalizeLedger(activeWorkflow.reviewLedger),
+        repairBaselineTree:
+            typeof activeWorkflow.repairBaselineTree === "string" ? activeWorkflow.repairBaselineTree : "",
+        lastRepairReport: typeof activeWorkflow.lastRepairReport === "string" ? activeWorkflow.lastRepairReport : "",
+    };
+}
+
+export function hasFinalHumanReviewDecision(meta: Partial<PlanFrontMatter>): boolean {
+    return (
+        meta.humanReviewDecision === "approved" ||
+        meta.humanReviewDecision === "skipped" ||
+        meta.humanReviewDecision === "not_required"
+    );
+}
+
+export function preserveValidationContinuationState(args: ValidationLoopArgs, context: PhaseContext): void {
+    // Resolving a phase temporarily clears the active workflow while it verifies
+    // the execution context. A successful boundary is still the same execution:
+    // semantic review needs its Plan/worktree identity even when this is the first
+    // pass and there is no repair ledger yet. Restoring only workflows that happened
+    // to carry repair metadata stranded ordinary CI -> review transitions at the
+    // session cwd with no active owner.
+    args.session.setActiveWorkflow({ ...context.workflowBase });
+}
+
+export function readHumanReviewMetadata(meta: Partial<PlanFrontMatter>): PlanHumanReviewMetadata {
+    return {
+        humanReviewMode: meta.humanReviewMode || "none",
+        humanReviewDecision: meta.humanReviewDecision || "not_required",
+        humanReviewedAt: typeof meta.humanReviewedAt === "string" ? meta.humanReviewedAt : null,
+    };
+}
+
+/**
+ * The phase that owns the status a lifecycle event moves a Plan to.
+ *
+ * Returns nothing for events that do not resolve to a validation phase — the
+ * terminal ones, whose position is cleared rather than moved.
+ */
+export function phaseForRecordedStatus(event: BasicPlanEvent): ValidationPhaseName | undefined {
+    switch (event) {
+        case "mechanical_validation_passed":
+            return "semantic";
+        case "semantic_review_passed":
+            return "delivery";
+        case "mechanical_validation_failed":
+        case "semantic_review_feedback":
+        case "validation_failed":
+            return "mechanical";
+        default:
+            return undefined;
+    }
+}
+
+export function getPlanAttrs(planContent: string): Partial<PlanFrontMatter> {
+    try {
+        const parsed = extractYaml(planContent) as { attrs?: Partial<PlanFrontMatter> };
+        return parsed.attrs || {};
+    } catch {
+        return {};
+    }
+}

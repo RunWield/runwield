@@ -6,9 +6,9 @@ import process from "node:process";
  * Generate a human-reviewable Router judgement CSV from extracted Router decisions.
  */
 
-import { parseArgs } from "../src/shared/cli-args.ts";
+import { parseArgs } from "../apps/cli/args.ts";
 import { dirname, join } from "node:path";
-import { getHomeDir } from "../src/constants.ts";
+import { getHomeDir } from "@runwield/resources/home";
 import {
     type CsvRow,
     indexRowsByDecisionId,

@@ -5,16 +5,26 @@ import { projects, type ProjectId } from "@runwield/projects";
 import { workflowActivityRoots } from "@runwield/plans/workflow-observations";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readWorkflowActivity } from "./activity.ts";
-import type { ExecutionStartOptions } from "../../src/shared/workflow/execution-start.ts";
+import type { ExecutionStartOptions } from "./execution-start.ts";
+import type { ImplementationCompletionHost } from "./implementation-checkpoint.ts";
 import { observeWorkflowAttempt, readWorkflowSource, inspectExecutionCheckout } from "./workflow-source.ts";
 import type { ProjectWorkflows, StartWorkflowOptions, Workflow, WorkflowPreparation } from "./index.ts";
 import type { HostedResumeAttemptOptions, WorkflowAttempt } from "./attempt.ts";
 import { WorkflowProjectBinding } from "./workflow-project.ts";
 
-interface HostedStartWorkflowOptions extends StartWorkflowOptions {
-    hostedSession?: ExecutionStartOptions["hostedSession"];
+type HostedStartWorkflowOptions = StartWorkflowOptions &
+    SavedStartApproval &
+    (SessionStartBinding | { hostedSession?: never; executionHost?: never });
+
+interface SavedStartApproval {
     reviewOperationId?: string;
+    sequenceReview?: ExecutionStartOptions["sequenceReview"];
     expectedControllerEvidence?: string;
+}
+
+interface SessionStartBinding {
+    hostedSession: ImplementationCompletionHost;
+    executionHost: NonNullable<ExecutionStartOptions["host"]>;
 }
 
 export interface HostWorkflow extends Workflow {
@@ -63,7 +73,7 @@ export function openHostProjectWorkflows(
                         };
                     }),
                 async startOrResume(options = {}) {
-                    options.hostedSession?.getManagedOperationCapability?.()?.assertLive();
+                    options.executionHost?.assertLive();
                     return await project.run(async (cwd) => {
                         const source = await readWorkflowSource(cwd, planId);
                         if (!source) throw new Error(`Plan not found: ${planId}`);
@@ -77,9 +87,8 @@ export function openHostProjectWorkflows(
                         const checkoutPath = hasRecordedExecution ? source.registryRoot : options.executionCheckout;
                         if (!checkoutPath) throw new Error("Starting execution requires the host's admitted checkout.");
                         const checkout = inspectExecutionCheckout(checkoutPath, projectId, projectCheckout);
-                        const { createExecutionStartPorts, startActiveExecutionWorkflow } =
-                            await import("../../src/shared/workflow/execution-start.ts");
-                        options.hostedSession?.getManagedOperationCapability?.()?.assertLive();
+                        const { startActiveExecutionWorkflow } = await import("./execution-start.ts");
+                        options.executionHost?.assertLive();
                         const selection = await checkoutPlanAccess.select(
                             checkout.cwd,
                             source.location.planName,
@@ -89,16 +98,16 @@ export function openHostProjectWorkflows(
                         const start = () =>
                             startActiveExecutionWorkflow({
                                 packageSelection: selection,
-                                hostedSession: options.hostedSession,
+                                host: options.executionHost,
                                 expectedRevision: options.expectedRevision,
                                 reviewOperationId: options.reviewOperationId,
+                                sequenceReview: options.sequenceReview,
                                 expectedControllerEvidence: options.expectedControllerEvidence,
                                 collaborationStyle: options.collaborationStyle,
                                 collaborationRecommendation: options.collaborationRecommendation,
                                 cwd: checkout.cwd,
                                 planName: source.location.planName,
                                 expectedPlanId: planId,
-                                ports: createExecutionStartPorts(),
                             });
                         const state =
                             source.localReservationId && selection && hasRecordedExecution

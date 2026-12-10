@@ -1,9 +1,9 @@
 import { delimiter } from "node:path";
 import { spawn } from "node:child_process";
 import { captureScriptProcess, waitForScriptExit } from "./script-process.ts";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 import { test } from "node:test";
-import { getCwd } from "../src/constants.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     chmod as fsChmod,
     mkdir as fsMkdir,
@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
 // The command intentionally refuses to run off macOS.

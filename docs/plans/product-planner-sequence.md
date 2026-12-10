@@ -7,15 +7,15 @@ affectedPaths:
     - "packages/agents/"
     - "packages/tools/definitions/"
     - "src/plan-store/"
-    - "src/shared/workflow/"
+    - "packages/workflow/"
     - "src/shared/session/"
     - "src/tools/plan-written.ts"
     - "src/cmd/load-plan/"
-    - "src/ui/review/"
-    - "src/ui/workspace/react/PlanReviewSurface.tsx"
-    - "src/ui/workspace/routes/api/"
+    - "packages/browser-review/"
+    - "packages/browser-review/react/PlanReviewSurface.tsx"
+    - "apps/workspace/routes/api/"
     - "src/agent-definitions/"
-    - "src/skills/prototype/"
+    - "packages/bundled-assets/skills/prototype/"
     - ".gitmodules"
     - "third_party/plannotator"
     - "third_party/plannotator-revision.txt"
@@ -240,7 +240,7 @@ the user, not to the file list.
 
 - `packages/plans/` and `src/plan-store/` — prototype artifact operations and the product record behind the public store
   interface; one lifecycle-policy eligibility rule; prototypes excluded from delivery copies and Shared Spaces.
-- `src/ui/review/plan-review.ts`, `PlanReviewSurface.tsx`, feedback types and review handlers — expose retained HTML and
+- `packages/browser-review/plan-review.ts`, `PlanReviewSurface.tsx`, feedback types and review handlers — expose retained HTML and
   carry typed revision/state annotations through the existing owner conversation.
 - `.gitmodules`, `third_party/plannotator` pin, `package.json`/`bun.lock`, and Plannotator-backed review code — pin and
   adapt to a fork commit with two upstream options (resource restrictions,
@@ -248,11 +248,11 @@ the user, not to the file list.
   [PR #4032](https://github.com/backnotprop/plannotator/pull/4032)). Reuse the HTML viewer and bridge without adopting
   its server or live-app mode. No Plannotator source is edited inside RunWield. **Owner decision:** contribute them upstream from `gandazgul/plannotator` and build now on a fork
   integration branch that carries both. The first child owns the pin; return to upstream after both merge.
-- `src/cmd/load-plan/`, `src/shared/workflow/execution-start.ts`, `packages/tools/definitions/`, and
+- `src/cmd/load-plan/`, `packages/workflow/execution-start.ts`, `packages/tools/definitions/`, and
   `src/tools/plan-written.ts` — route by product phase; separate product outcomes; explicit technical submission.
 - `packages/agents/` (role IDs, registry, definitions, delegated roles) — selectable Product Planner, feasibility role,
   and Ideator/Planner/Architect handoff guidance. Router is unchanged.
-- `src/skills/prototype/` and document formats — distinguish retained Plan Prototypes from disposable scratch experiments
+- `packages/bundled-assets/skills/prototype/` and document formats — distinguish retained Plan Prototypes from disposable scratch experiments
   and product drafts from execution-ready technical Plans.
 - `docs/domain-language.md`, owning Core/Workspace capabilities, and affected ADRs — document delivered changes with
   their child, without promoting shared prototype review or a hosted store driver.

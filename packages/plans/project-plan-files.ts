@@ -22,6 +22,7 @@ import {
     changesReviewedInput,
     definitionHash,
     reviewInputWithDefinition,
+    reviewPackageDocumentsEvidence,
     type PackageReviewChange,
     type ReviewDocumentEquivalence,
     type ReviewInputComparison,
@@ -58,6 +59,7 @@ import {
 import {
     projectRetainedExecutionPlan,
     readRetainedExecutionPlan,
+    RetainedExecutionUnavailableError,
     type RetainedExecutionRead,
 } from "./retained-execution.ts";
 import {
@@ -226,6 +228,7 @@ async function prepareWorkflowUpdate(
         "order",
         "frontend",
         "devServerHmr",
+        "inheritEpicTargetBranch",
         "tickets",
         "supersedes",
         "planDeviations",
@@ -650,6 +653,19 @@ function forOwner(identity: ProjectStoreIdentity) {
         };
     }
 
+    /**
+     * List a Plan whose original execution is gone from its package, so one lost
+     * execution cannot hide every other Plan. Reading that Plan still reports the loss.
+     */
+    async function readListedPlan(target: PackagePlanTarget, selection?: PackageReadSelection) {
+        try {
+            return (await readGeneration(target, selection)).loaded;
+        } catch (error) {
+            if (!(error instanceof RetainedExecutionUnavailableError)) throw error;
+            return await projectPackage(identity, await selectPackage(identity, target, selection));
+        }
+    }
+
     /** Check and retain the package inputs owned by the lifecycle event. */
     async function prepareLifecycleEvidence(
         target: PackagePlanTarget,
@@ -752,10 +768,9 @@ function forOwner(identity: ProjectStoreIdentity) {
     async function readResourceCatalog() {
         const catalog = await listPlanPackages(identity);
         const resources = await Promise.all(
-            catalog.packages.map(async (entry) => {
-                const { loaded } = await readGeneration({ planId: entry.metadata.planId });
-                return resourceFields(loaded, entry.metadata);
-            }),
+            catalog.packages.map(async (entry) =>
+                resourceFields(await readListedPlan({ planId: entry.metadata.planId }), entry.metadata),
+            ),
         );
         return {
             resources: resources.sort(comparePlansForList),
@@ -796,7 +811,7 @@ function forOwner(identity: ProjectStoreIdentity) {
             const plans = await Promise.all(
                 catalog.packages.map(async ({ metadata: { name } }) => ({
                     name,
-                    ...(await readGeneration(name, selection)).loaded,
+                    ...(await readListedPlan(name, selection)),
                 })),
             );
             return plans.sort(comparePlansForList);
@@ -884,6 +899,20 @@ function forOwner(identity: ProjectStoreIdentity) {
         },
         reviewInputDocumentsRevision: (input: PackageWorkflowInput) => reviewInputDocumentsRevision(identity, input),
         reviewWorkflowRevision,
+        async observeReviewDocuments(target: PackagePlanTarget, selection: PackageReadSelection) {
+            return reviewPackageDocumentsEvidence(await requiredReviewPackages(await select(target, selection)));
+        },
+        /** Freeze the current exact bytes for a Sequence whose approved meaning still matches. */
+        async captureSequenceExecutionInput(
+            target: PackagePlanTarget,
+            selection: PackageReadSelection,
+            approved: PackageWorkflowInput,
+        ): Promise<PackageWorkflowInput> {
+            await assertInput(target, selection, approved, { kind: "markdown" });
+            const live = reviewPackageDocumentsEvidence(await requiredReviewPackages(await select(target, selection)));
+            const retained = await reviewInputDocumentsRevision(identity, approved);
+            return live.exact === retained ? approved : await captureReviewInput(target, selection);
+        },
         captureManagedReviewInput: (
             target: PackagePlanTarget,
             selection: PackageReadSelection,

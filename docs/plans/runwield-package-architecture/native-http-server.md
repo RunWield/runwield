@@ -52,4 +52,4 @@ and shut down the listener.
 
 [Implementation](../../../packages/resources/http-server.ts) ·
 [Listener tests](../../../packages/resources/http-server.test.ts) ·
-[Unix socket review test](../../../src/ui/workspace/server/review-host.test.ts)
+[Unix socket review test](../../../packages/browser-review/server/review-host.test.ts)

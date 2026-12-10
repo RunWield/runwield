@@ -4,6 +4,8 @@ export {
     isProjectId,
     parseProjectId,
     ProjectIdentityEntryRequired,
+    resolveStandardGitCheckout,
+    type StandardGitCheckout,
     type HomeProjectOwner,
     type HomeProjectRegistration,
     type ProjectCloneChoice,

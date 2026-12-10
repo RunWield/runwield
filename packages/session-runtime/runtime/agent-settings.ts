@@ -4,8 +4,8 @@ import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
 import { drainSessionCompactionMetrics } from "../recording/pi.ts";
 import { recordManualModelSelection } from "../session-agent-selection.ts";
-import { switchActiveAgent } from "../../../src/shared/session/agent-switching.ts";
-import { runIsolatedAgentSession } from "./isolated-agent.ts";
+import { switchActiveAgent } from "../active-agent.ts";
+import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";
@@ -596,7 +596,7 @@ export class RuntimeAgentSettings {
 
     async activateSessionAgent(
         hostedSession: import("../host.ts").HostedSession,
-        options: import("../../../src/shared/session/agent-switching.ts").AgentSwitchOptions,
+        options: import("../active-agent.ts").AgentSwitchOptions,
     ) {
         let pendingCreation = this.managedOperations.getPendingCreationProof(hostedSession.id);
         if (!pendingCreation && this.lifecycle.hasPendingProject(hostedSession.id)) {

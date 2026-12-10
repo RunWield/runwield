@@ -1,6 +1,6 @@
 import { captureScriptProcess } from "./script-process.ts";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
-import { getCwd } from "../src/constants.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { getCwd } from "@runwield/resources/home";
 import {
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import process from "node:process";
-import { assertEquals, assertThrows } from "../src/testing/assertions.ts";
+import { assertEquals, assertThrows } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { parseRunnerArguments, selectTestShard } from "./run-tests.ts";
 import { mergeTestTimings, orderTestsByTiming, readTestTimings, writeTestTimings } from "./test-timings.ts";
@@ -22,12 +22,12 @@ test("test runner parses scheduling controls without passing them to Deno", () =
         "--timings-file",
         ".ci-cache/golden-timings.json",
         "--isolated",
-        "src/ui/tui/testing",
+        "apps/tui/testing",
     ]);
 
     assertEquals(parsed.failFast, true);
     assertEquals(parsed.timingsFile?.endsWith(join(".ci-cache", "golden-timings.json")), true);
-    assertEquals(parsed.rest, ["--isolated", "src/ui/tui/testing"]);
+    assertEquals(parsed.rest, ["--isolated", "apps/tui/testing"]);
 });
 
 test("historical timings schedule slow files first and place new files near the median", () => {

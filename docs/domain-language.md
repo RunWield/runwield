@@ -872,7 +872,7 @@ cleared when validation ends, review reopens, or the implementation attempt is r
 state
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
-on the shared engine (`src/shared/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
+on the shared engine (`packages/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
 command runner also work without a Session. Core binds the live HostedSession. Workflow composes the host that runs
 without a Session and returns typed reviewer, repair, decision, and Recorder requests. Matching reports and answers
 resume from the Validation Checkpoint through the delivery gates. _Avoid_: Second validation implementation,

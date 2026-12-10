@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { isPlanId, type PlanId } from "@runwield/plan-storage-format";
 import type { ProjectId } from "@runwield/projects";
-import type { PlanReviewVersion, ProjectPlanReviewEventResult, SequenceReviewPresentation } from "./lifecycle.ts";
+import type {
+    PlanReviewVersion,
+    ProjectPlanReviewEventResult,
+    ReviewAnswerReference,
+    SequenceReviewPresentation,
+} from "./lifecycle.ts";
 import {
     decodeLegacyPlanReviewSource,
     sequenceReviewBody,
@@ -11,12 +16,16 @@ import {
     type SerializedPlanReviewVersion,
 } from "./live-review.ts";
 import type { SequenceReviewResult } from "./operation-receipts.ts";
+import type { PlanReviewOperationReference } from "./native-review-display.ts";
 import { checkoutPlanIdentity } from "./project-store-binding.ts";
 
-export interface InternalProjectPlanReviewEventResult extends ProjectPlanReviewEventResult {
+/** A committed review and the workflow handoff it authorized. */
+export interface AcceptedPlanReview extends ProjectPlanReviewEventResult {
     approvalControllerRevision?: number;
-    managedSequenceOperationId?: string;
+    nativeSequenceSubmission?: ReviewAnswerReference;
     sequence?: {
+        approvalReference?: PlanReviewOperationReference;
+        approvalMembers?: SequenceReviewResult["approvalMembers"];
         planId: string;
         planName: string;
         approval?: NonNullable<SequenceReviewResult["workflowOutcome"]>["approval"];
@@ -126,7 +135,7 @@ class RetainedPlanReviewVersions<Result> {
     }
 }
 
-export const retainedPlanReviewVersions = new RetainedPlanReviewVersions<InternalProjectPlanReviewEventResult>();
+export const retainedPlanReviewVersions = new RetainedPlanReviewVersions<AcceptedPlanReview>();
 
 /** Transfer the same prepared source through the private live Session connection. */
 export function serializePlanReviewVersion(reference: PlanReviewVersion): SerializedPlanReviewVersion | undefined {

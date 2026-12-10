@@ -4,7 +4,7 @@ import { mock, test } from "node:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { getModelRegistry } from "@runwield/pi-ai";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { parseDiffFiles } from "@runwield/workflow/review";

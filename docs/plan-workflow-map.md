@@ -4,7 +4,7 @@ This map covers routing, planning, execution, validation, publication, repair, r
 lifecycle and publication sections reflect the current implemented → reviewed → verified contract. Other paths retain
 source-level detail from the original 2026-09-07 inspection rooted at commit `a201fc19737471b1d8f57ab384bb4412d65309a2`.
 
-The [2026-09-07 transition audit](audits/2026-09-07-plan-workflow-transitions.md) preserves the original observations,
+The [2026-09-07 transition audit](https://github.com/RunWield/runwield/blob/c457a6cc1c9a2e533a31ed5c3c52a31b943d85ad/docs/audits/2026-09-07-plan-workflow-transitions.md) preserves the original observations,
 test limitations, and follow-up questions. Its audit labels below identify historical findings, not a claim that every
 finding still reproduces or has been fixed. A Plan, Work Record, prompt, or documentation claim is not evidence that a
 branch works; implementation and publication require their own checks and Git proof.
@@ -148,10 +148,10 @@ return approved/ready Plans to draft; formatting-only changes preserve status. R
 The queue, isolated question sends, and approval warning follow
 [Workspace Browser Plan review](prd/runwield-workspace-prd.md#browser-plan-review-and-workflow).
 
-Sources: [plan_written](../src/tools/plan-written.ts),
-[shared review decision](../src/plan-store/review.ts),
-[planning runner](../src/shared/workflow/planning-agent.ts),
-[decision interpreter](../packages/workflow/decisions.ts), [root handler](../src/shared/session/agent-handler.ts).
+Sources: [native Plan submission](plans/runwield-package-architecture/session-native-plan-submission.md),
+[checkout Plan review decisions](plans/runwield-package-architecture/checkout-plan-review.md),
+[planning runner](../packages/session-runtime/interactive-planning.ts),
+[decision interpreter](../packages/workflow/decisions.ts), [root handler](../packages/session-runtime/active-agent-handler.ts).
 
 ## E — Execution preparation, implementation, and Pair checkpoints
 
@@ -227,12 +227,12 @@ Frontend preflight fields are reports/metrics, not independent browser-test evid
 Execution runners and the managed semantic-repair continuation still await root-turn return before claiming completion.
 Some also acknowledge before the next durable checkpoint. See audit A2 and A4; do not copy that order into new paths.
 
-Sources: [Plan executor](../src/shared/workflow/plan-executor.ts),
-[execution start](../src/shared/workflow/execution-start.ts),
-[execution runner](../src/shared/workflow/engineer-runner.ts),
+Sources: [Plan executor](../packages/session-runtime/interactive-execution.ts),
+[execution start](../packages/workflow/execution-start.ts),
+[execution runner](../packages/session-runtime/execution-agent.ts),
 [implementation checkpoint](../packages/workflow/implementation-checkpoint.ts),
-[task_completed](../src/tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),
-[Plan Deviation tool](../src/tools/plan-deviation.ts),
+[task_completed](../packages/session-runtime/native-tools/task-completed.ts), [Pair tool](../packages/session-runtime/pair-checkpoint-tool.ts),
+[Plan Deviation tool](../packages/session-runtime/native-tools/plan-deviation.ts),
 [execution ownership and collaboration](../packages/workflow/execution-roles.ts).
 
 ## V0 — Validation owner and resume dispatch
@@ -264,11 +264,12 @@ The engine bounds one call to 12 phase dispatches. The outer stable-boundary wra
 loop. Operational exceptions preserve state and, where requested, the pending completion claim. Stale Plan/controller
 writes get bounded reload/retry; other exceptions produce a pause, not an inferred successful repair.
 
-Sources: [supervisor](../src/shared/workflow/validation-supervisor.ts),
-[engine](../src/shared/workflow/validation-engine.ts),
+Sources: [validation attempt ownership](../packages/workflow/validation-attempt.ts),
+[supervisor](../packages/workflow/validation-supervisor.ts),
+[engine](../packages/workflow/validation-engine.ts),
 [checkpoint construction and review-state recovery](../packages/workflow/validation-checkpoint.ts),
 [checkpoint format](../packages/plans/document-format/validation-checkpoint.ts),
-[context resolution](../src/shared/workflow/validation-context.ts),
+[context resolution](../packages/workflow/validation-context.ts),
 [execution identity validation](../packages/workflow/validation-execution-context.ts),
 [validation scope and candidate identity](../packages/workflow/validation-scope.ts).
 
@@ -309,12 +310,12 @@ invocation/session, then aborts and waits for the producer after the accepted co
 returning a message with a tool name. Normal no-tool returns settle paused. Abrupt loss while the adapter has written
 `awaiting_repair` has the separate recovery defect in V0.
 
-Sources: [mechanical phase](../src/shared/workflow/validation-mechanical.ts),
+Sources: [mechanical phase](../packages/workflow/validation-mechanical.ts),
 [Workflow CI command](../packages/workflow/validation-command.ts),
 [Session CI host](../packages/session-runtime/mechanical-validation.ts),
-[validation composition](../src/shared/workflow/validation.ts),
+[validation composition](../packages/session-runtime/interactive-validation.ts),
 [isolated event runner](../packages/session-runtime/agent-workflow-step.ts),
-[repair adapter](../src/shared/workflow/validation-session-adapter.ts).
+[repair adapter](../packages/session-runtime/validation-session-adapter.ts).
 
 ## V2 — Semantic review, corrections, repair, and round limit
 
@@ -369,11 +370,11 @@ rounds.
 The diff gate currently proves that a `review_diff` event occurred, not that the reviewer read all relevant code. `list`
 alone emits that event, and the Claude trust path can bypass it. See audit A5.
 
-Sources: [semantic phase and round runner](../src/shared/workflow/validation-semantic.ts),
-[review_complete](../src/tools/review-complete.ts), [diff tool](../packages/session-runtime/review-diff-tool.ts),
+Sources: [semantic phase and round runner](../packages/workflow/validation-semantic.ts),
+[review_complete](../packages/session-runtime/review-complete-tool.ts), [diff tool](../packages/session-runtime/review-diff-tool.ts),
 [review outcome](../packages/workflow/review-outcome.ts), [Review Issue ledger](../packages/workflow/review-ledger.ts),
 [managed repair continuation](../packages/session-runtime/runtime/workflows.ts),
-[repair receipt](../src/shared/workflow/validation-supervisor.ts).
+[repair receipt](../packages/workflow/validation-attempt.ts).
 
 ## H — Human code review and human-feedback repair
 
@@ -415,9 +416,9 @@ review. Non-Git in-place turns have no patch identity and always use repair, as 
 changes require a confirmed [Plan Deviation](prd/runwield-core-prd.md#plan-deviations). The code does not impose an
 automatic count limit on human-requested repairs.
 
-Sources: [human review](../src/shared/workflow/validation-human-review.ts),
-[final decision predicate](../src/shared/workflow/validation-context.ts),
-[feedback repair](../src/shared/workflow/validation-semantic.ts).
+Sources: [human review](../packages/workflow/validation-human-review.ts),
+[final decision predicate](../packages/workflow/validation-context.ts),
+[feedback repair](../packages/workflow/validation-semantic.ts).
 
 ## D — Delivery artifacts, target integration, publication, and cleanup
 
@@ -530,13 +531,13 @@ The saved remote repair path integrates the latest target before leased push. A 
 proves which history the integration contains. Neither proves that conflict resolution preserved behavior. Cleanup uses
 ancestry: a legitimate later target commit does not invalidate confirmed publication.
 
-Sources: [publication loop](../src/shared/workflow/validation-publication.ts),
+Sources: [publication loop](../packages/workflow/validation-publication.ts),
 [phase model](../packages/workflow/publication-attempt.ts),
 [stored publication and reconciliation](../packages/workflow/publication-machine.ts),
-[remote/local Git publication](../src/shared/isolated-publication.ts),
-[repair dispatch/finalization](../src/shared/workflow/validation-merge-repair.ts),
+[remote/local Git publication](../packages/workflow/isolated-publication.ts),
+[repair dispatch/finalization](../packages/workflow/validation-merge-repair.ts),
 [Git worktree operations](../packages/project-runtime/worktrees.ts),
-[QA/Work Record handoffs](../src/shared/workflow/validation-helpers.ts),
+[QA/Work Record handoffs](../packages/session-runtime/interactive-validation-handoffs.ts),
 [Recorder event consumer](../packages/session-runtime/work-record-recorder.ts).
 
 ## X — Epic decomposition and next-child continuation
@@ -578,9 +579,10 @@ parent resolution can produce the Epic record. Explicit `epic_done_enough` sets 
 child is delivered. An Epic with a branch stays reviewed after its integration gate until its checked commit reaches the
 recorded final target; `epic_publication_confirmed` then records verified.
 
-Sources: [Slicer tool and runner](../src/shared/workflow/workflow-slicer.ts),
-[child selection](../src/cmd/load-plan/plan-epic-flow.ts),
-[continuation resolver/runner](../src/shared/workflow/epic-continuation.ts),
+Sources: [Slicer tool and runner](../packages/session-runtime/slicer.ts),
+[child selection](../apps/cli/cmd/load-plan/plan-epic-flow.ts),
+[Workflow continuation resolver](../packages/workflow/epic-continuation.ts),
+[native continuation](../packages/session-runtime/interactive-epic-continuation.ts),
 [Session continuation](../packages/session-runtime/runtime/workflows.ts),
 [parent lifecycle handling](../packages/plans/lifecycle.ts),
 [automatic recording](../packages/workflow/work-record-recording.ts).
@@ -637,13 +639,13 @@ These are command/user paths. None needs to invent a missing agent completion fr
 | Archive/restore                                          | Explicit storage/history action with eligibility/recovery checks; no new validation or merge.                                                                              |
 | Cancellation / agent switch                              | Pause/release runtime ownership while retaining durable evidence; `/load-plan` reconstructs the next action.                                                               |
 
-Source: [load-plan dispatcher](../src/cmd/load-plan/index.ts),
-[direct review](../src/cmd/load-plan/plan-review-flow.ts),
-[readiness/execution actions](../src/cmd/load-plan/plan-execution.ts),
-[recovery menu](../src/cmd/load-plan/plan-recovery-flow.ts),
-[recovery actions](../src/cmd/load-plan/plan-recovery-actions.ts), [reset](../src/cmd/load-plan/plan-recovery-reset.ts),
-[hold](../src/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),
-[canonical actions](../src/plan-store/plan-actions.ts).
+Source: [load-plan dispatcher](../apps/cli/cmd/load-plan/index.ts),
+[direct review](../packages/session-runtime/direct-plan-review.ts),
+[readiness/execution actions](../packages/session-runtime/plan-execution.ts),
+[recovery menu](../apps/cli/cmd/load-plan/plan-recovery-flow.ts),
+[recovery actions](../apps/cli/cmd/load-plan/plan-recovery-actions.ts), [reset](../apps/cli/cmd/load-plan/plan-recovery-reset.ts),
+[hold](../apps/cli/cmd/load-plan/plan-hold.ts), [action evidence](../packages/workflow/plan-actions.ts),
+[canonical actions](../packages/workflow/plan-actions.ts).
 
 Direct review is available for draft, approved, and ready-for-work Plans with a valid execution policy,
 including Plans without custom shell checks. The old automatic Plan Amendment approval gate has been removed from the
@@ -658,9 +660,9 @@ attempts advisory `manual_qa_completed` checklist generation. There are no Plan 
 code-review gate, worktree publication, or automatic merge. Its counters are invocation-local; it is not the durable
 saved-Plan recovery model.
 
-Sources: [routing and initial completion](../src/shared/workflow/orchestrator.ts),
-[Quick Fix loop](../src/shared/workflow/validation-helpers.ts),
-[later root completion](../src/shared/session/agent-handler.ts).
+Sources: [routing and initial completion](../packages/session-runtime/interactive-routing.ts),
+[Quick Fix loop](../packages/session-runtime/interactive-validation-handoffs.ts),
+[later root completion](../packages/session-runtime/active-agent-handler.ts).
 
 ## Tool and backend coverage
 
@@ -687,8 +689,8 @@ Sources: [routing and initial completion](../src/shared/workflow/orchestrator.ts
 Sources: [tool events](../packages/workflow/events.ts),
 [Claude MCP bridge](plans/runwield-package-architecture/session-mcp-turn.md),
 [Claude execution](plans/runwield-package-architecture/session-claude-cli-execution.md),
-[delegation](../src/tools/delegate-agent.ts), [interview](../src/tools/user-interview.ts),
-[Init command](../src/tools/init-verification-command.ts).
+[delegation](../packages/session-runtime/native-tools/delegate-agent.ts), [interview](../packages/session-runtime/user-interview-tool.ts),
+[Init command](../apps/cli/cmd/init/verification-command.ts).
 
 ## Maintaining this map
 
@@ -701,5 +703,4 @@ another tool in the same batch, no completion tool, wrong invocation, rejected a
 **actual state written by the adapter**. For publication, test changed remote heads and conflicts in the real repair
 checkout. Checking that a returned message contains a tool name cannot establish any of these properties.
 
-Keep current mechanics here and date-specific failures in the audit. Update the audit date/commit after source changes;
-do not mark the linked task resolved from this document alone.
+Update this map when workflow behavior changes. Record a new regression in its owner’s tests and link the fix to the affected transition.

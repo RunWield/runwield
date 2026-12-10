@@ -115,7 +115,7 @@ for (const concurrency of [1, 2]) {
 }
 
 test("Bun direct tests are rejected before executing the body", { skip: !versions.bun }, async () => {
-    const result = await run(["test", "./src/shared/private-json-file.test.ts"], {
+    const result = await run(["test", "./test-support/integration/resources/private-json-file.test.ts"], {
         HOME: "",
         USERPROFILE: "",
         WLD_TEST_SANDBOX_HOME: "",

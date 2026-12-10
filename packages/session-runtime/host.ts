@@ -2,7 +2,7 @@
 
 import { getSessionManagerId, HostedSession } from "./hosted-session.ts";
 import type { ManagedSessionMetadata, MinimalSessionManagerLike } from "./hosted-session.ts";
-import type { RuntimeEventDraft } from "./events.ts";
+import type { SessionHostEventSink } from "./event-publication.ts";
 
 export { HostedSession };
 export type { RootAgentRebuildOptions, RootAgentRegistration, RootAgentTurnConfiguration } from "./root-agent.ts";
@@ -12,7 +12,6 @@ export type { NamedInvocationPayload, NamedInvocationSource } from "./named-invo
 export { recordExecutionWorkflowSnapshot } from "./execution-workflow-session.ts";
 export type { ManagedOperationCapability } from "./managed-operation.ts";
 export type {
-    ActiveInteractionRecord,
     AgentHandler,
     AgentTurnResult,
     DisposableLike,
@@ -23,6 +22,7 @@ export type {
     ThinkingLevel,
 } from "./hosted-session.ts";
 export { emitAssistantMessage, emitHostedSessionRuntimeEvent, emitSystemStatus } from "./event-publication.ts";
+export type { SessionHostEventSink, SessionRuntimeEventSink } from "./event-publication.ts";
 export { normalizeRuntimeUsage } from "./provider-usage.ts";
 export type { ProviderUsage } from "./provider-usage.ts";
 export {
@@ -31,14 +31,7 @@ export {
     supportsHostedSessionInteraction,
 } from "./interaction-broker.ts";
 
-/** Receives producer events before the runtime adds session identity and validates them. */
-export interface SessionRuntimeEventSink {
-    /** Receive one event draft from a hosted session. */
-    emit(event: RuntimeEventDraft): void;
-}
-
-/** Producer event destination supplied as a function or emitter. */
-export type SessionHostEventSink = SessionRuntimeEventSink | SessionRuntimeEventSink["emit"];
+export type { ActiveInteractionRecord } from "./interaction-broker.ts";
 
 /** Sets the ID source for sessions created without a supplied ID or manager identity. */
 export interface SessionHostOptions {

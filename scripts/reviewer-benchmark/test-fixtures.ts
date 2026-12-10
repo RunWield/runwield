@@ -3,7 +3,7 @@ import { parseDiffFiles } from "@runwield/workflow/review";
 import { cp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineGitFixture } from "../../src/shared/git-test-fixture.ts";
+import { defineGitFixture } from "../../test-support/git-test-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 
 export const corpusPath = fileURLToPath(new URL("../../evals/reviewer/", import.meta.url));

@@ -38,8 +38,16 @@ import {
 import { PlanNotFoundError } from "./store-errors.ts";
 import type { ProjectPlanReadAvailability } from "./store.ts";
 
+/** Neither the original execution directory nor a Git copy of its Plan remains. */
+export class RetainedExecutionUnavailableError extends Error {
+    constructor() {
+        super("Original execution Plan evidence is unavailable.");
+        this.name = "RetainedExecutionUnavailableError";
+    }
+}
+
 function unavailable(): never {
-    throw new Error("Original execution Plan evidence is unavailable.");
+    throw new RetainedExecutionUnavailableError();
 }
 
 async function inspectCheckoutPath(path: string) {
@@ -131,10 +139,11 @@ async function verifyWorktree(
     return actual.identity;
 }
 
-interface RetainedExecutionDocument extends PlanTextLoaded {
+export interface RetainedExecutionDocument extends PlanTextLoaded {
     readAvailability: ProjectPlanReadAvailability;
     pendingControllerRepairs: PendingControllerRepair[];
     projectRevision: string;
+    projectRevisionFor(documentRevision: string, controllerRevision: number): string;
     planName: string;
     /** A verified, unfinished original whose document is present in its checkout. */
     checkout?: ProjectIdentity;
@@ -279,9 +288,9 @@ export async function projectRetainedExecutionPlan(
             target?.parent.birthtimeNs.toString(),
             plan.path,
         ];
-        const projectRevisionFor = (documentRevision: string) =>
+        const projectRevisionFor = (documentRevision: string, controllerRevision = view.revision) =>
             createHash("sha256")
-                .update(JSON.stringify([...source, documentRevision, view.revision]))
+                .update(JSON.stringify([...source, documentRevision, controllerRevision]))
                 .digest("hex");
         return {
             selected,
@@ -290,6 +299,7 @@ export async function projectRetainedExecutionPlan(
                 ...plan,
                 body: splitPlanMarkdownBody(plan.markdown).body,
                 projectRevision: projectRevisionFor(plan.revision),
+                projectRevisionFor,
                 planName: live.planName,
                 checkout: writableCheckout,
                 attrs: effectivePlanLifecycleAttrs(plan.attrs, view.state, view.publicationConfirmed),

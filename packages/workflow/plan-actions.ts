@@ -1,4 +1,6 @@
 import type { PlanFrontMatter } from "@runwield/plans";
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import {
     getPlanLifecycleActionMetadata,
     samePlanWorktreeExpectation,
@@ -6,14 +8,23 @@ import {
     type PlanEventDetails,
     type PlanStatus,
     type PlanWorktreeExpectation,
-    type ProjectPlanLifecycleResult,
 } from "@runwield/plans/lifecycle";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
+import { StalePlanWriteError } from "@runwield/plans/store";
+import { RegisteredPlanDocumentUnavailableError } from "@runwield/plans/store-errors";
 import {
-    planActionStatus,
     loadPlanActionEvidence,
+    observePlanAction,
+    planActionAttemptExpectation,
+    planActionStatus,
+    readPlanActionCandidate,
+    sanitizePlanActionMessage,
     type PlanActionEvidence,
     type PlanActionRecovery,
 } from "@runwield/plans/workflow-observations";
+import { WorktreeRegistryAmbiguityError } from "@runwield/project-runtime/registry-inspection";
+import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 
 export type PlanActionName =
     | "move_status"
@@ -44,43 +55,6 @@ export type PlanActionResult =
     | { kind: "activation_unavailable"; message: string };
 
 const SETTLED_WORKTREE_STATUSES = new Set(["abandoned", "none"]);
-
-export const SAVED_APPROVAL_CHANGED =
-    "Plan approval was saved. Its reviewed revision is unavailable. Open the saved Plan to continue.";
-
-type ExpectedPlanActionEvidence = Pick<PlanActionEvidence, "planId" | "planName" | "revision" | "status"> &
-    Partial<Pick<PlanActionEvidence, "worktree" | "controllerEvidence">>;
-
-export type PlanActionEvidenceMismatch = "identity" | "revision" | "status" | "worktree" | "controller";
-
-/** Compare a fresh observation to accepted evidence. Older approvals can omit optional guards. */
-export function planActionEvidenceMismatch(
-    current: PlanActionEvidence,
-    expected: ExpectedPlanActionEvidence,
-): PlanActionEvidenceMismatch | undefined {
-    if (current.planId !== expected.planId || current.planName !== expected.planName) return "identity";
-    if (current.revision !== expected.revision) return "revision";
-    if (current.status !== expected.status) return "status";
-    if (expected.worktree && !samePlanWorktreeExpectation(current.worktree, expected.worktree)) return "worktree";
-    if (expected.controllerEvidence && current.controllerEvidence !== expected.controllerEvidence) return "controller";
-}
-
-/** Return only the still-current execution generation of an accepted approval. */
-export async function readApprovedExecutionEvidence(
-    cwd: string,
-    planName: string,
-    approved: ProjectPlanLifecycleResult &
-        Partial<Pick<PlanActionEvidence, "reviewOperationId" | "worktree" | "controllerEvidence">>,
-): Promise<PlanActionEvidence | undefined> {
-    const result = await loadPlanActionEvidence(cwd, approved.planId);
-    if (result.kind !== "success") return;
-    const expected = { ...approved, planName, status: "ready_for_work" };
-    if (!planActionEvidenceMismatch(result.evidence, expected))
-        return {
-            ...result.evidence,
-            ...(approved.reviewOperationId && { reviewOperationId: approved.reviewOperationId }),
-        };
-}
 
 export function validatePlanActionRequest(request: PlanActionRequest): string | null {
     if (!request.planId || !request.expectedRevision || !request.expectedStatus) {
@@ -167,4 +141,131 @@ export function planActionEvent(
         };
     }
     return { error: "Unknown lifecycle action." };
+}
+
+/** Prepare the journal and commit the Workflow's action through the public lifecycle. */
+export async function executePlanAction(projectRoot: string, request: PlanActionRequest): Promise<PlanActionResult> {
+    const invalid = validatePlanActionRequest(request);
+    if (invalid) return { kind: "invalid_action", message: invalid };
+    try {
+        await prepareWorktreeRegistry(projectRoot);
+        const candidate = await readPlanActionCandidate(projectRoot, request.planId);
+        if (candidate.kind !== "ok") return candidate;
+        const { registry, requiresOriginalCheckout, source } = candidate;
+        if (requiresOriginalCheckout && registry.live)
+            return {
+                kind: "recovery_required",
+                message: "Open the original execution checkout before applying this Plan action.",
+                entryIds: [registry.live.id],
+            };
+        if (
+            request.expectedWorktree.kind === "attempt" &&
+            (!registry.live ||
+                !samePlanWorktreeExpectation(request.expectedWorktree, planActionAttemptExpectation(registry.live)))
+        ) {
+            return {
+                kind: "recovery_required",
+                message:
+                    "The worktree attempt changed after this action loaded. Review recovery before mutating the Plan.",
+                entryIds: [request.expectedWorktree.id, ...(registry.live ? [registry.live.id] : [])],
+            };
+        }
+        await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, source.plan.planName);
+    } catch (error) {
+        let registry;
+        try {
+            registry = await readPlanActionWorktreeEvidence(projectRoot, request.planId);
+        } catch {
+            return {
+                kind: "invalid_action",
+                message: sanitizePlanActionMessage(error instanceof Error ? error.message : String(error)),
+            };
+        }
+        if (
+            error instanceof WorktreeRegistryAmbiguityError ||
+            error instanceof RegisteredPlanDocumentUnavailableError ||
+            registry.kind !== "ok" ||
+            registry.live
+        ) {
+            return {
+                kind: "recovery_required",
+                message: sanitizePlanActionMessage(
+                    registry.kind !== "ok"
+                        ? registry.message
+                        : error instanceof WorktreeRegistryAmbiguityError
+                          ? "Worktree registry evidence changed. Review recovery before continuing."
+                          : error instanceof Error
+                            ? error.message
+                            : String(error),
+                ),
+                entryIds: registry.kind !== "ok" ? registry.entryIds : registry.live ? [registry.live.id] : [],
+            };
+        }
+        return {
+            kind: "invalid_action",
+            message: sanitizePlanActionMessage(error instanceof Error ? error.message : String(error)),
+        };
+    }
+    const resolved = await observePlanAction(projectRoot, request.planId);
+    if (resolved.kind !== "ok") return resolved;
+    const { cwd, attrs, evidence: currentEvidence } = resolved;
+    const { planId, planName, status, revision, worktree } = currentEvidence;
+    if (revision !== request.expectedRevision || status !== request.expectedStatus) {
+        return {
+            kind: "refresh_required",
+            message: "Plan changed after this action loaded. Refresh the Plan and retry.",
+            evidence: currentEvidence,
+        };
+    }
+    const live = worktree.kind === "attempt" ? worktree : null;
+    if (request.expectedWorktree.kind === "none" && live) {
+        return {
+            kind: "recovery_required",
+            message: "A worktree attempt appeared after this action loaded. Review recovery before mutating the Plan.",
+            entryIds: [live.id],
+        };
+    }
+    if (request.expectedWorktree.kind === "attempt") {
+        if (!live) {
+            return {
+                kind: "recovery_required",
+                message: "The expected worktree attempt is no longer active. Review recovery before mutating the Plan.",
+                entryIds: [request.expectedWorktree.id],
+            };
+        }
+        if (!samePlanWorktreeExpectation(request.expectedWorktree, live)) {
+            return {
+                kind: "recovery_required",
+                message:
+                    "The worktree attempt changed after this action loaded. Review recovery before mutating the Plan.",
+                entryIds: [live.id, request.expectedWorktree.id],
+            };
+        }
+    }
+    const dispatch = planActionEvent(request, attrs);
+    if ("error" in dispatch) return { kind: "invalid_action", message: dispatch.error };
+    try {
+        await checkoutPlanLifecycle.applyObservedEvent(
+            cwd,
+            { planId, planName, status: attrs.status || "draft", revision },
+            dispatch.event,
+            dispatch.details,
+        );
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof StalePlanWriteError || message.includes("changed on disk")) {
+            return {
+                kind: "refresh_required",
+                message: "Plan changed before the lifecycle mutation committed. Refresh the Plan and retry.",
+                evidence: currentEvidence,
+            };
+        }
+        return {
+            kind: "invalid_action",
+            message: error instanceof PlanningNotStartedError ? error.message : sanitizePlanActionMessage(message),
+        };
+    }
+    const next = await loadPlanActionEvidence(projectRoot, planId);
+    if (next.kind !== "success") return next;
+    return { kind: "success", message: dispatch.message, evidence: next.evidence };
 }

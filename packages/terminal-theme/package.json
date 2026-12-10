@@ -1,0 +1,13 @@
+{
+    "name": "@runwield/terminal-theme",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./theme.ts"
+    },
+    "dependencies": {
+        "@earendil-works/pi-coding-agent": "1.6.0",
+        "@earendil-works/pi-tui": "1.6.0",
+        "@runwield/pi-ai": "workspace:*"
+    }
+}

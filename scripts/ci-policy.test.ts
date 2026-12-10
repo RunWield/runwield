@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -11,14 +11,14 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
 interface PackageConfig {
     scripts: Record<string, string>;
 }
 
-const GOLDEN_TUI_DIRS = ["src/ui/tui/golden-scenarios", "src/ui/tui/testing"];
+const GOLDEN_TUI_DIRS = ["apps/tui/golden-scenarios", "apps/tui/testing"];
 
 async function readPackageConfig(): Promise<PackageConfig> {
     return JSON.parse(await fsReadFile(new URL("../package.json", import.meta.url), "utf8")) as PackageConfig;
@@ -404,6 +404,28 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
     assertEquals(
         release.jobs["native-package-check"].strategy?.matrix.include?.map((entry) => entry.asset),
         ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"],
+    );
+});
+
+test("Windows portability selects the current checkout, live Session, and SSH test suites", async () => {
+    const steps = (await readGate("release-windows")).jobs.native.steps || [];
+    const script = steps.find((step) => step.run?.includes("checkout_test="))?.run || "";
+    assertStringIncludes(
+        script,
+        'checkout_test=$(test_path packages/projects/checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")',
+    );
+    assertStringIncludes(script, '"$checkout_test"');
+    assertStringIncludes(
+        script,
+        "$(test_path packages/session-runtime/live/connection.test.ts src/shared/session/live-session-connection.test.ts)",
+    );
+    assertStringIncludes(
+        script,
+        "$(test_path packages/session-runtime/live/projection.test.ts src/shared/session/live-session-events.test.ts)",
+    );
+    assertStringIncludes(
+        script,
+        "$(test_path apps/cli/cmd/remote/entry-isolation.test.ts src/shared/remote/entry-isolation.test.ts)",
     );
 });
 

@@ -9,10 +9,10 @@ affectedPaths:
     - "src/plan-store/"
     - "src/tools/registry.ts"
     - "src/tools/plan-written.ts"
-    - "src/tools/delegate-agent.ts"
-    - "src/shared/workflow/execution-start.ts"
+    - "packages/session-runtime/native-tools/delegate-agent.ts"
+    - "packages/workflow/execution-start.ts"
     - "src/cmd/load-plan/"
-    - "src/ui/workspace/react/PlanReviewSurface.tsx"
+    - "packages/browser-review/react/PlanReviewSurface.tsx"
     - "docs/domain-language.md"
     - "docs/prd/runwield-core-prd.md"
     - "docs/prd/runwield-workspace-prd.md"
@@ -211,16 +211,16 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
 
 - `packages/agents/role-ids.ts`, `registry.ts`, `definitions/product-planner.md` — canonical selectable Agent.
 - `packages/agents/isolated.ts` (`DelegatedRoleId`, role table), `definitions/subagent-definitions/roles/`,
-  `src/tools/delegate-agent.ts` — bounded feasibility review with an enforced read-only authority ceiling.
+  `packages/session-runtime/native-tools/delegate-agent.ts` — bounded feasibility review with an enforced read-only authority ceiling.
 - `packages/plans/` (record types, package format with the `product` key, `lifecycle.ts` eligibility policy, `store.ts`)
   and `src/plan-store/` (`packages.ts` metadata and the `product_accepted` milestone, `index.ts` exports, `review.ts`, `sequence-review.ts`, `events.ts`, `workflows.ts`) — the product record, four
   named commands, and one enforced rule.
 - `packages/tools/definitions/product-plan.ts` and `plan-written.ts`, `src/tools/registry.ts`, `src/tools/plan-written.ts`
   — separate product review outcomes and explicit technical submission through `withPlanSubmission`.
-- `src/cmd/load-plan/`, `src/shared/workflow/execution-start.ts`, `src/shared/attached/coordinator.ts` — route by product
+- `src/cmd/load-plan/`, `packages/workflow/execution-start.ts`, `packages/connect/coordinator.ts` — route by product
   phase and confirm each entry point reaches a guarded store command.
 - Session workflow event/dispatch and saved review-reference modules — continue/save, destination persistence, stale-event handling.
-- `src/ui/review/plan-review.ts`, `PlanReviewSurface.tsx`, review decision API/types — product-specific acceptance and stage display.
+- `packages/browser-review/plan-review.ts`, `PlanReviewSurface.tsx`, review decision API/types — product-specific acceptance and stage display.
 - Ideator, Planner, Architect, Slicer and Engineer guidance as needed, document formats, and handoff prompts — accepted
   intent stays available through technical planning, decomposition, implementation, and AI review.
 - Core/Workspace PRDs, the root PRD's Plan description, transient proposal, `docs/domain-language.md`, `docs/plan-lifecycle.md`, and
@@ -297,8 +297,8 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
   and verify A remains approved. Change only the prototype reference or Product Agreement and verify execution is blocked
   while A's original text/references remain inspectable. Include `revise`/`editBody` attempts to drop the record, code-fence headings,
   stale tabs, and restart. A boolean or a whole-Plan hash cannot pass these tests.
-- Add a parameterized integration suite `src/shared/workflow/product-execution-guards.integration.test.ts`; run
-  `bun scripts/run-tests.ts src/shared/workflow/product-execution-guards.integration.test.ts src/cmd/load-plan/index.integration.test.ts`.
+- Add a parameterized integration suite `test-support/integration/workflow/product-execution-guards.integration.test.ts`; run
+  `bun scripts/run-tests.ts test-support/integration/workflow/product-execution-guards.integration.test.ts apps/cli/cmd/load-plan/index.integration.test.ts`.
   Exercise real boundaries: `applySharedPlanReviewDecision`, manual Plan actions and `recordPlanEvent`,
   `prepareApprovedPlanForWork`, `plan-executor`, `startActiveExecutionWorkflow`, resume, Sequence review, and attached
   coordinator execution requests. Test product phase, accepted technical phase, missing/malformed evidence, mismatched
@@ -324,7 +324,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
   both technical destinations, restart after save, and finish technical submission followed by ordinary review. Verify
   product approval and technical stage are distinct, actions work by keyboard, and narrow-screen controls remain usable.
   Capture screenshots, console errors, and the dispatched Agent/state evidence; a screenshot alone does not prove guards.
-- Run `bun scripts/run-tests.ts src/ui/workspace/react/plan-review-behavior.test.tsx src/ui/workspace/plan-workflow-gates.integration.test.ts src/ui/workspace/plan-workflow-resume.integration.test.ts`.
+- Run `bun scripts/run-tests.ts apps/workspace/react/plan-review-behavior.test.tsx apps/workspace/plan-workflow-gates.integration.test.ts apps/workspace/plan-workflow-resume.integration.test.ts`.
   Preserve review chat without forced revisions, technical approve-for-later/run, ordinary Epic slicing, Sequence review,
   existing Plan sharing, cancellation, and replan worktree preservation. No existing behavior is retired for ordinary
   technical Plans. Verify PRD scenarios, glossary, lifecycle/ADR guidance, and live references agree; shared prototype

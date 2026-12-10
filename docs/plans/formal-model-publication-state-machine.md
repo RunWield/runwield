@@ -14,7 +14,7 @@ affectedPaths:
     - "packages/workflow/publication-format/index.ts"
     - "src/shared/isolated-publication.ts"
     - "src/shared/worktree-registry.ts"
-    - "src/shared/workflow/validation-publication.ts"
+    - "packages/workflow/validation-publication.ts"
 devServerCommand: null
 devServerUrl: null
 devServerHmr: null
@@ -36,7 +36,7 @@ and [Delivery and publication](../prd/runwield-core-prd.md#delivery-and-publicat
 requirements. [ADR-015](../adr/015-proof-bearing-publication-state-machine.md) defines the design.
 
 Example-based tests cover one crash per run at 12 fixed boundaries
-(`src/shared/workflow/publication-machine-local.e2e.test.ts`, `publication-machine-remote.e2e.test.ts`) plus a failure
+(`test-support/integration/workflow/publication-machine-local.e2e.test.ts`, `publication-machine-remote.e2e.test.ts`) plus a failure
 matrix. They do not explore two crashes, crashes combined with a moving target branch, or two publishers combined
 with a crash. A model checker explores all of those interleavings within small bounds.
 
@@ -218,7 +218,7 @@ is Go, the follow-up Plan adds a reference from ADR-015 to the model.
 
 - `.github/workflows/pr.yml` "Restore Snip binary" step — the pattern for caching a pinned external binary.
 - `scripts/script-process.ts` `captureScriptProcess` — for running `fizz` from the check script.
-- `src/shared/workflow/publication-machine-test-helpers.ts` `CRASH_BOUNDARIES` — the 12 crash boundaries. Every
+- `test-support/integration/workflow/publication-machine-test-helpers.ts` `CRASH_BOUNDARIES` — the 12 crash boundaries. Every
   boundary must map to a crash point in the model.
 - `packages/workflow/publication-runtime.ts` `EFFECT_FIELDS` — which evidence each phase writes.
 
@@ -228,7 +228,7 @@ is Go, the follow-up Plan adds a reference from ADR-015 to the model.
   archives. The checksums match the published archives.
 - `formal/publication/publication.fizz` models the variant chosen in `model-variant`. It holds the state, actions,
   and environment events listed in Approach. Each action has a comment that names the source function it abstracts.
-- Each of the 12 `CRASH_BOUNDARIES` in `src/shared/workflow/publication-machine-test-helpers.ts` maps to a crash point
+- Each of the 12 `CRASH_BOUNDARIES` in `test-support/integration/workflow/publication-machine-test-helpers.ts` maps to a crash point
   in the model. `formal/README.md` has a table of that mapping.
 - The model's registry write refuses a stale revision, as `updatePublication` in `src/shared/worktree-registry.ts`
   does, and two publishers can race on it.

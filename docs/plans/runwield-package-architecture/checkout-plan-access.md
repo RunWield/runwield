@@ -34,7 +34,7 @@ use its stored approval operation and attempt. Attached retains that approval wi
 Runtime follows the branch's original association or its matching predecessor-to-execution handoff, including after dispatch. Newly issued retained in-place
 handoffs carry the controller's stable attempt ID in both carriers. Canonical attempts keep their package
 reservation ID, and retained Git executions keep their verified worktree ID. No bulk reset, migration, or cleanup is
-needed. [Retained approval receipts](../../../src/plan-store/approval-readiness.ts) ·
+needed. [Retained approval readiness](checkout-plan-review.md#readiness-and-execution) ·
 [Session execution snapshots](../../../packages/session-runtime/execution-workflow-session.ts)
 
 ## Plans interface

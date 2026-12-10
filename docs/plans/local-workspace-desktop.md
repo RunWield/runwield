@@ -3,12 +3,12 @@ planId: "ef41ec9b-f1ff-4184-aeb1-56c22224469e"
 classification: "PROJECT"
 complexity: "HIGH"
 affectedPaths:
-    - "src/acp/"
+    - "packages/acp/"
     - "src/cmd/acp/"
     - "src/shared/session/"
-    - "src/shared/owner-coordination/"
-    - "src/ui/workspace/"
-    - "src/ui/design-system/"
+    - "packages/owner-coordination/"
+    - "apps/workspace/"
+    - "packages/design-system/"
     - "package.json"
     - "scripts/"
     - "docs/prd/runwield-workspace-prd.md"
@@ -72,10 +72,10 @@ The Plan share server is not retired, migrated, or replaced by this Epic.
 
 Source inspected on 2026-11-01:
 
-1. `src/ui/workspace/static/workspace-shell.ts`, React surfaces, and Astro pages use HTTP APIs and server-provided
+1. `packages/browser-review/static/workspace-shell.ts`, React surfaces, and Astro pages use HTTP APIs and server-provided
    data. `components/OwnerDashboard.astro` streams dashboard updates directly. A shared React library alone will not
    remove host coupling; composition, data access, and subscriptions need a common client boundary.
-2. `src/ui/workspace/routes/owner-session-api.ts` reaches `WorkspaceSessionContinuationService` in
+2. `apps/workspace/routes/owner-session-api.ts` reaches `WorkspaceSessionContinuationService` in
    `server/session-continuation.ts`. Its constructor calls `createSessionRuntime` with the coordination store and owns
    live operations, retained Sessions, listeners, and background work. That runtime ownership moves into `wld`.
 3. `server/owner-plan-actions.ts` calls Core Plan actions and manages operation receipts, generation checks, and writer
@@ -93,8 +93,8 @@ Source inspected on 2026-11-01:
 
 Additional retirement findings, checked during this review:
 
-- `src/ui/review/review-launcher.ts` calls `startReviewWorkspaceServer`, which creates `createReviewWorkspaceApp`
-  in `src/ui/workspace/server.ts`. This is a token-scoped review host, not the full owner workbench. TUI, Connect,
+- `packages/browser-review/review-launcher.ts` calls `startReviewWorkspaceServer`, which creates `createReviewWorkspaceApp`
+  in `apps/workspace/server.ts`. This is a token-scoped review host, not the full owner workbench. TUI, Connect,
   standalone Code Review, and external ACP review links use this path. Review-only support can survive workbench removal.
 - Shared Plan links use `/p/<spaceId>` URLs from `@runwield/plans/plan-server` and a separate remote collaboration
   host. They are not owner-workbench routes. Their removal or migration is a separate product decision.
@@ -232,15 +232,15 @@ justify shipping speculative services, mock authentication, remote transport imp
 ## Expected Change Surface
 
 - `src/acp/`, `src/cmd/acp/` — protocol handlers, negotiation, workbench extensions, process lifetime, compatibility.
-- `src/shared/session/`, `src/shared/owner-coordination/`, and existing Plan/workflow owners — reusable authoritative
+- `src/shared/session/`, `packages/owner-coordination/`, and existing Plan/workflow owners — reusable authoritative
   workbench services extracted from the UI server, without replacing storage and lifecycle policy.
-- `src/ui/workspace/server/`, `routes/`, `components/`, `browser/`, `static/`, and Astro pages — extract shared
+- `apps/workspace/server/`, `routes/`, `components/`, `browser/`, `static/`, and Astro pages — extract shared
   composition and runtime services; remove standalone local workbench hosting after desktop cutover. Preserve
   standalone review and artifact/document hosting and assets. Shared dependencies must keep the out-of-scope Plan
   share server working.
 - New shared ACP client and desktop boundaries — exact paths follow the first contract slice; `src/ui/desktop/` is
   the proposed desktop package, not an existing implementation.
-- `src/ui/design-system/`, `docs/design-system.md` — reuse existing primitives; any necessary new desktop pattern
+- `packages/design-system/`, `docs/design-system.md` — reuse existing primitives; any necessary new desktop pattern
   enters the shared system with documentation.
 - `package.json`, Bun locks, existing build/release scripts and CI — explicit Electron build and platform artifacts.
 - Workspace/ACP/root PRDs, applicable accepted ADRs, proposed ADR-020, `docs/domain-language.md`, and user
@@ -252,10 +252,10 @@ justify shipping speculative services, mock authentication, remote transport imp
 
 ## Reuse Opportunities
 
-- Existing Workspace components and `src/ui/design-system/` for workbench UX, themes, documents, editors, and diffs.
+- Existing Workspace components and `packages/design-system/` for workbench UX, themes, documents, editors, and diffs.
 - `packages/acp/server.ts`, `event-mapper.ts`, `interaction-mapper.ts`, and `session-map.ts` for standard protocol behavior.
 - `packages/session-runtime/index.ts` and file Session stores for turns, writer ownership, persistence, and recovery.
-- `src/shared/workflow/plan-actions.ts` and current Plan-store services for revision-checked workflow operations.
+- `packages/workflow/plan-actions.ts` and current Plan-store services for revision-checked workflow operations.
 - Existing Workspace receipt/generation checks, moved behind their authoritative boundary rather than duplicated.
 - `scripts/compile-command.ts`, existing compiled-runtime qualification, and packaging/release conventions.
 - `defineGitFixture` and `makeValidationProjectRoot` for real repository/Plan fixtures; subprocess/provider boundaries
@@ -267,9 +267,9 @@ Prerequisite: the Bun version in the checkout’s root `.bun-version` and `bun r
 `scripts/bun-test-files.json` when required. Existing relevant commands include:
 
 ```sh
-bun scripts/run-tests.ts src/acp/server.test.ts src/acp/managed-session.integration.test.ts
-bun scripts/run-tests.ts src/ui/workspace/workspace-session-ux.test.tsx src/ui/workspace/workspace-plan-review.integration.test.ts src/ui/workspace/workspace-code-review.integration.test.ts
-bun scripts/run-tests.ts src/ui/workspace/workspace-renderer-lifecycle.test.ts src/ui/workspace/workspace-operation-memory.test.ts
+bun scripts/run-tests.ts apps/cli/cmd/acp/server.test.ts apps/cli/cmd/acp/managed-session.integration.test.ts
+bun scripts/run-tests.ts apps/workspace/workspace-session-ux.test.tsx apps/workspace/workspace-plan-review.integration.test.ts apps/workspace/workspace-code-review.integration.test.ts
+bun scripts/run-tests.ts apps/workspace/workspace-renderer-lifecycle.test.ts apps/workspace/workspace-operation-memory.test.ts
 bun run workspace:check
 bun run doc-links:check
 ```

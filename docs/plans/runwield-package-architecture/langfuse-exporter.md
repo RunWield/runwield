@@ -5,7 +5,7 @@
 worker's public entry. Core dynamically imports that file from the approved installation. The package uses Web APIs
 for HTTP, hashing, and deadlines and ships without runtime dependencies. Core and the exporter each declare the
 structural contract so a copied installation can load independently of the host source. [Manifest](../../../packages/langfuse-exporter/package.json) ·
-[Entry](../../../packages/langfuse-exporter/exporter.ts) · [Worker](../../../src/shared/workflow/metrics-exporter-worker.ts)
+[Entry](../../../packages/langfuse-exporter/exporter.ts) · [Worker](../../../apps/cli/metrics-export/metrics-exporter-worker.ts)
 
 ## Extension and driver
 
@@ -26,25 +26,25 @@ structural contract so a copied installation can load independently of the host 
   package version, and approval time. Core checks that identity when resolving the installed entry and again before
   dispatch. Removing a package removes its saved code approvals. Approval identifies an installation by those fields
   and grants executable trust. The worker isolates call failures and has access to the host process's capabilities.
-  [Installer](../../../src/cmd/install/index.ts) · [Inventory and approval](../../../src/shared/extensions/metrics-exporter.ts)
+  [Installer](../../../apps/cli/cmd/install/index.ts) · [Inventory and approval](../../../packages/workflow/metrics-exporters.ts)
 - Core owns destination consent. A grant identifies the approved installation, destination, endpoint, external project,
   loopback exception, and explicit local Projects. Each Project has a journal epoch and starting offset captured at
   consent. A new endpoint, external project, or exporter identity starts a new grant boundary. Editing Projects keeps
   the boundary for unchanged admitted Projects. Revocation stops future authorization and reports delivery already in
-  flight. [Grants](../../../src/shared/workflow/metrics-export-grants.ts) ·
+  flight. [Grants](../../../apps/cli/metrics-export/metrics-export-grants.ts) ·
   [Core requirements](../../prd/runwield-core-prd.md#usage-measurement-and-export)
 - Workflow owns credentials separately from grants. Workspace writes credentials through Workflow, which persists their values
   and revision in private `~/.wld/metrics-export/credentials.json`. The browser receives declared field descriptors and
   configuration status. The worker gets that destination's credential values for the current request. Replacing or
   clearing keys changes the credential revision. Code approval, consent, and credential storage serve separate controls.
   [Credential storage](../../../packages/workflow/metrics-journal/metrics-export-storage.ts) ·
-  [Workspace settings](../../../src/ui/workspace/server/owner-usage-settings.ts)
+  [Workspace settings](../../../apps/workspace/server/owner-usage-settings.ts)
 - Workflow owns journal eligibility, pseudonymous references, positions, the delivery ledger, and recovery after a
   process loses its send lock. Journal conversion keeps overlapping alternative measurements local. The host authorizes
   and dispatches each worker request and determines the next action from the driver's response. The scheduler and Workspace
   report pending, accepted, confirmed, unconfirmed, or rejected deliveries, with recent codes and the last attempt time.
   The personal usage report reads the journal. [Observation builder](../../../packages/workflow/metrics-journal/metrics-export-record.ts) ·
-  [Scheduler](../../../src/shared/workflow/metrics-export-scheduler.ts) ·
+  [Scheduler](../../../apps/cli/metrics-export/metrics-export-scheduler.ts) ·
   [Workspace requirements](../../prd/runwield-workspace-prd.md#personal-usage-and-outcomes)
 
 ## Workflow metrics
@@ -152,7 +152,7 @@ locks. Plans supplies the checked Plan ID, including for in-place attempts witho
 and validation record outcomes at their existing completion and recovery boundaries.
 Saved validation reports can record a repair receipt without a live Session.
 [Implementation checkpoint](../../../packages/workflow/implementation-checkpoint.ts) ·
-[Validation repair settlement](../../../src/shared/workflow/validation-supervisor.ts)
+[Validation repair settlement](../../../packages/workflow/validation-attempt.ts)
 
 Publication already holds the confirmed Plan ID, verification instant and retained history epoch. It calls the outcome
 recorder directly with those facts and its deadline. Workflow opens the attempt's retained completion through
@@ -191,7 +191,7 @@ The application tests retain their own real entry paths and assert installation 
 Claude CLI aggregate usage, and the Workspace usage journey. The installer test starts a real Pi Session and checks
 that its loaded extensions and loader diagnostics exclude the approved exporter. The independence check follows test imports through the
 shared fixture. [Wire fixture](../../../test-support/langfuse-exporter-fixture.ts) ·
-[Installer test](../../../src/cmd/install/langfuse-exporter.integration.test.ts) ·
-[Journal test](../../../src/shared/workflow/metrics-export-record-langfuse.integration.test.ts) ·
-[Claude test](../../../src/shared/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
-[Workspace test](../../../src/ui/workspace/usage-export-journey.integration.test.ts)
+[Installer test](../../../apps/cli/cmd/install/langfuse-exporter.integration.test.ts) ·
+[Journal test](../../../test-support/integration/workflow/metrics-export-record-langfuse.integration.test.ts) ·
+[Claude test](../../../test-support/integration/session/backends/claude-cli/langfuse-export.integration.test.ts) ·
+[Workspace test](../../../apps/workspace/usage-export-journey.integration.test.ts)

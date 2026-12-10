@@ -17,8 +17,8 @@ import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "../i
 import type { SessionRuntime, SteerSessionResult } from "../contract.ts";
 import type { LocalFileSessionStore, PlanReviewImages } from "../persistence.ts";
 import { projectLiveSessionInfo, type LiveSessionInfo } from "./projection.ts";
-import { recordHostedPlanReviewSubmission } from "../interaction-broker.ts";
-import type { ActiveInteractionRecord, HostedSession } from "../hosted-session.ts";
+import { recordHostedPlanReviewSubmission, type ActiveInteractionRecord } from "../interaction-broker.ts";
+import type { HostedSession } from "../hosted-session.ts";
 import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
 import type { LegacyPlanReviewMetadata, SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import {

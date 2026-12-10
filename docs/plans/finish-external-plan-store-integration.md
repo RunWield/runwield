@@ -7,7 +7,7 @@ affectedPaths:
     - "src/plan-store/index.ts"
     - "src/plan-store/documents.ts"
     - "src/plan-store/workflows.ts"
-    - "src/plan-store/agent-files.ts"
+    - "packages/plans/agent-files.ts"
     - "src/plan-store/managed.ts"
     - "src/shared/project-runtime-home.ts"
     - "src/agent-definitions/guide.md"
@@ -89,7 +89,7 @@ No Work Record supersession is proposed.
 
 ## Verification Plan
 
-- Install with `bun run install:locked` using the supported Bun range. Run `bun scripts/run-tests.ts src/plan-store/remote-operations.test.ts src/shared/work-records/package-store.test.ts src/shared/attached/project-continuity.test.ts` on the combined tree.
+- Install with `bun run install:locked` using the supported Bun range. Run `bun scripts/run-tests.ts src/plan-store/remote-operations.test.ts test-support/integration/work-records/package-store.test.ts apps/cli/cmd/attached/project-continuity.test.ts` on the combined tree.
 - Re-run the baseline Golden and scenario-clock failures with `bun scripts/run-tests.ts src/ui/tui/golden-scenarios/validation-workflow-semantic-round-limit-stop.test.ts src/ui/tui/testing/scenario-wait-clock.test.ts`. Confirm the skip’s cause.
 - Through Workspace, edit a material section of a ready Plan and check its state before attempting execution. Through the agent entry point, confirm a stale edit or archived write cannot change stored bytes. Exercise lost-response retries and rename followed by fresh creation through managed SSH.
 - Record the two-by-two Linux matrix, ownership evidence and cleanup described above. Run the full validation suite on the final Epic SHA after a locked install and confirm it includes the recorded main SHA. Have a clean-context reviewer trace an ordinary local edit and a managed SSH attempt end to end. Repair and rerun affected checks, then record the final CI verdict, Linux matrix, and remaining limitations before presenting the Epic for landing. Keep existing Windows automated checks. Defer live Windows qualification.

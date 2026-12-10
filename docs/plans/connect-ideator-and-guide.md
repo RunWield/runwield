@@ -4,9 +4,9 @@ classification: "PLANNED_CHANGE"
 workKind: "FEATURE"
 complexity: "MEDIUM"
 affectedPaths:
-    - "src/shared/attached/"
-    - "src/attached/"
-    - "src/cmd/attached/"
+    - "apps/cli/cmd/attached/"
+    - "packages/workflow/attached/"
+    - "plugins/"
     - "config.schema.json"
     - "docs/adr/013-attached-workflow-coordination-boundary.md"
     - "docs/domain-language.md"
@@ -40,7 +40,7 @@ Core already defines both roles:
 - **Ideator** explores product intent, tests assumptions, researches, and writes a PRD when asked.
 - **Guide** answers questions from project evidence. It can preserve an explanation as ordinary Markdown when asked. It is not Guided Review.
 
-Connect currently exposes neither role. `triageReport` in `src/shared/attached/coordinator.ts` accepts `PLANNED_CHANGE` for planning and returns other Routing Intents to the host as unsupported. `resolveAttachedRoleInstructions` loads current layered Agent Definitions and Skills for the supported roles. The plugins do not carry copies of those role definitions.
+Connect currently exposes neither role. `triageReport` in `packages/connect/coordinator.ts` accepts `PLANNED_CHANGE` for planning and returns other Routing Intents to the host as unsupported. `resolveAttachedRoleInstructions` loads current layered Agent Definitions and Skills for the supported roles. The plugins do not carry copies of those role definitions.
 
 Owning requirements:
 
@@ -106,12 +106,12 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/shared/attached/role-instructions.ts` — resolve the two roles with conversation-specific instructions, not delivery instructions.
-- `src/shared/attached/operations.ts`, `coordinator.ts`, and `presentation.ts` — define the stateless operation, typed results, and closed Router handoff; keep lifecycle authority in Core.
-- `src/shared/attached/codex-role-settings.ts`, `hosts.ts`, and `config.schema.json` — extend existing role preferences and host-native handoff names. Preserve field-level inheritance.
-- `src/attached/mcp.ts` and `src/cmd/attached/` — carry the new shared operation without requiring workflow fields or adding transport policy.
-- `src/attached/claude/plugin/commands/` — add `ideator.md` and `guide.md`; make `request.md` handle the Router handoff.
-- `src/attached/codex/plugin/skills/` — add explicit `ideator` and `guide` entry Skills; teach `run` to handle the same handoff. Keep `allow_implicit_invocation: false` for the new Skills.
+- `packages/connect/role-instructions.ts` — resolve the two roles with conversation-specific instructions, not delivery instructions.
+- `packages/workflow/attached/operations.ts`, `coordinator.ts`, and `presentation.ts` — define the stateless operation, typed results, and closed Router handoff; keep lifecycle authority in Core.
+- `packages/connect/codex-role-settings.ts`, `hosts.ts`, and `config.schema.json` — extend existing role preferences and host-native handoff names. Preserve field-level inheritance.
+- `apps/cli/cmd/attached/mcp.ts` and `apps/cli/cmd/attached/index.ts` — carry the new shared operation without requiring workflow fields or adding transport policy.
+- `plugins/claude/commands/` — add `ideator.md` and `guide.md`; make `request.md` handle the Router handoff.
+- `plugins/codex/skills/` — add explicit `ideator` and `guide` entry Skills; teach `run` to handle the same handoff. Keep `allow_implicit_invocation: false` for the new Skills.
 - Attached role, coordinator, status, presentation, Codex settings, CLI, MCP, and package tests — prove both entries and unchanged delivery behavior. Add new test files to the explicit runner inventory where required.
 - `docs/prd/runwield-connect-prd.md` and both Connect user guides — add the role journeys, settings, no-resume boundary, tool limits, and acceptance evidence.
 - `docs/adr/013-attached-workflow-coordination-boundary.md` — extend the accepted boundary to stateless role instructions and distinguish a closed routing handoff from delivery completion.
@@ -123,7 +123,7 @@ No new host, browser UI, model provider, or general-purpose Agent switcher is re
 
 - `loadAgentDef` and `listVisibleSkillCatalog`, already used in `role-instructions.ts` — retain project, home, and bundled resolution without static prompt copies.
 - `ATTACHED_OPERATIONS` and `runAttachedOperation` — keep the CLI and MCP contracts aligned.
-- `src/attached/mcp.ts` — keep transport-owned host evidence and compatibility checks.
+- `apps/cli/cmd/attached/mcp.ts` — keep transport-owned host evidence and compatibility checks.
 - Existing role instruction and MCP fixtures — exercise real temporary project and home files without new injection seams.
 - Existing Core Ideator and Guide definitions — preserve product behavior instead of making reduced Connect variants.
 
@@ -148,8 +148,8 @@ No Work Records are proposed for supersession.
 Use the Bun version in the checkout’s root `.bun-version` and run `bun run install:locked` before checks. Extend the existing behavioral test homes; use the isolated runner, not `bun test`:
 
 ```sh
-bun scripts/run-tests.ts src/shared/attached/role-instructions.test.ts src/shared/attached/coordinator.test.ts src/shared/attached/status-restore.test.ts src/shared/attached/presentation.test.ts src/shared/attached/action-content.test.ts src/shared/attached/codex-role-settings.test.ts src/shared/attached/codex-dispatch.test.ts
-bun scripts/run-tests.ts src/cmd/attached/index.test.ts src/attached/claude/mcp.test.ts src/attached/claude/execution-plugin.test.ts src/attached/codex/mcp.test.ts src/attached/codex/plugin.test.ts
+bun scripts/run-tests.ts apps/cli/cmd/attached/role-instructions.test.ts apps/cli/cmd/attached/coordinator.test.ts apps/cli/cmd/attached/status-restore.test.ts apps/cli/cmd/attached/presentation.test.ts apps/cli/cmd/attached/action-content.test.ts apps/cli/cmd/attached/codex-role-settings.test.ts apps/cli/cmd/attached/codex-dispatch.test.ts
+bun scripts/run-tests.ts apps/cli/cmd/attached/index.test.ts apps/cli/cmd/attached/claude/mcp.test.ts apps/cli/cmd/attached/claude/execution-plugin.test.ts apps/cli/cmd/attached/codex/mcp.test.ts apps/cli/cmd/attached/codex/plugin.test.ts
 ```
 
 Run any new test files through `bun scripts/run-tests.ts <new-test-paths>` as well. Use temporary projects and disposable home directories with real internal collaborators. Respect the process-global lock for HOME/cwd changes; add no test-only injection seam.

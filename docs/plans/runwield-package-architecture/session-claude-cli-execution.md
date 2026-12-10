@@ -65,7 +65,7 @@ Session Runtime keeps command and process setup, stream parsing, conversation re
 The export loads the implementation when the opener runs. The package boundary check keeps Claude code out of
 Workspace browser and SSH save graphs and follows its runtime dependencies for application imports.
 
-[Native host composition](../../../src/shared/session/session.ts) ·
-[Backend tests](../../../src/shared/session/backends/claude-cli/claude-cli-backend.test.ts) ·
-[Root and isolated Session journeys](../../../src/shared/session/claude-cli-execution.test.ts) ·
+[Native host composition](../../../packages/session-runtime/native-session.ts) ·
+[Backend tests](../../../test-support/integration/session/backends/claude-cli/claude-cli-backend.test.ts) ·
+[Root and isolated Session journeys](../../../test-support/integration/session/claude-cli-execution.test.ts) ·
 [Private protocol tests](../../../packages/session-runtime/claude-cli/stream-parser.test.ts)

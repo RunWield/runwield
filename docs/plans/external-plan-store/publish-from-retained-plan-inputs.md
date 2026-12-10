@@ -5,13 +5,13 @@ workKind: "REFACTOR"
 complexity: "HIGH"
 affectedPaths:
     - "src/shared/plan-package-store.ts"
-    - "src/shared/workflow/package-workflow.ts"
-    - "src/shared/workflow/validation-supervisor.ts"
-    - "src/shared/workflow/plan-lifecycle.js"
-    - "src/shared/workflow/publication-machine.ts"
-    - "src/shared/workflow/publication-attempt.ts"
-    - "src/shared/workflow/validation-publication.ts"
-    - "src/shared/workflow/publication-receipt.ts"
+    - "packages/plans/project-workflow-access.ts"
+    - "packages/workflow/validation-supervisor.ts"
+    - "packages/plans/lifecycle.ts"
+    - "packages/workflow/publication-machine.ts"
+    - "packages/workflow/publication-attempt.ts"
+    - "packages/workflow/validation-publication.ts"
+    - "packages/workflow/publication-receipt.ts"
     - "src/shared/isolated-publication.ts"
     - "src/shared/publication-lifecycle.ts"
     - "src/shared/work-records/published-source.ts"
@@ -158,18 +158,18 @@ during implementation and change whatever the Implementation Steps need, includi
 only when discovery changes approved intent — the change reaches another subsystem, public behavior or architecture
 shifts, migration or compatibility risk grows, or the Verification Plan no longer proves the objective.
 
-- `src/shared/plan-package-store.ts` and `src/shared/workflow/package-workflow.ts` — retained publication manifest,
+- `src/shared/plan-package-store.ts` and `packages/plans/project-workflow-access.ts` — retained publication manifest,
   strict references, final metadata settlement and evidence-based release of the owner-wide attempt.
-- `src/shared/workflow/validation-supervisor.ts`, `plan-lifecycle.js`, `validation-publication.ts` and
+- `packages/workflow/validation-supervisor.ts`, `plan-lifecycle.js`, `validation-publication.ts` and
   `publication-revalidation.ts` — replace the package stop with the existing validation/delivery flow and preserve
   package context across continuation, repair and code revalidation.
-- `src/shared/workflow/publication-attempt.ts`, `publication-machine.ts` and `publication-receipt.ts` — explicit input
+- `packages/workflow/publication-attempt.ts`, `publication-machine.ts` and `publication-receipt.ts` — explicit input
   variant, no-copy evidence, monotonic Git proof, restartable settlement and cleanup.
 - `src/shared/isolated-publication.ts`, `src/shared/publication-lifecycle.ts` and `src/shared/worktree.js` — one frozen
   copies payload, exact candidate evidence and package publication without a target lifecycle-metadata commit.
-- `src/shared/workflow/controller-state.ts` and `controller-registry.ts` — typed retained recording/receipt evidence
+- `packages/plans/controller-state.ts` and `controller-registry.ts` — typed retained recording/receipt evidence
   through the existing package controller owner; preserve legacy controller reads.
-- `src/shared/work-records/published-source.ts`, `src/shared/workflow/validation-host-recorder.ts` and existing delivery
+- `src/shared/work-records/published-source.ts`, `packages/workflow/validation-host-recorder.ts` and existing delivery
   handoffs — exact package Recorder input and pending recovery after checkout removal, without record-store migration.
 - `src/shared/settings.js` — internal independent copy-policy resolution if needed; no public/default legacy switch.
 - Package fixtures and publication process drivers — real store, Git and fresh-process failure coverage listed below.
@@ -241,7 +241,7 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 inventory. The following package suites are implementation deliverables, not tests claimed to exist or pass now:
 
 ```sh
-bun scripts/run-tests.js src/shared/workflow/package-publication.integration.test.ts src/shared/workflow/package-publication-recovery.test.ts src/shared/work-records/package-published-source.test.ts
+bun scripts/run-tests.js test-support/integration/workflow/package-publication.integration.test.ts test-support/integration/workflow/package-publication-recovery.test.ts test-support/integration/work-records/package-published-source.test.ts
 ```
 
 - **`package-publication.integration.test.ts`** — prepare a real package through shared review/readiness/execution
@@ -284,7 +284,7 @@ bun scripts/run-tests.js src/shared/workflow/package-publication.integration.tes
 Focused preservation suites (existing files):
 
 ```sh
-bun scripts/run-tests.js src/shared/workflow/package-execution.integration.test.ts src/shared/workflow/package-lifecycle-recovery.test.ts src/plan-package-snapshots.test.ts src/shared/workflow/publication-attempt.test.ts src/shared/workflow/publication-machine.failure-matrix.test.ts src/shared/workflow/publication-revalidation.test.ts src/shared/workflow/publication-index-recovery.test.ts src/shared/workflow/validation-publication.test.ts src/shared/work-records/published-delivery-source.test.ts src/shared/attached/delivery-recorder-input-recovery.test.ts src/shared/isolated-publication.test.ts src/shared/publication-lifecycle.test.ts
+bun scripts/run-tests.js test-support/integration/workflow/package-execution.integration.test.ts test-support/integration/workflow/package-lifecycle-recovery.test.ts src/plan-package-snapshots.test.ts packages/workflow/publication-attempt.test.ts test-support/integration/workflow/publication-machine.failure-matrix.test.ts test-support/integration/workflow/publication-revalidation.test.ts test-support/integration/workflow/publication-index-recovery.test.ts test-support/integration/workflow/validation-publication.test.ts test-support/integration/work-records/published-delivery-source.test.ts apps/cli/cmd/attached/delivery-recorder-input-recovery.test.ts test-support/integration/workflow/isolated-publication.test.ts test-support/integration/workflow/publication-lifecycle.test.ts
 bun run seams:check
 ```
 

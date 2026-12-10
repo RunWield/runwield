@@ -115,7 +115,7 @@ shifts, migration or compatibility risk grows, or the Verification Plan no longe
   handoff, tool rebuilding, continuation, and behavioral tests.
 - `src/shared/git.ts`, `project-checkout.ts`, and worktree/controller registry readers — reuse read-only Git and ownership
   evidence; normalize package paths before checkout-scoped operations.
-- `src/shared/settings.ts`, `packages/project-runtime/memory-collection.ts`, and cwd-bound resource/tool composition —
+- `packages/plans/collaboration/settings.ts`, `packages/project-runtime/memory-collection.ts`, and cwd-bound resource/tool composition —
   distinguish working folder from Project or checkout ownership where the current code conflates them.
 - `src/agent-definitions/planner.md`, Router guidance, and shared tool descriptions — explain inspection and movement
   without promising that cwd changes fix Plan storage.
@@ -127,7 +127,7 @@ pause mechanism is included. TUI, ACP, and Workspace use the same Core operation
 
 ## Reuse Opportunities
 
-- `src/tools/set-session-name.ts` — tool factory and typed text/details results.
+- `packages/session-runtime/native-tools/set-session-name.ts` — tool factory and typed text/details results.
 - `packages/agents/tool-policy.ts:UNIVERSAL_AGENT_TOOL_NAMES` and Session tool resolution — all root Agents receive the tool
   without repeating an allowlist change in each definition.
 - `src/shared/session/root-workflow-turn.ts` — typed, root-owned event handoff and old-root settlement, not parsing tool
@@ -235,15 +235,15 @@ Use the Bun version in the checkout’s root `.bun-version` and run `bun run ins
 Add `src/shared/session/session-directory.test.ts` for runtime journeys, `src/shared/session/checkout-context.test.ts`
 for read-only facts/identity, and `src/tools/session-directory.test.ts` for the tool contract.
 Reuse `src/cmd/testing/runtime-command-fixture.ts::withRuntimeCommandFixture` and
-`src/shared/mcp/fixture-server.ts` with real storage; do not fake the runtime transition itself.
+`test-support/integration/pi-ai/mcp/fixture-server.ts` with real storage; do not fake the runtime transition itself.
 
 Focused commands:
 
 ```sh
 bun scripts/run-tests.ts src/tools/session-directory.test.ts src/shared/session/session-directory.test.ts src/shared/session/checkout-context.test.ts
 bun scripts/run-tests.ts src/shared/session/session-runtime.test.ts src/shared/session/agent-switching.test.ts src/shared/session/session-prompt.test.ts src/shared/session/__tests__/session-tools-policy.test.ts
-bun scripts/run-tests.ts src/shared/workflow/planning-worktree-inspection.test.ts src/shared/workflow/controller-registry.integration.test.ts src/acp/managed-session.integration.test.ts
-bun scripts/run-tests.ts src/shared/session/execution-segment-runtime.test.ts src/shared/session/segment-rollover.test.ts src/cmd/load-plan/plan-review-conversation.integration.test.ts src/shared/workflow/plan-execution-runtime-boundaries.integration.test.ts src/shared/workflow/validation-tool-continuation.integration.test.ts
+bun scripts/run-tests.ts test-support/integration/workflow/planning-worktree-inspection.test.ts test-support/integration/workflow/controller-registry.integration.test.ts src/acp/managed-session.integration.test.ts
+bun scripts/run-tests.ts src/shared/session/execution-segment-runtime.test.ts src/shared/session/segment-rollover.test.ts src/cmd/load-plan/plan-review-conversation.integration.test.ts test-support/integration/workflow/plan-execution-runtime-boundaries.integration.test.ts test-support/integration/workflow/validation-tool-continuation.integration.test.ts
 bun run doc-links:check
 ```
 
