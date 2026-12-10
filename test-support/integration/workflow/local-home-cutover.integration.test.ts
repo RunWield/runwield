@@ -28,6 +28,7 @@ import { addEntry, findById, updateEntry, getWorktreeRegistryPath } from "@runwi
 
 import { seedPlanController } from "../plans/testing/plan-state-fixture.ts";
 import { planDoctor } from "@runwield/plans/maintenance";
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 
 async function retainedFixture(epicId?: string) {
     const fixture = await packageFixture();
@@ -659,6 +660,34 @@ test("a Plan whose original execution is gone stays listed and does not stop Pla
         ok(documents.some(({ attrs }) => attrs.planId === fixture.planId));
         // Validation of any Plan runs doctor repair over the whole Project first.
         await planDoctor.repair(fixture.root);
+    } finally {
+        await fixture.cleanup();
+    }
+});
+
+test("forced archive settles a Plan whose original execution is gone, and keeps one that still exists", async () => {
+    const fixture = await retainedFixture();
+    try {
+        const { root, planId, store } = fixture;
+        const archive = async () => {
+            const observed = await checkoutPlanArchive.observeActive(root, "active");
+            return await checkoutPlanArchive.archiveObserved(root, observed, { force: true });
+        };
+        // The execution directory still exists, so its work is not lost.
+        await fs.rm(fixture.checkoutPath);
+        equal(await checkoutPlanArchive.abandonLostExecution(root, "active"), false);
+        await rejects(store.read(planId), /Original execution Plan evidence is unavailable/);
+
+        await git(root, ["worktree", "remove", "--force", fixture.execution]);
+        await git(root, ["branch", "-D", "execution"]);
+        await git(root, ["rm", "-q", "docs/plans/active.md"]);
+        await git(root, ["commit", "-m", "Plans moved to the Project store"]);
+        await rejects(archive(), /Original execution Plan evidence is unavailable/);
+
+        equal(await checkoutPlanArchive.abandonLostExecution(root, "active"), true);
+        equal(await checkoutPlanArchive.abandonLostExecution(root, "active"), false);
+        await archive();
+        equal((await store.readArchived(planId)).planId, planId);
     } finally {
         await fixture.cleanup();
     }

@@ -14,7 +14,7 @@ import {
 import { PLAN_STATUSES } from "@runwield/plans/lifecycle";
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
+import { pruneMissingSettledAttempt, repairRegistryPlanIdentity } from "@runwield/project-runtime/registry-maintenance";
 import { readCheckoutWorktrees, readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { getLockHostname } from "@runwield/resources/locks";
 import {
@@ -122,6 +122,14 @@ async function renameRecordedAttempt(args: ValidationAttemptOptions) {
     return await readLegacyActiveCheckoutWorktree(projectRoot, planName);
 }
 
+/** Drop this Plan's settled attempts whose worktrees are gone, such as the one a recovery reset replaced. */
+async function pruneSettledAttempts(projectRoot: string, planId: string | undefined) {
+    if (!planId) return;
+    for (const entry of await readCheckoutWorktrees(projectRoot)) {
+        if (entry.planId === planId) await pruneMissingSettledAttempt(projectRoot, entry);
+    }
+}
+
 async function claimValidation(
     args: ValidationAttemptOptions,
     liveness: ValidationAttemptLiveness,
@@ -130,6 +138,7 @@ async function claimValidation(
     assertValidationLive(liveness);
     await checkoutWorkflowPreparation.prepareController(projectRoot, args.planName);
     const { cwd: planCwd, worktreeId, worktreePlanId } = await validationPlanSource(args);
+    await pruneSettledAttempts(projectRoot, args.expectedPlanId ?? worktreePlanId);
     const canonical = checkoutPlanAccess.hasCanonicalAccess();
     const selected = await checkoutPlanDocuments.open(planCwd).load(args.planName);
     if (selected && !selected.attrs.planId) {

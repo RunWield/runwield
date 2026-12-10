@@ -17,6 +17,7 @@ import {
     type LoadedPlanPackage,
 } from "./package-storage.ts";
 import { verifyRecordedPublication } from "./recorded-publication.ts";
+import { projectRetainedExecutionPlan, RetainedExecutionUnavailableError } from "./retained-execution.ts";
 import { withRetainedCheckoutSource } from "./retained-checkout.ts";
 import { assertControllerDocumentAvailable, inspectControllerDocumentWorktrees } from "./workflow-controller.ts";
 
@@ -185,6 +186,47 @@ export async function openImportedPlanRecovery(
             );
         },
     };
+}
+
+/**
+ * Settle an imported Plan as abandoned when its original execution directory and
+ * every Git copy of its Plan are gone, so the saved package becomes its only source.
+ * Returns false when the import is settled or its execution still exists.
+ */
+export async function abandonLostImportedExecution(identity: ProjectIdentity, plan: string): Promise<boolean> {
+    const byId = isPlanId(plan) ? await readPlanPackage(identity, { planId: plan }) : undefined;
+    const selected = byId?.kind === "loaded" ? byId : await readPlanPackage(identity, { name: plan });
+    if (selected.kind === "missing") return false;
+    if (selected.kind !== "loaded") throw new Error(selected.message);
+    const importEvidence = await readImportedRecovery(identity, selected, "continue");
+    if (!importEvidence) return false;
+    const { reference, prior } = importEvidence;
+    if (await executionWorktreePathExists(prior.path)) return false;
+    try {
+        await projectRetainedExecutionPlan(identity, selected);
+        return false;
+    } catch (error) {
+        if (!(error instanceof RetainedExecutionUnavailableError)) throw error;
+    }
+    const { planId, revision } = selected.metadata;
+    return await withPlanPackageLocks(identity, [planId], async () => {
+        const current = await readPlanPackage(identity, { planId });
+        if (current.kind !== "loaded" || current.metadata.revision !== revision)
+            throw new Error("Package selection changed; reload its current metadata.");
+        await updatePlanPackageMetadata(identity, planId, revision, {
+            workflow: {
+                ...current.metadata.workflow,
+                attempt: undefined,
+                legacySettlement: {
+                    outcome: "abandoned",
+                    attemptId: prior.id,
+                    importRecordId: reference.recordId,
+                    settledAt: new Date().toISOString(),
+                },
+            },
+        });
+        return true;
+    });
 }
 
 /** Load Plan may inspect the recorded missing checkout before the user chooses restoration. */

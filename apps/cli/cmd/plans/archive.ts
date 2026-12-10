@@ -171,6 +171,11 @@ async function runPlansArchiveCommandInScope(argv: string[], hasPassiveOwner: bo
 
     if (positionals.length > 1) throw new Error(`Unexpected archive argument: ${positionals[1]}`);
     if (!hasPassiveOwner && !(await admitArchiveProject(cwd))) return;
+    if (
+        parsed.force &&
+        (await checkoutPlanArchive.abandonLostExecution(cwd, normalizePlanNameArgument(positionals[0])))
+    )
+        console.log(`[RunWield] The original execution of ${positionals[0]} is gone; recorded it as abandoned.`);
     const target = await resolveActiveArchiveTarget(cwd, positionals[0]);
     const archived = await checkoutPlanArchive.archiveObserved(cwd, target, {
         reason: parsed.reason,
