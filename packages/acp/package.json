@@ -8,7 +8,7 @@
         "./protocol": "./protocol.ts"
     },
     "dependencies": {
-        "@agentclientprotocol/sdk": "2.6.0",
+        "@agentclientprotocol/sdk": "2.12.0",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
         "@runwield/session-runtime": "workspace:*"
