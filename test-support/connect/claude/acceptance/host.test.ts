@@ -145,13 +145,13 @@ const child=spawn(process.execPath,['-e', 'import{createServer}from"node:http";i
         try {
             host.send("begin");
             await host.waitForCore(() => true);
+            // The worker starts its server after the host turn, so a loaded CI runner can take seconds.
+            // An empty read means the worker created the file but has not written the port yet.
             let port = "";
-            for (let attempt = 0; attempt < 30 && !port; attempt++) {
-                try {
-                    port = await readFile(join(root, "claude-config/port"), "utf8");
-                } catch {
-                    await delay(20);
-                }
+            const deadline = Date.now() + 5000;
+            while (!port && Date.now() < deadline) {
+                port = await readFile(join(root, "claude-config/port"), "utf8").catch(() => "");
+                if (!port) await delay(20);
             }
             assert(port);
             const response = await fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1000) });
