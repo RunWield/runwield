@@ -991,6 +991,53 @@ test("interactive resume preserves the original bundle when a linked store has a
     });
 });
 
+test("resume recovers an abandoned writer when a linked store has the same active manifest", async () => {
+    await withHome(async (home) => {
+        const root = await repository.checkout();
+        const linked = join(home, "linked");
+        const store = openLocalFileSessionStore();
+        const writer = openLocalFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
+        try {
+            await git(root, ["worktree", "add", "--detach", linked]);
+            const saved = await seed(root);
+            store.ensureRuntimeProject({ root: linked });
+            const id = saved.session.runwieldSessionId;
+            writer.acquireSessionActivation({
+                runwieldSessionId: id,
+                projectId: saved.project.projectId,
+                ownerInstanceId: "interrupted-writer",
+                ownerProcessKind: "test",
+                expectedGeneration: 0,
+            });
+            const original = manifestPath(dirname(saved.path), id);
+            const copy = manifestPath(sessionDirForRoot(store.path, linked), id);
+            const copyText = await readFile(original, "utf8");
+            await mkdir(dirname(copy), { recursive: true });
+            await writeFile(copy, copyText);
+            throws(() => store.getSessionById(id, saved.project.projectId), /Conflicting Session identity/);
+            equal(await readFile(copy, "utf8"), copyText);
+            writer.close();
+
+            const history = await readFile(saved.path);
+            const listed = await liveSession.listResumable(root, store);
+            equal(listed[0]?.path, saved.path);
+            const loaded = await runtime.resumeSession({ cwd: root, sessionId: id });
+            equal(loaded.sessionPath, saved.path);
+            equal(store.inspectSessionActivation(id).activation?.state, "idle");
+            deepEqual(await readFile(saved.path), history);
+            const backup = (await readdir(dirname(copy))).find((name) => name.startsWith("manifest.json.redundant-"));
+            ok(backup);
+            equal(await readFile(join(dirname(copy), backup), "utf8"), copyText);
+        } finally {
+            writer.close();
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+});
+
 test("a cached Session refuses conflicting stable-ID claims in another linked store", async () => {
     await withHome(async (home) => {
         const source = await repository.checkout(),

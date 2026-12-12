@@ -501,7 +501,11 @@ interface LocatedManifest {
 }
 
 function sameRecoveryState(primary: FileSessionManifest, copy: FileSessionManifest): boolean {
-    return primary.activation.state === "idle" && isDeepStrictEqual(primary, { ...copy, updatedAt: primary.updatedAt });
+    if (primary.activation.state === "idle") {
+        return isDeepStrictEqual(primary, { ...copy, updatedAt: primary.updatedAt });
+    }
+    // The writer locks distinguish an abandoned activation from a live one.
+    return primary.activation.state === "active" && isDeepStrictEqual(primary, copy);
 }
 
 function selectManifest(baseDir: string, claims: LocatedManifest[], readOnly: boolean): LocatedManifest | null {
