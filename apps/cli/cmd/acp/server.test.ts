@@ -2291,110 +2291,114 @@ test("ACP steering rejects invalid input, unknown and closed Sessions, and slash
 });
 
 test("ACP rejects overlapping prompts and cancels the real in-flight Runtime turn", async () => {
-    await withRuntimeCommandFixture("runwield-acp-cancel-", async (fixture) => {
-        fixture.setModelResponseFactories([
-            () => fauxAssistantMessage(fauxText("working ".repeat(5_000))),
-            () => fauxAssistantMessage(fauxText("turn after cancellation")),
-        ]);
-        const handle = startTestServer();
-        try {
-            const created = await createSession(handle, fixture.projectRoot);
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "prompt-1",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "wait" }] },
-            });
+    await withRuntimeCommandFixture(
+        "runwield-acp-cancel-",
+        async (fixture) => {
+            fixture.setModelResponseFactories([
+                () => fauxAssistantMessage(fauxText("working ".repeat(5_000))),
+                () => fauxAssistantMessage(fauxText("turn after cancellation")),
+            ]);
+            const handle = startTestServer();
+            try {
+                const created = await createSession(handle, fixture.projectRoot);
+                await sendMessage(handle, {
+                    jsonrpc: "2.0",
+                    id: "prompt-1",
+                    method: "session/prompt",
+                    params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "wait" }] },
+                });
 
-            // Wait for the agent to actually stream. A user_message_chunk arrives during turn
-            // setup, before the agent session exists, and cancelling then has nothing to abort.
-            let sawAgentStreaming = false;
-            while (!sawAgentStreaming) {
-                const message = await readMessage(handle);
-                sawAgentStreaming =
-                    message.params?.update?.sessionUpdate === "agent_message_chunk" &&
-                    String(message.params?.update?.content?.text || "").includes("working");
+                // Wait for the agent to actually stream. A user_message_chunk arrives during turn
+                // setup, before the agent session exists, and cancelling then has nothing to abort.
+                let sawAgentStreaming = false;
+                while (!sawAgentStreaming) {
+                    const message = await readMessage(handle);
+                    sawAgentStreaming =
+                        message.params?.update?.sessionUpdate === "agent_message_chunk" &&
+                        String(message.params?.update?.content?.text || "").includes("working");
+                }
+
+                await sendMessage(handle, {
+                    jsonrpc: "2.0",
+                    id: "prompt-2",
+                    method: "session/prompt",
+                    params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "overlap" }] },
+                });
+                const overlap = await readThroughResponse(handle, "prompt-2");
+                assertEquals(overlap.response.error!.code, -32002);
+
+                await sendMessage(handle, {
+                    jsonrpc: "2.0",
+                    id: "busy-model",
+                    method: "session/set_config_option",
+                    params: {
+                        sessionId: created.sessionId,
+                        configId: "model",
+                        value: "runtime-command-fixture/fixture-model",
+                    },
+                });
+                assertEquals((await readThroughResponse(handle, "busy-model")).response.error?.code, -32002);
+
+                await sendMessage(handle, {
+                    jsonrpc: "2.0",
+                    method: "session/cancel",
+                    params: { sessionId: created.sessionId },
+                });
+                await sendMessage(handle, {
+                    jsonrpc: "2.0",
+                    id: "prompt-3",
+                    method: "session/prompt",
+                    params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "while cancel settles" }] },
+                });
+                const settlingOverlap = await readThroughResponse(handle, "prompt-3");
+                assertEquals(settlingOverlap.response.error!.code, -32002);
+                assertEquals(
+                    settlingOverlap.messages.some((message) => message.id === "prompt-1"),
+                    false,
+                );
+
+                const cancelled = await readThroughResponse(handle, "prompt-1", 10_000);
+                assertEquals(cancelled.response.result!.stopReason, "cancelled");
+                const cancelledFrame = framesMatching(handle, (message) => message.id === "prompt-1")[0];
+                assert(cancelledFrame, "cancelled prompt response frame should be captured");
+                assertAcpFrameSchema("PromptResponse", cancelledFrame, (message) => message.result);
+
+                // The Runtime's own cancellation message is mapped like any other update, so it
+                // has to reach the Client before the response that ends the turn. The overlap
+                // request can read some of those pending updates before it gets its own error.
+                const cancelSequence = [...settlingOverlap.messages, ...cancelled.messages];
+                const promptResponseIndex = cancelSequence.findIndex((message) => message.id === "prompt-1");
+                const cancellationIndex = cancelSequence.findIndex(
+                    (message) =>
+                        message.method === "session/update" &&
+                        String(message.params?.update?.content?.text || "").includes("Agent run canceled."),
+                );
+                assert(
+                    cancellationIndex >= 0,
+                    `the Runtime cancellation message should be streamed: ${JSON.stringify(
+                        cancelSequence.slice(-8).map((m) => [m.method, m.id, m.params?.update]),
+                    )}`,
+                );
+                assertEquals(cancellationIndex < promptResponseIndex, true);
+                assertEquals(cancelled.messages.at(-1)?.id, "prompt-1");
+
+                // After the Client receives the cancelled response, the next prompt is accepted,
+                // and nothing from the cancelled turn trails behind it.
+                await sendMessage(handle, {
+                    jsonrpc: "2.0",
+                    id: "prompt-4",
+                    method: "session/prompt",
+                    params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "after cancel" }] },
+                });
+                const resumed = await readThroughResponse(handle, "prompt-4", 1_000);
+                assertEquals(resumed.response.result!.stopReason, "end_turn");
+                assertStringIncludes(joinedAgentText(resumed.messages), "turn after cancellation");
+            } finally {
+                await closeTestServer(handle);
             }
-
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "prompt-2",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "overlap" }] },
-            });
-            const overlap = await readThroughResponse(handle, "prompt-2");
-            assertEquals(overlap.response.error!.code, -32002);
-
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "busy-model",
-                method: "session/set_config_option",
-                params: {
-                    sessionId: created.sessionId,
-                    configId: "model",
-                    value: "runtime-command-fixture/fixture-model",
-                },
-            });
-            assertEquals((await readThroughResponse(handle, "busy-model")).response.error?.code, -32002);
-
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                method: "session/cancel",
-                params: { sessionId: created.sessionId },
-            });
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "prompt-3",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "while cancel settles" }] },
-            });
-            const settlingOverlap = await readThroughResponse(handle, "prompt-3");
-            assertEquals(settlingOverlap.response.error!.code, -32002);
-            assertEquals(
-                settlingOverlap.messages.some((message) => message.id === "prompt-1"),
-                false,
-            );
-
-            const cancelled = await readThroughResponse(handle, "prompt-1", 10_000);
-            assertEquals(cancelled.response.result!.stopReason, "cancelled");
-            const cancelledFrame = framesMatching(handle, (message) => message.id === "prompt-1")[0];
-            assert(cancelledFrame, "cancelled prompt response frame should be captured");
-            assertAcpFrameSchema("PromptResponse", cancelledFrame, (message) => message.result);
-
-            // The Runtime's own cancellation message is mapped like any other update, so it
-            // has to reach the Client before the response that ends the turn. The overlap
-            // request can read some of those pending updates before it gets its own error.
-            const cancelSequence = [...settlingOverlap.messages, ...cancelled.messages];
-            const promptResponseIndex = cancelSequence.findIndex((message) => message.id === "prompt-1");
-            const cancellationIndex = cancelSequence.findIndex(
-                (message) =>
-                    message.method === "session/update" &&
-                    String(message.params?.update?.content?.text || "").includes("Agent run canceled."),
-            );
-            assert(
-                cancellationIndex >= 0,
-                `the Runtime cancellation message should be streamed: ${JSON.stringify(
-                    cancelSequence.slice(-8).map((m) => [m.method, m.id, m.params?.update]),
-                )}`,
-            );
-            assertEquals(cancellationIndex < promptResponseIndex, true);
-            assertEquals(cancelled.messages.at(-1)?.id, "prompt-1");
-
-            // After the Client receives the cancelled response, the next prompt is accepted,
-            // and nothing from the cancelled turn trails behind it.
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "prompt-4",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "after cancel" }] },
-            });
-            const resumed = await readThroughResponse(handle, "prompt-4", 1_000);
-            assertEquals(resumed.response.result!.stopReason, "end_turn");
-            assertStringIncludes(joinedAgentText(resumed.messages), "turn after cancellation");
-        } finally {
-            await closeTestServer(handle);
-        }
-    });
+        },
+        { tokensPerSecond: Number.MAX_SAFE_INTEGER },
+    );
 });
 
 test("ACP rejects a prompt sent before the Client receives the cancelled response for request ID 0", async () => {

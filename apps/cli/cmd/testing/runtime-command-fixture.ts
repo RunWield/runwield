@@ -49,6 +49,13 @@ export interface RuntimeCommandFixtureOptions {
     reasoning?: boolean;
     contextWindow?: number;
     additionalModels?: RuntimeCommandFixtureModel[];
+    /**
+     * Fake model streaming rate. The default 0 streams every delta in one microtask chain, so nothing else runs
+     * until the reply ends. A positive rate waits one timer task per delta, as a network stream does. Tests that
+     * send ACP requests while a reply streams need a positive rate, because the ACP SDK dispatches each incoming
+     * message in its own event-loop task.
+     */
+    tokensPerSecond?: number;
 }
 
 export interface RuntimeCommandFixtureModel {
@@ -278,7 +285,7 @@ export async function withRuntimeCommandFixture<T>(
             api: TEST_API,
             provider: TEST_PROVIDER,
             // Preserve every streamed delta without simulating network latency.
-            tokensPerSecond: 0,
+            tokensPerSecond: options.tokensPerSecond ?? 0,
             models: configuredModels.map((model) => ({ ...model, input: ["text", "image"] })),
         });
 
