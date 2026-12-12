@@ -346,7 +346,7 @@ test("committed execution continuation reloads in one successor and writes one s
                     const checkoutBefore = await git(executionCwd, ["status", "--porcelain"]);
                     await rejects(
                         () => reopened.runtime.executePlan(reopened.adoptedSessionId, savedAttempt),
-                        /recorded implementation|checkout|workflow details pending/i,
+                        /could not confirm the saved implementation/i,
                     );
                     assertEquals(await git(executionCwd, ["status", "--porcelain"]), checkoutBefore);
                     assertEquals(engineerTurns, 0);

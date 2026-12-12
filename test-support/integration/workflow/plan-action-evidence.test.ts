@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { dirname } from "node:path";
 
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
+import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
@@ -269,14 +270,14 @@ test("a pending registry cannot declare a retained child on a local target snaps
 
             const pendingRoot = join(root, "pending-worktree");
             await git(root, ["worktree", "add", "-b", "pending-registry", pendingRoot]);
-            const legacyRegistry = join(pendingRoot, ".wld/worktrees.json");
+            const legacyRegistry = join(getRunWieldRuntimeDir(pendingRoot), "worktrees.json");
             await fsMkdir(dirname(legacyRegistry), { recursive: true });
             await fsWriteFile(legacyRegistry, JSON.stringify({ version: 2, entries: [] }));
             assertEquals((await inspectProjectRuntimeReadAccess(root)).kind, "pending");
             const snapshot = () =>
                 Promise.all([
                     tree(join(root, "docs")),
-                    tree(join(pendingRoot, ".wld")),
+                    tree(getRunWieldRuntimeDir(pendingRoot)),
                     tree(runtime.primary.internalRoot),
                     git(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
                 ]);
