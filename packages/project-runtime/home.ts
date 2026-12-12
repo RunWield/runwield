@@ -553,6 +553,37 @@ async function assertUntracked(roots: string[], inventory?: CheckoutGitLinks): P
         }
     }
 }
+interface LegacyRuntimeSource {
+    /** The checkout's `.wld/` or `.wld/internal/` directory. */
+    base: string;
+    name: string;
+}
+
+/** List the paths in a checkout that entry moves into home storage when they exist. */
+async function legacyRuntimeSources(root: string): Promise<LegacyRuntimeSource[]> {
+    const sources: LegacyRuntimeSource[] = [];
+    for (const base of [getRunWieldRuntimeDir(root), join(getRunWieldRuntimeDir(root), "internal")]) {
+        await assertSafePath(base, root);
+        for (const name of ["worktrees", "plan-staging"]) sources.push({ base, name });
+        if (!(await info(base))) continue;
+        for (const name of await directoryEntries(base)) {
+            if (["worktrees", "plan-staging"].includes(name)) continue;
+            if (base === getRunWieldRuntimeDir(root) && !LEGACY_PROJECT_RUNTIME_HAZARD_PATHS.includes(`.wld/${name}`))
+                continue;
+            sources.push({ base, name });
+        }
+    }
+    return sources;
+}
+
+/** Whether an unadmitted checkout holds runtime input that only entry can adopt. */
+async function holdsLegacyRuntimeInput(root: string): Promise<boolean> {
+    for (const { base, name } of await legacyRuntimeSources(root)) {
+        if (await info(join(base, name))) return true;
+    }
+    return false;
+}
+
 async function sourceMappings(identity: ProjectIdentity, identities: ProjectIdentity[]): Promise<RuntimeMapping[]> {
     const mappings: RuntimeMapping[] = [];
     const primary = homeProjectRuntimeLayout(identity).primary;
@@ -587,51 +618,38 @@ async function sourceMappings(identity: ProjectIdentity, identities: ProjectIden
             "worktree-project-context.json": join(selected.internalRoot, "worktree-project-context.json"),
             "project-context-publication.json": join(selected.internalRoot, "project-context-publication.json"),
         };
-        for (const base of [getRunWieldRuntimeDir(root), join(getRunWieldRuntimeDir(root), "internal")]) {
-            await assertSafePath(base, root);
-            for (const name of ["worktrees", "plan-staging"]) {
-                mappings.push({ source: join(base, name), destination: named[name], repository: true });
+        for (const { base, name } of await legacyRuntimeSources(root)) {
+            const source = join(base, name);
+            if (name === "worktrees" || name === "plan-staging") {
+                mappings.push({ source, destination: named[name], repository: true });
+                continue;
             }
-            if (!(await info(base))) continue;
-            for (const name of await directoryEntries(base)) {
-                if (["worktrees", "plan-staging"].includes(name)) continue;
-                if (
-                    base === getRunWieldRuntimeDir(root) &&
-                    !LEGACY_PROJECT_RUNTIME_HAZARD_PATHS.includes(`.wld/${name}`)
-                )
-                    continue;
-                const source = join(base, name);
-                if (
-                    identity.personalOwner.kind === "managed-remote" &&
-                    [
-                        "controller",
-                        "collaboration-secrets.json",
-                        "work-records.sqlite3",
-                        "work-records.sqlite3-wal",
-                        "work-records.sqlite3-shm",
-                        "plan-backups",
-                    ].includes(name)
-                )
-                    refuse(
-                        "authority_conflict",
-                        [source],
-                        "Personal runtime transfer must settle with the laptop owner before execution runtime adoption.",
-                    );
-                const destination =
-                    named[name] ??
-                    join(
-                        primary.internalRoot,
-                        "legacy-recovery",
-                        selectedIdentity.checkoutId,
-                        base.endsWith("internal") ? "internal" : "flat",
-                        name,
-                    );
-                mappings.push({
-                    source,
-                    destination,
-                    repository: name === "worktrees" || name === "plan-staging",
-                });
-            }
+            if (
+                identity.personalOwner.kind === "managed-remote" &&
+                [
+                    "controller",
+                    "collaboration-secrets.json",
+                    "work-records.sqlite3",
+                    "work-records.sqlite3-wal",
+                    "work-records.sqlite3-shm",
+                    "plan-backups",
+                ].includes(name)
+            )
+                refuse(
+                    "authority_conflict",
+                    [source],
+                    "Personal runtime transfer must settle with the laptop owner before execution runtime adoption.",
+                );
+            const destination =
+                named[name] ??
+                join(
+                    primary.internalRoot,
+                    "legacy-recovery",
+                    selectedIdentity.checkoutId,
+                    base.endsWith("internal") ? "internal" : "flat",
+                    name,
+                );
+            mappings.push({ source, destination, repository: false });
         }
     }
     return mappings;
@@ -939,7 +957,11 @@ export async function inspectHomeProjectRuntime(
         await assertSafePath(projectHome(identity), identity.executionAccountHome);
         const { roots } = await checkoutRoots(identity);
         await assertUntracked(roots);
-        // An unbound linked checkout is pending until deliberate entry admits it.
+        const adopted = Boolean(await readMarker(layout, identity));
+        const transferring = Boolean(await info(layout.primary.layoutMigrationJournalPath));
+        // An unbound linked checkout is pending until deliberate entry admits it, unless the
+        // Project is adopted and the checkout holds no legacy runtime input for entry to adopt.
+        // Reads then keep the adopted authority, and the next entry admits the checkout.
         const identities: ProjectIdentity[] = [];
         for (const root of roots) {
             const known =
@@ -951,6 +973,8 @@ export async function inspectHomeProjectRuntime(
                               executionAccountHome: identity.executionAccountHome,
                           },
                       });
+            if (known.kind !== "existing" && adopted && !transferring && !(await holdsLegacyRuntimeInput(root)))
+                continue;
             if (known.kind !== "existing") {
                 if (!options.registryDiagnostics) return { kind: "pending", layout };
                 // An unadmitted linked checkout prevents a full migration inventory.
@@ -986,6 +1010,8 @@ export async function inspectHomeProjectRuntime(
         }
         const mappings = await sourceMappings(identity, identities);
         const journal = await readTransfer(layout, identity, mappings);
+        // Read the marker after the journal: a transfer that completes during this read
+        // removes its journal only after publishing the marker.
         const marker = await readMarker(layout, identity);
         await validateHomeAuthorities(identity, layout, journal);
         await validateLegacyEvidence(mappings, roots, journal);

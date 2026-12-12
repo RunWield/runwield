@@ -29,6 +29,7 @@ for (const scenarioCase of cases)
                 scenarioPath,
                 `
 import fs from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { getCwd } from ${JSON.stringify(new URL("../../../packages/resources/home.ts", import.meta.url).href)};
@@ -59,6 +60,8 @@ export const scenario = {
     composedTui: true,
     actions: [{ get type() {
         if (!armed && mode === "pending") {
+            // Before adoption, a linked worktree that entry has not admitted keeps authority pending.
+            rmSync(layout.primary.layoutMarkerPath);
             const result = spawnSync("git", ["worktree", "add", "-b", "capture-cleanup", linked], { cwd: root });
             if (result.status !== 0) throw new Error(String(result.stderr));
         }

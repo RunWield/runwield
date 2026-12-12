@@ -10,13 +10,14 @@ import { writeRuntimeExecutableFixture } from "../../../test-support/runtime-exe
 import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 import { defineCommittedGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { enterProjectRuntime, ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
+import { projects } from "@runwield/projects";
 import { readScenarioRegistryForPoll } from "./scenario-registry-poll.ts";
 
 const fixture = defineCommittedGitFixture({ "README.md": "# Registry polling\n" });
 
 for (const retireGitLinkOnly of [false, true]) {
     const retired = retireGitLinkOnly ? "the checkout's Git link before its directory" : "the entire checkout";
-    test(`Golden registry polling retries when publication removes ${retired} during inspection`, async () => {
+    test(`Golden registry polling reads the remaining registry when publication removes ${retired} during inspection`, async () => {
         const root = await fs.realpath(await fixture.checkout());
         const linked = `${root}-linked`;
         const gitLink = join(linked, ".git");
@@ -37,7 +38,7 @@ for (const retireGitLinkOnly of [false, true]) {
                     return result;
                 },
             });
-            strictEqual(await readScenarioRegistryForPoll(root), null);
+            strictEqual((await readScenarioRegistryForPoll(root))?.entries.length, 0);
             strictEqual(removed, true);
             if (retireGitLinkOnly) {
                 strictEqual((await fs.stat(linked)).isDirectory(), true);
@@ -421,10 +422,10 @@ for (const outcome of [
     });
 }
 
-test("Golden registry polling waits for admission without reporting an absent worktree", async () => {
+test("Golden registry polling waits until entry admits a linked worktree in an unadopted Project", async () => {
     const root = await fixture.checkout();
     try {
-        await enterProjectRuntime(root);
+        strictEqual((await projects.checkout.admit(root)).kind, "existing");
         const linked = `${root}-linked`;
         await git(root, ["worktree", "add", "-b", "unadmitted", linked]);
         try {

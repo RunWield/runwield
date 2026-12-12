@@ -11,6 +11,7 @@ import { lstatSync } from "node:fs";
 import fs from "node:fs/promises";
 import {
     chmod as fsChmod,
+    mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
     realpath as fsRealpath,
@@ -18,7 +19,7 @@ import {
     utimes as fsUtimes,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
@@ -33,6 +34,7 @@ import { readCheckoutWorktree, readCheckoutWorktreeForPlan } from "@runwield/pro
 import { createWorkRecordMnemotecaFixture } from "../work-records/test-fixtures/mnemoteca-port.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
+import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { createTestWorktreeAttempt, makeRepo } from "../project-runtime/testing/worktree-test-helpers.ts";
 import { createEngineValidationArgs } from "@runwield/session-runtime/host/validation";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
@@ -309,14 +311,16 @@ for (const malformed of [false, true])
     test(
         malformed
             ? "publication preserves malformed authority errors during sibling cleanup"
-            : "publication continues when sibling checkouts disappear during consecutive registry reads",
+            : "publication retries when a legacy checkout arrives as sibling checkouts disappear during registry reads",
         async (t) => {
             const fixture = await makePlannedReviewWorktree();
             return await withRetainedPlanFixture(fixture.projectRoot, async () => {
                 const sibling = `${fixture.projectRoot}-sibling`;
                 const secondSibling = `${fixture.projectRoot}-sibling-two`;
+                const legacyArrival = `${fixture.projectRoot}-legacy-arrival`;
                 const lstat = fs.lstat;
                 let armed = false;
+                let arrived = false;
                 let removed = false;
                 let secondRemoved = false;
                 let nextRead = false;
@@ -357,6 +361,22 @@ for (const malformed of [false, true])
                         value: async (...args: Parameters<typeof fs.lstat>) => {
                             const result = await lstat(...args);
                             // Schedule real filesystem changes in passive inspection, after admission has finished.
+                            const inspecting = new Error().stack?.includes("inspectHomeProjectRuntime") === true;
+                            if (!malformed && armed && inspecting && !arrived) {
+                                // Vanished siblings leave reads ready. A checkout with a legacy registry that
+                                // appears before this read lists checkouts keeps it pending until entry adopts it.
+                                arrived = true;
+                                await git(fixture.projectRoot, [
+                                    "worktree",
+                                    "add",
+                                    "-b",
+                                    "legacy-arrival",
+                                    legacyArrival,
+                                ]);
+                                const registry = join(getRunWieldRuntimeDir(legacyArrival), "worktrees.json");
+                                await fsMkdir(dirname(registry), { recursive: true });
+                                await fsWriteFile(registry, JSON.stringify({ version: 2, entries: [] }));
+                            }
                             const passiveRead =
                                 [siblingGit, secondSiblingGit].includes(String(args[0])) &&
                                 new Error().stack?.includes("inspectHomeProjectRuntime") === true;
@@ -425,6 +445,7 @@ for (const malformed of [false, true])
                         const result = await publish();
                         assertEquals(result.result.kind, "verified", JSON.stringify(result));
                         assertEquals(secondRemoved, true, "The second passive read must race cleanup too");
+                        assertEquals(arrived, true);
                         assertEquals(observedRetry, true);
                         assertEquals(
                             await git(fixture.projectRoot, ["show", "main:delivered.txt"]),
@@ -436,6 +457,7 @@ for (const malformed of [false, true])
                     Object.defineProperty(fs, "lstat", { value: lstat });
                     await fsRm(sibling, { recursive: true, force: true });
                     await fsRm(secondSibling, { recursive: true, force: true });
+                    await fsRm(legacyArrival, { recursive: true, force: true });
                     await fixture.cleanup();
                 }
             });

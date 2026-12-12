@@ -54,6 +54,23 @@ test("adopted passive authority ignores returning legacy input without recoverin
     }
 });
 
+test("adopted passive authority stays readable while a new linked worktree waits for admission", async () => {
+    const root = await fixture.checkout();
+    const linked = `${root}-linked`;
+    try {
+        const layout = await enterProjectRuntime(root);
+        const owner = projects.checkout.inspect(root);
+        if (owner.kind !== "existing") throw new Error("The fixture Project was not admitted.");
+        await git(root, ["worktree", "add", "-b", "unrelated", linked]);
+        strictEqual((await inspectProjectRuntimeReadAccess(root)).kind, "ready");
+        strictEqual((await checkedProjectRuntimeLayout(root)).primary.internalRoot, layout.primary.internalRoot);
+        strictEqual(projects.checkout.inspect(linked, { context: owner.identity }).kind, "fresh");
+    } finally {
+        await rm(linked, { recursive: true, force: true });
+        await rm(root, { recursive: true });
+    }
+});
+
 test("passive operation reuse never admits a writer and expires before the next request", async () => {
     const root = await fixture.checkout();
     try {
