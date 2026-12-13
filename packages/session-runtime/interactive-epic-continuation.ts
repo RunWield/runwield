@@ -1,3 +1,4 @@
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
 import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -40,7 +41,7 @@ function buildResumeRequest(planName: string, attrs: PlanFrontMatter): string {
     return [
         `## Resuming Epic Child Plan: ${planName}`,
         "",
-        `RunWield automatically selected docs/plans/${planName}.md from its parent Epic. Status: ${attrs.status}.`,
+        `RunWield selected this Plan from its parent Epic. Status: ${attrs.status}.`,
         "",
         workflowPrompts.triageReport(attrs),
     ].join("\n");
@@ -72,13 +73,23 @@ export async function presentEpicChildPlan(
 /**
  * Execute the resolved child workflow inside the supplied fresh HostedSession.
  */
-export async function runEpicChildContinuation({
-    hostedSession,
-    resolution,
-    sessionManager,
-}: RunEpicChildContinuationOptions): Promise<WorkflowValidationResult | null> {
-    if (!["plan", "readiness_execute", "execute"].includes(resolution.kind) || !resolution.childPlanName) return null;
+export async function runEpicChildContinuation(
+    options: RunEpicChildContinuationOptions,
+): Promise<WorkflowValidationResult | null> {
+    const { hostedSession, resolution } = options;
     const planName = resolution.childPlanName;
+    if (!["plan", "readiness_execute", "execute"].includes(resolution.kind) || !planName) return null;
+    const projectRoot = hostedSession.cwd;
+    const access = await checkoutPlanAccess.select(projectRoot, planName, resolution.childAttrs?.planId);
+    return access
+        ? await checkoutPlanAccess.withAccess(projectRoot, access, () => runEpicChild(options, planName), planName)
+        : await runEpicChild(options, planName);
+}
+
+async function runEpicChild(
+    { hostedSession, resolution, sessionManager }: RunEpicChildContinuationOptions,
+    planName: string,
+): Promise<WorkflowValidationResult | null> {
     const { documentRoot: planRoot } = await checkoutPlanning.prepareSession({
         projectRoot: hostedSession.cwd,
         planName,

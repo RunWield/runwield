@@ -28,8 +28,10 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { executePlan } from "@runwield/session-runtime/host/interactive-workflow";
+import { runEpicChildContinuation } from "@runwield/session-runtime/host/epic-continuation";
+import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
@@ -187,6 +189,60 @@ test("package execution prepares an isolated code worktree without materializing
         await f.cleanup();
         await foreign.cleanup();
     }
+});
+
+test("Epic continuation resumes a draft stored only in the personal Plan Store", async () => {
+    await withRuntimeCommandFixture("package-epic-continuation-", async ({ setModelResponseFactories }) => {
+        const { root, identity, cleanup } = await packageFixture();
+        const sessionManager = SessionManager.inMemory(root);
+        const hostedSession = new HostedSession({ id: "package-epic-continuation", cwd: root, sessionManager });
+        hostedSession.setRootSessionManager(sessionManager);
+        try {
+            const targetBranch = "epic/family";
+            await git(root, ["branch", targetBranch]);
+            const parent = await create(identity, {
+                planId: "family",
+                name: "family",
+                definition: { classification: "PROJECT", status: "ready_for_work", targetBranch },
+            });
+            const completed = await create(identity, {
+                planId: "completed-child",
+                name: "family/completed",
+                parentPlanId: parent.metadata.planId,
+                definition: { classification: "PLANNED_CHANGE", status: "verified", order: 1, targetBranch },
+            });
+            const next = await create(identity, {
+                planId: "next-child",
+                name: "family/next",
+                parentPlanId: parent.metadata.planId,
+                definition: { classification: "PLANNED_CHANGE", status: "draft", order: 2, targetBranch },
+            });
+            const resolution = await checkoutPlanAccess.withWorkflow(root, completed.metadata.name, () =>
+                resolveEpicContinuation({ cwd: root, completedPlanName: completed.metadata.name }),
+            );
+            equal(resolution.kind, "plan");
+            equal(resolution.childPlanName, next.metadata.name);
+            const targetHead = await git(root, ["rev-parse", targetBranch]);
+            equal(await git(root, ["ls-tree", "-r", "--name-only", targetHead, "docs/plans"]), "");
+
+            let prompt = "";
+            setModelResponseFactories([
+                (context) => {
+                    prompt = JSON.stringify(context.messages);
+                    return fauxAssistantMessage(fauxText("Draft loaded."));
+                },
+            ]);
+            await runEpicChildContinuation({ hostedSession, resolution, sessionManager });
+
+            ok(prompt.includes(`Resuming Epic Child Plan: ${next.metadata.name}`));
+            equal(hostedSession.getRootAgentName(), "planner");
+            equal((await inspectWorktreeRegistry(root)).entries.length, 0);
+            equal(await git(root, ["rev-parse", targetBranch]), targetHead);
+        } finally {
+            hostedSession.dispose();
+            await cleanup();
+        }
+    });
 });
 
 for (const optsOut of [false, true]) {
