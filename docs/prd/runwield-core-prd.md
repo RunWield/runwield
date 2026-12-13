@@ -2816,7 +2816,7 @@ access to their own attachments. **Target:** deleting a Session also removes its
 ### Image generation
 
 **Scope and maturity:** Current through OpenRouter and Codex. The OpenCode Responses route is
-experimental. Google SDK integration, graphical image settings, and remote generation are deferred. [Provider notes](../research/image-generation-provider-proof.md) hold historical test results.
+experimental.
 
 **Requirement: Generate images with a user-selected model.** Users set `imageGeneration.model`, with optional supported
 `thinkingLevel` and `temperature`, globally, per project, or in a model preset. The conversation model can be any
@@ -3890,6 +3890,11 @@ Open product questions:
 - When recovery would reset changes or delete unmerged work, the user confirms first.
 
 ### Session continuity
+
+**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) replaces exclusive Session
+writer admission and automatic cross-surface synchronization with warning-only concurrency. It also requires ACP
+work to survive client disconnects. The requirements below describe the existing baseline until implementation
+reconciles them with that proposal.
 
 **Scope and maturity:** Current shared Session baseline; reliable end-to-end continuation remains required wherever gaps
 exist. Remote history, images, workflow context, segment rollover, and connected resume use laptop authority. Offline

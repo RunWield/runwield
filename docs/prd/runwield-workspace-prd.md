@@ -921,6 +921,10 @@ Callout authoring is owned by [Core Plan authoring](runwield-core-prd.md#plan-au
 
 ### TUI and phone continuity
 
+**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) removes the automatic
+cross-surface refresh promise and permits independent concurrent work against one Session. The journey below remains
+the existing baseline until implementation reconciles it with that proposal.
+
 **Scope and maturity:** Current required journey. The shared authority is
 [Core Session continuity](runwield-core-prd.md#session-continuity); these are its browser and phone journeys.
 

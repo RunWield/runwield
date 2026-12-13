@@ -354,8 +354,6 @@ repository policy. Current Router behavior is preserved, not part of the propose
   files remain outside repository commits; cross-machine breakage is an accepted, internal-docs-only MVP limitation.
 - [Prototype review options](../research/prototype-review-options.md): distinguishes embedded Plannotator UI from Artifact
   Server and compares alternatives. Its earlier open product questions are superseded by the decisions in this PRD.
-- [Replica assessment](../research/replica-integration-assessment.md): explains the original comparison and why a separate
-  Copilot canvas or Hub is not the selected basis.
 - [Current prototype Skill](../../packages/bundled-assets/skills/prototype/SKILL.md): evidence for the existing disposable-prototype workflow,
   which must change for retained Plan Prototypes without making unrelated experiments permanent.
 

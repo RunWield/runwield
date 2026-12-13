@@ -6,8 +6,7 @@
 
 What should RunWield reuse for interactive prototypes reviewed alongside product-grounded Plan drafts?
 
-The intended workflow is broader than the earlier [Replica assessment](replica-integration-assessment.md): a
-product-first Agent develops feasible product intent, users annotate prototypes and text, and Planner or Architect adds
+A product-first Agent develops feasible product intent, users annotate prototypes and text, and Planner or Architect adds
 technical decisions. This note compares review tools; it does not define an accepted workflow or PRD.
 
 ## Findings
@@ -60,10 +59,6 @@ not the older overview, for a future compatibility check.
 
 Agentation's license is [PolyForm Shield](https://github.com/benjitaylor/agentation/blob/main/LICENSE). Do not treat it as
 an MIT-style component or assume that internal-use permission covers RunWield distribution.
-
-Replica remains a useful reference for design guidance, prototype review, and accepted learnings. Its Copilot-specific
-canvas and separate Hub make it a less direct match for extending RunWield's existing review experience. See the
-[earlier assessment](replica-integration-assessment.md) for sources and limits.
 
 ## Inference
 

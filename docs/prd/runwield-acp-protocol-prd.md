@@ -91,6 +91,10 @@ Stage labels below are delivery scope, not new lifecycle states or claims of shi
 
 ### ACP Session access
 
+**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) requires disconnect survival,
+permissive reattachment, and independent concurrent work against the same Session, with advisory busy warnings only.
+These are target behaviors, not a claim that current ACP disconnect handling already preserves running work.
+
 **Scope and maturity:** Working Session access through JetBrains AI Chat, the Air plugin, and OpenAB. Other
 ACP-compatible clients are expected to work through the same advertised protocol.
 
