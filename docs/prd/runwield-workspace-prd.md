@@ -143,7 +143,7 @@ Each capability owns its browser requirements and links to Core for shared behav
 **Scope and maturity:** Target, not implemented. The first desktop delivery is free local work on Windows, macOS, and
 Linux. Electron is the selected desktop technology; architecture and delivery are proposed in
 [ADR-020](../adr/020-electron-workspace-acp-client.md) and the
-[local desktop Epic](../plans/local-workspace-desktop.md). Native mobile applications are deferred; existing phone
+[local desktop Epic](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/local-workspace-desktop.md). Native mobile applications are deferred; existing phone
 browser access remains supported.
 
 **Requirement: Work locally without a Workspace account.** A user installs the application, opens a Project, and uses

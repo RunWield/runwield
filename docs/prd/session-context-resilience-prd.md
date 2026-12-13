@@ -90,7 +90,7 @@ workflow remain unchanged.
 
 Reproduce the reported long-run problem in RunWield before choosing an intervention. Compare behavior before and after
 on a long autonomous task, including ineffective compaction and user cancellation. The implementation and verification
-steps belong in the [Session Context Resilience Plan](../plans/automatic-session-context-resilience.md).
+steps belong in the [Session Context Resilience Plan](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/automatic-session-context-resilience.md).
 
 ## Success Criteria
 

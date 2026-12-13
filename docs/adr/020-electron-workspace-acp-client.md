@@ -23,7 +23,7 @@ reads and actions as well as chat, while preserving existing Core authority and 
 
 Product outcomes belong to [Workspace desktop requirements](../prd/runwield-workspace-prd.md#desktop-workspace) and
 [first-party ACP access](../prd/runwield-acp-protocol-prd.md#workspace-client-access). Delivery belongs to the
-[local desktop Epic](../plans/local-workspace-desktop.md).
+[local desktop Epic](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/local-workspace-desktop.md).
 
 ## Decision and Rationale
 

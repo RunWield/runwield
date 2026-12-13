@@ -374,7 +374,7 @@ When the Session is idle, it opens the Session's most recently presented Plan fo
 identity and review eligibility. A Session with no earlier review, a busy Session, or a changed Plan receives an
 explanation.
 
-[Session Plan review and continuation](../plans/runwield-package-architecture/session-plan-review-conversations.md)
+[Session Plan review and continuation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-plan-review-conversations.md)
 describes the shared Session behavior behind `load-plan` and `/plan-review`.
 
 **Requirement: Keep long review waits responsive.** Plan Review can stay open for a long time. The waiting Session
@@ -592,7 +592,7 @@ request on the replacement connection.
 complete context/validation generation succeeds and the other receives a stale-input result. Protected lifecycle fields
 cannot be changed by a prose or definition save. Resolving an execution target and reserving the reviewed input happen
 under one owner transaction; dispatch uses that reserved input even if editable documents later change.
-[Deliberate workflow preparation](../plans/runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
+[Deliberate workflow preparation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
 
 **Acceptance: Empty store and explicit upgrade.** Given a checkout containing old Plans but no imported packages,
 passive catalog/read/help shows an empty store without writes or an import question. Importing one selected file makes
@@ -879,7 +879,7 @@ User Verified and RunWield Verified Plans share one terminal menu: Archive, Re-o
 check the Plan ID and observed revision. Restoring a Plan returns its current saved content to the active catalog
 under the same name and ID. Restoring a historical version is a separate document edit. A lifecycle transition
 acknowledges the Plan ID and committed revision. Clients that display current content read it from the Plan store.
-[Checkout archive contract](../plans/runwield-package-architecture/checkout-plan-archive.md)
+[Checkout archive contract](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-archive.md)
 
 **Requirement: Archive without blocking the conversation.** After required confirmations, Load Plan runs Plan and
 Epic archive writes and retention checks in the background. It reopens the Load Plan menu with pending archives
@@ -932,7 +932,7 @@ verification.
 ### Epic decomposition and hold
 
 **Scope and maturity:** Current baseline. Automatic Epic publication is target scope in
-[Epic Branch Publication Workflow](../plans/epic-branch-publication-workflow.md).
+[Epic Branch Publication Workflow](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/epic-branch-publication-workflow.md).
 
 **Requirement: Deliver independent children and preserve paused work.** An Epic is a larger outcome whose child Plans
 ship independently. After Epic approval, Slicer discusses boundaries, dependencies, priorities, and a useful MVP with
@@ -1033,7 +1033,7 @@ latest fetched Epic branch. Plan location lookups are pure. Loading, selecting, 
 never creates a child worktree. A session-less write to an unstarted child without a worktree is refused: start planning
 first, with no changes to the Plan or Git state. All Plans use the same session-start preparation, including standalone
 Plans with a recorded delivery branch. Existing planning worktrees are reused and refreshed; no automatic cleanup
-removes worktrees created earlier. [Checkout Workflow Plan locations](../plans/runwield-package-architecture/checkout-plan-locations.md)
+removes worktrees created earlier. [Checkout Workflow Plan locations](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-locations.md)
 
 **Requirement: Children are slices, and their boundaries can move.** A child moves the Epic forward; it need not be a
 finished feature by itself. Planner plans each child just before it runs and can reshape any unstarted sibling: move
@@ -1188,7 +1188,7 @@ siblings active. Listings show held work separately from active and finished wor
 
 ### Execution, validation, and recovery
 
-The [shared validation workflow](../plans/runwield-package-architecture/workflow-validation.md#validation-execution) advances the recorded attempt for both live Sessions and saved host turns.
+The [shared validation workflow](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/workflow-validation.md#validation-execution) advances the recorded attempt for both live Sessions and saved host turns.
 
 **Local home-store continuity:** Selected actions revalidate Project, repository, personal owner, Plan ID and revision. An imported unfinished attempt continues its recorded execution owner and checkpoint. Only proven publication with completed cleanup or deliberate abandonment records settlement; later canonical work no longer depends on the old checkout document. Changed or missing evidence cannot start a replacement attempt.
 
@@ -2623,7 +2623,7 @@ existing collection binding.
   reports that it is not available without a backup, Agent switch, or Memory operation.
 - **Cymbal:** external semantic/structural code intelligence for search, symbol lookup, impact analysis, tracing, and
   related code queries.
-  [Native capability ownership](../plans/runwield-package-architecture/session-native-capabilities.md)
+  [Native capability ownership](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-capabilities.md)
 - **Snip:** optional, fail-open filtering of command output into compact diagnostics. RunWield wraps only an eligible
   leading plain command, preserving shell syntax, exit status, and output destinations under the Snip filtering contract.
   Unsupported constructs, live expansions, and stderr redirections pass through unchanged.
@@ -2760,11 +2760,11 @@ expansions. Failed or canceled compaction leaves the work available and reports 
 
 After compaction, RunWield adds a Plan or Epic re-anchor for supported Agents when their artifact is available.
 Other Agent IDs receive no Plan or Epic re-anchor.
-[Native Pi hooks](../plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
+[Native Pi hooks](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
 
 Temporary turns that must preserve the existing history check capacity before dispatch, including the turn's
 instructions and supported attachments. If the turn exceeds the model window, RunWield explains the capacity limit
-and how to proceed. [Native prompt compaction](../plans/runwield-package-architecture/session-turn-control.md#native-prompt-compaction)
+and how to proceed. [Native prompt compaction](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md#native-prompt-compaction)
 
 **Requirement: Images reach the model.** Vision-capable models receive images directly. With a text-only model, users
 can select a vision fallback globally or in a model preset; the preset takes precedence. Users see which model describes
@@ -3153,7 +3153,7 @@ Successful script stores follow Session branches and resume. Failed scripts disc
 output, and do not roll back completed effects. Cancellation and worker admission preserve capacity until actual exit.
 Non-chat model calls use configured credentials and retain model-attributed usage without double counting. Source and
 standalone packaged execution must both run the actual upstream worker and WASM.
-[Native Pi hooks](../plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
+[Native Pi hooks](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-pi-hooks.md#registration-and-behavior)
 
 **Acceptance scenarios:**
 
@@ -3173,7 +3173,7 @@ delegates also inspect PRs, MRs, issues, and repositories through `gh` and `glab
 and background shell starts. A denial states the reason, the allowed commands, and how to report a blocker. This is a
 best-effort workflow guard for RunWield's own shell tools. See
 [customization](../user-documentation/customization.md#agents) and the
-[native tool interface](../plans/runwield-package-architecture/session-native-file-shell-tools.md#bash-options-and-shared-policy).
+[native tool interface](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-native-file-shell-tools.md#bash-options-and-shared-policy).
 
 **Requirement: One Skill catalog.** Core uses one catalog for listing, model advertising, and invocation, in this order:
 
@@ -4136,14 +4136,14 @@ Agent-stop event sends an OSC 777 notification with the Session name, plus a bel
 
 **Requirement: Preserve the canceled outcome.** A canceled native Agent prompt ends any open thinking stream
 and suppresses provider error and retry notices arriving after the prompt is canceled. A later prompt can
-report its own provider failures. [Native Pi Session events](../plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
+report its own provider failures. [Native Pi Session events](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
 
 **Requirement: Settle native Claude execution before returning to idle.** A canceled Claude CLI request reports one
 canceled outcome whether it reaches launch or is canceled during startup. A malformed stream reports a backend
 failure. If Claude exits before completing the turn, Session Runtime reports its observed exit code and diagnoses
 authentication failures from its diagnostics. Session Runtime stops any running child and releases the turn's
 resources before returning the Session to idle. On Linux and macOS, settlement also stops work left in the
-owned process group after Claude exits. [Native Claude CLI execution](../plans/runwield-package-architecture/session-claude-cli-execution.md)
+owned process group after Claude exits. [Native Claude CLI execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-claude-cli-execution.md)
 
 **Acceptance scenarios:**
 
@@ -4446,7 +4446,7 @@ A checked implementation checkpoint or a delivery attempt's committed registry a
 independently of Session ownership. Missing attribution stays absent. Workflow outcomes use the observation time
 supplied by the caller, or the capture time when omitted. The journal rejects an explicitly invalid time. Outcome records
 retain operation, transition, or confirmed delivery identity and exclude free-form errors.
-[Native Session recording](../plans/runwield-package-architecture/session-execution-recording.md) reads this committed
+[Native Session recording](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-execution-recording.md) reads this committed
 Session evidence and sends observations to the Workflow journal.
 
 **Requirement: Repair preserves history and makes measurement gaps explicit.** Existing v1 rows stay unchanged; absent
@@ -4741,7 +4741,7 @@ collaboration and broader code-intelligence improvements are separate follow-up 
 - [Project runtime state](../adr/016-project-runtime-state-under-wld-internal.md)
 - [ACP compatibility](runwield-acp-protocol-prd.md) and [implementation details](../acp-implementation-details.md)
 - [Workspace requirements](runwield-workspace-prd.md) and
-  [continuation readiness Plan](../plans/archived/workspace-session-continuation-readiness.md)
+  [continuation readiness Plan](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/archived/workspace-session-continuation-readiness.md)
 
 ## Success Metrics
 

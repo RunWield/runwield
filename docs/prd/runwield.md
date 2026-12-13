@@ -382,7 +382,7 @@ phone. Connect brings the same workflow to supported external agent hosts. Each 
 current delivery from proposed work.
 
 The linked Core, Workspace, and Connect PRDs define their release outcomes. Architecture is recorded in [ADRs](../adr/);
-implementation work is tracked in [Plans](../plans/).
+RunWield tracks implementation work in [Plans](../user-documentation/workflows.md#working-with-plans).
 
 ### Living Product Requirements
 

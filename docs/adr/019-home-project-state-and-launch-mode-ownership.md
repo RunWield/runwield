@@ -23,7 +23,7 @@ This ADR records accepted local, manual-SSH, and managed-remote mechanisms along
 [ADR-015](015-proof-bearing-publication-state-machine.md),
 [ADR-016](016-project-runtime-state-under-wld-internal.md), and
 [ADR-017](017-remote-ssh-local-personal-authority.md) remain the existing decisions until reconciled with an accepted
-replacement. The [Epic](../plans/external-plan-store.md) owns implementation outcomes and migration work.
+replacement. The [Epic](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/external-plan-store.md) owns implementation outcomes and migration work.
 
 The stable-identity slice now uses `runwield.projectId` and `runwield.repositoryId` from the Git common directory's own
 configuration, a distinct administrative-directory checkout ID, and `.wld-project.json` before Git adoption. Local
@@ -160,7 +160,7 @@ remain required; consolidating files alone does not establish the behavior.
 Linux resolves an account's configured login HOME to the physical directory owned by its effective user. Ordinary
 and managed execution use that directory for Project state and locks. Operations retain its identity and check it
 again before returning. A redirected login home stops the operation. Descendant symlinks remain subject to the
-existing store checks. The [Fedora qualification](../verification/plan-store-migration.md#integration-closeout-on-fedora-44)
+existing store checks. The [Fedora qualification](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/verification/plan-store-migration.md#integration-closeout-on-fedora-44)
 exercises both login layouts.
 
 Use stable opaque Project identity to locate home Project storage. Keep repository and checkout bindings as explicit
@@ -174,12 +174,12 @@ and recovery without reading repository delivery copies.
 
 Separate personal-store ownership from the host that performs Git effects:
 
-| Launch mode              | Personal store owner | Execution-runtime owner  |
-| ------------------------ | -------------------- | ------------------------ |
-| Local `wld`              | Local account        | Local account            |
-| Manual SSH, then `wld`   | Remote account by default | Remote account       |
-| SSH shell with an explicit laptop mount | Laptop account for the Plan Store | Remote account |
-| Laptop `wld remote host` | Laptop account       | Remote execution account |
+| Launch mode                             | Personal store owner              | Execution-runtime owner  |
+| --------------------------------------- | --------------------------------- | ------------------------ |
+| Local `wld`                             | Local account                     | Local account            |
+| Manual SSH, then `wld`                  | Remote account by default         | Remote account           |
+| SSH shell with an explicit laptop mount | Laptop account for the Plan Store | Remote account           |
+| Laptop `wld remote host`                | Laptop account                    | Remote execution account |
 
 Personal storage includes Plans, Plan locks, controller state, canonical Work Records and collaboration
 secrets. Each execution host maintains its own derived Work Record search index. Execution runtime includes repository/worktree registries, Git-effect journals, publication staging,

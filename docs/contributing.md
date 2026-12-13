@@ -237,12 +237,12 @@ startup/raw-terminal layer rather than replacing these deterministic scenarios.
 
 ## Bundled runtime extensions
 
-Agent Session setup loads the [built-in Pi hooks](plans/runwield-package-architecture/session-native-pi-hooks.md)
+Agent Session setup loads the [built-in Pi hooks](../packages/session-runtime/native-pi-hooks.ts)
 from Session Runtime. These include Codemode, Plan re-anchoring after compaction, and Snip for eligible bash commands
 when the helper is available. Session Runtime also supplies the
-[native capability adapters](plans/runwield-package-architecture/session-native-capabilities.md) for Memory, Cymbal
+[native capability adapters](../packages/session-runtime/native-capability-tools.ts) for Memory, Cymbal
 code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session setup also uses the
-[file and Bash bindings](plans/runwield-package-architecture/session-native-file-shell-tools.md) from Session Runtime.
+[file and Bash bindings](../packages/session-runtime/native-file-shell-tools.ts) from Session Runtime.
 
 ## Code style
 

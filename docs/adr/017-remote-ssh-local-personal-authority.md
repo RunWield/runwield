@@ -26,7 +26,7 @@ shell retains its execution home and its own Session, model, and Memory configur
 
 The personal trial supports **one machine writing the store at a time**. In a Mac-to-Linux SSHFS test, a second writer on the other machine could take the same native file lock. The launcher seals the directory underneath the mount. An active store refuses operations if the mounted directory changes identity. Reconnect opens the same project and Plan IDs. Simultaneous editing requires storage with verified cross-host locking.
 
-Earlier releases sent named Plan operations over the laptop connection. The mounted filesystem supersedes that adapter. Session persistence, model authentication and Memory follow their respective ownership decisions. [Filesystem qualification](../plans/runwield-package-architecture/work-record-recording.md#mounted-store-qualification)
+Earlier releases sent named Plan operations over the laptop connection. The mounted filesystem supersedes that adapter. Session persistence, model authentication and Memory follow their respective ownership decisions. [Filesystem qualification](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/work-record-recording.md#mounted-store-qualification)
 
 ## Context and Constraints
 

@@ -23,7 +23,7 @@ model-provider compatibility.
 
 ## Scope
 
-[Child06](../plans/archived/remote-ssh-development/06-forward-personal-mcp-tools-from-the-laptop.md) adds personal MCP
+[Child06](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/archived/remote-ssh-development/06-forward-personal-mcp-tools-from-the-laptop.md) adds personal MCP
 transport forwarding. This record covers a bounded live check on `sct`, not release qualification or a production-provider matrix.
 
 The pilot used matching compiled verification entrypoints on macOS ARM64 and Linux x86-64, built with Bun 1.4.3 through

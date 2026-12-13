@@ -66,5 +66,5 @@ It reports failures alongside successful moves and exits non-zero when any attem
 Normal active workflows stay focused because `wld plans` and active Plan
 resource APIs hide `docs/plans/archived/`. Historical context remains available
 in plaintext and can be listed, read, restored, or targeted by explicit paths.
-Native Plan controls use the checked [Plans archive contract](../plans/runwield-package-architecture/checkout-plan-archive.md).
+Native Plan controls use the checked [Plans archive contract](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-archive.md).
 See [Core Plan Lifecycle](../prd/runwield-core-prd.md#plan-lifecycle) for current archive behavior.
