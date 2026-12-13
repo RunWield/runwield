@@ -2,7 +2,7 @@ import { env, versions } from "node:process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
-import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 
 // The Workspace build emits one renderer for the Workspace host, Plan Server, and
 // standalone reviews. Source runs load the Astro output and packaged hosts can

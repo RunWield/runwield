@@ -13,7 +13,7 @@ import { serveHttp } from "@runwield/resources/http-server";
 import { env } from "node:process";
 import { join } from "node:path";
 import { pathToFileURL as toFileUrl } from "node:url";
-import { RUNWIELD_ROOT } from "../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { getCwd } from "@runwield/resources/home";
 import {
     boardApi,
@@ -25,10 +25,7 @@ import {
 } from "./routes/api/handlers.ts";
 import { withAccessLogger } from "./server-access-logger.ts";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import {
-    reviewImageApi,
-    reviewImageUploadApi,
-} from "@runwield/browser-review/routes/api/review-image-handlers";
+import { reviewImageApi, reviewImageUploadApi } from "@runwield/browser-review/routes/api/review-image-handlers";
 import {
     reviewFileContentApi,
     reviewLocalConfigApi,
@@ -103,11 +100,7 @@ import {
     setAstroOwnerWorkspaceStore,
 } from "./server/astro-owner-data.ts";
 import { isPublicWorkspaceAsset } from "@runwield/browser-review/server/public-workspace-assets";
-import {
-    createWorkspaceRouter,
-    decodeRouteSegment,
-    jsonNotFound,
-} from "@runwield/browser-review/server/router";
+import { createWorkspaceRouter, decodeRouteSegment, jsonNotFound } from "@runwield/browser-review/server/router";
 import { handleStaticRoute, registerStaticRoutes } from "@runwield/browser-review/server/static-assets";
 import { loadAstroHandle, workspaceBuildUnavailable } from "@runwield/browser-review/server/astro-renderer";
 import { createWorkspaceSearchService } from "./server/workspace-search.ts";

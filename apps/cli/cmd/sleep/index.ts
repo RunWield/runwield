@@ -9,7 +9,7 @@ import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat } from "node:f
 import { parseArgs } from "../../args.ts";
 import { dirname, join, resolve } from "node:path";
 import { agentRegistry } from "@runwield/agents";
-import { RUNWIELD_ROOT } from "../../../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
 import { resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
 import { requireRuntimeBinary } from "@runwield/resources/runtime-binaries";

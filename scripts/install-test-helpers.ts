@@ -14,7 +14,7 @@ import {
 import process from "node:process";
 import { join } from "node:path";
 
-import { RUNWIELD_ROOT } from "../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 
 /**
  * Deno runs test modules concurrently inside one process, so `Deno.cwd()` is

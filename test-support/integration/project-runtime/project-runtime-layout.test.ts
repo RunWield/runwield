@@ -31,7 +31,7 @@ import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertExists, assertRejects } from "../../assertions.ts";
 import { dirname, join, resolve } from "node:path";
-import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";

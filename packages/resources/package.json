@@ -10,6 +10,7 @@
         "./fetch-request": "./fetch-request.ts",
         "./resource-exhaustion": "./resource-exhaustion.ts",
         "./runtime-identity": "./runtime-identity.ts",
+        "./runtime-root": "./runtime-root.ts",
         "./runtime-supervisor": "./runtime-supervisor.ts",
         "./socket-listener": "./socket-listener.ts",
         "./stdin-stream": "./stdin-stream.ts",

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 
 import { createRendererFixture } from "../../scripts/workspace-memory-fixture.ts";
-import { RUNWIELD_ROOT } from "../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 
 for (const mode of ["normal", "missing", "fallback", "disabled"]) {
     test(`renderer entry lifecycle: ${mode}`, async () => {

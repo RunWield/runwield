@@ -8,7 +8,7 @@ FROM bun-base AS builder
 ARG BUN_VERSION
 WORKDIR /app
 
-COPY .bun-version bunfig.toml package.json bun.lock runtime-root.ts tsconfig*.json ./
+COPY .bun-version bunfig.toml package.json bun.lock tsconfig*.json ./
 COPY apps/cli ./apps/cli
 COPY apps/plan-server ./apps/plan-server
 COPY apps/tui ./apps/tui

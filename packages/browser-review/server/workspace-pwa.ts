@@ -4,7 +4,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
 import { DARK_BROWSER_THEME } from "@runwield/design-system/themes/dark";
 

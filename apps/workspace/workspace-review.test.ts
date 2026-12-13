@@ -19,7 +19,7 @@ import { assertEquals, assertStringIncludes } from "../../test-support/assertion
 import { join } from "node:path";
 import { encodeGuidedReviewMetadata } from "@runwield/browser-review/guided-review-protocol";
 
-import { RUNWIELD_ROOT } from "../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import "./server/plan-adapter.ts";
 
 import { createWorkspaceApp } from "./server.ts";
@@ -32,9 +32,15 @@ import {
     runWldJobCommand,
 } from "@runwield/browser-review/routes/api/review-agent-handlers";
 
-import { registerReviewDecisionPromise, unregisterReviewDecision } from "@runwield/browser-review/routes/api/review-handlers";
+import {
+    registerReviewDecisionPromise,
+    unregisterReviewDecision,
+} from "@runwield/browser-review/routes/api/review-handlers";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
-import { makeToolProjectFixture, withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
+import {
+    makeToolProjectFixture,
+    withWorkflowMetricsFixture,
+} from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 
 interface GuideCommandFixture {
     stdout: string;

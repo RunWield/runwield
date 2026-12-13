@@ -286,7 +286,6 @@ async function main(): Promise<void> {
                 `${sourceRoot}/bun.lock`,
                 `${sourceRoot}/bunfig.toml`,
                 `${sourceRoot}/config.schema.json`,
-                `${sourceRoot}/runtime-root.ts`,
                 `${sourceRoot}/brand`,
                 `${sourceRoot}/third_party`,
                 `${sourceRoot}/tsconfig.json`,

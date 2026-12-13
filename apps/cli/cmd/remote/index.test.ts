@@ -497,7 +497,6 @@ test("source remote help works without a generated identity and connection expla
             "packaging/remote/tested-dependencies.json",
             "apps/cli/cmd/remote/sftp-mount.ts",
             "apps/cli/cmd/remote/model-proof-config.ts",
-            "runtime-root.ts",
             "scripts/build-metadata.ts",
         ])
             await fsCopyFile(path, join(root, path));

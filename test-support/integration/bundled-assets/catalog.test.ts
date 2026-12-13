@@ -1,4 +1,4 @@
-import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { formatPlannedWorkLabel } from "@runwield/plans/work-record-result-format";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { toolRegistry } from "@runwield/tools";

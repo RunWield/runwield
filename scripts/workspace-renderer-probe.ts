@@ -37,19 +37,22 @@ async function entry(path: string, name: string): Promise<void> {
 }
 
 try {
-    await mirror("", ["runtime-root.ts", "apps", "packages", "dist", "node_modules"]);
-    await fsCopyFile(join(sourceRoot, "runtime-root.ts"), join(root, "runtime-root.ts"));
+    await mirror("", ["apps", "packages", "dist", "node_modules"]);
     await mirror("apps", ["workspace"]);
     await mirror("apps/workspace", ["server.ts"]);
-    await mirror("packages", ["browser-review"]);
-    await mirror("packages/browser-review", ["server"]);
+    await mirror("packages", ["browser-review", "resources"]);
+    // The copied renderer must resolve Resources from the fixture's node_modules.
+    await mirror("packages/browser-review", ["server", "node_modules"]);
     await mirror("packages/browser-review/server", ["astro-renderer.ts"]);
+    await mirror("packages/resources", ["runtime-root.ts"]);
     await mirror("node_modules", ["@runwield"]);
-    await mirror("node_modules/@runwield", ["browser-review"]);
-    await fsSymlink(
-        join(root, "packages/browser-review"),
-        join(root, "node_modules/@runwield/browser-review"),
-        "junction",
+    await mirror("node_modules/@runwield", ["browser-review", "resources"]);
+    for (const name of ["browser-review", "resources"]) {
+        await fsSymlink(join(root, "packages", name), join(root, "node_modules", "@runwield", name), "junction");
+    }
+    await fsCopyFile(
+        join(sourceRoot, "packages/resources/runtime-root.ts"),
+        join(root, "packages/resources/runtime-root.ts"),
     );
     await fsCopyFile(join(sourceRoot, "apps/workspace/server.ts"), join(root, "apps/workspace/server.ts"));
     await fsCopyFile(

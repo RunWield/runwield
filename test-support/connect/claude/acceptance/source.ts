@@ -39,8 +39,8 @@ export async function captureCoreSource(checkout: string): Promise<CoreSource> {
         "scripts",
         "test-support/connect",
         ".claude-plugin",
+        // Older Core checkouts keep this module at the repository root.
         "runtime-root.ts",
-        // Older Core checkouts still use the JavaScript filename.
         "runtime-root.js",
         "tsconfig.json",
         "tsconfig.bun.json",

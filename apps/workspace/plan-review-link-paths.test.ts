@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { join } from "node:path";
 import { assertEquals } from "../../test-support/assertions.ts";
-import { RUNWIELD_ROOT } from "../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { createReviewWorkspaceApp } from "@runwield/browser-review/server/review-server";
 
 for (const absolute of [false, true]) {

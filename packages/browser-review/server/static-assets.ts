@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { RUNWIELD_ROOT } from "../../../runtime-root.ts";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
 import { readWorkspaceStyles } from "../workspace-styles.ts";
 import { ASTRO_RUNTIME_DIR, ASTRO_SOURCE_DIST_DIR } from "./astro-renderer.ts";

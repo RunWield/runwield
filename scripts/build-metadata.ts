@@ -14,7 +14,6 @@ export const BUILD_METADATA_SCHEMA = 1;
 // identifies resolved dependencies; their locally installed bytes are not a
 // portable identity across npm installations/platforms.
 const INPUTS = [
-    "runtime-root.ts",
     "apps/cli",
     "apps/plan-server",
     "apps/tui",
