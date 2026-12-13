@@ -70,6 +70,7 @@ import { reviewControllerEvidence, sameReviewControllerEvidence } from "./live-r
 import {
     CONTROLLER_STATE_FIELDS,
     isValidationCheckpoint,
+    pickControllerState,
     type ControllerRecord,
     type WorkflowControllerState,
 } from "./controller-state.ts";
@@ -150,7 +151,7 @@ export type PackageControllerState = Pick<
     | "collaborationRevision"
     | "collaborationBodyHash"
     | "collaborationSyncedAt"
->;
+> & { validatedCommit?: string | null };
 export interface PackageArchive {
     /** Empty only when a legacy archive has no recorded date. */
     archivedAt: string;
@@ -204,7 +205,14 @@ export interface PackageGeneratedArtifact {
 export interface FrozenExecutionPublicationPolicy extends ExecutionPublicationPolicy {
     attemptId: string;
 }
+/** A completed controller transfer; the optional ID binds only execution evidence. */
+export interface LegacyPackageContinuation {
+    importRecordId: string;
+    attemptId?: string;
+    controllerTransferred?: true;
+}
 export interface PackageWorkflowEvidence {
+    legacyContinuation?: LegacyPackageContinuation;
     publicationPolicy?: FrozenExecutionPublicationPolicy;
     generatedArtifact?: PackageGeneratedArtifact;
     legacySettlement?: LegacyPackageSettlement;
@@ -489,6 +497,7 @@ export const packageControllerStrings = [
     "failedAt",
     "implementedAt",
     "validatedAt",
+    "validatedCommit",
     "verifiedAt",
     "executionReport",
     "humanReviewedAt",
@@ -663,6 +672,7 @@ function metadataFrom(value: PlanPackageMetadata): PlanPackageMetadata {
     if (data.workflow !== undefined) {
         const workflow = fields(data.workflow, [
             "legacySettlement",
+            "legacyContinuation",
             "generatedArtifact",
             "publicationPolicy",
             "integration",
@@ -718,6 +728,22 @@ function metadataFrom(value: PlanPackageMetadata): PlanPackageMetadata {
                 artifact.hash !== digest(new TextEncoder().encode(artifact.text))
             )
                 fail("malformed_metadata", "Invalid generated package artifact.");
+        }
+        if (workflow.legacyContinuation !== undefined) {
+            const continuation = fields(workflow.legacyContinuation, [
+                "importRecordId",
+                "attemptId",
+                "controllerTransferred",
+            ]);
+            const retained = refs.legacyImport && fields(refs.legacyImport, ["recordId", "locator", "format"]);
+            if (
+                !retained ||
+                continuation.importRecordId !== retained.recordId ||
+                (continuation.controllerTransferred !== undefined && continuation.controllerTransferred !== true) ||
+                (continuation.attemptId !== undefined &&
+                    (typeof continuation.attemptId !== "string" || !continuation.attemptId))
+            )
+                fail("malformed_metadata", "Invalid imported controller transfer receipt.");
         }
         if (workflow.legacySettlement !== undefined) {
             const settlement = fields(workflow.legacySettlement, [
@@ -1357,12 +1383,38 @@ async function checkedPlanPackageControllerDirectory(identity: ProjectIdentity, 
     return path;
 }
 
+/** Split a complete controller generation without retaining scalar values from an older one. */
+export async function storePackageControllerGeneration(
+    identity: ProjectIdentity,
+    planId: string,
+    state: WorkflowControllerState,
+) {
+    const scalarFields = new Set([
+        ...packageControllerStrings,
+        ...packageControllerNumbers,
+        ...Object.keys(packageControllerEnums),
+    ]);
+    const controller: PackageControllerState = {};
+    const referenced: WorkflowControllerState = {};
+    const normalized = pickControllerState(state);
+    for (const key of CONTROLLER_STATE_FIELDS) {
+        if (normalized[key] === undefined) continue;
+        Object.assign(scalarFields.has(key) ? controller : referenced, { [key]: normalized[key] });
+    }
+    const reference = Object.keys(referenced).length
+        ? await writePackageControllerEvidence(identity, planId, referenced)
+        : undefined;
+    return { controller, reference };
+}
+
 /** Immutable complex controller evidence; package metadata is the sole live pointer. */
 export async function writePackageControllerEvidence(
     identity: ProjectIdentity,
     planId: string,
     state: WorkflowControllerState,
 ): Promise<PackageControllerReference> {
+    if (state.validationCheckpoint && !isValidationCheckpoint(state.validationCheckpoint))
+        fail("malformed_metadata", "Invalid package validation checkpoint.");
     const revisionId = randomUUID();
     const directory = await checkedPlanPackageControllerDirectory(identity, true);
     const record: ControllerRecord = {
@@ -2677,12 +2729,33 @@ export async function commitPlanPackageImport(
                 return committedImportResult(prepared);
             }
             const recordId = operationId || randomUUID();
-            for (const member of prepared.members)
+            for (const member of prepared.members) {
                 member.metadata.references.legacyImport = {
                     recordId,
                     locator: member.allocation.locator,
                     format: "legacy-markdown",
                 };
+                const { controller, attempts } = member.evidence;
+                const active = attempts.filter(({ status }) => status !== "abandoned" && status !== "validated");
+                if (active.length > 1 || active.some((entry) => entry.planId !== member.metadata.planId)) continue;
+                const attempt = active[0] ?? attempts.at(-1);
+                if (
+                    controller?.state.validationCheckpoint &&
+                    controller.state.validationCheckpoint.attemptId !== attempt?.id
+                )
+                    continue;
+                const generation = await storePackageControllerGeneration(
+                    identity,
+                    member.metadata.planId,
+                    controller?.state ?? {},
+                );
+                member.metadata.controller = generation.controller;
+                member.metadata.workflow = {
+                    ...member.metadata.workflow,
+                    controller: generation.reference,
+                    legacyContinuation: { importRecordId: recordId, attemptId: active[0]?.id },
+                };
+            }
             const record = validateImportRecord({ version: 1, recordId, projectId: identity.projectId, prepared });
             writeJsonAtomically(paths.batch, {
                 version: 1,

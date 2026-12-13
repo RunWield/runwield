@@ -1,6 +1,6 @@
 # Checkout Plan documents
 
-Use `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents` for operational reads from a checkout. The returned `CheckoutPlanDocuments` holds the admitted Project and personal owner, and an explicitly selected retained attempt. Reopen the reader when the authority changes. Opening can fail through the same asynchronous result as a document read.
+Use `checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents` for operational reads from a checkout. The returned `CheckoutPlanDocuments` holds the admitted Project and personal owner. Reopen the reader when that binding changes. Opening can fail through the same asynchronous result as a document read.
 
 Use this interface for Markdown, paths, revisions and controller evidence in Workflow, Session Runtime, ACP, Connect, the TUI and Workspace. Registered applications use `openProjectPlanStore` and the [Project Plan lifecycle](project-plan-lifecycle.md#project-lifecycle). Their operational views can open checkout documents inside the registered read scope.
 
@@ -8,54 +8,57 @@ Workspace's body editor imports `PlanBodyResource` from the same Plans entry poi
 
 ## Reads
 
-| Method                                      | Result and selection                                                                                                                                                                                                                                                                  |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `load(reference)`                           | Active Markdown, parsed attributes, body, path, revision and available controller evidence. A missing document returns `null`. Invalid checkout Markdown fails closed.                                                                                                                |
-| `strict(name)`                              | A tagged document result for workflow guards. Results distinguish loaded, missing, malformed, unreadable and non-file paths.                                                                                                                                                          |
-| `list()`                                    | Active workflow documents. A retained checkout can include target-only children from existing local Git refs.                                                                                                                                                                         |
-| `listSaved()`                               | Saved definitions for pickers. Reading saved definitions skips execution selection and target refs.                                                                                                                                                                                   |
-| `selectable(scope?)`                        | Saved picker entries with their Plan and Project IDs, where available. An explicitly retained execution exposes its checkout entries without canonical Project IDs. The `canonical` scope excludes those entries. An unadmitted checkout without a retained source offers no choices. |
-| `saved(reference)`                          | The active saved document found by an exact name, stored ID or listed path, or `null`.                                                                                                                                                                                                |
-| `menu(entry)`                               | Prose and revision for a picked definition without entering the workflow. Canonical menus read the package by ID and name. The returned Markdown includes the displayed metadata where the picker needs it.                                                                           |
-| `evidenceById(id)`                          | Operational document and controller evidence for a durable ID. Retained lookup follows the checked execution checkout or the local Git evidence for a missing checkout.                                                                                                               |
-| `actionSourceById(id)`                      | Operational document plus any verified local package reservation. Confirmed absence throws `PlanNotFoundError`. Workflow uses the recorded repository and attempt ID to interpret the Project Runtime registry.                                                                       |
-| `byId(id)`                                  | Local active resource for an ID, with catalog duplicate and parse checks. Retained reads can match an older unprefixed Sequence ID. `evidenceById` checks for duplicate direct and legacy matches. `store.read(planId)` requires the exact ID.                                        |
-| `bodyById(id)`                              | Document prose, revision and body hash. The local lookup uses active resources, and the retained editor rejects Epic prose. Registered editing uses the revision checked by the store.                                                                                                |
-| `catalog()`                                 | Active resource rows and their diagnostics. A damaged document can be reported alongside healthy rows. Duplicate identities remain errors wherever the catalog could give ambiguous results.                                                                                          |
-| `resources()`                               | Active resource rows, rejecting catalog diagnostics.                                                                                                                                                                                                                                  |
-| `resolve(reference)`                        | Active stored reference or the supported external file fallback. Canonical local storage requires explicit import of external Markdown. A retained checkout can look up an external path after stored-name lookup and rejects the old top-level `plans/` path.                        |
-| `children(parent)`                          | Active children. Canonical packages follow parent IDs and sort by child order. Retained children come from the checked parent target and checkout catalog.                                                                                                                            |
-| `siblingDependencies(parent, dependencies)` | Status for each referenced sibling. The result records a verified, user-verified, unverified or missing dependency.                                                                                                                                                                   |
-| `archives()`                                | Archived rows with their IDs, names, paths and status. A retained listing reports malformed archive entries and continues browsing healthy entries.                                                                                                                                   |
-| `archived(reference, byId?)`                | Archived document by reference or exact ID. A missing archive returns `null`.                                                                                                                                                                                                         |
-| `reference(reference)`                      | Local diagnostic document path, including when the document is missing or unreadable. The path alone grants no access.                                                                                                                                                                |
+| Method                                      | Result and selection                                                                                                                                                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `load(reference)`                           | Active Markdown, parsed attributes, body, path, revision and available controller evidence. A missing document returns `null`. Invalid checkout Markdown fails closed.                                                                         |
+| `strict(name)`                              | A tagged document result for workflow guards. Results distinguish loaded, missing, malformed, unreadable and non-file paths.                                                                                                                   |
+| `list()`                                    | Active saved package documents.                                                                                                                                                                                                                |
+| `listSaved()`                               | Saved definitions for pickers. Reading saved definitions skips execution selection and target refs.                                                                                                                                            |
+| `selectable(scope?)`                        | Saved picker entries with their Plan and Project IDs. An unadmitted store offers no saved Plan choices.                                                                                                                                        |
+| `saved(reference)`                          | The active saved document found by an exact name, stored ID or listed path, or `null`.                                                                                                                                                         |
+| `menu(entry)`                               | Prose and revision for a picked definition without entering the workflow. Canonical menus read the package by ID and name. The returned Markdown includes the displayed metadata where the picker needs it.                                    |
+| `evidenceById(id)`                          | Operational document and saved controller evidence for the durable ID, without inspecting its execution checkout.                                                                                                                              |
+| `actionSourceById(id)`                      | Operational document plus any verified local package reservation. Confirmed absence throws `PlanNotFoundError`. Workflow uses the recorded repository and attempt ID to interpret the Project Runtime registry.                                |
+| `byId(id)`                                  | Local active resource for an ID, with catalog duplicate and parse checks. Retained reads can match an older unprefixed Sequence ID. `evidenceById` checks for duplicate direct and legacy matches. `store.read(planId)` requires the exact ID. |
+| `bodyById(id)`                              | Saved body, revision, and hash. Registered editing uses the revision checked by the store.                                                                                                                                                     |
+| `catalog()`                                 | Active resource rows and their diagnostics. A damaged document can be reported alongside healthy rows. Duplicate identities remain errors wherever the catalog could give ambiguous results.                                                   |
+| `resources()`                               | Active resource rows, rejecting catalog diagnostics.                                                                                                                                                                                           |
+| `resolve(reference)`                        | Resolve the active stored reference. The saved-Plan loader handles explicit Markdown path import before lookup.                                                                                                                                |
+| `children(parent)`                          | Active package children by parent ID, sorted by saved child order.                                                                                                                                                                             |
+| `siblingDependencies(parent, dependencies)` | Status for each referenced sibling. The result records a verified, user-verified, unverified or missing dependency.                                                                                                                            |
+| `archives()`                                | Archived package rows with IDs, names, paths, and status.                                                                                                                                                                                      |
+| `archived(reference, byId?)`                | Archived document by reference or exact ID. A missing archive returns `null`.                                                                                                                                                                  |
+| `reference(reference)`                      | Local diagnostic document path, including when the document is missing or unreadable. The path alone grants no access.                                                                                                                         |
 
 ## Storage and recovery
 
-- Plans selects the same source used by the existing workflow. An ordinary checkout uses the admitted personal store. A local linked checkout reaches the same Project while retaining its repository and checkout binding. A selected Plan can read its frozen generation and its verified retained execution evidence.
-- A launcher or explicit SSH shell mount selects the laptop’s personal root. The same driver reads its catalog and verifies the mount before use.
-- Explicitly retained executions read their original documents and checked controller view, including on managed SSH. A missing local owner provides empty, missing or typed failure outcomes according to the operation. Checkout files become a source only under existing retained or explicit file access.
-- Reads leave Plan documents, controller state and Git refs untouched. The canonical catalog retains its existing recovery of blocking package transactions. Store writes and lifecycle transitions retain revision checks and own all Plan state changes.
-- Host file diagnostics and legacy review use `checkoutPlanDocumentFiles` with an explicit path. `read` checks a file and can skip the controller projection. `inspect` also reports pending controller repairs. `readExternal` supplies default fields in the returned Markdown without changing the file. The Plan boundary limits this subpath to the existing trusted path readers and their tests.
-- Workspace and TUI keep presentation, menu state and the permission to open a linked document in a particular review at their respective entry points. Plans resolves the link within the admitted Project. Named document attachments and uploads use the document operation and transport contracts. Milestone history still uses `store.history`. Workflow checkout preparation, remote refresh and interrupted execution recovery still enter through checkout Plan access and the host orchestration that owns those effects.
+- All live documents, including imported Plans with unfinished attempts, come from the admitted personal package.
+  The reader does not need the execution checkout or its registry. Missing or damaged storage cannot select a
+  repository document. An explicit file or folder import reads selected bytes and retains provenance.
+- Managed SSH uses the initiating person's store through the mount. Reconnect cannot change the personal owner.
+- Reads leave checkout files, controller state, and Git refs untouched. Save, review, and lifecycle operations keep their
+  revision checks. Milestone history uses `store.history`. Execution admission and recovery are separate.
+- `checkoutPlanDocumentFiles` supports explicit path diagnostics and historical evidence checks. It does not supply the
+  live package body. Workspace and TUI still own display controls and permission to open a linked resource in a review.
 
 ### Resources, editor details, and review links
 
 Checkout and registered hosts use the following operations on `checkoutPlanDocuments`. Operations that accept a
 checkout select its existing owner. Operations that accept only a Plan ID use the caller's admitted Project.
+Connect reads resources and the implementation action's Plan path by ID under the Attached Project owner.
+The execution directory supplies code only.
 
 | Method                                   | Input and result                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `readResource(cwd, identity, resource?)` | Reads the named resource using the selected Plan ID and saved name. Canonical packages supply body, revision, editability, metadata revision and document index. Retained checkout Plans supply only context and must match both the name and ID. Missing authorities and unavailable resources fail.                      |
+| `readResource(cwd, identity, resource?)` | Reads the requested package resource using Plan ID and saved name. Returns body, revision, editability, and resource index.                                                                                                                                                                                                |
 | `readPackageDocument(planId, resource?)` | Reads named Markdown and revision inside an already admitted package store. Archived documents remain readable. The default resource is `context.md`.                                                                                                                                                                      |
-| `assertReadableResource(cwd, resource)`  | Checks the package scope and admitted ID, or the contained retained file and its registered execution. For a Git snapshot, checks the exact Plan name and locally available commit. Returns the checked path for browsing.                                                                                                 |
-| `readDetail(cwd, planId, reviewOnly?)`   | Returns the current resource, any package editor document and the body-edit capability from the same selected source. Retained Git snapshots, pending controller evidence, and retained Epic bodies are read-only.                                                                                                         |
-| `readEditorDocument(planId, resource)`   | Reads package resources for the editor, including archived documents. For context, returns the observed body hash and revision. An unfinished imported Plan uses its checked retained context when available.                                                                                                              |
+| `assertReadableResource(cwd, resource)`  | Checks admitted package scope and resource identity. Returns its checked path for browsing.                                                                                                                                                                                                                                |
+| `readDetail(cwd, planId, reviewOnly?)`   | Returns the package resource, editor document, and body-edit capability for the same saved generation.                                                                                                                                                                                                                     |
+| `readEditorDocument(planId, resource)`   | Reads package resources, including archived documents. For context, returns the observed body hash and revision.                                                                                                                                                                                                           |
 | `readLink(planId, target, options?)`     | Resolves an internal document or sibling Plan link after removing its fragment. Rejects absolute, URI, or backslash paths and returns no match for links outside the Plan catalog. The editor option opens the linked Plan's editor document. An expected revision limits links within the selected Plan to that revision. |
 | `readReviewPresentation(planId?)`        | Returns the admitted review's Markdown, definition, revision and linked documents from one package generation. Omitting the ID uses the selected canonical Plan. Without an admitted package or Plan ID there is no package presentation.                                                                                  |
 
-The context link uses the same Markdown as the review, including when an unfinished imported Plan displays its
-retained execution document. Other linked documents use the selected package generation. In a live Sequence review,
+The context link uses the Markdown shown in the review. Other linked documents use the same package generation. In a live Sequence review,
 each tab's context link uses its displayed Markdown. Embedded Workspace and standalone review both open a companion
 in the same Plan against the tab's ID and displayed revision. A newer revision asks the user to refresh before
 opening that companion. The browser chooses
@@ -63,18 +66,18 @@ which Plan IDs a review may open and serializes the response.
 Plans supplies the saved evidence. `checkoutPlanAccess.selectsPlan` compares the selected durable ID.
 `checkoutPlanAccess.controllerRoot`
 uses the admitted package owner's storage root when available so controller writes survive execution checkout
-cleanup. For a retained checkout, the caller's supplied root continues to apply.
+cleanup.
 
 ### Plan artifacts in Sessions
 
 `@runwield/plans/session-artifacts` exposes `planSessionArtifacts` to `plan_written`, `artifact_written`, and the
 shared Session artifact reader used by the TUI and Workspace.
 
-| Method                                 | Input and result                                                                                                                                                                                                                                |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `alias(planName)`                      | Returns the portable display path `docs/plans/<name>.md`, including nested Plan names. Rejects absolute paths and empty, dot, or parent segments.                                                                                               |
-| `isReference(path, kind)`              | Recognizes Plan-layout paths and persisted `plans/<id>/<resource>` references for Plan context or a supported Epic artifact. The Session reader handles other contained Markdown paths.                                                         |
-| `read(cwd, path, kind, registration?)` | Opens the checkout authority or a verified Project registration. Returns the Markdown, its display path, a persistent Session path and the image base directory. It rejects absolute and dot-segment traversal and unknown Epic artifact names. |
+| Method                                 | Input and result                                                                                                                                                                          |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alias(planName)`                      | Returns the portable display path `docs/plans/<name>.md`, including nested Plan names. Rejects absolute paths and empty, dot, or parent segments.                                         |
+| `isReference(path, kind)`              | Recognizes Plan-layout paths and persisted `plans/<id>/<resource>` references for Plan context or a supported Epic artifact. The Session reader handles other contained Markdown paths.   |
+| `read(cwd, path, kind, registration?)` | Binds to the admitted package or verified Project registration. Returns Markdown, display and Session paths, and image base directory. Rejects traversal and unknown Epic artifact names. |
 
 A durable reference continues to identify the same Plan after renaming, reuse of its name, and archive. A legacy
 name alias uses the currently admitted active catalog. A retained archive can be reopened by durable ID. For an
@@ -85,6 +88,10 @@ Session Runtime keeps artifact registration and the saved references. Generic Ma
 access stay with the host.
 
 ### Execution documents and implementation reports
+
+Package-backed execution uses frozen Plan inputs and verifies the original code attempt separately. Imported
+execution does not need a repository Plan file to supply prose. The checkout materialization and restoration
+rules below describe historical checkout-file operations, outside live package reads and writes.
 
 `checkoutExecutionDocuments` inspects, materializes, prepares, and restores a Plan in its selected execution checkout. A missing execution document can be restored from the pinned Git baseline. The owner checks the baseline document's Plan ID before restoring it and preserves existing files. A legacy ready Plan without an ID requires proof from the original attempt's registry. A missing-file restore can use matching body bytes to accept a completion report issued against a different document revision only while the full document still matches the bytes the restore wrote. A concurrent creation or edit remains untouched. Checked reads preserve a UTF-8 BOM and refuse malformed encoding, including when verifying a concurrent writer’s file. Creation stages complete Plan bytes in the selected checkout’s home runtime when it is on the destination volume. A separate volume or unadmitted checkout uses Git’s reserved `.git` directory inside a private operation directory. Staging leaves adopted checkout runtime paths absent. A process interruption leaves candidate capture free of the abandoned staging files, and retry still preserves a concurrent destination.
 
@@ -98,6 +105,8 @@ attempt IDs before Plans releases the lock.
 [Implementation settlement](../../../packages/plans/checkout-implementation.ts)
 
 ### Retained setup and publication evidence
+
+These Git operations check historical setup and publication records or their copies. They cannot replace live Plan prose.
 
 For a retained independent child, `resolveIndependentBase` pins the selected target commit before worktree creation.
 A target Plan at that commit must have the child's saved Plan ID. A missing target Plan permits the owner's
@@ -129,6 +138,10 @@ when Git ignores the working bit. Checked replacements preserve the observed wor
 [Git file mode](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefileMode)
 
 ## Writes
+
+Saved Plan body and metadata writes use package revisions and locks. Controller updates and settlement preserve
+current Markdown. The historical checkout writer rules below apply to explicit compatibility operations; they do
+not give an unfinished imported attempt a second live document or writer.
 
 Registered applications use the Project Plan store for document edits and the Plan lifecycle for Workflow events.
 Checkout authoring, the confirmed deviation tool and Workflow call `checkoutPlanUpdates` from

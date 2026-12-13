@@ -472,7 +472,7 @@ test("execution reservation binds the target once and resumes frozen documents a
                 ok(!frozen.planBody.includes("# Edited later"));
                 await rejects(
                     checkoutWorkflowPreparation.readFrozenExecutionDocuments("proposal", {
-                        ...context.packageInput,
+                        ...context.packageInput!,
                         definitionHash: "altered",
                     }),
                     /recorded attempt/,

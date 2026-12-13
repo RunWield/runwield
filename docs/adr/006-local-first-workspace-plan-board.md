@@ -4,6 +4,11 @@ status: accepted
 
 # Local-First Workspace Plan Board
 
+The checkout-storage clauses below describe the original board design. The accepted
+[Plan Store decision](019-home-project-state-and-launch-mode-ownership.md#accepted-local-and-manual-ssh-activation)
+owns current Plan reads and writes. The board opens and edits the admitted personal package. Repository copies are
+explicit import sources or optional delivery outputs.
+
 ## Context
 
 RunWield stores Plans as markdown files with YAML front matter under

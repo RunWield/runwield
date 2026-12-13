@@ -1,5 +1,10 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { parsePlanFrontMatter, parsePlanTextStrict, type PlanTextLoaded } from "./format.ts";
+import {
+    canonicalizeStoredPlanName,
+    parsePlanFrontMatter,
+    parsePlanTextStrict,
+    type PlanTextLoaded,
+} from "./format.ts";
 import { TargetBranchSnapshotUnavailableError } from "./store-errors.ts";
 
 export interface ExecutionPlanSnapshotSource {
@@ -32,9 +37,46 @@ const RESCUED_EXECUTION_STATUSES = new Set([
     "validated",
 ]);
 
-async function readGit(cwd: string, args: string[]) {
-    const output = await captureForegroundProcess("git", { cwd, args, env: { GIT_NO_LAZY_FETCH: "1" } });
-    return { code: output.code, stdout: new TextDecoder().decode(output.stdout) };
+async function readGit(cwd: string, args: string[], exact = false) {
+    const output = await captureForegroundProcess("git", {
+        cwd,
+        args,
+        env: {
+            GIT_NO_LAZY_FETCH: "1",
+            ...(exact && { GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0" }),
+        },
+    });
+    return {
+        code: output.code,
+        stdout: new TextDecoder("utf-8", { fatal: exact, ignoreBOM: exact }).decode(output.stdout),
+    };
+}
+
+/** Read the approved Plan at the exact Git tree captured before implementation. */
+export async function readExecutionBaselinePlan(root: string, tree: string, planName: string, planId: string) {
+    try {
+        const exactId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+        if (!exactId.test(tree) || canonicalizeStoredPlanName(planName).name !== planName) return;
+        const type = await readGit(root, ["cat-file", "-t", tree], true);
+        if (type.code !== 0 || type.stdout.trimEnd() !== "tree") return;
+        const path = `docs/plans/${planName}.md`;
+        const listed = await readGit(root, ["--literal-pathspecs", "ls-tree", "-z", tree, "--", path], true);
+        const entry = /^(100(?:644|755)) blob ([a-f0-9]+)\t([^\0]+)\0$/.exec(listed.stdout);
+        if (listed.code !== 0 || !entry || entry[3] !== path || !exactId.test(entry[2])) return;
+        const blob = await readGit(root, ["cat-file", "blob", entry[2]], true);
+        if (blob.code !== 0) return;
+        const parsed = await parsePlanTextStrict(blob.stdout, `${tree}:${path}`);
+        if (
+            parsed.kind === "loaded" &&
+            parsed.hasFrontMatter &&
+            parsed.attrs.planId === planId &&
+            (parsed.attrs.status === "approved" || parsed.attrs.status === "ready_for_work")
+        )
+            return parsed.markdown;
+    } catch {
+        // Missing or invalid Git evidence cannot prove the execution input.
+        return;
+    }
 }
 
 async function readCommittedPlanMarkdown(

@@ -1,17 +1,16 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { compactStatus } from "./presentation.ts";
 import { readAttachedAction } from "@runwield/connect";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
-import { writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
+import { mkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { ok as assert, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 
 import { addEntry, findById, listEntries } from "@runwield/project-runtime/test-fixtures";
-import { EVIDENCE, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
+import { EVIDENCE, readRecordBytes, runOperation, spawnAttachedCli, withProject } from "./attached-test-fixture.ts";
 import { locateAttachedWorkflows, type AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
 import { completionInput, executionInput, implementing, readyPlan } from "./execution-test-fixture.ts";
 
@@ -87,6 +86,57 @@ test("approved handoff captures baseline, preserves invoking files, and checkpoi
         assertEquals(events?.executionMode, "worktree");
         assert(events?.implementedAt, "Canonical implementation_finished evidence must be present.");
         assertStringIncludes(events?.executionReport || "", "Added the toggle");
+    });
+});
+
+test("Connect reads the saved Plan for an implementation action after its execution checkout is removed", async () => {
+    await withProject(async (root) => {
+        const { workflow } = await implementing(root);
+        const action = workflow.nextAction;
+        assert(action.kind === "implementation" && workflow.plan);
+        const saved = await checkoutPlanDocuments.open(root).evidenceById(workflow.plan.planId);
+        assertEquals(action.planPath, saved.path);
+        await git(root, "worktree", "remove", "--force", action.executionCwd);
+        const record = await readRecordBytes(root, workflow.workflowId);
+        const registry = await listEntries(root);
+        const result = await runOperation("read_plan", root, {
+            evidence: EVIDENCE,
+            workflowId: workflow.workflowId,
+            actionId: action.actionId,
+        });
+        assert(result.ok && "content" in result && "planRevision" in result, JSON.stringify(result));
+        assertEquals(result.content, saved.body);
+        assertEquals(result.planRevision, action.planRevision);
+        assertEquals(await readRecordBytes(root, workflow.workflowId), record);
+        assertEquals(await listEntries(root), registry);
+    });
+});
+
+test("Attached status sees Core advance the exact saved Plan after its execution checkout is removed", async () => {
+    await withProject(async (root) => {
+        const { workflow } = await implementing(root);
+        const action = workflow.nextAction;
+        assert(action.kind === "implementation" && workflow.plan);
+        await git(root, "worktree", "remove", "--force", action.executionCwd);
+        const { revision } = await checkoutPlanDocuments.open(root).evidenceById(workflow.plan.planId);
+        await seedPlanState(
+            root,
+            workflow.plan.planName,
+            { status: "closed_without_verification" },
+            {},
+            {
+                expectedRevision: revision,
+            },
+        );
+        const record = await readRecordBytes(root, workflow.workflowId);
+        const registry = await listEntries(root);
+        const result = await runOperation("status", root, { evidence: EVIDENCE, workflowId: workflow.workflowId });
+        assert(result.ok && "workflow" in result && result.workflow, JSON.stringify(result));
+        assertEquals(result.workflow.state, "closed");
+        assert(result.workflow.nextAction.kind === "return_to_host");
+        assertEquals(result.workflow.nextAction.reason, "plan_advanced_in_core");
+        assertEquals(await readRecordBytes(root, workflow.workflowId), record);
+        assertEquals(await listEntries(root), registry);
     });
 });
 
@@ -183,20 +233,23 @@ for (const change of ["body", "identity", "status", "branch", "registry-path", "
     });
 }
 
-test("completion restores a deleted execution Plan from its recorded baseline through Core", async () => {
-    await withProject((root) =>
-        withRetainedPlanFixture(root, async () => {
-            const started = await implementing(root);
-            const execution = started.workflow.execution;
-            assert(execution?.executionCwd && execution.worktreeId && execution.baselineTree);
-            await fsRm(join(execution.executionCwd, "docs/plans/dark-mode-toggle.md"));
-            const result = await runOperation("task_completed", root, completionInput(started.workflow));
-            assert(result.ok, JSON.stringify(result));
-            assertEquals(
-                (await checkoutPlanDocuments.open(execution.executionCwd).load("dark-mode-toggle"))?.attrs.status,
-                "implemented",
-            );
-            assertEquals((await findById(root, execution.worktreeId))?.status, "completed");
-        }),
-    );
+test("completion uses the admitted Plan and leaves a conflicting execution copy unchanged", async () => {
+    await withProject(async (root) => {
+        const started = await implementing(root);
+        const execution = started.workflow.execution;
+        const planId = started.workflow.plan?.planId;
+        assert(execution?.executionCwd && execution.worktreeId && execution.baselineTree && planId);
+        const directory = join(execution.executionCwd, "docs/plans");
+        const copy = join(directory, "dark-mode-toggle.md");
+        const other = "---\nplanId: different-plan\nstatus: draft\n---\n# Conflicting scope\n";
+        await mkdir(directory, { recursive: true });
+        await fsWriteFile(copy, other);
+        const result = await runOperation("task_completed", root, completionInput(started.workflow));
+        assert(result.ok, JSON.stringify(result));
+        const selected = await checkoutPlanDocuments.open(root).evidenceById(planId);
+        assertEquals(selected.attrs.status, "implemented");
+        assertEquals(selected.body, "# Toggle\n\nAdd a toggle.\n");
+        assertEquals(await fsReadFile(copy, "utf8"), other);
+        assertEquals((await findById(root, execution.worktreeId))?.status, "completed");
+    });
 });

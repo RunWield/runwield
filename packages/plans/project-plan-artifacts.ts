@@ -1,8 +1,5 @@
-import { projects, type ProjectStoreIdentity } from "@runwield/projects";
-import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import {
     appendGeneratedManualQaSection,
-    epicArtifactDocument,
     hasManualQaSection,
     packageArtifactFiles,
     readActiveArtifactPackage,
@@ -16,16 +13,12 @@ import {
     planArtifactReference,
     splitPlanName,
     type EpicArtifactName,
-    type PlanId,
 } from "./format.ts";
-import { plans, type PlanFrontMatter } from "./index.ts";
-import { readActiveProjectPlan } from "./active-plan-catalog.ts";
-import { openImportedPlanRecovery } from "./imported-publication.ts";
+import type { PlanFrontMatter } from "./index.ts";
 import { withOrderedTransitionResources, withPlanLock } from "./checkout-locks.ts";
 import { loadPlan } from "./checkout-plan-read.ts";
 import { prepareManualQaSection } from "./manual-qa.ts";
 import type { bindProjectPlanStore } from "./project-store-binding.ts";
-import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog, withPackageWorkflow } from "./project-workflow-access.ts";
 import { currentPackageProject, currentPackageSelection, preparePackageWorkflow } from "./project-workflow-scope.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
 import type { ManualQaSection, ProjectPlanArtifacts } from "./store.ts";
@@ -33,111 +26,6 @@ import type { ManualQaSection, ProjectPlanArtifacts } from "./store.ts";
 function requireArtifactName(name: string): EpicArtifactName {
     if (!isEpicArtifactName(name)) throw new Error(`Unknown Epic Artifact: ${name}`);
     return name;
-}
-
-async function appendLocalQa(
-    cwd: string,
-    identity: ProjectStoreIdentity,
-    epicId: PlanId,
-    childId: PlanId,
-    section: ManualQaSection,
-) {
-    const append = () => appendGeneratedManualQaSection(epicId, childId, section);
-    if (currentPackageSelection()) return await append();
-    const child = await readActiveArtifactPackage(identity, childId);
-    if (child.metadata.references.legacyImport && !child.metadata.workflow?.legacySettlement) {
-        const epic = await readActiveArtifactPackage(identity, epicId);
-        const selection = await readSettledWorkflowCatalog(identity, () =>
-            lookupLocalPlanWorkflow(identity, childId, true),
-        );
-        return await withPackageWorkflow(
-            cwd,
-            selection,
-            async () => {
-                if (currentPackageProject()) return await append();
-                return await appendCheckoutQa(
-                    cwd,
-                    { name: epic.metadata.name, attrs: { planId: epicId } },
-                    { name: child.metadata.name, attrs: { planId: childId } },
-                    section,
-                );
-            },
-            child.metadata.name,
-        );
-    }
-    await readActiveArtifactPackage(identity, epicId);
-    const { runSelected } = await preparePackageWorkflow(
-        cwd,
-        { identity, planId: childId, expectedRevision: child.metadata.revision },
-        child.metadata.name,
-    );
-    return await runSelected(append);
-}
-
-/** Artifact operations use the owner scope verified by the Project binding. */
-async function readProjectPlanArtifact(cwd: string, planId: PlanId, requested: EpicArtifactName) {
-    const name = requireArtifactName(requested);
-    const owner = currentPackageProject();
-    if (owner) return await packageArtifactFiles(owner).read(planId, name);
-    const plan = await retainedPlanById(cwd, planId);
-    assertEpic(plan);
-    const content = await readVersionedCheckoutEpicArtifact(cwd, plan.name, name, plan.revision);
-    return content ? epicArtifactDocument(planId, name, content) : null;
-}
-
-async function saveProjectPlanArtifact(
-    cwd: string,
-    planId: PlanId,
-    requested: EpicArtifactName,
-    body: string,
-    expectedRevision?: string,
-) {
-    const name = requireArtifactName(requested);
-    const owner = currentPackageProject();
-    if (owner) return await packageArtifactFiles(owner).save(planId, name, body, expectedRevision);
-    const plan = await retainedPlanById(cwd, planId);
-    const saved = await saveCheckoutArtifact(cwd, plan, name, body, expectedRevision);
-    return epicArtifactDocument(planId, name, saved);
-}
-
-/** Read the same name-keyed checklist that an unsettled imported child appends to. */
-async function findImportedQa(cwd: string, owner: ProjectStoreIdentity, epicId: PlanId, childId: PlanId) {
-    if (projects.home.isOwner(owner) || currentPackageSelection()) return;
-    const child = await readActiveArtifactPackage(owner, childId);
-    const recovery = await openImportedPlanRecovery(owner, child);
-    if (!recovery) return;
-    const epic = await readActiveArtifactPackage(owner, epicId);
-    return await withProjectRuntimeReadScope(() =>
-        recovery.withOriginalCheckout(async () => {
-            await recovery.assertOriginalDocumentAvailable();
-            const [parent, member] = await Promise.all([
-                reloadCheckoutQaPlan(cwd, { name: epic.metadata.name, attrs: { planId: epicId } }),
-                reloadCheckoutQaPlan(cwd, { name: child.metadata.name, attrs: { planId: childId } }),
-            ]);
-            return await findCheckoutQa(cwd, parent, member);
-        }),
-    );
-}
-
-async function findProjectManualQaSection(cwd: string, epicId: PlanId, childId: PlanId) {
-    const owner = currentPackageProject();
-    if (owner) {
-        const retained = await findImportedQa(cwd, owner, epicId, childId);
-        if (retained === undefined) return await packageArtifactFiles(owner).findManualQaSection(epicId, childId);
-        return { exists: retained, relativePath: planArtifactReference(epicId, EPIC_MANUAL_QA_FILE_NAME) };
-    }
-    const [epic, child] = await Promise.all([retainedPlanById(cwd, epicId), retainedPlanById(cwd, childId)]);
-    return {
-        exists: await findCheckoutQa(cwd, epic, child),
-        relativePath: planArtifactReference(epicId, EPIC_MANUAL_QA_FILE_NAME),
-    };
-}
-
-async function appendProjectManualQaSection(cwd: string, epicId: PlanId, childId: PlanId, section: ManualQaSection) {
-    const owner = currentPackageProject();
-    if (owner) return await appendLocalQa(cwd, owner, epicId, childId, section);
-    const [epic, child] = await Promise.all([retainedPlanById(cwd, epicId), retainedPlanById(cwd, childId)]);
-    return await appendCheckoutQa(cwd, epic, child, section);
 }
 
 interface CheckoutPlanIdentity {
@@ -153,11 +41,6 @@ export interface ArtifactPlanIdentity extends CheckoutPlanIdentity {
 
 function assertEpic(plan: ArtifactPlanIdentity): void {
     if (plan.attrs.classification !== "PROJECT") throw new Error(`${plan.name} is not an Epic Plan.`);
-}
-
-async function retainedPlanById(cwd: string, planId: PlanId): Promise<ArtifactPlanIdentity> {
-    if (!plans.identity.isValid(planId)) throw new Error("Plan artifact access requires a durable Plan ID.");
-    return await readActiveProjectPlan(cwd, planId);
 }
 
 export async function saveCheckoutArtifact(
@@ -244,19 +127,37 @@ export async function appendCheckoutQa(
 
 /** Bind artifact operations to the same Project and personal owner as the rest of the store. */
 export function bindProjectPlanArtifacts(run: ReturnType<typeof bindProjectPlanStore>): ProjectPlanArtifacts {
+    const files = () => {
+        const owner = currentPackageProject();
+        if (!owner) throw new Error("Epic artifacts require their admitted Project.");
+        return packageArtifactFiles(owner);
+    };
     return {
-        read: (planId, name) => run((cwd) => readProjectPlanArtifact(cwd, planId, name), "retained"),
+        read: (planId, name) => run(() => files().read(planId, requireArtifactName(name)), "read"),
         save: (planId, name, body, expectedRevision) =>
-            run((cwd) => saveProjectPlanArtifact(cwd, planId, name, body, expectedRevision), "retained"),
-        findManualQaSection: (epicId, childId) =>
-            run((cwd) => findProjectManualQaSection(cwd, epicId, childId), "retained"),
+            run(() => files().save(planId, requireArtifactName(name), body, expectedRevision)),
+        findManualQaSection: (epicId, childId) => run(() => files().findManualQaSection(epicId, childId), "read"),
         appendManualQaSection: (epicId, childId, section) =>
-            run(
-                async (cwd) => ({
-                    status: await appendProjectManualQaSection(cwd, epicId, childId, section),
+            run(async (cwd) => {
+                const append = () => appendGeneratedManualQaSection(epicId, childId, section);
+                const owner = currentPackageProject();
+                if (!owner) throw new Error("Epic artifacts require their admitted Project.");
+                const current = currentPackageSelection();
+                const child = await readActiveArtifactPackage(owner, childId);
+                const status =
+                    current?.planId === childId
+                        ? await append()
+                        : await (
+                              await preparePackageWorkflow(cwd, {
+                                  identity: owner,
+                                  planId: childId,
+                                  expectedRevision: child.metadata.revision,
+                              })
+                          ).runSelected(append);
+                return {
+                    status,
                     relativePath: planArtifactReference(epicId, EPIC_MANUAL_QA_FILE_NAME),
-                }),
-                "retained",
-            ),
+                };
+            }, "workflow-read"),
     };
 }

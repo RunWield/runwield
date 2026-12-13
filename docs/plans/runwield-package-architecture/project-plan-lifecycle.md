@@ -1,7 +1,7 @@
 # Project and checkout Plan lifecycle
 
 Plans owns named lifecycle transitions for registered Projects and checkout workflows. It binds the Plan owner,
-selects the existing source, checks the presented generation, and commits through the existing event, archive,
+selects the canonical package, checks the presented generation, and commits through the existing event, archive,
 and review operations. Workflow chooses when to ask for a transition. The Plan store owns document, history,
 and artifact reads, and Git and Session effects stay with their existing owners.
 [Plans entry point](../../../packages/plans/project-lifecycle.ts) ·
@@ -33,28 +33,26 @@ mounted store. Opening verifies the existing admission without creating a Projec
 [Event, decision, and result types](../../../packages/plans/lifecycle.ts) ·
 [Checkout Plan review decisions](checkout-plan-review.md) · [Checkout Plan archive](checkout-plan-archive.md)
 
-A Project event on an imported Plan with a live retained execution returns the Project revision derived from
-the document and controller generations committed in that checkout. Later edits produce their own revision when
-read through the store.
+A Project event on an imported Plan returns the committed package revision. An original execution attempt can still
+require a separate evidence check. Lifecycle updates do not copy checkout Markdown into the package.
 
 ## Checkout lifecycle
 
 Use `checkoutPlanLifecycle` from the same entry point when a command or workflow starts with a checkout.
-These operations keep the selected canonical package or original retained Plan. The checkout or linked execution
-root is still checked against the recorded identity and revision when the caller acts after a prompt.
+These operations use the selected package for a saved Plan. Deliberate execution actions still check the original
+checkout and attempt when the caller acts after a prompt.
 
-| Method                                                      | Request and result                                                                                                                                                                                                                                                                                                                      |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open(cwd)`                                                 | Uses the existing checkout admission and returns a Project lifecycle handle or `undefined` if no Project is admitted. A validated retained checkout can settle its own displayed review. Canonical Project writes require the canonical owner.                                                                                          |
-| `observe(cwd, plan)`                                        | Takes `planName`, `attrs.status`, optional `attrs.planId`, and an optional loaded `revision`. Reuses a supplied revision. Otherwise it passively reads the selected document and checks the status and supplied ID. Returns the observed name, optional ID, exact revision, and status for a later action.                              |
-| `applyObservedEvent(cwd, observed, event, details?)`        | Checks the observed revision and applies a named basic event to the selected source. Resolves when the event commits.                                                                                                                                                                                                                   |
-| `commitObservedEvent(cwd, observed, event)`                 | Requires a durable observed Plan ID and returns the committed Plan ID and generation. Readiness uses the receipt for the subsequent execution handoff.                                                                                                                                                                                  |
-| `applyObservedEventAndRead(cwd, observed, event, details?)` | Returns the resulting Plan attributes. For a canonical result it verifies the readback against the committed revision. For a retained result it returns the attributes from the event writer.                                                                                                                                           |
-| `applyWorkflowEvent(request)`                               | Takes `cwd`, `planName`, a basic `event`, and optional `currentStatus`, `details`, `expectedRevision`, and `expectedPlanId`. Applies the named event inside the selected execution or retained checkout and returns the committed attributes. Review decisions use a retained display through the Project lifecycle or checkout review. |
+| Method                                                      | Request and result                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open(cwd)`                                                 | Returns a Project lifecycle handle for an admitted owner or `undefined` when none is available. Saved writes require the canonical owner.                                                                                                                                                                  |
+| `observe(cwd, plan)`                                        | Takes `planName`, `attrs.status`, optional `attrs.planId`, and an optional loaded `revision`. Reuses a supplied revision. Otherwise it passively reads the selected document and checks the status and supplied ID. Returns the observed name, optional ID, exact revision, and status for a later action. |
+| `applyObservedEvent(cwd, observed, event, details?)`        | Checks the observed revision and applies a named basic event to the selected source. Resolves when the event commits.                                                                                                                                                                                      |
+| `commitObservedEvent(cwd, observed, event)`                 | Requires a durable observed Plan ID and returns the committed Plan ID and generation. Readiness uses the receipt for the subsequent execution handoff.                                                                                                                                                     |
+| `applyObservedEventAndRead(cwd, observed, event, details?)` | Returns the resulting Plan attributes. For a canonical result it verifies the readback against the committed revision. For a retained result it returns the attributes from the event writer.                                                                                                              |
+| `applyWorkflowEvent(request)`                               | Checks the named event against the observed Plan ID, revision, and status. Applies package lifecycle metadata for the admitted Plan; execution effects require the recorded attempt. Review decisions use their exact displayed generation.                                                                |
 
 The checkout observation carries the revision that was presented, even when the action runs after a confirmation
-or from a linked worktree. Ordinary retained metadata events preserve a later body edit when Plans can prove
-the front matter is byte-identical. An unknown revision requires exact document bytes. Approval and feedback
+or from a linked worktree. Metadata updates preserve live package prose. A stale or unknown revision does not authorize an edit. Approval and feedback
 keep the exact displayed review as their authority. Events, history, and controller effects use the existing locks
 and journal. Approved review recovery can return its original committed generation after an interrupted reply.
 Checkout observation does not prepare a workflow or capture new execution inputs.

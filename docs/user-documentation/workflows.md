@@ -123,8 +123,9 @@ wld plans archive restore <name>   # bring a Plan back with its saved name and I
 wld plans doctor                   # find and repair problems with Plans and worktrees
 ```
 
-Plans are Markdown with YAML front matter. RunWield manages the front matter; the body is yours to edit with any tool. A
-plain Markdown file becomes a canonical draft when you explicitly import or load its file path; name lookup does not adopt checkout files.
+The personal Plan Store keeps editable Markdown next to RunWield-owned metadata. The body is yours to edit.
+A plain Markdown file becomes a draft when you explicitly import it or load its file path. Name lookup opens saved
+Plans; it does not adopt checkout files.
 
 Finished Plans (`verified`, `user_verified`, `closed_without_verification`) can be archived directly. Other statuses
 need `--force`, and a Plan whose worktree still holds unfinished work can't be archived until you resolve it.
@@ -133,14 +134,16 @@ To share a Plan with reviewers in the browser, see [Self-hosted collaboration](c
 
 ## Plan recovery
 
-If work stops partway through, run `wld load-plan <name>`. RunWield checks the Plan, its worktree, and Git, then offers
-the safe next steps, such as retrying validation, inspecting the merge target, or abandoning the attempt.
+If work stops partway through, run `wld load-plan <name>` to open the saved Plan. Choose the applicable workflow
+action to check the recorded attempt and code. Recovery can offer to retry validation, inspect the merge target,
+or abandon the original attempt.
 
 `wld plans doctor` repairs problems it can fix safely. Use `--check` to only report them. It never deletes branches or
 folders on its own; those need your explicit choice.
 
-If the Plan file in your checkout was deleted or damaged while its worktree run was active, load it by name
-(`wld load-plan <name>`). RunWield restores it from the worktree and backs up the damaged copy under `.wld/recovery/`.
+You can open and edit the saved Plan even if its repository copy or execution checkout is gone. A missing or changed
+code checkout can still block execution. Keep the original attempt for recovery; a readable Plan does not prove
+that the code or delivery is available.
 
 If you edit an execution worktree after its publication candidate was sealed, RunWield preserves the old attempt and
 runs checks and review again before publishing the changed source. An unchanged publication retry reuses completed
@@ -185,7 +188,8 @@ wld plans import /path/to/one-plan.md
 wld wr import docs/work-records
 ```
 
-Imports preserve source files. Repeating a committed import does not create duplicate Plans. Unselected checkout files
+Import uses the selected files and leaves them unchanged. Repeating a committed import preserves existing Plan IDs
+and later edits. Unselected checkout files
 stay invisible to ordinary Plan and Work Record lists. An empty store can start a new Plan without import.
 
 A successful interactive repository-folder Plan import offers keeping delivered Plan copies in `docs/plans/`, with Yes

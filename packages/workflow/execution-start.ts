@@ -339,8 +339,14 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             );
         });
     }
-    return await checkoutWorkflowPreparation.withExecutionAdmission(cwd, options.planName, () =>
-        startActiveExecutionWorkflowInScope(options),
+    return await checkoutPlanAccess.withExecution(
+        cwd,
+        options.planName,
+        () =>
+            checkoutWorkflowPreparation.withExecutionAdmission(cwd, options.planName, () =>
+                startActiveExecutionWorkflowInScope(options),
+            ),
+        options.expectedPlanId,
     );
 }
 async function startActiveExecutionWorkflowInScope({

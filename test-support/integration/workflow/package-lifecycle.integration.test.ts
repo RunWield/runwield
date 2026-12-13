@@ -8,8 +8,7 @@ import {
     inspectPlanFixtureController,
 } from "../plans/testing/plan-state-fixture.ts";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { loadPlanActionEvidence, readPlanActionCandidate } from "@runwield/plans/workflow-observations";
 
 import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
@@ -546,11 +545,7 @@ test("internal load/actions and ordinary body save keep selected package authori
             checkoutWorkflowPreparation.prepareWorkflow(f.root, "second", retainLocalPlanAccess(selection)),
             /does not match/,
         );
-        equal(
-            (await resolvePlanWithPrimaryRecovery(f.root, "one", await checkoutPlanAccess.select(f.root, "one"))).plan
-                .path,
-            join(p.path, "context.md"),
-        );
+        equal((await resolveSavedPlan(f.root, "one")).plan.path, join(p.path, "context.md"));
         await withPackageWorkflow(f.root, selection, async () => {
             equal((await loadPlanActionEvidence(f.root, p.metadata.planId)).kind, "success");
             const body = await checkoutPlanDocuments.open(f.root).bodyById(p.metadata.planId);

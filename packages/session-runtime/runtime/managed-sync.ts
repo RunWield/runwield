@@ -3,8 +3,9 @@ import { captureTranscriptEvidence, toProjectionFailure } from "../session-trans
 import { projectAggregateTranscript } from "../session-transcript-manifest.ts";
 import { dirname } from "node:path";
 import { normalizeTutorialContext } from "../tutorial-context-session.ts";
-import { normalizeWorkflowContext } from "../workflow-context-session.ts";
+import { normalizeWorkflowContext, type WorkflowContext } from "../workflow-context-session.ts";
 import { reconcileLegacyCompletion } from "../workflow-context-recovery.ts";
+import { readCommittedExecutionWorkflow } from "./cataloged-checkout.ts";
 
 import {
     isSameManagedSyncState,
@@ -90,9 +91,27 @@ export class RuntimeManagedSync {
             activeOwnerInstanceId !== this.services.ownerInstanceId,
         );
         const owningSurfaceKind = activeElsewhere ? sanitizedSurface(activeOwnerKind) : undefined;
+        const reconcileCompletion = async (savedContext: WorkflowContext | null) => {
+            if (
+                activeElsewhere ||
+                !savedContext?.planId ||
+                savedContext.validationProgress ||
+                savedContext.status === "verified"
+            )
+                return savedContext;
+            const store = this.services.sessionStore!;
+            const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
+            if (!manifest?.generation || manifest.generation.generation !== latestGeneration) return savedContext;
+            const segment = manifest.segments.find(
+                ({ segmentId }) => segmentId === manifest.generation?.currentSegmentId,
+            );
+            if (!segment) return savedContext;
+            const workflow = await readCommittedExecutionWorkflow(manifest, segment).catch(() => undefined);
+            return await reconcileLegacyCompletion(hostedSession.cwd, manifest.projectId, savedContext, workflow);
+        };
         if (!activeElsewhere && latestGeneration === currentLocalGeneration) {
             const savedContext = managed.workflowContext ?? null;
-            const workflowContext = await reconcileLegacyCompletion(hostedSession.cwd, savedContext);
+            const workflowContext = await reconcileCompletion(savedContext);
             if (workflowContext !== savedContext) {
                 managed = { ...managed, workflowContext };
                 hostedSession.setManagedMetadata(managed);
@@ -188,9 +207,7 @@ export class RuntimeManagedSync {
             } while (!projected.complete);
             const summary = projected.snapshot;
             const savedContext = normalizeWorkflowContext(summary.workflowContext) ?? managed.workflowContext ?? null;
-            const workflowContext = activeElsewhere
-                ? savedContext
-                : await reconcileLegacyCompletion(hostedSession.cwd, savedContext);
+            const workflowContext = await reconcileCompletion(savedContext);
             hostedSession.replaceWorkflowContext(workflowContext, { persist: false });
             const previousSyncState = managed.syncState;
             const nextMetadata: import("../host.ts").ManagedSessionMetadata = {

@@ -18,6 +18,7 @@ import {
     advanceStoredPublication,
     assertPublicationSourceCheckout,
     cleanupStoredPublication,
+    confirmStoredPublication,
     failStoredPublication,
     loadPublicationAttempt,
     publicationRootForAttempt,
@@ -76,6 +77,8 @@ export interface RecordedPublicationAttempt {
     verify(): Promise<PublicationAttempt>;
     /** Recover missed phase updates from Git evidence. Pass `apply: false` to preview them. */
     reconcile(options?: PublicationReconcileOptions): Promise<PublicationAttempt>;
+    /** Check current delivery for this recorded attempt without writing a new phase. */
+    confirmDelivery(): Promise<boolean>;
     /** Save failure details for this revision, or return the newer record if the attempt has advanced. */
     recordFailure(failure: Omit<PublicationFailureInput, "recordedAt">): Promise<PublicationAttempt>;
     /** Materialize and verify the frozen repository copies, reusing their commit when available. */
@@ -177,6 +180,9 @@ export function openPublication(projectRoot: string): Publication {
                 },
                 async reconcile(options) {
                     return await reconcileStoredPublication(projectRoot, (await current(true)).record, options);
+                },
+                async confirmDelivery() {
+                    return await confirmStoredPublication(projectRoot, (await current(true)).record);
                 },
                 async recordFailure(failure) {
                     const { record } = await current();

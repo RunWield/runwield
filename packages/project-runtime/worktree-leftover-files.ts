@@ -28,6 +28,7 @@ export async function existingPublicationSavedFiles(executionCwd: string): Promi
 export async function preserveUnregisteredPublicationFiles(
     projectRoot: string,
     executionCwd: string,
+    requireGitMarker = false,
 ): Promise<string | undefined> {
     const source = await fsRealpath(executionCwd);
     if (source === (await fsRealpath(projectRoot))) return undefined;
@@ -44,6 +45,7 @@ export async function preserveUnregisteredPublicationFiles(
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
         throw error;
     });
+    if (requireGitMarker && !markerStat) return undefined;
     if (markerStat) {
         if (!markerStat.isFile()) return undefined;
         const marker = (await fsReadFile(markerPath, "utf8")).trim();

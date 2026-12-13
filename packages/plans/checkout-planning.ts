@@ -2,14 +2,12 @@ import { checkoutWorkflowPreparation } from "./checkout-workflow-preparation.ts"
 import { checkoutPlanLocations, type CheckoutPlanLocation } from "./checkout-plan-locations.ts";
 import { recoverMissingExecutionCheckoutForPlanning } from "./retained-plan-location.ts";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
-import { checkoutPlanAccess } from "./checkout-access.ts";
 
 import { getPlanRevisionForText, mergeFrontMatterText, parsePlanFrontMatter, planDocumentMarkdown } from "./format.ts";
 
 import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { checkoutExecutionDocuments } from "./checkout-execution-documents.ts";
 import { checkoutEpicBranches } from "./checkout-epic-branches.ts";
-import { packageWorkflowLocks } from "./project-workflow-scope.ts";
 import { updateRetainedPlanFrontMatter } from "./checkout-plan-writes.ts";
 import { preparePlanningWorktreeForPlan } from "./planning-worktree.ts";
 import { reconcileSiblingScopes } from "./planning-sibling-scopes.ts";
@@ -37,8 +35,12 @@ async function prepareSession({
     planName,
     expectedRevision,
 }: SessionPlanningRequest): Promise<CheckoutPlanLocation> {
-    if (checkoutPlanAccess.hasCanonicalAccess())
-        return await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
+    const saved = await checkoutPlanLocations.inspect(projectRoot, planName);
+    if (saved.access) {
+        if (expectedRevision && saved.plan?.revision !== expectedRevision)
+            throw new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
+        return saved;
+    }
     await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
     await recoverMissingExecutionCheckoutForPlanning(projectRoot, planName);
     let location = await checkoutPlanLocations.inspect(projectRoot, planName);
@@ -107,31 +109,7 @@ async function prepareSelected({ projectRoot, planName, location }: SelectedPlan
     const { access, plan: observed } = location;
     const planId = observed?.attrs.planId;
     if (!planId) throw new Error("The selected Plan is unavailable for preparation.");
-    if (access) {
-        if (location.planningNotStarted === undefined) return;
-        await checkoutPlanAccess.withAccess(
-            projectRoot,
-            access,
-            () =>
-                packageWorkflowLocks([planName], async () => {
-                    const admitted = await checkoutPlanLocations.inspect(projectRoot, planName);
-                    const current = admitted.plan;
-                    if (
-                        !admitted.access ||
-                        current?.attrs.planId !== planId ||
-                        current.revision !== observed.revision
-                    ) {
-                        throw new Error(
-                            "The selected Plan changed after inspection. Reload it before preparing a checkout.",
-                        );
-                    }
-                    await preparePlanningWorktreeForPlan(projectRoot, planName, current.attrs);
-                }),
-            planName,
-        );
-        return;
-    }
-
+    if (access) return;
     const prepared = await prepareSession({ projectRoot, planName });
     if (prepared.plan?.attrs.planId !== planId || prepared.planningNotStarted) {
         throw new Error("Core planning preparation did not preserve the selected Plan identity. Retry planning.");

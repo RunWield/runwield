@@ -8,9 +8,10 @@ import { checkoutPlanDocuments } from "../checkout-plan-documents.ts";
 import { checkoutPlanLocations } from "../checkout-plan-locations.ts";
 import { getPlanDocumentRoot } from "../checkout-plan-read.ts";
 import { loadPackageWorkflowPlan, selectedPackage } from "../lifecycle-metadata.ts";
+import { ownsImportedPublication } from "../imported-publication.ts";
 import { readPreparedPackageRecord } from "../prepared-work-record.ts";
 import { readPlanPackagePublication } from "../package-storage.ts";
-import { currentPackageSelection } from "../project-workflow-scope.ts";
+import { currentPackageProject, currentPackageSelection } from "../project-workflow-scope.ts";
 import { samePackagePublicationReference, type PackagePublicationReference } from "../publication-copies.ts";
 import { planPublicationRecovery } from "../publication-recovery.ts";
 import type { PlanRecordingContext, WorkRecordSource } from "../work-records.ts";
@@ -47,11 +48,16 @@ export async function readPlanRecordingContext(
         const policy = await readRetainedRecordingPolicy(cwd, planName);
         return policy && { autoGenerateRecords: policy.autoGenerateRecords };
     }
-    const { metadata } = await selectedPackage(planName);
+    const selected = await selectedPackage(planName);
+    const { metadata } = selected;
     if (metadata.planId !== selection.planId) throw new Error("The requested Plan does not match the selected Plan.");
     const workflow = metadata.workflow;
     const candidate = automatic && pendingPublication ? workflow?.recordingPreparation : undefined;
-    if (candidate && workflow?.attempt?.attemptId !== candidate.attemptId)
+    if (
+        candidate &&
+        workflow?.attempt?.attemptId !== candidate.attemptId &&
+        !(await ownsImportedPublication(selection.identity, selected, candidate.attemptId))
+    )
         throw new Error("Recording preparation belongs to another execution attempt.");
     const retained = candidate ? await readPlanPackagePublication(selection.identity, candidate) : undefined;
     if (retained && retained.stage !== "recording")
@@ -164,9 +170,11 @@ export async function assertRecordingSourceCurrent(
         const delivery = await selectedPackage({ planId: authority.reference.planId });
         const workflow = delivery.metadata.workflow;
         if (authority.phase === "candidate") {
+            const owner = currentPackageProject();
             if (
                 !samePackagePublicationReference(workflow?.recordingPreparation, authority.reference) ||
-                workflow?.attempt?.attemptId !== authority.reference.attemptId
+                (workflow?.attempt?.attemptId !== authority.reference.attemptId &&
+                    (!owner || !(await ownsImportedPublication(owner, delivery, authority.reference.attemptId))))
             )
                 throw new Error("The recording preparation changed during the Recorder turn.");
             const live = await loadPackageWorkflowPlan({ planId: authority.reference.planId });

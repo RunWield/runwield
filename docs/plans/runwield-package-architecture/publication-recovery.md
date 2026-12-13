@@ -1,6 +1,6 @@
 # Plan publication recovery
 
-A Plan can retain evidence after its execution worktree and registry entry are gone. Load Plan, Doctor repair, and explicit recording retries can check that evidence without starting another attempt. An imported Plan stays bound to its original attempt until Plans commits its settlement or the attempt remains open for recovery.
+A Plan can retain evidence after its execution worktree and registry entry are gone. Deliberate workflow preparation, Doctor repair, and recording retries can check that evidence without starting another attempt. Opening a saved Plan does not perform these checks. An imported Plan keeps its original attempt until proven settlement. Missing evidence leaves the attempt open for recovery.
 
 ## Project Runtime observations
 
@@ -23,37 +23,35 @@ The internal host interface is [`planPublicationRecovery`](../../../packages/pla
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `recordedClaim(attrs)`                                  | Reads `PlanFrontMatter` and returns `RecordedPublicationClaim` with the optional `targetBranch` and `commit`. The saved delivery branch takes precedence over the Plan target, with the legacy merge target as a fallback. The exact validation stamp takes precedence over the legacy execution commit. Doctor uses this metadata in its diagnostic.                                                                                                                                                                                                                                                |
 | `inspectRecorded(checkout, attrs, document?)`           | Interprets a recorded claim and returns `RecordedPublicationResult` with `published`, optional `targetBranch`, and optional `unavailable`. The optional `PublicationPlanDocument` carries `planName` and `markdown`. A validation stamp requires containment at the configured authority. For pre-stamp Plans, a declared completed status and an exact normalized Markdown match against the committed document on the local target can prove legacy completion. A checkout without Git keeps its existing in-place completion rules. A damaged `.git` marker cannot establish in-place completion. |
-| `openImported(identity, selected)`                      | Binds the admitted checkout `ProjectIdentity` and selected `LoadedPlanPackage` to its retained original execution, returning `ImportedPlanRecovery` or `undefined` when there is no pending import with an attempt.                                                                                                                                                                                                                                                                                                                                                                                  |
-| `withMissingImportedExecution(identity, selected, run)` | Opens retained checkout scope for a user-directed recovery callback only when a single unfinished imported attempt still matches the registry and its checkout is absent. Returns whether the callback ran.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `withMissingImportedExecution(identity, selected, run)` | Runs a deliberate recovery callback when the recorded imported attempt matches but its checkout is absent. The package stays the live document source. Returns whether the callback ran.                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `recordingReceipt(checkout, reference)`                 | Matches the `PackagePublicationReference` to the current or retained `PackageDeliveryReceipt`, if any. Checks the reference's owner, Plan and attempt, retained manifest, target branch, and validated commit. Reads historical receipts through immutable inputs and rejects cycles and mismatched evidence. It does not contact Git.                                                                                                                                                                                                                                                               |
 | `verifyRecordingDelivery(checkout, reference)`          | For a deliberate retry, verifies the matching receipt against the current target or accepts its explicit `non_git_in_place` mode. A matching confirmation in the current owner operation can supply proof for a managed execution. Throws on missing receipts, confirmed absence, or unavailable target evidence.                                                                                                                                                                                                                                                                                    |
 | `withConfirmedDelivery(attempt, run)`                   | Runs an owner operation with process-local, verified `PublicationAttempt` evidence. The recording retry reuses it only when the retained input, published commit and publication mode match and a verification timestamp is present. The trusted execution host supplies that evidence after checking the original attempt, target, and retained artifacts. The scope does not write a receipt.                                                                                                                                                                                                      |
 
-`ImportedPlanRecovery` exposes the original `planName` and four operations. The owner keeps the registry entry
-and import metadata inside the binding.
+The [imported execution owner](../../../packages/plans/imported-publication.ts) checks the original Plan and attempt,
+registered checkout, branch, and base. `admitImportedPlanExecution` transfers the complete current verified controller
+generation once under package, original controller, and attempt locks. It commits scalar and referenced fields with a
+receipt that covers an empty transfer or explicit clears. Retained import snapshots cannot replace a missing current
+controller or establish approval or delivery. A failed execution check keeps its recovery evidence and does not
+block canonical reads or body saves.
 
-- `checkOriginalWorktree()` verifies any current registry entry against the imported Plan ID, checkout path,
-  branch, base branch, and base commit. A changed identity stops continuation.
-- `assertOriginalDocumentAvailable()` requires the matching registered checkout and checks its attached Plan
-  document before the host resumes the existing attempt.
-- `withOriginalCheckout(run)` runs the existing host operation in the retained checkout scope. During normal continuation the scope also identifies the exact original Plan ID and document path.
-- `settle(plan)` accepts the resolved `ImportedSettlementDocument` (`attrs`, `markdown`, and `body`). It checks Plan identity, checkpoint identity, the original registry status, completed cleanup when recorded, and publication proof or deliberate abandonment. It returns `false` while settlement is unproven. Under the package and registry locks it rechecks the original registry identity and outcome, checks the selected name and revision, saves the original body and controller evidence, and writes the import receipt. It returns the committed metadata revision. Invalid or mismatched source evidence raises an error.
+`settleImportedPlanExecution` updates only package metadata after confirming the exact attempt and proven publication
+with cleanup, or deliberate abandonment. Settlement never reads or writes checkout prose as a Plan document and
+never overwrites edits made after capture.
 
 A `PackagePublicationReference` has the `package` kind, Project, personal owner, repository, Plan and attempt IDs,
 an input ID, and its digest. A `PackageDeliveryReceipt` records that source, the validated and published commits,
 target branch, mode, and verification time.
 
-A `LegacyPackageSettlement` records the outcome, imported attempt ID, import record ID, settlement time, and the target or stamped commit when available. Settlement updates canonical Plan lifecycle and Work Record metadata and clears the retained attempt binding. Subsequent calls use canonical Plan access.
+A `LegacyPackageSettlement` records the outcome, imported attempt ID, import record ID, settlement time, and the target or stamped commit when available. The receipt ends the retained binding. Live Plan access uses the same package before and after settlement.
 
 ## Host integration and remaining work
 
 Doctor check, Plan catalog reads, and project edit observations continue to use passive evidence. Doctor repair and Load Plan action preparation use fresh publication proof on the explicit action path. Attached Workflow uses Runtime's Git facts and its own saved receipt to confirm delivery and retry cleanup. If the recorded target is unavailable, the host pauses at delivery so the same attempt can retry cleanup. Workflow's active publication transaction retains the recorded upstream and the candidate and copy evidence it must check in the fetched repository. Its transaction and receipt stay with Workflow.
 
-Plans [enters the recorded execution](../../../packages/plans/project-workflow-access.ts), reconciles its
-[transition journal](../../../packages/plans/transition-recovery.ts), and checks the original
-[document location](../../../packages/plans/retained-plan-location.ts) against checkout and Git evidence.
-An explicit action can settle the canonical Plan when publication or abandonment is proven. An unfinished attempt
-keeps its original checkout authority. The application performs explicit checkout preparation when the user resumes work.
+Plans [enters the recorded execution](../../../packages/plans/project-workflow-access.ts) after package selection and
+reconciles applicable [transition journals](../../../packages/plans/transition-recovery.ts). The execution owner
+checks code and Git effects. The store keeps live documents, frozen inputs, and publication receipts separate.
 
 ### Historical SSH execution evidence
 
@@ -62,5 +60,5 @@ Plans can read a transferred controller, attempt binding and publication or aban
 Real Git coverage exercises stale local targets, unavailable remotes, absent branches with a matching ref suffix,
 shallow history, damaged refs, and unchanged working files, index, refs, and `FETCH_HEAD`. A resumed host turn
 keeps its recorded attempt when the upstream goes offline and finishes after access returns. Legacy proof checks
-the committed Plan despite local Git replacement refs. Imported continuation covers pending and canonical
-settlement and rejects a changed original attempt.
+the committed historical artifact despite local Git replacement refs. Imported continuation needs separate coverage
+for original checkpoint resume, changed attempt refusal, interrupted controller transfer, and settlement after a live edit.

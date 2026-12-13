@@ -38,8 +38,8 @@ Tools, Agents, Projects, and the [Plan document and lifecycle package](https://g
 | 1. `packages/tools`           | Own built-in tool names, descriptions, parameter schemas, and computation over tool input. Expose typed results alongside the operation that produces them. Keep execution against live resources in their existing owners. Every tool can be used independently of agent definitions. Tools that operate on Plans or workflow state call the owning domain operation. The triage function takes fields and returns a JSON value. The calling adapter owns tool registration and dispatch. | Compare tool inventory, exposure, validation errors, result envelopes, and completion behavior for each existing caller. Exercise triage directly with no Session or model.                                     |
 | 2. `packages/agents`          | Load the bundled role definitions, resolve project/user overrides, and supply the effective prompt templates and declared tool names. Export the effective role, instructions, model preferences, and allowed names. The runtime binds those names to available implementations.                                                                                                                                                                                                           | Compare effective prompts, override precedence, and tool lists in source and compiled `wld`. Keep prompt tuning as a separately reviewed behavior change.                                                       |
 | 3. `packages/projects`        | Own the stable `ProjectId`, project registration and lookup, and checkout bindings. Expose the existing register, list, get-by-ID, and relink operations.                                                                                                                                                                                                                                                                                                                                  | Open an existing registration through Workspace and factory setup. Both must return the original ID, including for a project with zero Plans. Relink a moved checkout and confirm it still resolves to that ID. |
-| 4. `packages/plans`           | Bind the Plan store and lifecycle to the resolved `ProjectId`. The store serves ordinary reads and edits. The lifecycle applies Plan transitions through the store, including approvals and feedback. Plans also owns `PlanId`, Work Record persistence, milestone history, artifact content and references, and publication copies. Workflow asks the Plan lifecycle to apply a transition to a particular Plan revision.                          | Load and edit existing Plans, approve and restore through current entry points, and read their Work Records and artifact links. Preserve IDs, layout, conflict handling, and delivered files.                   |
-| 5. `packages/workflow`        | Own the state of a workflow attempt. Expose starting/resuming an attempt, accepting a completion report, answering an interaction, and reading progress and outstanding work. Apply the existing routing, validation, repair, Code Review, and publication rules for the attempt. Return the recorded next action or result to the caller.                                                                                                                                                                      | Replay existing workflow events and receipts. Check that repeated completion and interrupted publication resume the same attempt and that the same evidence is required to finish.                              |
+| 4. `packages/plans`           | Bind the Plan store and lifecycle to the resolved `ProjectId`. The store serves ordinary reads and edits. The lifecycle applies Plan transitions through the store, including approvals and feedback. Plans also owns `PlanId`, Work Record persistence, milestone history, artifact content and references, and publication copies. Workflow asks the Plan lifecycle to apply a transition to a particular Plan revision.                                                                 | Load and edit existing Plans, approve and restore through current entry points, and read their Work Records and artifact links. Preserve IDs, layout, conflict handling, and delivered files.                   |
+| 5. `packages/workflow`        | Own the state of a workflow attempt. Expose starting/resuming an attempt, accepting a completion report, answering an interaction, and reading progress and outstanding work. Apply the existing routing, validation, repair, Code Review, and publication rules for the attempt. Return the recorded next action or result to the caller.                                                                                                                                                 | Replay existing workflow events and receipts. Check that repeated completion and interrupted publication resume the same attempt and that the same evidence is required to finish.                              |
 | 6. `packages/pi-ai`           | Wrap the existing model registry, provider/model resolution, execution settings, and mapping between RunWield inputs/results and Pi turns/tools. Keep Pi-specific types and provider errors behind these exports. Provide the existing coding-agent and MCP bindings as integration modules.                                                                                                                                                                                               | Compare selected model, tool arguments/results, cancellation, streaming events, and credential lookup for the same configuration. Keep the current Pi dependency versions during extraction.                    |
 | 7. `packages/session-runtime` | Keep SessionHost and SessionRuntime together. Expose create/load, prompt, steer, cancel, observe, snapshot, answer, and dispose. Own live session identity, writer lifetime, queues, transcript access, and interactions. Compose agents, tools, model execution, and the workflow owner.                                                                                                                                                                                                  | Resume an existing session through the TUI and ACP. Verify event order, selected agent, active-turn ownership, cancellation, and disconnection behavior.                                                        |
 | 8. `packages/acp`             | Export the reusable ACP client/server bindings, capability negotiation, wire schemas, extension codecs, and mapping between ACP requests and RunWield operations. The caller supplies the runtime and transport. Keep stdio startup and process lifetime in the ACP app.                                                                                                                                                                                                                   | Run the existing client/server protocol checks against the normal executable. Compare advertised capabilities, structured factory results, request errors, and session updates.                                 |
@@ -235,19 +235,19 @@ so a prior Session lookup does not determine the label it reads on its first loo
 the active personal directory at lookup time and uses the same bundled assets.
 [Package entry point](../../packages/agents/index.ts) · [Registry contract](../../packages/agents/registry.ts)
 
-| `AgentRegistry` member | Result |
-| ---------------------- | ------ |
-| `ids.primary`, `ids.isolated` | Stable primary and isolated definition IDs. Some isolated definitions share a runtime name. |
-| `get(name, projectRoot?)` | The effective role with its role instructions, composed system prompt, display metadata, model preferences, tool names, delegation modes, and Bash selectors. Connect can return the role instructions alone. |
-| `list(projectRoot?, visibility?)` | Effective, sorted roles. The default visibility is `selectable`. Pass `"all"` to include workflow-only roles. |
-| `listNames(projectRoot?)` | Top-level definition names, including workflow-only roles, without loading prompts. |
-| `normalizeName(name)` | The canonical filename-derived name, or an error for an invalid name. |
-| `displayName(name, projectRoot?)`, `busyLines(name, projectRoot?)` | Presentation metadata from the cache or definition files. |
-| `isWorkflowOnly(name, projectRoot?)` | Whether the effective role is unavailable for manual selection. |
-| `selectTools(agentTools, toolNames?, customToolNames?)` | Tool names after applying the requested narrowing, retaining universal tools, and adding custom tools. The session binds those names to implementations. |
-| `getBundledDefinitionsPath()` | A readable path to bundled reference documents. The registry materializes and repairs the local copy. |
-| `delegation.listRoles()`, `delegation.resolve(authority, role?)` | Supported roles, or the effective authority and isolated definition ID for the requested delegation. |
-| `isolated.load(id, options?)`, `isolated.toolCeiling(id)`, `isolated.displayNameFallback(id)` | The selected worker's definition, declared tool ceiling for a bare prompt, or display fallback. The caller owns execution, parent permissions, and background-work policy. |
+| `AgentRegistry` member                                                                        | Result                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ids.primary`, `ids.isolated`                                                                 | Stable primary and isolated definition IDs. Some isolated definitions share a runtime name.                                                                                                                   |
+| `get(name, projectRoot?)`                                                                     | The effective role with its role instructions, composed system prompt, display metadata, model preferences, tool names, delegation modes, and Bash selectors. Connect can return the role instructions alone. |
+| `list(projectRoot?, visibility?)`                                                             | Effective, sorted roles. The default visibility is `selectable`. Pass `"all"` to include workflow-only roles.                                                                                                 |
+| `listNames(projectRoot?)`                                                                     | Top-level definition names, including workflow-only roles, without loading prompts.                                                                                                                           |
+| `normalizeName(name)`                                                                         | The canonical filename-derived name, or an error for an invalid name.                                                                                                                                         |
+| `displayName(name, projectRoot?)`, `busyLines(name, projectRoot?)`                            | Presentation metadata from the cache or definition files.                                                                                                                                                     |
+| `isWorkflowOnly(name, projectRoot?)`                                                          | Whether the effective role is unavailable for manual selection.                                                                                                                                               |
+| `selectTools(agentTools, toolNames?, customToolNames?)`                                       | Tool names after applying the requested narrowing, retaining universal tools, and adding custom tools. The session binds those names to implementations.                                                      |
+| `getBundledDefinitionsPath()`                                                                 | A readable path to bundled reference documents. The registry materializes and repairs the local copy.                                                                                                         |
+| `delegation.listRoles()`, `delegation.resolve(authority, role?)`                              | Supported roles, or the effective authority and isolated definition ID for the requested delegation.                                                                                                          |
+| `isolated.load(id, options?)`, `isolated.toolCeiling(id)`, `isolated.displayNameFallback(id)` | The selected worker's definition, declared tool ceiling for a bare prompt, or display fallback. The caller owns execution, parent permissions, and background-work policy.                                    |
 
 ```ts
 import { agentRegistry } from "@runwield/agents";
@@ -285,14 +285,14 @@ directory to inspect or admit. The package locates the active account, Git metad
 Workspace database. Opening registrations takes no arguments. Close the registry when the caller finishes.
 [Public exports](../../packages/projects/index.ts) · [Registry](../../packages/projects/registry.ts)
 
-| Consumer operation                              | Contract                                                                                                                                                                                                           |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `projects.checkout.inspect(path)`               | Read existing identity, report a fresh checkout, return candidates that require a clone decision, or explain invalid evidence. Inspection leaves the checkout and account home untouched.                          |
-| `await projects.checkout.admit(path, options?)` | Establish or recover Core identity. An existing result includes the stable project, repository and checkout IDs. A clone can require an explicit choice before admission completes.                                |
+| Consumer operation                                                | Contract                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projects.checkout.inspect(path)`                                 | Read existing identity, report a fresh checkout, return candidates that require a clone decision, or explain invalid evidence. Inspection leaves the checkout and account home untouched.                                              |
+| `await projects.checkout.admit(path, options?)`                   | Establish or recover Core identity. An existing result includes the stable project, repository and checkout IDs. A clone can require an explicit choice before admission completes.                                                    |
 | `await projects.checkout.admitRegisteredGitCheckout(path, owner)` | Admit a checkout found in Git’s inventory. Projects checks the exact root, Project, and repository before and under the identity lock. It can assign a checkout ID to an attached worktree without binding a fresh or foreign Project. |
-| `projects.registrations.open()`                 | Open the current owner's existing SQLite registration database. The registry exposes `register`, `list`, `get`, `relink`, `getHealth`, `setStatus`, `requireActiveRoot`, `listRootEvidence`, `remove` and `close`. |
-| `projects.home` and `projects.launch`           | Resolve an owner from project and repository IDs, open an existing project without a local checkout, and scope operations to the verified execution account or remote owner.                                       |
-| `projects.storage` and `projects.directory`     | Resolve established Session storage and checkout history, guard against reusing another project's root, and apply existing directory confirmation rules.                                                           |
+| `projects.registrations.open()`                                   | Open the current owner's existing SQLite registration database. The registry exposes `register`, `list`, `get`, `relink`, `getHealth`, `setStatus`, `requireActiveRoot`, `listRootEvidence`, `remove` and `close`.                     |
+| `projects.home` and `projects.launch`                             | Resolve an owner from project and repository IDs, open an existing project without a local checkout, and scope operations to the verified execution account or remote owner.                                                           |
+| `projects.storage` and `projects.directory`                       | Resolve established Session storage and checkout history, guard against reusing another project's root, and apply existing directory confirmation rules.                                                                               |
 
 ### Projects independence
 
@@ -331,17 +331,17 @@ checkout. Runtime resolves its paths and acquires its locks. A remote execution 
 running Git. In-place execution uses the existing Workflow path. `enter(checkout)` remains the storage preparation
 and migration operation.
 
-| Operation | What the caller supplies | What the owner returns or commits |
-| --- | --- | --- |
-| `inspect()`, `activity(planIds)` | The bound checkout, with stable Plan IDs for a batch | Registry health and recorded checkouts, or one snapshot of matching attempts in this repository. Older records with incomplete identity remain diagnosable. |
-| `forAttempt(attemptId)` | The saved attempt ID from Workflow’s preparation journal or the execution reservation held by Plans | A handle for that reservation. Its `read()` returns the recorded checkout or absence. `inspectGit()` checks the actual path, branch and base against the record. |
-| `prepare(request)` on an attempt | Stable Plan ID, name for display, planning or execution purpose, target branch, and any explicit host checkout settings | A usable checkout and base commit/tree. Runtime owns the registry and Git steps and reopens the same reservation on retry. Starting execution promotes the same planning worktree and pins its base. A delayed planning retry cannot demote it or change the base. |
-| `syncPlanning(change)` | The current planning attempt and a typed Plan rename or base update with its observed identity | A refreshed planning snapshot. An execution attempt keeps its pinned identity and base. |
-| `recordOutcome(outcome)` | The expected attempt and the execution or validation outcome accepted by Workflow | The updated registry status and corresponding execution evidence. Matching retries return that outcome. |
-| `checkpoint(request)` | The phase and its inputs. Preparation records the baseline. Implementation includes the report or commit description. Publication identifies the approved artifact copies. | Commit and tree evidence from the bound checkout. A settled retry returns its recorded evidence and preserves later edits. A legacy completion without a recorded commit can return no commit. |
-| `inspectIntegration(candidate)`, `integrate(candidate)` | The sealed commit and target expected by Workflow | The current Git merge risks, a completed merge with target evidence, or a repair request for the preserved merge checkout. A changed candidate or target goes back to Workflow for a decision. |
-| `recreate(request)` | The confirmed old attempt, replacement reservation, and recorded base | A replacement checkout. Runtime records which Git steps finished and checks both identities on retry before removing or creating anything. |
-| `recover()`, `cleanup(decision)` | The bound attempt. Cleanup carries verified publication evidence, explicit abandonment, or the user’s separate confirmation to remove the checkout after a User Verified Plan is saved. | Recovery reconciles a provable interrupted Git or registry write. Cleanup reports removed, retained or blocked resources with a reason. The physical attachment and required evidence are rechecked before deletion. |
+| Operation                                               | What the caller supplies                                                                                                                                                                | What the owner returns or commits                                                                                                                                                                                                                                  |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `inspect()`, `activity(planIds)`                        | The bound checkout, with stable Plan IDs for a batch                                                                                                                                    | Registry health and recorded checkouts, or one snapshot of matching attempts in this repository. Older records with incomplete identity remain diagnosable.                                                                                                        |
+| `forAttempt(attemptId)`                                 | The saved attempt ID from Workflow’s preparation journal or the execution reservation held by Plans                                                                                     | A handle for that reservation. Its `read()` returns the recorded checkout or absence. `inspectGit()` checks the actual path, branch and base against the record.                                                                                                   |
+| `prepare(request)` on an attempt                        | Stable Plan ID, name for display, planning or execution purpose, target branch, and any explicit host checkout settings                                                                 | A usable checkout and base commit/tree. Runtime owns the registry and Git steps and reopens the same reservation on retry. Starting execution promotes the same planning worktree and pins its base. A delayed planning retry cannot demote it or change the base. |
+| `syncPlanning(change)`                                  | The current planning attempt and a typed Plan rename or base update with its observed identity                                                                                          | A refreshed planning snapshot. An execution attempt keeps its pinned identity and base.                                                                                                                                                                            |
+| `recordOutcome(outcome)`                                | The expected attempt and the execution or validation outcome accepted by Workflow                                                                                                       | The updated registry status and corresponding execution evidence. Matching retries return that outcome.                                                                                                                                                            |
+| `checkpoint(request)`                                   | The phase and its inputs. Preparation records the baseline. Implementation includes the report or commit description. Publication identifies the approved artifact copies.              | Commit and tree evidence from the bound checkout. A settled retry returns its recorded evidence and preserves later edits. A legacy completion without a recorded commit can return no commit.                                                                     |
+| `inspectIntegration(candidate)`, `integrate(candidate)` | The sealed commit and target expected by Workflow                                                                                                                                       | The current Git merge risks, a completed merge with target evidence, or a repair request for the preserved merge checkout. A changed candidate or target goes back to Workflow for a decision.                                                                     |
+| `recreate(request)`                                     | The confirmed old attempt, replacement reservation, and recorded base                                                                                                                   | A replacement checkout. Runtime records which Git steps finished and checks both identities on retry before removing or creating anything.                                                                                                                         |
+| `recover()`, `cleanup(decision)`                        | The bound attempt. Cleanup carries verified publication evidence, explicit abandonment, or the user’s separate confirmation to remove the checkout after a User Verified Plan is saved. | Recovery reconciles a provable interrupted Git or registry write. Cleanup reports removed, retained or blocked resources with a reason. The physical attachment and required evidence are rechecked before deletion.                                               |
 
 The checkout handle selects attempts by their durable reservation ID.
 
@@ -387,7 +387,6 @@ an unattached or replaced worktree, ambiguous legacy identity, a dirty checkout,
 the existing conflict, preservation and user-confirmation behavior for those cases. The personal driver uses the
 existing registry and real Git. A database-backed Workflow still delegates physical worktree operations to its
 execution host. [Host contract](../../packages/project-runtime/worktrees.ts) · [Registry storage](../../packages/project-runtime/registry-driver.ts) · [Publication owner](../../packages/workflow/publication-runtime.ts)
-
 
 ### Project identity and status
 
@@ -437,7 +436,7 @@ authoring. Workspace uses the lifecycle rules to show the actions available for 
 | `plans.documents.revision(markdown)`                 | Returns the existing content revision used by the store for optimistic concurrency.                                                                        |
 | `plans.identity.parse(value)` and `isValid(value)`   | Normalize a stored Plan ID or check whether a string is already canonical. IDs remain scoped to the Project. Historical non-UUID Plan IDs remain readable. |
 | `plans.lifecycle.actionsFor(status, fields)`         | Returns available manual actions and reasons for blocked actions.                                                                                          |
-| `plans.lifecycle.changesFor(event, status, details)` | Checks the given event and status and returns the metadata changes in memory.                              |
+| `plans.lifecycle.changesFor(event, status, details)` | Checks the given event and status and returns the metadata changes in memory.                                                                              |
 
 ### Project-bound Plan lifecycle
 
@@ -500,64 +499,62 @@ the identity admitted by Projects. The SSH launcher supplies the owner's mounted
 the Project and personal owner. Mutations run their existing admission and preparation. [Store contract](../../packages/plans/store.ts) ·
 [Store binding](../../packages/plans/project-store-binding.ts)
 
-| Property or operation | Result |
-| --------------------- | ------ |
-| `projectId` | The Project ID verified by the bound handle. |
-| `list()` | Active Plan documents and per-document diagnostics. Older checkout documents can appear without IDs. |
-| `read(planId)`, `readArchived(planId)` | The active or archived document for the exact durable ID, with its logical reference and revision. |
-| `create(input)`, `revise(planId, input)`, `editBody(planId, input)` | The committed document and its revision. Create assigns the Plan ID. Revisions and prose edits check the observed revision. |
-| `history.list(planId)`, `history.read(planId, version)`, `history.restore(planId, version, expectedRevision)` | The current revision and milestone catalog, the frozen version documents, or the new revision after restoring. |
-| `artifacts.read(planId, name)`, `artifacts.save(planId, name, body, expectedRevision?)` | The Epic artifact's Markdown, logical reference, and revision. Read returns `null` for an absent optional artifact. |
+| Property or operation                                                                                                         | Result                                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectId`                                                                                                                   | The Project ID verified by the bound handle.                                                                                                   |
+| `list()`                                                                                                                      | Active Plan documents and per-document diagnostics. Older checkout documents can appear without IDs.                                           |
+| `read(planId)`, `readArchived(planId)`                                                                                        | The active or archived document for the exact durable ID, with its logical reference and revision.                                             |
+| `create(input)`, `revise(planId, input)`, `editBody(planId, input)`                                                           | The committed document and its revision. Create assigns the Plan ID. Revisions and prose edits check the observed revision.                    |
+| `history.list(planId)`, `history.read(planId, version)`, `history.restore(planId, version, expectedRevision)`                 | The current revision and milestone catalog, the frozen version documents, or the new revision after restoring.                                 |
+| `artifacts.read(planId, name)`, `artifacts.save(planId, name, body, expectedRevision?)`                                       | The Epic artifact's Markdown, logical reference, and revision. Read returns `null` for an absent optional artifact.                            |
 | `artifacts.findManualQaSection(epicPlanId, childPlanId)`, `artifacts.appendManualQaSection(epicPlanId, childPlanId, section)` | Whether the child section exists or whether the append recorded it or found it already present. Both return the checklist's logical reference. |
-| `workRecords.list()`, `workRecords.read(recordId)`, `workRecords.create(input)` | All Work Record documents, one document or `null`, or the persisted record with its assigned ID and filename. |
-| `publicationCopies.read(reference)` | The exact Markdown and destinations frozen for a sealed publication reference. |
+| `workRecords.list()`, `workRecords.read(recordId)`, `workRecords.create(input)`                                               | All Work Record documents, one document or `null`, or the persisted record with its assigned ID and filename.                                  |
+| `publicationCopies.read(reference)`                                                                                           | The exact Markdown and destinations frozen for a sealed publication reference.                                                                 |
 
 Checkout hosts import `checkoutPlanStore` from `@runwield/plans/checkout-plan-store`. Both entry points return
 the same [checkout handle](../../packages/plans/checkout-plan-store.ts) and reuse the Project store's operation
 binding. Applications that already have a Project ID continue to open the [Project store](../../packages/plans/store.ts).
 
-| Checkout operation | Contract |
-| ------------------ | -------- |
-| `open(cwd: string): CheckoutPlanStore \| undefined` | Inspect the checkout or current personal owner. An unadmitted checkout returns `undefined`. Opening does not register, migrate, repair, or write Project state. |
-| `admit(cwd: string): Promise<CheckoutPlanStore>` | Run ordinary local Project admission for a deliberate authoring request, then open the resulting owner. |
-| `editBodyWithHash(planId: PlanId, input: EditProjectPlanBody, expectedBodyHash: string): Promise<ProjectPlanDocument>` | Check the observed revision and body hash in the canonical edit and return the committed generation. |
-| `resolveHistoryPlan(reference: string): Promise<PlanId>` | Resolve the history command's exact ID or Plan name in the bound Project. |
-| `resolveAuthoredPlan(reference: string, expectedPlanId?: string): Promise<ProjectPlanDocument \| undefined>` | Find active authored content by name, using the exact observed ID when supplied. |
-| `author(input: PlanAuthoringInput, expectedPlanId?: string): Promise<ProjectPlanDocument>` | Create new content or revise the expected authored Plan at its observed revision. |
-| `withWorkflow<Result>(planId: PlanId, name: string, operation: (cwd: string) => Promise<Result>): Promise<Result>` | Check the active Plan's ID and name before entering its workflow under the bound Project owner. |
+| Checkout operation                                                                                                     | Contract                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open(cwd: string): CheckoutPlanStore \| undefined`                                                                    | Inspect the checkout or current personal owner. An unadmitted checkout returns `undefined`. Opening does not register, migrate, repair, or write Project state. |
+| `admit(cwd: string): Promise<CheckoutPlanStore>`                                                                       | Run ordinary local Project admission for a deliberate authoring request, then open the resulting owner.                                                         |
+| `editBodyWithHash(planId: PlanId, input: EditProjectPlanBody, expectedBodyHash: string): Promise<ProjectPlanDocument>` | Check the observed revision and body hash in the canonical edit and return the committed generation.                                                            |
+| `resolveHistoryPlan(reference: string): Promise<PlanId>`                                                               | Resolve the history command's exact ID or Plan name in the bound Project.                                                                                       |
+| `resolveAuthoredPlan(reference: string, expectedPlanId?: string): Promise<ProjectPlanDocument \| undefined>`           | Find active authored content by name, using the exact observed ID when supplied.                                                                                |
+| `author(input: PlanAuthoringInput, expectedPlanId?: string): Promise<ProjectPlanDocument>`                             | Create new content or revise the expected authored Plan at its observed revision.                                                                               |
+| `withWorkflow<Result>(planId: PlanId, name: string, operation: (cwd: string) => Promise<Result>): Promise<Result>`     | Check the active Plan's ID and name before entering its workflow under the bound Project owner.                                                                 |
 
-The checkout entry is limited to command, authoring, and presentation hosts and their tests. Workflow admission and
-canonical edits share the same durable ID and revision checks as the Project store. Retained checkout review and
-body edits continue to use their checked retained source. Managed owner entry supplies the same personal store binding.
-
-Plans resolves both active reads inside that binding. Canonical reads use package files under the selected personal root. Explicit retained executions can browse earlier checkout documents and use checked registry
-entries to follow the current execution document. Target-only children come from locally available Git snapshots.
-Display keeps healthy Plans beside document diagnostics. Direct lookup requires the exact durable ID, including for
-older IDs that carry a Sequence prefix. The reads leave checkout files, controller state, and Git refs untouched.
-Workflow preparation owns remote refresh and resumption of unfinished imported execution. [Active catalog](../../packages/plans/active-plan-catalog.ts)
+The checkout entry is limited to command, authoring, and presentation hosts and their tests. All live reads,
+review, and body edits use the package in the admitted personal store, including during an imported attempt.
+Display keeps healthy Plans beside document diagnostics. Direct lookup requires the durable ID, including for
+older Sequence IDs. The reads leave checkout files, controller state, and Git refs untouched. Managed SSH uses
+the initiating owner's store. [Active catalog](../../packages/plans/active-plan-catalog.ts)
 
 ### Checkout Plan submission
 
 Hosted and attached `plan_written` enter through [`@runwield/plans/checkout-plan-submission`](../../packages/plans/checkout-plan-submission.ts).
-Plans admits the selected workflow and binds the document operations to its source. The hosted tool presents review
+Plans binds document operations to the admitted package. This does not admit a code attempt. The hosted tool presents review
 and records the Session association. The attached coordinator validates execution policy and records the submitted
 version for a later review.
 
-| Intent | Interface | Contract |
-| --- | --- | --- |
-| Read saved prose before revising | `readPlanSubmissionRevision(cwd, name, options)` | Resolve the active authored Plan in the checkout’s Project. Check `expectedProjectId` and the exact `expectedPlanId` when supplied. Return the saved `name`, `body`, and `revision` together. Return `undefined` when no Project is admitted and no Project ID is required, or when a name-only lookup finds no authored Plan. A required Project ID must match. In the bound Project, a required Plan ID must identify an existing Plan with the requested name. The read leaves Project state and review untouched and does not enter the workflow. |
-| Select and optionally author the Plan | `withPlanSubmission(cwd, reference, options, run)` | Canonicalize the name and check the optional `expectedProjectId` and `expectedPlanId`. With `requirePlanningStarted`, check the selected planning checkout before authoring. `prepareAuthor` supplies optional prose and the observed revision. Prose authoring requires the canonical Project owner. Invoke the host operation inside the admitted workflow or verified retained source. Return `undefined` if the active document is absent. |
-| Use the selected Plan | `document.plan`, `document.planId`, `document.cwd`, `document.documentRoot` | Provide the selected document snapshot and any durable ID, plus the directories used for workflow and review presentation. |
-| Reread before a write or review | `document.readPlan()` | Read the current document from the same source. Check its bound ID or, for an anonymous retained Plan, the exact observed or saved revision. |
-| Associate the Plan with review | `document.identifyForReview()` | Check the selected identity or exact anonymous revision before preparing controller bookkeeping under the owning lock. Bind the operation to the durable ID and return the Plan front matter. |
-| Prepare the complete Sequence | `document.prepareSequenceReview(inputs?)` | Check the admitted parent before preparing member identities and child policy. Hold the retained catalog and member locks through preparation and snapshot capture. Bind the selected Plan to the parent ID before returning the tabs. |
-| Save definition fields | `document.saveDefinition(changes, before?: DefinitionSnapshot)` | Check Plan identity and revision against the initial or supplied snapshot. Recheck the retained Project and its admitted checkouts before runtime entry and verify the selected document checkout under the write lock. |
-| Record the submitted version | `document.submitDefinition(changes): Promise<SubmittedPlanVersion>` | Save against the initial snapshot with the same owner checks and ensure the durable ID when needed. Return the Plan ID and document and controller revisions produced by the write. |
-| Reopen changed review | `document.reopenReview(snapshot: ReviewSnapshot)` | Apply the named lifecycle event using the observed status, ID, and revision. Require the bound Plan ID when reopening the selected Plan. Enter a Sequence member's workflow when reopening it from a package-backed parent. |
+| Intent                                | Interface                                                                   | Contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read saved prose before revising      | `readPlanSubmissionRevision(cwd, name, options)`                            | Resolve the active authored Plan in the checkout’s Project. Check `expectedProjectId` and the exact `expectedPlanId` when supplied. Return the saved `name`, `body`, and `revision` together. Return `undefined` when no Project is admitted and no Project ID is required, or when a name-only lookup finds no authored Plan. A required Project ID must match. In the bound Project, a required Plan ID must identify an existing Plan with the requested name. The read leaves Project state and review untouched and does not enter the workflow. |
+| Select and optionally author the Plan | `withPlanSubmission(cwd, reference, options, run)`                          | Canonicalize the name and check the optional `expectedProjectId` and `expectedPlanId`. With `requirePlanningStarted`, check the selected planning checkout before authoring. `prepareAuthor` supplies optional prose and the observed revision. Prose authoring requires the canonical Project owner. Invoke the host operation inside the admitted workflow or verified retained source. Return `undefined` if the active document is absent.                                                                                                        |
+| Use the selected Plan                 | `document.plan`, `document.planId`, `document.cwd`, `document.documentRoot` | Provide the selected document snapshot and any durable ID, plus the directories used for workflow and review presentation.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Reread before a write or review       | `document.readPlan()`                                                       | Read the current document from the same source. Check its bound ID or, for an anonymous retained Plan, the exact observed or saved revision.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Associate the Plan with review        | `document.identifyForReview()`                                              | Check the selected identity or exact anonymous revision before preparing controller bookkeeping under the owning lock. Bind the operation to the durable ID and return the Plan front matter.                                                                                                                                                                                                                                                                                                                                                         |
+| Prepare the complete Sequence         | `document.prepareSequenceReview(inputs?)`                                   | Check the admitted parent before preparing member identities and child policy. Hold the retained catalog and member locks through preparation and snapshot capture. Bind the selected Plan to the parent ID before returning the tabs.                                                                                                                                                                                                                                                                                                                |
+| Save definition fields                | `document.saveDefinition(changes, before?: DefinitionSnapshot)`             | Check Plan identity and revision against the initial or supplied snapshot. Recheck the retained Project and its admitted checkouts before runtime entry and verify the selected document checkout under the write lock.                                                                                                                                                                                                                                                                                                                               |
+| Record the submitted version          | `document.submitDefinition(changes): Promise<SubmittedPlanVersion>`         | Save against the initial snapshot with the same owner checks and ensure the durable ID when needed. Return the Plan ID and document and controller revisions produced by the write.                                                                                                                                                                                                                                                                                                                                                                   |
+| Reopen changed review                 | `document.reopenReview(snapshot: ReviewSnapshot)`                           | Apply the named lifecycle event using the observed status, ID, and revision. Require the bound Plan ID when reopening the selected Plan. Enter a Sequence member's workflow when reopening it from a package-backed parent.                                                                                                                                                                                                                                                                                                                           |
 
-Plans owns checkout selection, workflow admission, saved attempt continuation, and request read scope. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
+Plans owns package selection and request read scope. `checkoutPlanAccess.withAccess` and `withWorkflow` do not
+prepare code execution. Deliberate execution entry uses `withExecution` or `resumeAttempt`. [Checkout Plan access](runwield-package-architecture/checkout-plan-access.md)
 
-Plans locates Workflow Plans for checkout hosts, selects Git evidence for missing retained execution checkouts, and asks Project Runtime to reattach the verified attempt during deliberate actions. [Checkout Workflow Plan locations](runwield-package-architecture/checkout-plan-locations.md)
+Plan location inspection reads the package. Only deliberate execution recovery can check Git evidence and ask
+Project Runtime to reattach the recorded attempt. [Checkout Workflow Plan locations](runwield-package-architecture/checkout-plan-locations.md)
 
 Plans prepares controller, publication, and sibling dependency facts before deliberate actions. It owns admission
 through execution preparation, the reservation of reviewed inputs, and the retained inputs used by execution and
@@ -567,8 +564,8 @@ validation. Workflow runs checkout preparation and verification using those reco
 Slicer finalization and repair child authoring use [checkout Epic decomposition](runwield-package-architecture/checkout-epic-decomposition.md).
 Plans owns [checkout Epic branch preparation and child delivery routing](runwield-package-architecture/checkout-epic-branches.md).
 
-Plans owns checkout-bound document reads, editor and review evidence, linked documents, and Session artifact
-resolution for native, managed and retained sources. `checkoutPlanUpdates` owns checked document and definition
+Plans owns package document reads, editor and review evidence, linked documents, and Session artifact resolution
+for local and managed owners. `checkoutPlanUpdates` owns checked document and definition
 edits, validation checkpoints, Epic integration reviews and confirmed deviations. The same Plans write driver owns the underlying Markdown and controller updates. `checkoutExecutionDocuments` also checks the exact Plan document for setup recovery and handles formatting-only recovery of an attached publication copy. Workflow owns the setup receipt and its recovery rules, along with publication and revalidation decisions. [Checkout Plan documents](runwield-package-architecture/checkout-plan-documents.md#retained-setup-and-publication-evidence)
 
 Workflow owns [checkout Plan action execution](runwield-package-architecture/workflow-plan-actions.md#workflow-plan-action-execution)
@@ -587,17 +584,20 @@ Plans resolves the frozen delivery evidence used by Workflow and Work Record ret
 [Published Plan and Work Record sources](runwield-package-architecture/published-delivery-sources.md)
 
 The Plans filesystem driver owns catalog and Plan locks, revision checks, immutable workflow inputs, controller
-evidence, and recovery of package writes and operation receipts. For explicit import, the host observes and
-revalidates the execution checkout while Plans holds the locks and commits the resulting import evidence.
+evidence, and recovery of package writes and operation receipts. Explicit file or folder import uses selected bytes.
+Import retains source and execution evidence without substituting a registered or committed document.
 
-Desktop, TUI, ACP and worker callers read a Plan by its stable ID with `store.read(planId)`. For a Plan imported
-during an active local run, the private Plans reader verifies the original attempt, repository, branch and checkout
-before returning its current document and controller state. If the checkout is missing, it can read a verified local
-Git snapshot. After settlement, reads use the canonical Plan. [Retained checkout reader](../../packages/plans/retained-execution.ts)
+Desktop, TUI, ACP and worker callers use `store.read(planId)` for the same saved document, revision, family, and
+controller projection. CLI `resolveSavedPlan` opens the saved package or imports an explicit Markdown path. Neither
+opening path requires the original code checkout or queries its registry. The laptop can serve the saved document
+without contacting an SSH execution host. The deliberate execution action checks that the original repository,
+attempt and checkout still match. [Saved Plan resolution](../../packages/plans/checkout-plan-resolution.ts) ·
+[Imported execution and settlement](runwield-package-architecture/publication-recovery.md)
 
-For a canonical Plan, the filesystem driver assembles the document, revision, family references and controller state.
-When the execution checkout lives on an SSH host, the laptop can serve the saved document without querying the host.
-An SSH-launched process checks the original attempt in its own Git checkout. Plans also recognizes completed writes recorded by older SSH launches when the saved receipt and checkout agree. [Recovery implementation](../../packages/plans/execution-recovery-evidence.ts)
+One recoverable transaction transfers the current full legacy controller where needed. Package locks and the original
+controller and attempt locks exclude concurrent legacy progress. A durable receipt covers empty state and clears.
+Settlement writes package metadata without replacing Markdown. Neither retained input nor optional delivered copies
+supply live prose.
 
 The CLI computes checkout-relative paths when it displays archived resources.
 
@@ -608,8 +608,7 @@ revise, history, and lifecycle operations. The store assigns the Plan ID and che
 The public store and `plan_written` keep their create and revise methods. Plans inspects the local owner and admits
 the checkout for authoring, including restoring a missing home registration from its recorded checkout. It resolves
 active Plans by stable ID before a revision and checks the expected revision again under the write locks. Typed
-authoring, legacy saves, and new shared Plan pulls use the same canonical write. A save through a retained checkout
-can still use its recorded legacy document. [Authoring filesystem driver](../../packages/plans/project-plan-authoring.ts)
+authoring, imported Plan saves, and new shared Plan pulls use the same canonical write. [Authoring filesystem driver](../../packages/plans/project-plan-authoring.ts)
 · [Local owner inspection](../../packages/plans/local-plan-owner.ts)
 
 Plans owns the canonical operation receipt files and validates the retained operation identity before completion.
@@ -658,10 +657,10 @@ The CLI and validation supervisor call `planDoctor` from `@runwield/plans/mainte
 The CLI owns flags, directory consent, interactive identity choice, and report formatting. The validation supervisor
 runs repair before claiming planned-change validation.
 
-| Operation | Behavior |
-| --- | --- |
-| `planDoctor.check(projectRoot)` | Reads existing runtime layout, Plan packages or checkout documents, retained attempts, journals, and cached Git evidence. It does not admit identity, adopt runtime storage, fetch, or write. Each scan starts with fresh local evidence. Legacy layouts awaiting adoption and layouts blocked by unsafe evidence receive structured findings. |
-| `planDoctor.repair(projectRoot)` | Enters the runtime and reconciles issues only where the evidence allows it. This includes recoverable packages, proven journal outcomes, verified stale locks, missing Plan identity, and provable registry drift. It can refresh target refs and check publication evidence. A fresh passive scan reports remaining findings. |
+| Operation                        | Behavior                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `planDoctor.check(projectRoot)`  | Reads existing runtime layout, Plan packages or checkout documents, retained attempts, journals, and cached Git evidence. It does not admit identity, adopt runtime storage, fetch, or write. Each scan starts with fresh local evidence. Legacy layouts awaiting adoption and layouts blocked by unsafe evidence receive structured findings. |
+| `planDoctor.repair(projectRoot)` | Enters the runtime and reconciles issues only where the evidence allows it. This includes recoverable packages, proven journal outcomes, verified stale locks, missing Plan identity, and provable registry drift. It can refresh target refs and check publication evidence. A fresh passive scan reports remaining findings.                 |
 
 Both operations return `DoctorResult` with `issues` and `repaired`. The count covers individual fixes such as closed
 journals, removed stale locks, and repaired registry entries. Check always returns zero. Runtime adoption, package
@@ -675,33 +674,32 @@ records remain available for inspection. [Plan Doctor](../../packages/plans/main
 ### Retained planning and Session preparation
 
 CLI, Session Runtime, Workflow, and attached callers use [checkout planning](runwield-package-architecture/checkout-planning.md)
-to prepare the selected Plan document. Plans owns document source selection, stable identity, retained checkout
-preparation and refresh, and recovery. During execution preparation, Workflow uses
-[Epic sibling scope](runwield-package-architecture/checkout-planning.md#epic-sibling-scope) to carry planning edits
-into the preparation checkpoint. Project Runtime manages Git and the worktree registry.
+to prepare a planning context. The saved Plan remains in the package. Code checkout preparation and recovery are
+separate actions. [Epic sibling scope](runwield-package-architecture/checkout-planning.md#epic-sibling-scope)
+describes compatibility for earlier checkout-backed preparation. Project Runtime manages Git and its registry.
 
 ### Checkout planning target
 
 Planning and deliberate Doctor repair use `checkoutPlanningTarget` from `@runwield/plans/planning-target`.
 
-| Operation | Behavior |
-| --- | --- |
-| `branchForPlan(attrs)` | Returns the saved delivery branch when present, otherwise the Plan's target branch. Reports an error when neither is recorded. `PlanningPlanAttributes` carries these optional branch fields and the Plan's optional stable ID for planning callers. |
-| `hasLocalBranch(projectRoot, branch)` | Checks whether the local branch exists without contacting a remote. |
-| `prepareSnapshot(projectRoot, targetBranch)` | Returns `targetRef`, `baseBranch`, and the commit in `baseRef` for deliberate preparation. Refreshes a configured upstream and can fall back to the existing local branch when the remote target was removed. |
-| `prepareChildren(cwd, targetBranch, parentPlanName)` | Enters the primary checkout runtime and returns the Epic's child Plans from the primary checkout on that target or its prepared Git snapshot. |
+| Operation                                            | Behavior                                                                                                                                                                                                                                             |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `branchForPlan(attrs)`                               | Returns the saved delivery branch when present, otherwise the Plan's target branch. Reports an error when neither is recorded. `PlanningPlanAttributes` carries these optional branch fields and the Plan's optional stable ID for planning callers. |
+| `hasLocalBranch(projectRoot, branch)`                | Checks whether the local branch exists without contacting a remote.                                                                                                                                                                                  |
+| `prepareSnapshot(projectRoot, targetBranch)`         | Returns `targetRef`, `baseBranch`, and the commit in `baseRef` for deliberate preparation. Refreshes a configured upstream and can fall back to the existing local branch when the remote target was removed.                                        |
+| `prepareChildren(cwd, targetBranch, parentPlanName)` | Enters the primary checkout runtime and returns the Epic's child Plans from the primary checkout on that target or its prepared Git snapshot.                                                                                                        |
 
 ### Plan sharing
 
 Apps open one sharing handle for an admitted Project. These five operations cover the maintainer’s review cycle.
 
-| Operation | What the caller supplies | What the owner returns |
-| --- | --- | --- |
-| `share` | Plan ID and an optional first-publication server URL | Saved share, revision, and available access links |
-| `pull` | Plan ID | Local Plan identity, synced revision, and comments from its saved Shared Space |
-| `pullFromLink` | Maintainer link and an optional local name on first import | The imported or refreshed Plan with its revision and comments |
-| `push` | Plan ID | Plan identity, saved server and space, previous revision, and accepted revision |
-| `unshare` | Plan ID and a confirmation callback | Cancellation or confirmed removal and local cleanup |
+| Operation      | What the caller supplies                                   | What the owner returns                                                          |
+| -------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `share`        | Plan ID and an optional first-publication server URL       | Saved share, revision, and available access links                               |
+| `pull`         | Plan ID                                                    | Local Plan identity, synced revision, and comments from its saved Shared Space  |
+| `pullFromLink` | Maintainer link and an optional local name on first import | The imported or refreshed Plan with its revision and comments                   |
+| `push`         | Plan ID                                                    | Plan identity, saved server and space, previous revision, and accepted revision |
+| `unshare`      | Plan ID and a confirmation callback                        | Cancellation or confirmed removal and local cleanup                             |
 
 The client presents the unshare confirmation. The owner supplies the Plan, server, Shared Space, revision, status,
 and whether the space is already gone. It rechecks the approval before deleting the shared copy. The Plan Server
@@ -739,11 +737,11 @@ owner storage for settlement. [Share attempt journal](../../packages/plans/share
 
 Opening the Plan Store binds its `workRecords` collection to the same Project ID and personal owner. Each operation rechecks the binding. Callers supply no checkout path.
 
-| Operation | Result |
-| --- | --- |
-| `workRecords.create(input)` | Returns the persisted document with its store-assigned record ID. The store owns the ID and the filename. |
-| `workRecords.list()` | All stored documents, including drafts, archived records and superseded records. A passive read of an empty store returns an empty list. |
-| `workRecords.read(recordId)` | One document by case-insensitive record ID, or `null` if missing. Multiple documents with that ID cause an ambiguity error. |
+| Operation                    | Result                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `workRecords.create(input)`  | Returns the persisted document with its store-assigned record ID. The store owns the ID and the filename.                                |
+| `workRecords.list()`         | All stored documents, including drafts, archived records and superseded records. A passive read of an empty store returns an empty list. |
+| `workRecords.read(recordId)` | One document by case-insensitive record ID, or `null` if missing. Multiple documents with that ID cause an ambiguity error.              |
 
 A document includes its typed front matter, title, summary, sections, body, original Markdown, and a relative document path. Absolute owner locations stay in the filesystem driver. Workspace applies its own visibility rules when displaying and indexing records. The agent memory tools retain their current-only policy and Mnemoteca search behavior.
 
@@ -802,14 +800,14 @@ collection. Workflow and recording callers supply canonical documents or confirm
 and agent tools use the hydrated results. SSH-launched processes read the canonical records through the mounted store and maintain their derived index on the execution host. Workspace keeps its separate cross-artifact search
 and uses the same Work Record collection and visibility rules. [Index interface](../../packages/plans/work-record-index.ts)
 
-| Operation | Authority and result |
-| --- | --- |
-| `sync(cwd, record, options)` | Derives one entry from a canonical Work Record. Adds a missing entry or updates the one matching its stable locator tag with strict tag replacement. Returns the action and record ID, with the derived numeric ID on update. |
+| Operation                                                                            | Authority and result                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync(cwd, record, options)`                                                         | Derives one entry from a canonical Work Record. Adds a missing entry or updates the one matching its stable locator tag with strict tag replacement. Returns the action and record ID, with the derived numeric ID on update.                   |
 | `syncPublished(projectRoot, gitRoot, commit, planPaths, options, sourcePlanCommit?)` | Reads the selected published copies from Git. Uses the supplied confirmed delivery commit for the source links when replay indexes a newer proven target. Returns the associated Plan classifications. Workflow owns proof, receipts and retry. |
-| `rebuild(cwd, options)` | Rebuilds the selected collection from its canonical catalog and returns the collection, counts and per-record failures. The explicit CLI command admits the Project before running this operation. |
-| `prune(cwd, recordId, options)` | Removes the derived entries for the stable ID after approved retention prunes the canonical record. Returns a repair warning if index deletion fails. |
-| `search(cwd, query, options)` | Returns ranked canonical titles, summaries, metadata, notices and paths. Defaults to approved, unarchived and unsuperseded records. Returns stale candidate IDs and any bootstrap report. |
-| `read(cwd, recordId, options?)` | Returns one canonical record with body and original Markdown by stable ID, with an optional current-only policy. Uses the collection directly. |
+| `rebuild(cwd, options)`                                                              | Rebuilds the selected collection from its canonical catalog and returns the collection, counts and per-record failures. The explicit CLI command admits the Project before running this operation.                                              |
+| `prune(cwd, recordId, options)`                                                      | Removes the derived entries for the stable ID after approved retention prunes the canonical record. Returns a repair warning if index deletion fails.                                                                                           |
+| `search(cwd, query, options)`                                                        | Returns ranked canonical titles, summaries, metadata, notices and paths. Defaults to approved, unarchived and unsuperseded records. Returns stale candidate IDs and any bootstrap report.                                                       |
+| `read(cwd, recordId, options?)`                                                      | Returns one canonical record with body and original Markdown by stable ID, with an optional current-only policy. Uses the collection directly.                                                                                                  |
 
 Canonical Markdown supplies the stable ID, title, summary, status, work scope, origin, completion mode, source Plan
 references and ticket URLs. Derived text also preserves the existing historical pre-publication notes section for
@@ -838,11 +836,11 @@ storage identity and publication receipts remain the evidence for retry.
 
 A caller opens the Project Plan Store once, then uses its `history` collection with the stable Plan ID. The CLI resolves its existing name-or-ID argument at the command boundary.
 
-| Operation | Result |
-| --- | --- |
-| `history.list(planId)` | The Plan ID, its current revision, and the recorded versions in order. Renamed and archived Plans retain their history. |
-| `history.read(planId, version)` | The Markdown documents frozen for that version, including any optional documents present at capture. The store verifies the frozen content against its saved digest. |
-| `history.restore(planId, version, expectedRevision)` | Restores the version’s document set and returns the new revision. A stale revision leaves current content intact. |
+| Operation                                            | Result                                                                                                                                                               |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `history.list(planId)`                               | The Plan ID, its current revision, and the recorded versions in order. Renamed and archived Plans retain their history.                                              |
+| `history.read(planId, version)`                      | The Markdown documents frozen for that version, including any optional documents present at capture. The store verifies the frozen content against its saved digest. |
+| `history.restore(planId, version, expectedRevision)` | Restores the version’s document set and returns the new revision. A stale revision leaves current content intact.                                                    |
 
 Lifecycle operations trigger capture on approval, delivery, closure, and archive. The store assigns the version. Restore keeps the current Plan identity and delivery evidence and reopens review when changed content requires it. Managed callers use the personal owner’s store and its existing restore receipts. [Core milestone requirements](../prd/runwield-core-prd.md#plan-lifecycle)
 
@@ -854,23 +852,18 @@ implementation. [Local history](../../packages/plans/local-history.ts)
 
 ### Plan artifacts and publication copies
 
-An Epic can own a Manual QA checklist and an integration report. The bound artifact collection uses the
-canonical package or an explicitly admitted retained checkout. Read and save verify the
-Epic's exact ID. Manual QA also checks that the child belongs to that Epic. Generated QA uses the frozen
-attempt when the package owns execution. For an imported attempt still under its original checkout, append first
-reconciles the recorded transition and checks the original attempt, repository, and Git evidence. During that attempt, lookup checks the same checkout checklist and its child-name section. After verified
-settlement it checks the canonical checklist and its durable child-ID section. Lookup leaves Plan state, artifacts,
-and Git refs untouched. The workflow supplies the generated Markdown. [Artifact operations](../../packages/plans/project-plan-artifacts.ts) ·
-[Selected Plan access](../../packages/plans/project-workflow-access.ts)
+An Epic can own a Manual QA checklist and an integration report. Both are package resources. Read and save check
+the Epic ID and revision. Manual QA also checks the child ID and family membership. The workflow supplies generated
+Markdown and uses the matching frozen input where required. Lookup leaves execution state and Git refs untouched.
+[Artifact operations](../../packages/plans/project-plan-artifacts.ts)
 
 Sessions that register a Plan document keep its stable Plan ID and resource so the TUI and Workspace can reopen it after a rename or archive. Older references that contain only a name still resolve that name through the admitted store. If a different Plan later takes that name, the old reference alone cannot identify the original. Workspace document editing and Attached document reads use the same package content and revision with their existing permissions and response formats. [Plan artifacts in Sessions](runwield-package-architecture/checkout-plan-documents.md#plan-artifacts-in-sessions)
 
 The Plans document driver reads canonical documents and owns edits to `context.md`. The local store, Workspace body
 editor, and legacy canonical write adapters use the same owner. Plans checks the selected document and its observed
 revision under the family locks, checks any supplied body hash, applies collaboration locks, and commits prose and any
-review reopening together. An observed revision from an unfinished imported checkout cannot authorize editing the saved
-canonical copy. When the editor is bound to a live imported document, Plans verifies its checkout and the file
-observed by the editor before replacing the Markdown. Plans owns retries of interrupted document writes on either host.
+review reopening together. An old checkout revision cannot authorize a package edit. Active imports and native Plans
+use the same body-edit path. Plans owns retries of interrupted document writes on either host.
 Workspace presents the response and catalog.
 [Plans document driver](../../packages/plans/project-plan-documents.ts)
 
@@ -884,13 +877,13 @@ Workflow decides when to create the copies commit, advance the target, or retry 
 
 ### Consumer coverage
 
-| Consumer                                                     | Entry and responsibility                                                                                                                                                                                             |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TUI `/load-plan` and completion                              | List Plans in the session checkout without registering it. The picker carries the Project and Plan IDs across the selection prompt. Execution continues through the existing directory, review, and recovery checks. |
-| Workspace Board, sidebar, attention dashboard, and search    | Read each registered Project through its active Projects registration. Each surface owns its presentation and joins with Session or Git state.                                                                       |
-| Workspace Plan review, progress, usage, documents, and edits | Open the requested Project for the entire operation, including lookups that take only a Plan ID or resource name. Two Projects may have the same imported Plan ID.                                                   |
-| Hosted and attached `plan_written`                           | Bind the Session or attached request to its Project, then create or revise by Plan ID. Sequence child decisions use the captured child IDs. Retained execution continues through its admitted source.                |
-| Core CLI, Session, and workflow operations                   | Use the project-bound store for Plan reads and edits and the lifecycle for Plan transitions as each caller migrates. Commands retain archive-by-name compatibility. Workflow owns attempt recovery and publication evidence.     |
+| Consumer                                                     | Entry and responsibility                                                                                                                                                                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TUI `/load-plan` and completion                              | List Plans in the session checkout without registering it. The picker carries the Project and Plan IDs across the selection prompt. Execution continues through the existing directory, review, and recovery checks.         |
+| Workspace Board, sidebar, attention dashboard, and search    | Read each registered Project through its active Projects registration. Each surface owns its presentation and joins with Session or Git state.                                                                               |
+| Workspace Plan review, progress, usage, documents, and edits | Open the requested Project for the entire operation, including lookups that take only a Plan ID or resource name. Two Projects may have the same imported Plan ID.                                                           |
+| Hosted and attached `plan_written`                           | Bind the Session or attached request to its Project, then create or revise by Plan ID. Sequence child decisions use the captured child IDs. Retained execution continues through its admitted source.                        |
+| Core CLI, Session, and workflow operations                   | Use the project-bound store for Plan reads and edits and the lifecycle for Plan transitions as each caller migrates. Commands retain archive-by-name compatibility. Workflow owns attempt recovery and publication evidence. |
 
 The Tools registry owns schemas and pure results. The Agents package owns the shared registry, role IDs, and definitions. Projects owns checkout identity and registration. Plan types, document formats, and lifecycle rules come directly from Plans. The package import check also rejects application re-exports of those domains.
 
@@ -900,12 +893,12 @@ The factory router prototype lives outside this branch. Its old Agent loader and
 
 A client opens a Workflow for the selected Plan in its Project. Starting or resuming execution binds an attempt to the existing worktree or in-place execution. The client can inspect its state and report implementation completion. Workflow checks the attempt and the Plan before recording the checkpoint. Reading progress combines the current attempt, its compatible validation checkpoint, and saved publication evidence. Workspace uses those facts for Plan details and reads active attempts in one batch for the attention dashboard. [Workflow contract](../../packages/workflow/index.ts)
 
-| Caller | Responsibility |
-| --- | --- |
-| Interactive Session, TUI and ACP | The Session presents agent handoffs and prompts. Workflow interprets accepted triage, planning and implementation outcomes. The Tools registry still returns a structured triage report independently. |
-| Attached coordinator | The host executes agent turns. Workflow advances validation, accepts the host’s review or repair report, and checks an interaction answer against its saved request. |
-| Tool adapters and Session runners | Publish, claim, wait for and settle typed reports through a Session-bound queue. An accepted root report stays in the existing Session outbox until settled. Isolated agent reports keep their invocation scope. |
-| Publication and recovery | Open the publication attempt in its Project to prepare copies, advance with evidence, reconcile or finish cleanup. Plans supplies the frozen documents. Workflow owns the publication transition and its receipt. |
+| Caller                            | Responsibility                                                                                                                                                                                                    |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Interactive Session, TUI and ACP  | The Session presents agent handoffs and prompts. Workflow interprets accepted triage, planning and implementation outcomes. The Tools registry still returns a structured triage report independently.            |
+| Attached coordinator              | The host executes agent turns. Workflow advances validation, accepts the host’s review or repair report, and checks an interaction answer against its saved request.                                              |
+| Tool adapters and Session runners | Publish, claim, wait for and settle typed reports through a Session-bound queue. An accepted root report stays in the existing Session outbox until settled. Isolated agent reports keep their invocation scope.  |
+| Publication and recovery          | Open the publication attempt in its Project to prepare copies, advance with evidence, reconcile or finish cleanup. Plans supplies the frozen documents. Workflow owns the publication transition and its receipt. |
 
 The interface pass retains the existing file-backed Plan checkpoints, Session outbox and publication receipts. New worktree completion receipts can also record the implementation commit. A retry of an older completed worktree with no recorded commit leaves later edits alone and returns no commit ID. Project Runtime now owns the Git worktrees and their registry. Plans owns Project Store binding and access scopes. Workflow owns the validation engine and execution start. Session Runtime owns native Plan execution, and the application binds the interactive Session ports. [Workflow events](../../packages/workflow/events.ts) · [Routing](../../packages/workflow/routing.ts) · [Publication](../../packages/workflow/publication-runtime.ts)
 
@@ -922,13 +915,13 @@ Apps open one handle per Project. The Plan owner supplies the saved name, execut
 Session hosts bind their existing registration or admitted checkout when they already hold it. Workflow also accepts
 checked checkout references through [the native checkout entry](../../packages/workflow/checkout.ts).
 
-| Surface | Caller contract | Owner and recovery |
-| --- | --- | --- |
-| Project and Plan selection | `openProjectWorkflows(projectId)` returns a handle with `forPlan(planId)` and `readActivity(planIds)`. A dashboard batches the selected Plans and reads each participating worktree registry once. | Projects resolves identity. Workflow locates the attempt. Reading progress or activity has no execution side effects. |
-| Attempt | On the Plan handle, inspect preparation, read progress, start or resume execution, or reopen a specific attempt. The attempt accepts the typed implementation completion report. | Workflow selects the recorded attempt on resume. On a fresh start, the host supplies its admitted execution checkout. Workflow verifies that checkout belongs to the Project. |
-| Validation, repair, review and user decisions | An attached host asks for the next action and submits a typed report or answer for the displayed request. The outcome is a new host request, verified result, pause, or failure with recovery information. | Workflow validates the candidate, records the accepted response and advances its checkpoint. Session Runtime runs agent turns and presents decisions. A restarted host can resume the pending request. |
-| Tool reports and routing | Session adapters publish typed tool reports and consume the scoped report queue. The Router recipe can return its structured triage result directly. | Tools owns tool schemas. Workflow owns accepted event payloads and transition rules. The Session outbox preserves unsettled root reports across restart. Isolated reports remain scoped to their live invocation. |
-| Publication | The Plan handle reads current progress. A bound attempt also reads its own publication progress and can confirm delivery after cleanup. A replacement attempt cannot satisfy this read. The execution host performs the required Git or hosting operation and supplies its evidence. | Workflow owns retry, verification and cleanup. Plans supplies approved documents, publication copies and Work Records. The caller keeps no parallel publication history. |
+| Surface                                       | Caller contract                                                                                                                                                                                                                                                                      | Owner and recovery                                                                                                                                                                                                |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project and Plan selection                    | `openProjectWorkflows(projectId)` returns a handle with `forPlan(planId)` and `readActivity(planIds)`. A dashboard batches the selected Plans and reads each participating worktree registry once.                                                                                   | Projects resolves identity. Workflow locates the attempt. Reading progress or activity has no execution side effects.                                                                                             |
+| Attempt                                       | On the Plan handle, inspect preparation, read progress, start or resume execution, or reopen a specific attempt. The attempt accepts the typed implementation completion report.                                                                                                     | Workflow selects the recorded attempt on resume. On a fresh start, the host supplies its admitted execution checkout. Workflow verifies that checkout belongs to the Project.                                     |
+| Validation, repair, review and user decisions | An attached host asks for the next action and submits a typed report or answer for the displayed request. The outcome is a new host request, verified result, pause, or failure with recovery information.                                                                           | Workflow validates the candidate, records the accepted response and advances its checkpoint. Session Runtime runs agent turns and presents decisions. A restarted host can resume the pending request.            |
+| Tool reports and routing                      | Session adapters publish typed tool reports and consume the scoped report queue. The Router recipe can return its structured triage result directly.                                                                                                                                 | Tools owns tool schemas. Workflow owns accepted event payloads and transition rules. The Session outbox preserves unsettled root reports across restart. Isolated reports remain scoped to their live invocation. |
+| Publication                                   | The Plan handle reads current progress. A bound attempt also reads its own publication progress and can confirm delivery after cleanup. A replacement attempt cannot satisfy this read. The execution host performs the required Git or hosting operation and supplies its evidence. | Workflow owns retry, verification and cleanup. Plans supplies approved documents, publication copies and Work Records. The caller keeps no parallel publication history.                                          |
 
 The Project entry point is `openProjectWorkflows(projectId: ProjectId): ProjectWorkflows`.
 `forPlan(planId: PlanId): Workflow` binds execution to one Plan. `readActivity(planIds: readonly PlanId[])` returns
@@ -968,13 +961,13 @@ Native callers use `workflowSegmentHandoffs` from `@runwield/workflow/segment-ha
 existing version-1 marker shape. Session Runtime owns rolling the segment, reading saved entries, and dispatching
 turns. Workflow evaluates the marker against current Plan action evidence and the recorded execution checkout.
 
-| Method | Contract |
-| --- | --- |
-| `prepareExecution(args)` | Capture the approved Plan, review attachments or their saved reference, chosen execution Agent, collaboration, and prepared attempt. |
-| `prepareRepair(args)` | Capture the current repair generation, findings, checkpoint context, and execution attempt. |
-| `resolvePending(args)` | Return a pending continuation, a consumed result, or the evidence needed to refresh or recover. A pending launch requires the same Session, Plan, attempt, checkout, and branch. |
-| `wasDispatched(marker)` | Read transcript entries following the marker for the first user, assistant, or tool message. Such a message records launch acceptance, including a seeded Pi message. |
-| `matchesExecutionAttempt(left, right)`, `executionReviewOperation(payload, sessionId, workflow)` | Match saved attempt evidence and recover only the review operation pinned to it. |
+| Method                                                                                           | Contract                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepareExecution(args)`                                                                         | Capture the approved Plan, review attachments or their saved reference, chosen execution Agent, collaboration, and prepared attempt.                                             |
+| `prepareRepair(args)`                                                                            | Capture the current repair generation, findings, checkpoint context, and execution attempt.                                                                                      |
+| `resolvePending(args)`                                                                           | Return a pending continuation, a consumed result, or the evidence needed to refresh or recover. A pending launch requires the same Session, Plan, attempt, checkout, and branch. |
+| `wasDispatched(marker)`                                                                          | Read transcript entries following the marker for the first user, assistant, or tool message. Such a message records launch acceptance, including a seeded Pi message.            |
+| `matchesExecutionAttempt(left, right)`, `executionReviewOperation(payload, sessionId, workflow)` | Match saved attempt evidence and recover only the review operation pinned to it.                                                                                                 |
 
 A consumed execution marker never starts a second turn. The initial managed repair launch and a reconnect acquire
 the same Session lease and resolve its committed marker before dispatch. A consumed repair can settle the saved report
@@ -992,14 +985,14 @@ session is started. Project settings take precedence over personal settings. Lin
 checkout's settings. With SSH, Pi-AI reads personal preferences from the authenticated laptop snapshot and saves
 personal updates through the laptop service. Project writes stay in the execution Project.
 
-| Method | Contract |
-| --- | --- |
-| `read(projectRoot)` | Read the stored cleanup preference, standalone Plan auto-merge, and a publication policy for Plan copies, Work Record copies, and automatic Work Record generation. Cleanup, Work Record copies, and automatic generation default to enabled. Auto-merge and Plan copies require explicit `true`. |
-| `hasProjectAutoMergeOverride(projectRoot)` | Tell the settings menu whether changing the personal preference leaves an explicit Project override in effect. |
-| `update(projectRoot, scope, preference)` | Save one typed execution preference. The write preserves sibling settings, including Plan archive and Work Record retention. |
-| `applyPlanImportCopyChoice(projectRoot, answer)` | The Plan importer commits its first-answer marker together with the Plan copy preference in one settings write. Later answers return the original choice. |
-| `hasNonGitConsent(projectRoot, kind)` | Check the selected Project's explicit grant for `featurePlan` or `quickFix`. Each grant is independent. |
-| `rememberNonGitConsent(projectRoot, kind)` | Save an approved grant under that Project only. |
+| Method                                           | Contract                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read(projectRoot)`                              | Read the stored cleanup preference, standalone Plan auto-merge, and a publication policy for Plan copies, Work Record copies, and automatic Work Record generation. Cleanup, Work Record copies, and automatic generation default to enabled. Auto-merge and Plan copies require explicit `true`. |
+| `hasProjectAutoMergeOverride(projectRoot)`       | Tell the settings menu whether changing the personal preference leaves an explicit Project override in effect.                                                                                                                                                                                    |
+| `update(projectRoot, scope, preference)`         | Save one typed execution preference. The write preserves sibling settings, including Plan archive and Work Record retention.                                                                                                                                                                      |
+| `applyPlanImportCopyChoice(projectRoot, answer)` | The Plan importer commits its first-answer marker together with the Plan copy preference in one settings write. Later answers return the original choice.                                                                                                                                         |
+| `hasNonGitConsent(projectRoot, kind)`            | Check the selected Project's explicit grant for `featurePlan` or `quickFix`. Each grant is independent.                                                                                                                                                                                           |
+| `rememberNonGitConsent(projectRoot, kind)`       | Save an approved grant under that Project only.                                                                                                                                                                                                                                                   |
 
 Starting a new standalone Plan selects a landing branch using the current auto-merge preference. A recorded attempt
 retains its landing. Publication freezes its policy with the attempt before preparing Work Records and copies.
@@ -1085,14 +1078,14 @@ Native resume uses the selected Session's admitted checkout for model defaults a
 uses the clone that owns its transcript and attempt, including when the picker was opened from a different clone.
 After verified publication and release, resume can return to that registered clone. One-time Pi settings migration publishes a complete copy only if RunWield settings are still absent.
 
-| Method | Behavior |
-| --- | --- |
-| `listPresets(projectRoot)`, `selectPersonalPreset(projectRoot, name)` | List the selected name and definitions, or update the personal selection. Project definitions replace personal definitions by name, and personal replaces bundled. A Project can clear an inherited selection. Selecting or clearing a personal preset rejects unreadable or malformed settings and leaves the file intact. |
-| `forAgent(projectRoot, agentName)` | Resolve model, thinking level, and temperature field by field. Use the active preset first, then the effective base Agent declaration. A Project base entry replaces its personal counterpart by Agent name. The result identifies a retired preset with no same-name user definition so Sessions can handle explicit overrides. |
-| `visionFallback(projectRoot)`, `activeImageGeneration(projectRoot)` | Read the preset vision model before the top-level scoped model. Supply the active image declaration for validation by the image settings owner. |
+| Method                                                                                                                   | Behavior                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `listPresets(projectRoot)`, `selectPersonalPreset(projectRoot, name)`                                                    | List the selected name and definitions, or update the personal selection. Project definitions replace personal definitions by name, and personal replaces bundled. A Project can clear an inherited selection. Selecting or clearing a personal preset rejects unreadable or malformed settings and leaves the file intact.                                                                            |
+| `forAgent(projectRoot, agentName)`                                                                                       | Resolve model, thinking level, and temperature field by field. Use the active preset first, then the effective base Agent declaration. A Project base entry replaces its personal counterpart by Agent name. The result identifies a retired preset with no same-name user definition so Sessions can handle explicit overrides.                                                                       |
+| `visionFallback(projectRoot)`, `activeImageGeneration(projectRoot)`                                                      | Read the preset vision model before the top-level scoped model. Supply the active image declaration for validation by the image settings owner.                                                                                                                                                                                                                                                        |
 | `defaults(projectRoot)`, `setDefaultModel(projectRoot, model, provider?)`, `setDefaultThinkingLevel(level, projectRoot)` | Read persisted model, provider, and thinking defaults or update personal defaults. Model and provider commit together when both are supplied. With an omitted provider, the stored provider stays in place. A successful write refreshes loaded Project settings and retains their overrides. Denied writes and malformed settings surface as errors. The host decides whether to rebuild its Session. |
-| `setCheckoutAgent(projectRoot, agentName, settings)` | Apply captured Agent settings and clear the inherited preset on a dedicated review checkout. |
-| `initialize()` | Prepare readable copies of bundled presets during onboarding. Presets remain available when the home cannot store copies. |
+| `setCheckoutAgent(projectRoot, agentName, settings)`                                                                     | Apply captured Agent settings and clear the inherited preset on a dedicated review checkout.                                                                                                                                                                                                                                                                                                           |
+| `initialize()`                                                                                                           | Prepare readable copies of bundled presets during onboarding. Presets remain available when the home cannot store copies.                                                                                                                                                                                                                                                                              |
 
 [Model preferences interface](../../packages/pi-ai/model-presets.ts) · [Bundled definitions](../../packages/bundled-assets/model-presets.ts)
 
@@ -1106,11 +1099,11 @@ bounded SSH, and headless callers use the same policy. Headless callers
 can resolve a model and submit it to the native runtime without opening a Session or creating a transcript.
 [Invocation contract](../../packages/pi-ai/invocation-models.ts) · [Headless and authenticated SSH qualification](../../packages/pi-ai/remote-model-composition.test.ts)
 
-| Operation | Result |
-| --- | --- |
-| `resolve(options: InvocationModelOptions)` | Select an already scoped manual choice, invocation override, Agent settings or Engineer fallback, Project default, or eligible Agent definition. Return the selected native model and source, or the original error. The outcome carries ordered candidate facts and any Engineer fallback for host metrics and status. |
-| `resolveThinking(options: InvocationThinkingOptions)` | Return the level and its source from the invocation override, Agent settings, the repair Engineer fallback, Project defaults, or Agent definition. |
-| `assertNamedThinking(model, thinkingLevel, explicit)` | Apply named invocation reasoning checks and the Claude CLI restriction to the effective choice. |
+| Operation                                             | Result                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolve(options: InvocationModelOptions)`            | Select an already scoped manual choice, invocation override, Agent settings or Engineer fallback, Project default, or eligible Agent definition. Return the selected native model and source, or the original error. The outcome carries ordered candidate facts and any Engineer fallback for host metrics and status. |
+| `resolveThinking(options: InvocationThinkingOptions)` | Return the level and its source from the invocation override, Agent settings, the repair Engineer fallback, Project defaults, or Agent definition.                                                                                                                                                                      |
+| `assertNamedThinking(model, thinkingLevel, explicit)` | Apply named invocation reasoning checks and the Claude CLI restriction to the effective choice.                                                                                                                                                                                                                         |
 
 The strict choices report invalid references, missing credentials, and unsupported backends before a turn. SSH uses
 the authenticated laptop catalog.
@@ -1211,11 +1204,11 @@ request and event mapping, ACP Session IDs, and prompts in flight on a connectio
 Sessions, saved history, and durable Session IDs. Each host supplies its transport and decides how to start and
 stop its process.
 
-| Public entry | Exports |
-| ------------ | ------- |
-| [`@runwield/acp`](../../packages/acp/index.ts) | Both connection functions, both options types, `AcpTransport`, and the Runtime, command, model, and review contracts below. |
-| [`@runwield/acp/client`](../../packages/acp/client.ts) | `connectAcpClient`, `AcpClientOptions`, and `AcpTransport`. |
-| [`@runwield/acp/protocol`](../../packages/acp/protocol.ts) | The SDK wire version, schema checker, and steering exports below. |
+| Public entry                                               | Exports                                                                                                                     |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [`@runwield/acp`](../../packages/acp/index.ts)             | Both connection functions, both options types, `AcpTransport`, and the Runtime, command, model, and review contracts below. |
+| [`@runwield/acp/client`](../../packages/acp/client.ts)     | `connectAcpClient`, `AcpClientOptions`, and `AcpTransport`.                                                                 |
+| [`@runwield/acp/protocol`](../../packages/acp/protocol.ts) | The SDK wire version, schema checker, and steering exports below.                                                           |
 
 ### Connections and options
 
@@ -1412,8 +1405,7 @@ interface AcpSteeringRequest {
 }
 
 type AcpSteeringResponse =
-    | { outcome: "injected" }
-    | { outcome: "promptRequired"; reason: "questionPending" | "noRunningTurn" };
+    { outcome: "injected" } | { outcome: "promptRequired"; reason: "questionPending" | "noRunningTurn" };
 ```
 
 ### Wire behavior and local ownership
@@ -1462,12 +1454,12 @@ triage and workflow operations. Give both callers a place in the extraction test
 Drivers are implementation modules of the domain that owns the data. Extract the shipping driver and its readers
 first. Track new drivers in follow-up implementation work so each package move can be verified against existing data.
 
-| Owner                              | Existing behavior to preserve during extraction                                                                                                                                                                                                          | Driver direction after extraction                                                                                                                                                                                                                         |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Projects                           | Preserve Core project identity admission, checkout bindings and the existing Workspace registry.                                                                                                                                                         | Keep the Projects API independent of the Plan storage driver. Hosted identity persistence can evolve behind that API.                                                                                                                                     |
-| Plans                              | Personal Markdown Plans, existing metadata and revision rules, Work Records, related artifacts, and repository delivery copies. Preserve the merged external store, including managed-remote owner selection, canonical revisions and checkout identity. | The local Markdown/filesystem driver and future hosted PostgreSQL driver sit behind the same Plan store. The Plans package owns Plan lifecycle across drivers.                                                                                                                      |
+| Owner                              | Existing behavior to preserve during extraction                                                                                                                                                                                                          | Driver direction after extraction                                                                                                                                                                                                                                      |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Projects                           | Preserve Core project identity admission, checkout bindings and the existing Workspace registry.                                                                                                                                                         | Keep the Projects API independent of the Plan storage driver. Hosted identity persistence can evolve behind that API.                                                                                                                                                  |
+| Plans                              | Personal Markdown Plans, existing metadata and revision rules, Work Records, related artifacts, and repository delivery copies. Preserve the merged external store, including managed-remote owner selection, canonical revisions and checkout identity. | The local Markdown/filesystem driver and future hosted PostgreSQL driver sit behind the same Plan store. The Plans package owns Plan lifecycle across drivers.                                                                                                         |
 | Workflow                           | Existing checkpoints, accepted event history, pending actions, and publication receipts.                                                                                                                                                                 | Keep the personal file-backed driver. SQLite is an option for transactional worker checkpoints. A hosted PostgreSQL driver records event acceptance, next state, and pending effects together. Workflow owns its execution and publication transitions across drivers. |
-| Session Runtime and Pi integration | Existing Session bundles, transcripts, restore behavior, and the factory's current operation receipts.                                                                                                                                                   | Session Runtime owns session identity and history. A later Pi Durable worker can reopen its execution journal on its PVC. Pin the harness version and reconcile external writes using the existing effect receipts.                                       |
+| Session Runtime and Pi integration | Existing Session bundles, transcripts, restore behavior, and the factory's current operation receipts.                                                                                                                                                   | Session Runtime owns session identity and history. A later Pi Durable worker can reopen its execution journal on its PVC. Pin the harness version and reconcile external writes using the existing effect receipts.                                                    |
 
 **Project identity and storage binding.** Projects owns identity admission, registered IDs, and checkout history.
 Plans, Sessions, factory setup, and cross-run memory use the same identity. An app opens the Plan store with

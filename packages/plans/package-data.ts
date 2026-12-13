@@ -15,6 +15,8 @@ export interface PackageDocument {
     hash: string;
 }
 
+export const LEGACY_PLAN_VALIDATION_DOCUMENT = "Use the verification instructions in context.md.\n";
+
 export interface PackageDocuments {
     "context.md": string;
     "validation.md": string;

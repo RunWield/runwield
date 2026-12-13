@@ -34,7 +34,9 @@ after the check. Moves refuse existing destinations and preserve the destination
 retained Epic child directory is removed only when empty.
 Package-backed moves use the existing canonical catalog, history capture and durable revision. An unresolved
 original execution still blocks archiving, including when forced. A confirmed abandonment follows the existing
-recovery flow. Archived documents and their resources remain readable from the Plan store.
+recovery flow. Forced archive records an imported attempt as lost only when the original directory, recorded
+branch, and Git worktree attachment are all absent. If any check cannot confirm absence, preserve the attempt.
+Archived documents and their resources remain readable from the Plan store.
 [Checkout transactions](checkout-plan-transactions.md) ·
 [Plan document sources](checkout-plan-documents.md) ·
 [Catalog lifecycle driver](../../../packages/plans/catalog-lifecycle.ts)

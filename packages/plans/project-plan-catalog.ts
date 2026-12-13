@@ -86,6 +86,7 @@ export type PlanResource = {
     body: string;
     markdown: string;
     revision: string;
+    controllerRevision?: number;
     readAvailability?: ProjectPlanReadAvailability;
 };
 

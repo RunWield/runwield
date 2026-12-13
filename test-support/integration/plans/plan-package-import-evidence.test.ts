@@ -138,19 +138,19 @@ async function execution(status: "active" | "planning" = "active") {
     return { ...f, source, path, commit, entry };
 }
 
-test("folder import saves independent Plans and reports a missing execution Plan and its dependents", async () => {
+test("folder import saves selected Plans and their dependencies without the execution copy", async () => {
     const f = await execution();
     try {
         const missing = join(f.path, "docs/plans/active.md");
         const original = await fs.readFile(missing, "utf8");
         await fs.rm(missing);
         await write(f.root, "unrelated", "# An independent Plan\n");
-        const dependent = await write(
+        await write(
             f.root,
             "dependent",
             markdown("# Dependent Plan\n", "dependencies: [active]\n").replace("active-plan", "dependent-plan"),
         );
-        const dependentOfDependent = await write(
+        await write(
             f.root,
             "transitive",
             markdown("# Transitive dependency\n", "dependencies: [dependent]\n").replace(
@@ -162,26 +162,16 @@ test("folder import saves independent Plans and reports a missing execution Plan
         const registry = await fs.readFile(getWorktreeRegistryPath(f.root), "utf8");
         const first = await importPlanPackages(f.identity, folder);
         ok(!("message" in first), JSON.stringify(first));
-        equal(first.importedPlanIds.length, 1);
-        equal(first.skipped?.length, 3);
-        const unavailable = first.skipped?.find(({ path }) => path === f.source);
-        ok(unavailable?.reason.includes("could not read the matching Plan file"));
-        ok(unavailable?.action.includes("wld plans doctor --check"));
-        ok(first.skipped?.some(({ path, reason }) => path === dependent && reason.includes("refers to active")));
-        ok(
-            first.skipped?.some(
-                ({ path, reason }) => path === dependentOfDependent && reason.includes("refers to dependent"),
-            ),
-        );
+        equal(first.importedPlanIds.length, 4);
+        equal(first.skipped, undefined);
         equal(await fs.readFile(getWorktreeRegistryPath(f.root), "utf8"), registry);
-        equal((await importPlanPackages(f.identity, f.source)).kind, "unavailable");
+        await rejects(fs.lstat(missing), { code: "ENOENT" });
 
         await fs.writeFile(missing, original);
         const retried = await importPlanPackages(f.identity, folder);
         ok(!("message" in retried), JSON.stringify(retried));
-        equal(retried.existingPlanIds.length, 1);
-        equal(retried.importedPlanIds.length, 3);
-        equal(retried.skipped, undefined);
+        equal(retried.existingPlanIds.length, 4);
+        equal(retried.importedPlanIds.length, 0);
         deepEqual((await read(f.identity, "dependent-plan")).metadata.dependencyPlanIds, ["active-plan"]);
         deepEqual((await read(f.identity, "transitive-plan")).metadata.dependencyPlanIds, ["dependent-plan"]);
     } finally {
@@ -190,7 +180,7 @@ test("folder import saves independent Plans and reports a missing execution Plan
 });
 
 for (const status of ["planning", "active"] as const)
-    test(`import uses registered ${status} prose and retains resolvable controller/checkpoint continuation`, async () => {
+    test(`import uses selected prose and retains ${status} controller/checkpoint evidence`, async () => {
         const f = await execution(status);
         try {
             const checkpoint: ValidationCheckpoint = {
@@ -240,12 +230,12 @@ for (const status of ["planning", "active"] as const)
             const result = await importPlanPackages(f.identity, f.source);
             equal(result.kind, "committed", JSON.stringify(result));
             const p = await read(f.identity, "active-plan");
-            equal(Buffer.from(p.documents[0].bytes).toString(), "# Current execution\n");
+            equal(Buffer.from(p.documents[0].bytes).toString(), "# Stale primary\n");
             equal(p.metadata.definition.status, "implemented");
             deepEqual(p.metadata.controller, {});
-            deepEqual(p.metadata.references.sessionIds, ["session-recorded"]);
+            deepEqual(p.metadata.references.sessionIds, []);
             const evidence = await readPlanImportEvidence(f.identity, p.metadata.references.legacyImport!);
-            equal(evidence.authorityKind, "registered");
+            equal(evidence.authorityKind, "selected");
             deepEqual(evidence.controller, controller);
             deepEqual(evidence.attempts, [f.entry]);
             ok(
@@ -373,7 +363,7 @@ test("sealed publication evidence and repair content remain byte-for-byte unchan
 });
 
 for (const problem of ["missing", "foreign", "corrupt-registry", "duplicate-attempt"] as const)
-    test(`${problem} authority refuses import without a stale-primary fallback`, async () => {
+    test(`${problem} execution evidence never substitutes another import document`, async () => {
         const f = await execution();
         try {
             if (problem === "missing") await fs.rename(f.path, `${f.path}-moved`);
@@ -391,8 +381,16 @@ for (const problem of ["missing", "foreign", "corrupt-registry", "duplicate-atte
             }
             const before = await tree(join(f.root, "docs"));
             const result = await importPlanPackages(f.identity, f.source);
-            ok(["pending", "unavailable"].includes(result.kind), JSON.stringify(result));
-            equal((await listPlanPackages(f.identity)).packages.length, 0);
+            if (problem !== "missing") {
+                ok(["pending", "unavailable"].includes(result.kind), JSON.stringify(result));
+                equal((await listPlanPackages(f.identity)).packages.length, 0);
+            } else {
+                equal(result.kind, "committed", JSON.stringify(result));
+                equal(
+                    Buffer.from((await read(f.identity, "active-plan")).documents[0].bytes).toString(),
+                    "# Stale primary\n",
+                );
+            }
             deepEqual(await tree(join(f.root, "docs")), before);
         } finally {
             await f.cleanup();
@@ -455,7 +453,7 @@ test("same-ID repeats after package edits or source edits never rewrite live met
     }
 });
 
-test("an explicitly selected target-only child imports its local snapshot without unrelated siblings", async () => {
+test("import requires selecting the actual child file when it exists only on the target", async () => {
     const f = await packageFixture();
     try {
         await write(
@@ -478,14 +476,18 @@ test("an explicitly selected target-only child imports its local snapshot withou
         await enterProjectRuntime(f.root);
         const parentResult = await importPlanPackages(f.identity, join(f.root, "docs/plans/family.md"));
         equal(parentResult.kind, "committed", JSON.stringify(parentResult));
-        const result = await importPlanPackages(f.identity, join(f.root, "docs/plans/family/selected.md"));
+        equal(
+            (await importPlanPackages(f.identity, join(f.root, "docs/plans/family/selected.md"))).kind,
+            "unavailable",
+        );
+        const result = await importPlanPackages(f.identity, join(target, "docs/plans/family/selected.md"));
         equal(result.kind, "committed", JSON.stringify(result));
         const p = await read(f.identity, "active-plan");
         equal(Buffer.from(p.documents[0].bytes).toString(), "# Target only\n");
         equal(p.metadata.parentPlanId, "family");
         equal(
             (await readPlanImportEvidence(f.identity, p.metadata.references.legacyImport!)).authorityKind,
-            "target-snapshot",
+            "selected",
         );
         equal((await listPlanPackages(f.identity)).packages.length, 2);
         equal((await tree(join(f.root, "docs/plans")))["family/selected.md"], undefined);
@@ -494,7 +496,7 @@ test("an explicitly selected target-only child imports its local snapshot withou
     }
 });
 
-test("folder import brings in a required sibling from the same published Epic commit", async () => {
+test("folder import does not substitute published copies or add target-only siblings", async () => {
     const f = await packageFixture();
     try {
         await write(
@@ -541,12 +543,11 @@ test("folder import brings in a required sibling from the same published Epic co
         await git(f.root, ["update-ref", "refs/heads/epic/family", original]);
         const result = await importPlanPackages(f.identity, join(f.root, "docs", "plans"));
         ok(!("message" in result), JSON.stringify(result));
-        deepEqual(new Set(result.importedPlanIds), new Set(["family", "active-plan", "required"]));
+        deepEqual(new Set(result.importedPlanIds), new Set(["family", "active-plan"]));
         equal(result.skipped, undefined);
-        deepEqual((await read(f.identity, "active-plan")).metadata.dependencyPlanIds, ["required"]);
-        const dependency = await read(f.identity, "required");
-        const evidence = await readPlanImportEvidence(f.identity, dependency.metadata.references.legacyImport!);
-        equal(evidence.authorityKind, "target-snapshot");
+        const saved = await read(f.identity, "active-plan");
+        deepEqual(saved.metadata.dependencyPlanIds, []);
+        equal(Buffer.from(saved.documents[0].bytes).toString(), "# Older checkout\n");
         equal(
             await fs.readFile(primary, "utf8"),
             markdown("# Older checkout\n", "parentPlan: family\ntargetBranch: epic/family\n"),
@@ -557,45 +558,41 @@ test("folder import brings in a required sibling from the same published Epic co
     }
 });
 
-test("a stale completed primary cannot hide a registered unfinished execution", async () => {
+test("selected completion prose does not settle a registered unfinished execution", async () => {
     const f = await execution();
     try {
         await fs.writeFile(f.source, markdown("# Old completion\n").replace("status: implemented", "status: verified"));
         const result = await importPlanPackages(f.identity, f.source);
         equal(result.kind, "committed", JSON.stringify(result));
         const p = await read(f.identity, "active-plan");
-        equal(p.metadata.definition.status, "implemented");
-        equal(Buffer.from(p.documents[0].bytes).toString(), "# Current execution\n");
+        equal(Buffer.from(p.documents[0].bytes).toString(), "# Old completion\n");
+        equal(p.metadata.workflow?.legacySettlement, undefined);
+        equal(p.metadata.workflow?.legacyContinuation?.attemptId, "attempt");
     } finally {
         await f.cleanup();
     }
 });
 
-test("selected primary and registered worktree copies resolve through one proven authority", async () => {
+test("a folder with conflicting selected copies refuses the duplicate Plan ID", async () => {
     const f = await execution();
     try {
         const result = await importPlanPackages(f.identity, f.root);
-        equal(result.kind, "committed", JSON.stringify(result));
+        ok(!("message" in result), JSON.stringify(result));
+        equal(result.skipped?.filter(({ reason }) => reason.includes("different content")).length, 2);
+        ok(!(await listPlanPackages(f.identity)).packages.some(({ metadata }) => metadata.planId === "active-plan"));
+        const selected = await importPlanPackages(f.identity, f.source);
+        equal(selected.kind, "committed", JSON.stringify(selected));
         const p = await read(f.identity, "active-plan");
-        equal(Buffer.from(p.documents[0].bytes).toString(), "# Current execution\n");
         const evidence = await readPlanImportEvidence(f.identity, p.metadata.references.legacyImport!);
-        equal(evidence.repositoryRelativePath, "docs/plans/active.md");
-        equal(evidence.authority.path, join(f.path, "docs/plans/active.md"));
-        equal(
-            (await listPlanPackages(f.identity)).packages.filter((p) => p.metadata.planId === "active-plan").length,
-            1,
-        );
-        const repeated = await driver({ identity: f.identity, command: "import", selection: f.root });
-        equal(repeated.code, 0, repeated.errors);
-        ok(repeated.output.includes('"kind":"existing"'), repeated.output);
-        deepEqual(await read(f.identity, "active-plan"), p);
+        equal(evidence.source.path, f.source);
+        equal(evidence.authority.path, f.source);
     } finally {
         await f.cleanup();
     }
 });
 
 for (const foreignId of [false, true])
-    test(`registered archived authority ${foreignId ? "rejects a mismatched identity" : "preserves archive and continuation evidence"}`, async () => {
+    test(`registered archived authority ${foreignId ? "preserves selected bytes without adopting a foreign attempt" : "preserves archive and continuation evidence"}`, async () => {
         const f = await execution();
         try {
             await updateEntry(f.root, "attempt", { status: "completed" });
@@ -620,8 +617,11 @@ for (const foreignId of [false, true])
             const registry = await fs.readFile(getWorktreeRegistryPath(f.root), "utf8");
             const result = await importPlanPackages(f.identity, archived.toPath);
             if (foreignId) {
-                ok(["pending", "unavailable"].includes(result.kind), JSON.stringify(result));
-                equal((await listPlanPackages(f.identity, true)).packages.length, 0);
+                equal(result.kind, "committed", JSON.stringify(result));
+                const p = await read(f.identity, "foreign-plan");
+                equal(p.metadata.workflow?.legacyContinuation?.attemptId, undefined);
+                equal(p.metadata.workflow?.legacySettlement, undefined);
+                equal(Buffer.from(p.documents[0].bytes).toString(), "# Completed execution\n");
             } else {
                 equal(result.kind, "committed", JSON.stringify(result));
                 const p = await read(f.identity, "active-plan");

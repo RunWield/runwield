@@ -24,7 +24,6 @@ import { archivePlan, restoreArchivedPlan } from "@runwield/plans/testing/checko
 
 import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { addEntry, findById, updateEntry } from "@runwield/project-runtime/test-fixtures";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
 
 import { HostedSession } from "@runwield/session-runtime/host";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -86,7 +85,7 @@ async function setStatus(root: string, status: "implemented" | "verified" | "in_
     await seedPlanState(root, "demo", { status }, {}, { expectedRevision: plan.revision });
 }
 
-test("missing execution document cannot redirect a lifecycle write into primary", async () => {
+test("missing retained document cannot redirect a retained lifecycle write", async () => {
     await withProject(async (root, directory) => {
         await createPlan(root);
         const tree = await addTree(root, directory, "current");
@@ -108,12 +107,12 @@ test("missing execution document cannot redirect a lifecycle write into primary"
                 currentStatus: "ready_for_work",
             }),
         );
-        await assertRejects(() => resolvePlanWithPrimaryRecovery(root, "demo"));
+        await assertRejects(() => checkoutPlanLocations.inspect(root, "demo"));
         assertEquals(await fsReadFile(primary.path, "utf8"), primary.markdown);
     });
 });
 
-test("missing execution worktree is rebuilt before lifecycle writes continue", async () => {
+test("explicit retained preparation rebuilds a missing worktree before legacy lifecycle writes", async () => {
     await withProject(async (root, directory) => {
         await createPlan(root);
         const tree = await addTree(root, directory, "current");
@@ -122,11 +121,11 @@ test("missing execution worktree is rebuilt before lifecycle writes continue", a
         const body = await checkoutPlanDocuments.open(root).bodyById("demo");
         await fsRm(tree, { recursive: true });
 
-        const snapshot = await resolvePlanWithPrimaryRecovery(root, "demo");
-        assertEquals(snapshot.plan.markdown, primary.markdown);
+        const snapshot = await checkoutPlanLocations.inspect(root, "demo");
+        assertEquals(snapshot.plan?.markdown, primary.markdown);
         assertEquals(await fsReaddir(directory), []);
         await checkoutPlanning.prepareSession({ projectRoot: root, planName: "demo" });
-        assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.path, join(tree, "docs/plans/demo.md"));
+        assertEquals((await checkoutPlanLocations.inspect(root, "demo")).plan?.path, join(tree, "docs/plans/demo.md"));
         assertEquals((await checkoutPlanDocuments.open(root).bodyById("demo")).body, body.body);
         await savePlanBodyById(root, "demo", "# Recovered execution copy\n", body.bodyHash, {
             expectedRevision: body.revision,
@@ -138,25 +137,25 @@ test("missing execution worktree is rebuilt before lifecycle writes continue", a
             currentStatus: "ready_for_work",
         });
 
-        assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.attrs.status, "on_hold");
+        assertEquals((await checkoutPlanLocations.inspect(root, "demo")).plan?.attrs.status, "on_hold");
         assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.body, "# Recovered execution copy\n");
         assertEquals(await fsReadFile(primary.path, "utf8"), primary.markdown);
     });
 });
 
-test("explicit loading cannot revive the stale primary copy of an archived execution Plan", async () => {
+test("retained location inspection excludes an archived execution Plan even with a stale primary copy", async () => {
     await withProject(async (root, directory) => {
         await createPlan(root);
         const tree = await addTree(root, directory, "current");
         await setStatus(tree, "verified");
         await archivePlan(root, "demo");
         assertEquals((await checkoutPlanDocuments.open(root).list()).length, 0);
-        await assertRejects(() => resolvePlanWithPrimaryRecovery(root, "demo"), Error, "archived");
+        assertEquals((await checkoutPlanLocations.inspect(root, "demo")).archived, true);
     });
 });
 
 for (const primaryState of ["missing", "malformed"] as const) {
-    test(`stored Plan path arguments select execution when primary is ${primaryState}`, async () => {
+    test(`retained lookup in either checkout uses the execution document when primary is ${primaryState}`, async () => {
         await withProject(async (root, directory) => {
             await createPlan(root);
             const tree = await addTree(root, directory, "current");
@@ -165,11 +164,9 @@ for (const primaryState of ["missing", "malformed"] as const) {
             if (primaryState === "missing") await fsRm(primaryPath);
             else await fsWriteFile(primaryPath, "---\nstatus: [broken\n---\n# User edits\n");
             for (const cwd of [root, tree]) {
-                for (const argument of ["demo", "docs/plans/demo.md", "./docs/plans/demo.md", primaryPath]) {
-                    const loaded = await resolvePlanWithPrimaryRecovery(cwd, argument);
-                    assertEquals(loaded.plan.path, join(tree, "docs/plans/demo.md"));
-                    assertEquals(loaded.plan.attrs.status, "in_progress");
-                }
+                const loaded = await checkoutPlanLocations.inspect(cwd, "demo");
+                assertEquals(loaded.plan?.path, join(tree, "docs/plans/demo.md"));
+                assertEquals(loaded.plan?.attrs.status, "in_progress");
             }
             if (primaryState === "missing") {
                 await assertRejects(() => fsReadFile(primaryPath, "utf8"), Error, "ENOENT");
@@ -209,7 +206,7 @@ for (const retired of [false, true]) {
             const selected = await checkoutPlanLocations.resolve(root, "demo");
             assertEquals(selected.plan?.attrs.planId, "demo");
             assertEquals(selected.documentRoot, tree);
-            assertEquals((await resolvePlanWithPrimaryRecovery(root, "demo")).plan.attrs.status, "verified");
+            assertEquals((await checkoutPlanLocations.inspect(root, "demo")).plan?.attrs.status, "verified");
             assertEquals((await findById(root, "current"))?.planName, "demo");
             assertEquals(await fsReadFile(primary.path, "utf8"), primary.markdown);
         });

@@ -1,15 +1,18 @@
 # Native Plan submission
 
+Saved Plan reads and edits bind to the personal package. Checkout admission sets code context and does not
+select a different live document. Execution admission is separate.
+
 Native Pi and Claude CLI hosts bind the Tools registry's `plan_written` definition with
 `createPlanWrittenTool` from `@runwield/session-runtime/host/plan-submission`. Session Runtime also uses this
 binding to open a saved Plan for a new review. The binding captures the active Session and planning metadata,
 requests review using the Session's interaction adapter, and publishes the accepted outcome to Workflow.
 [Native host implementation](../../../packages/session-runtime/plan-written-tool.ts)
 
-Tools supplies the schema, input normalization, and execution-policy parameters. Plans selects the authoritative
-checkout, reconciles interrupted writes, compares saved revisions, and owns document writes, identity, review
-receipts, and readiness. For Plans in the canonical store, Session Runtime uses the Plans submission contract
-to return the saved prose and `expectedRevision` without opening review. A submitting Agent must read the latest
+Tools supplies the schema, input normalization, and execution-policy parameters. Plans selects the admitted
+package, reconciles interrupted writes, checks revisions, and owns document writes, identity, review receipts, and
+readiness. Session Runtime uses the submission contract to return the saved prose and `expectedRevision` without
+opening review. A submitting Agent must read the latest
 revision after a stale write.
 [Plans submission](../../../packages/plans/checkout-plan-submission.ts) · [Checkout Plan review](checkout-plan-review.md)
 

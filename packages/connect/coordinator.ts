@@ -15,6 +15,7 @@ import { workRecordIndex } from "@runwield/plans/work-record-index";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { WorkflowAttemptChangedError, type ReadWorkflowProgressOptions } from "@runwield/workflow";
 import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
+import { PlanNotFoundError } from "@runwield/plans/store-errors";
 
 import {
     createPlanReviewSubmission,
@@ -64,7 +65,7 @@ import { readTextPage } from "@runwield/workflow/review";
 import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { readLegacyActiveCheckoutWorktree, readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
@@ -388,31 +389,17 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
         };
     }
     if (record.state === "implementing" && record.execution && record.plan && pending) {
-        const executionCwd = record.execution.executionCwd || currentAttachedProjectRoot(record);
-        const packagePlan = await checkoutPlanDocuments
-            .open(checkoutPlanAccess.hasCanonicalAccess() ? currentAttachedProjectRoot(record) : executionCwd)
-            .load(record.plan.planName)
-            .catch((error) => {
-                if (
-                    !checkoutPlanAccess.hasCanonicalAccess() &&
-                    error instanceof Error &&
-                    error.message.includes("ENOENT")
-                )
-                    return null;
-                throw error;
-            });
+        const projectRoot = currentAttachedProjectRoot(record);
+        const executionCwd = record.execution.executionCwd || projectRoot;
+        const packagePlan = await checkoutPlanDocuments.open(projectRoot).evidenceById(record.plan.planId);
         return {
             kind: "implementation",
             ...pending,
             planName: record.plan.planName,
-            planPath: packagePlan?.path || join(executionCwd, "docs/plans", `${record.plan.planName}.md`),
-            ...(packagePlan
-                ? {
-                      planRevision: packagePlan.revision,
-                      documentAccess:
-                          "Read the canonical Plan with read_plan using this workflowId and actionId. Core supplies its text and revision without host filesystem access. Follow every page; do not create a repository copy or link.",
-                  }
-                : {}),
+            planPath: packagePlan.path,
+            planRevision: packagePlan.revision,
+            documentAccess:
+                "Read the canonical Plan with read_plan using this workflowId and actionId. Core supplies its text and revision without host filesystem access. Follow every page; do not create a repository copy or link.",
             executionCwd,
             executionMode: record.execution.executionMode || "worktree",
             worktreeBranch: record.execution.worktreeBranch,
@@ -497,38 +484,19 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
             };
         }
     }
-    // Execution evidence selects the document; the invoking Plan may still be ready_for_work.
-    const executionRoot = record.execution?.executionCwd;
-    const location = executionRoot
-        ? {
-              plan: await checkoutPlanDocuments
-                  .open(executionRoot)
-                  .load(record.plan.planName)
-                  .catch(() => null),
-              archived: false,
-          }
-        : await checkoutPlanLocations.inspect(currentAttachedProjectRoot(record), record.plan.planName);
-    const { plan, archived } = location;
-    if (!plan && executionRoot) {
-        const directory = await fsStat(executionRoot).catch((error) => {
-            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-            throw error;
-        });
-        // Completion owns missing-checkout recovery; projection must retain its issued authority.
-        if (!directory) return record;
-    }
-    const archivedPlan =
-        !plan && !archived
-            ? await checkoutPlanDocuments
-                  .open(executionRoot || currentAttachedProjectRoot(record))
-                  .archived(record.plan.planId)
-            : null;
-    // Missing execution documents are restored by the completion authority, not this projection.
-    if (!plan && !archived && !archivedPlan) {
+    const documents = checkoutPlanDocuments.open(currentAttachedProjectRoot(record));
+    const plan = await documents.evidenceById(record.plan.planId).catch((error) => {
+        if (error instanceof PlanNotFoundError) return null;
+        throw error;
+    });
+    const archived = plan
+        ? Boolean(plan.attrs.archivedAt)
+        : Boolean(await documents.archived(record.plan.planId, true));
+    if (!plan && !archived) {
         if (record.execution) return record;
-        throw new Error(`Plan not found: ${record.plan.planName}`);
+        throw new PlanNotFoundError(record.plan.planId);
     }
-    const status = archived || archivedPlan ? "archived" : plan?.attrs.status;
+    const status = archived ? "archived" : plan?.attrs.status;
     const request = record.validation?.request;
     if (
         record.state === "validating" &&
@@ -548,13 +516,8 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
             };
     }
 
-    if (
-        record.state === "validating" &&
-        status === "verified" &&
-        (plan?.attrs.deliveryEvidence?.mode === "non_git_in_place" ||
-            (await readLegacyActiveCheckoutWorktree(currentAttachedProjectRoot(record), record.plan.planName)))
-    )
-        return record;
+    // A saved status cannot release an Attached validation attempt without delivery evidence.
+    if (record.state === "validating" && status === "verified") return record;
     if (record.state === "validating" && ["implemented", "validated_ci", "reviewed"].includes(status || "")) {
         return record;
     }
@@ -576,7 +539,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
             const entry = record.execution.worktreeId
                 ? await readCheckoutWorktree(currentAttachedProjectRoot(record), record.execution.worktreeId)
                 : null;
-            if (entry?.status !== "completed") return record;
+            if (entry?.planId !== record.plan.planId || entry.status !== "completed") return record;
         }
         return record.state === "implemented" ? record : { ...record, state: "implemented", pendingAction: null };
     }
@@ -2812,7 +2775,11 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
             let canonicalMarkdown: string | undefined;
             if (envelope.content === "read_plan") {
                 if (!workflow.plan) throw new Error("This action has no selected Plan.");
-                const document = await checkoutPlanDocuments.readResource(cwd, workflow.plan, envelope.resource);
+                const document = await checkoutPlanDocuments.readResource(
+                    envelope.projectRoot,
+                    workflow.plan,
+                    envelope.resource,
+                );
                 text = document.body;
                 planRevision = document.revision;
             } else if (envelope.content === "work_record_read") {

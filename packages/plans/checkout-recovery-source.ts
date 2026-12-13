@@ -1,13 +1,10 @@
-import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import type { PublicationAttempt } from "@runwield/workflow-publication-format";
-import { findExistingProjectPath } from "@runwield/project-runtime/checkout";
-import { captureForegroundProcess } from "@runwield/resources/process";
 import { type PlanFrontMatter } from "./index.ts";
 
-import { slugify } from "@runwield/project-runtime/retained-worktree-git";
-import { WORKTREE_BRANCH_PREFIX } from "@runwield/project-runtime/legacy-paths";
 import { readPublicationRegistryEntry } from "@runwield/project-runtime/publication-registry";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { checkoutPlanAccess } from "./checkout-access.ts";
+
 export interface PlanRecoveryIdentity {
     planName: string;
     attrs: PlanFrontMatter;
@@ -23,99 +20,20 @@ export interface RecoveryWorktreeContext {
     baseCommit?: string;
     baseTree?: string;
     executionBaselineTree?: string;
+    reattachmentPending?: boolean;
+    checkoutId?: string;
     publication?: PublicationAttempt;
 }
-interface AttachedWorktreeRecord {
-    path: string;
-    branch: string;
-}
-
-async function listAttachedWorktrees(projectRoot: string): Promise<AttachedWorktreeRecord[]> {
-    const command = captureForegroundProcess("git", { args: ["worktree", "list", "--porcelain"], cwd: projectRoot });
-    const output = await command;
-    if (output.code !== 0) return [];
-    return new TextDecoder()
-        .decode(output.stdout)
-        .trim()
-        .split("\n\n")
-        .filter(Boolean)
-        .map((block) => {
-            const lines = block.split("\n");
-            return {
-                path:
-                    lines
-                        .find((line) => line.startsWith("worktree "))
-                        ?.slice("worktree ".length)
-                        .trim() || "",
-                branch:
-                    lines
-                        .find((line) => line.startsWith("branch "))
-                        ?.slice("branch ".length)
-                        .trim() || "",
-            };
-        })
-        .filter((record) => Boolean(record.path && record.branch));
-}
-
-async function discoverAttachedPlanWorktree(
-    projectRoot: string,
-    plan: PlanRecoveryIdentity,
-): Promise<RecoveryWorktreeContext | null> {
-    const projectPath = await findExistingProjectPath(projectRoot);
-    const matches: RecoveryWorktreeContext[] = [];
-    // Execution branches are created only as `worktree/<plan-slug>-<attempt-id>`, a
-    // prefix target branches may not use, and attempt IDs contain no dash. A child
-    // Plan's slug extends its Epic's with another dash, so only this Plan's own
-    // attempts can match; reading every other checkout's Plan would cost a runtime
-    // entry each.
-    const executionBranchPrefix = `refs/heads/${WORKTREE_BRANCH_PREFIX}${slugify(plan.planName)}-`;
-    const isOwnExecutionBranch = (branch: string) =>
-        branch.startsWith(executionBranchPrefix) && !branch.slice(executionBranchPrefix.length).includes("-");
-    for (const record of await listAttachedWorktrees(projectRoot)) {
-        if (!isOwnExecutionBranch(record.branch)) continue;
-        const recordPath = await findExistingProjectPath(record.path);
-        if (!recordPath || recordPath === projectPath) continue;
-        const executionPlan = await checkoutPlanDocuments
-            .open(record.path)
-            .load(plan.planName)
-            .catch(() => null);
-        if (!executionPlan || executionPlan.attrs.executionMode !== "worktree") continue;
-        const attrs = executionPlan.attrs;
-        if (
-            !attrs.planId ||
-            !attrs.worktreeId ||
-            !attrs.worktreePath ||
-            !attrs.worktreeBranch ||
-            !attrs.worktreeBaseBranch
-        )
-            continue;
-        if (plan.attrs.planId && plan.attrs.planId !== attrs.planId) continue;
-        if ((await findExistingProjectPath(attrs.worktreePath)) !== recordPath) continue;
-        if (record.branch !== `refs/heads/${attrs.worktreeBranch}`) continue;
-        if (!["in_progress", "failed", "implemented", "validated_ci", "reviewed", "validated"].includes(attrs.status))
-            continue;
-        matches.push({
-            id: attrs.worktreeId,
-            path: record.path,
-            branch: attrs.worktreeBranch,
-            baseBranch: attrs.worktreeBaseBranch,
-            executionBaselineTree: attrs.executionBaselineTree || undefined,
-            status: attrs.worktreeStatus || undefined,
-        });
-    }
-    return matches.length === 1 ? matches[0] : null;
-}
-
 export async function resolveRecoveryWorktree(
     projectRoot: string,
     plan: PlanRecoveryIdentity,
 ): Promise<RecoveryWorktreeContext | null> {
-    let entry = null;
-    if (plan.attrs.worktreeId) entry = await readPublicationRegistryEntry(projectRoot, plan.attrs.worktreeId);
-    if (!entry) entry = await readLegacyActiveCheckoutWorktree(projectRoot, plan.planName);
-    if (!entry && !plan.attrs.worktreePath && !plan.attrs.worktreeBranch && !plan.attrs.worktreeId) {
-        const discovered = await discoverAttachedPlanWorktree(projectRoot, plan);
-        if (discovered) return discovered;
+    const recorded = await checkoutPlanAccess.readRecoveryAttempt(projectRoot, plan.attrs.planId);
+    let entry = recorded;
+    if (recorded === null) return null;
+    if (recorded === undefined) {
+        entry = plan.attrs.worktreeId ? await readPublicationRegistryEntry(projectRoot, plan.attrs.worktreeId) : null;
+        entry ??= await readLegacyActiveCheckoutWorktree(projectRoot, plan.planName);
     }
     const path = entry?.path || plan.attrs.worktreePath || undefined;
     const branch = entry?.branch || plan.attrs.worktreeBranch || undefined;
@@ -136,8 +54,31 @@ export async function resolveRecoveryWorktree(
         baseCommit: entry?.baseCommit || plan.attrs.worktreeBaseCommit || undefined,
         baseTree: entry?.baseTree,
         executionBaselineTree: entry?.executionBaselineTree || plan.attrs.executionBaselineTree || undefined,
+        ...(entry?.reattachment && { reattachmentPending: true }),
         publication: entry?.publication,
+        checkoutId: entry?.checkoutId,
     };
+}
+
+/** Recheck the package binding inside the recovery transition, before touching Git. */
+export async function assertRecoveryWorktreeBinding(
+    projectRoot: string,
+    planId: string | undefined,
+    observed: RecoveryWorktreeContext | null,
+): Promise<boolean> {
+    const current = await checkoutPlanAccess.readRecoveryAttempt(projectRoot, planId);
+    if (current === undefined) return false;
+    if (
+        !current ||
+        !observed ||
+        current.id !== observed.id ||
+        current.path !== observed.path ||
+        current.branch !== observed.branch ||
+        current.baseCommit !== observed.baseCommit ||
+        current.checkoutId !== observed.checkoutId
+    )
+        throw new Error("The confirmed recovery attempt changed. Reload the saved Plan before retrying.");
+    return true;
 }
 
 /**

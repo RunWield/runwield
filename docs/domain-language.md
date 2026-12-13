@@ -407,15 +407,30 @@ Request. _Avoid_: Semantic Review, duplicate review
 execution, Workflow Validation, and delivery as their real events occur. It is not Init, a separate Plan lifecycle, a
 sample project, or a substitute for validation. _Avoid_: Onboarding workflow, training Plan, Workspace tutorial
 
-**Plan**: A canonical package in the personal home Project store for local and manual-SSH work. Editable Markdown
-context, validation and optional evidence documents sit beside Core-owned Plan Metadata. Checkout Markdown is an
-explicit import source or optional delivery copy. _Avoid_: Blueprint, spec, design doc
+**Plan**: The single live package in the admitted personal Project store. Editable Markdown context, validation,
+and optional evidence sit beside Core-owned Plan Metadata. Imported Plans use this package even during an original
+execution attempt. Managed SSH uses the initiating owner's store. _Avoid_: Blueprint, spec, design doc
+
+**Plan Store**: The personal Project storage owner and its checked operations for live Plan documents and metadata.
+All surfaces use the same admitted package. The store does not search checkout files or Git history for live content.
+_Avoid_: Checkout Plan tree, Workspace Plan database
+
+**Frozen Plan Input**: Immutable documents and metadata captured for a review, execution, publication, or recording
+action. Later edits do not change the input. Import provenance records the selected originals separately. Neither
+supplies live Plan prose. _Avoid_: Current Plan, backup copy
+
+**Plan Delivery Copy**: Optional repository Markdown written from the frozen delivery input. It is a one-way output.
+It supplies neither the live Plan nor proof of publication on its own. _Avoid_: Canonical Plan, checkout fallback
+
+**Plan Execution Evidence**: The recorded owner, repository, attempt, checkout, branch, base, controller checkpoint,
+and applicable publication proof. A deliberate action verifies the evidence before continuing the attempt. Missing
+evidence blocks the action without changing the saved Plan's document source. _Avoid_: Plan authority, readable Plan
 
 **Plan Metadata**: Core-owned identity, definition, relationships and workflow facts in `plan.wld.json`. Agent prose
 cannot assign lifecycle state or identity. _Avoid_: editable front matter, agent-authored controller state
 
 **External Plan Adoption**: Explicit file/folder import into the personal Plan store, including loading an external
-Markdown path. It preserves source bytes and applicable identity/continuation evidence. Name lookup and passive browsing
+Markdown path. It uses the selected bytes and preserves provenance and applicable identity and continuation evidence. Name lookup and passive browsing
 never adopt documents. Runtime-layout adoption is separate. _Avoid_: automatic discovery, indexing, pending read
 
 **Plan Read Availability**: Read-result metadata (`ready` or `pending`) carried separately from Plan Front Matter.
@@ -588,17 +603,12 @@ generates a Guided Review for a human code review. _Avoid_: Diff size setting, g
 **Guided Review Widget**: A sandboxed interactive visual aid used when prose, diagrams, and live diffs cannot adequately
 explain a Guided Review. _Avoid_: Default review block, arbitrary app extension, generated production UI
 
-**Proposed home-store wording (activation pending):** Plan Board browses Core Plan resources; Plan Editor changes
-writable document content with revision checks; the shared reader presents the current Plan and its separate evidence
-documents. These terms describe the internally admitted package path. The definitions below retain the public legacy
-baseline until default activation.
-
-**Plan Board**: A browser surface for inspecting and editing Plans while repository Plan files remain canonical.
-_Avoid_: Remote plan database, hosted board, task board
+**Plan Board**: The browser surface for inspecting saved Plans and opening Core review, edit, and workflow actions.
+It reads the admitted personal Plan Store. _Avoid_: Remote plan database, hosted board, task board
 
 **Workspace**: The browser environment for RunWield Sessions, workflows, and durable artifacts across registered
-Projects while repository artifacts remain canonical. _Avoid_: Project root, browser IDE, database-only knowledge base,
-replacement for Plans
+Projects. Workspace uses Core's personal store for Plans and Work Records and reads repository artifacts from their
+own files. _Avoid_: Project root, browser IDE, database-only knowledge base, replacement for Plans
 
 **Project**: A repository or directory used as a boundary for Sessions, artifacts, code, and workflows. Core admits
 Projects independently of optional Workspace registration. Distinct from the uppercase `PROJECT` Routing Intent.
@@ -649,10 +659,10 @@ _Avoid_: Workspace styles, style guide, UI kit
 **Plan Card**: A Plan Board representation of a top-level Plan or Epic and its lifecycle state. _Avoid_: Task card,
 ticket
 
-**Plan Editor**: The Plan Board surface for editing Plan markdown while workflow-critical front matter remains governed
-by structured Plan Lifecycle actions. _Avoid_: Raw Plan file editor, front matter editor
+**Plan Editor**: The Plan Board surface for saving Markdown to the admitted package with revision checks. Protected
+Plan Metadata stays under Core lifecycle control. _Avoid_: Raw Plan file editor, front matter editor
 
-**Plan UI Server**: The local server that backs Plan Board access to Plan files in the current checkout. _Avoid_: Hosted
+**Plan UI Server**: The local server that binds Plan Board requests to the current Project and its admitted Plan Store. _Avoid_: Hosted
 collaboration service, daemon
 
 **Feedback**: Review context the owner sends to a planning or engineering Agent in a review conversation turn:
@@ -1046,8 +1056,8 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
   preparation and mutation. Path resolution and prior inspection do not substitute for entry.
 - **Plan Read Availability** describes available workflow evidence independently of **Plan Status** and **Plan
   Lifecycle**. Pending inspection neither performs runtime adoption nor **External Plan Adoption**.
-- An ID-less **Plan** remains browseable by name on the **Plan Board**, but durable-ID search skips it without adoption.
-  Pending canonical authority withholds uncertain Plan facts from search while healthy Projects keep results.
+- Unimported Markdown is not a saved **Plan**. Pending store evidence withholds uncertain Plan facts from search
+  while healthy Projects keep results.
 - A **Tutorial** explains one real **Planned Change** through normal **Plan Review** and **Workflow Validation**. It
   does not replace **Init** or own Plan lifecycle state.
 - One **Attached Workflow** governs one user request inside one **External Agent Host**.
@@ -1079,7 +1089,7 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
 - **Dual Review** adds **Code Review** to Forge review without replacing **Semantic Review**.
 - One user request produces exactly one **Triage Report**.
 - A **Triage Report** contains one **Routing Intent**, one **Complexity**, and one summary.
-- A **Plan** lists zero or more **Affected Paths** in its front matter; a directory with no meaningful project files
+- A **Plan** lists zero or more **Affected Paths** in its metadata; a directory with no meaningful project files
   therefore produces none.
 - **Diagnostic Triage** remains read-only and produces a normal **Routing Intent**.
 - An **OPERATION** belongs to the **Operator** and creates no **Plan**.
@@ -1087,7 +1097,7 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
   **Plan Engineer** or **Frontend Engineer**.
 - A **PROJECT** produces one **Epic**, which the **Slicer** decomposes into zero or more **Child PLANNED_CHANGE Plans**.
 - **Work Kind** describes the nature of planned work independently from **Routing Intent** and **Plan Classification**.
-- A **Plan** has exactly one **Plan Status**, one **Origin**, and one YAML front matter block.
+- A **Plan** has exactly one **Plan Status** and one **Origin** in its package metadata.
 - A **Plan Event** is the only input that asks the **Plan Lifecycle** to change **Plan Status**.
 - A **Plan Action Evidence Check** reloads canonical **Plan Status**, Plan revision, and worktree evidence before any
   consequential Plan action mutates lifecycle or worktree state.

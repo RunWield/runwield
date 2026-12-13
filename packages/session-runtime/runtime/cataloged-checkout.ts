@@ -52,6 +52,12 @@ async function readCommittedWorkflow(
     return observeCommittedWorkflow(segment, evidence);
 }
 
+/** Read the saved attempt even when the in-memory owner has been released. */
+export async function readCommittedExecutionWorkflow(manifest: FileSessionManifest, segment: SessionTranscriptSegment) {
+    if (!belongsToManifest(manifest, segment)) return;
+    return (await readCommittedWorkflow(manifest, segment))?.snapshot?.workflow;
+}
+
 function observeCommittedWorkflow(segment: SessionTranscriptSegment, { entries }: CommittedTranscriptEvidence) {
     const header = entries[0];
     if (header?.type !== "session" || header.id !== segment.piSessionId || header.cwd !== segment.transcriptCwd) {

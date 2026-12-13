@@ -34,7 +34,7 @@ success, blind replay, or loss of user work.
 
 - Public Plan status separates finished implementation (`implemented`), passed review (`reviewed`), and confirmed
   delivery (`verified`). CI success stays in controller `validationPhase`; it does not add a public status.
-- For legacy repository Plans, the sealed execution Plan remains `reviewed`. After merging its candidate into the publication target, RunWield
+- For historical repository-backed publication records, the sealed execution Plan remains `reviewed`. After merging its candidate into the publication target, RunWield
   finalizes the owned Plan as `verified` and any prepared Work Record as approved in a target metadata commit. Remote
   publication assembles that commit privately, then pushes and proves it before reporting delivery.
 - The matching worktree registry entry owns intermediate publication progress in one `publication` record.
@@ -52,7 +52,7 @@ success, blind replay, or loss of user work.
   attempt alone never proves delivery. There is no separate Plan `published` status. Non-Git completion verifies in
   place after checks and review.
 
-Explicitly admitted home packages use the same phase machine with a typed retained-input variant. Their immutable
+Home packages use the same phase machine with a typed retained-input variant. Their immutable
 manifest names owner, repository, Plan, attempt and reviewed candidate, and retains exact documents, metadata,
 family/Tickets, copy policy and destinations. Persistence and validation precede any reference. Empty payloads need no
 artifacts commit; Plan Markdown and prepared Work Record payloads compose into one artifacts-only commit. A subsequent
@@ -62,8 +62,8 @@ commit. Externally edited copies refuse replacement until their exact prior byte
 publication skips the legacy target lifecycle-metadata commit. Fresh Git proof checks the candidate ancestry and exact
 copy bytes, then an atomic package write settles receipt/status and releases the attempt guard before registry pruning.
 The manifest remains Recorder authority after code cleanup, including after live edits or rename. Missing or foreign
-inputs are recoverable refusals, never permission to substitute repository documents. This bounded contract does not
-activate public package selection/copy settings, remote transport or pruning.
+inputs are recoverable refusals, never permission to substitute repository documents. The canonical live Plan stays in the home package throughout execution and recovery. This rule does not expand
+remote transport or pruning scope.
 
 For admitted packages, Recorder preparation is a separately retained input to that same publisher. Source and copy
 policy are frozen before the turn; accepted sections and record identity become durable before the final manifest.
@@ -76,6 +76,14 @@ record and its relationships, preserving body bytes and later edits, without ano
 that confidence and do not stand in for proof. Recorder failure leaves the retained source for a post-delivery retry;
 a successful late retry creates canonical memory only. Version-1 manifests without recording policy retain their original
 payload and do not acquire default copies retroactively.
+
+An imported unfinished attempt still requires the recorded execution owner and current proof at deliberate preparation.
+Its existing checkpoint and publication evidence do not depend on checkout prose. New import initializes validated
+package controller evidence; existing packages use the locked, once-only transfer in
+[ADR-019](019-home-project-state-and-launch-mode-ownership.md#accepted-local-and-manual-ssh-activation).
+Publication or abandonment settlement updates package metadata and preserves edits made since execution capture.
+Historical Git artifacts may prove effects of the original attempt. They do not supply current Plan prose, and an
+optional delivery copy never flows back into the package.
 
 Runtime checkpoints, receipts, and index retry state remain outside Plan Markdown. Legacy target verified status is
 portable in Git; a package's verified state lives in its personal metadata. The controller receipt supports recovery. Reopening for review or starting a new
@@ -135,6 +143,10 @@ alone cannot prove legacy metadata finalization or a package's exact frozen copy
 regenerates committed artifacts merely because publication was interrupted. Prepared records are reused for their exact
 attempt/source identity, and interrupted owned metadata writes are reconciled before ordinary dirty-checkout guards.
 Identity checks do not grant ownership over unrelated Plan or Work Record edits.
+
+Explicit cleanup opens the saved Plan by ID and checks the exact attempt and repository before writing receipts or removing Git artifacts. A same-name attempt cannot authorize cleanup. A dirty older publication checkout with no recorded checkout ID keeps its files; repository Plan copies cannot supply missing identity proof.
+
+RunWield reattaches an imported attempt from its recorded branch. Git must prove the saved base and any recorded implementation commit. Runtime records the change from the old checkout ID to the new one before clearing the reattachment request. An unrelated checkout cannot use that record to resume the attempt. Recovery does not look for Plan Markdown.
 
 Later target commits do not invalidate publication or cleanup. Recovery verifies ancestry against the recorded upstream
 (or the local target in local-only mode), preserving the original publication commit as the receipt. Remote checks use

@@ -3,7 +3,6 @@ import { PlanPackageError } from "@runwield/plan-storage-format";
 import { checkedProjectRuntimeLayout, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { readWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
 import { join } from "node:path";
-import type { PendingControllerRepair } from "./checkout-controller.ts";
 import { CONTROLLER_STATE_FIELDS, pickControllerState, type WorkflowControllerState } from "./controller-state.ts";
 import type { PlanFrontMatter } from "./document.ts";
 import { packageDocumentText } from "./package-data.ts";
@@ -57,12 +56,6 @@ import {
     type PackageWorkflowInput,
 } from "./package-storage.ts";
 import {
-    projectRetainedExecutionPlan,
-    readRetainedExecutionPlan,
-    RetainedExecutionUnavailableError,
-    type RetainedExecutionRead,
-} from "./retained-execution.ts";
-import {
     PlanAccessMismatchError,
     PlanNotFoundError,
     ProjectStorePreconditionError,
@@ -90,9 +83,7 @@ export interface PackageReadSelection {
 }
 
 interface PackagePlanText extends PlanTextLoaded {
-    projectRevision?: string;
     readAvailability?: ProjectPlanReadAvailability;
-    pendingControllerRepairs?: PendingControllerRepair[];
 }
 
 interface PackageGenerationOptions {
@@ -236,8 +227,6 @@ async function prepareWorkflowUpdate(
     ];
     const workflow = { ...current.metadata.workflow, ...workflowUpdate };
     if (Object.hasOwn(updates, "workRecord")) workflow.workRecord = updates.workRecord;
-    const entry = await observeAttempt(identity, current, workflow.attempt);
-    if (entry?.status === "abandoned") workflow.attempt = undefined;
     const catalog = await listPlanPackages(identity, true);
     if (catalog.issues.length) throw new Error(catalog.issues[0].message);
     const related = (reference: string) => resolvePlanPackageReference(catalog.packages, reference, attrs.parentPlan);
@@ -259,6 +248,8 @@ async function prepareWorkflowUpdate(
     };
     for (const [key, value] of Object.entries(updates)) {
         if (definitionFields.includes(key)) Object.assign(definition, { [key]: value ?? undefined });
+        // Individual delivery uses its matching publication receipt. The Epic gate records a checked commit.
+        if (key === "validatedCommit" && attrs.classification !== "PROJECT") continue;
         if (scalarFields.includes(key)) Object.assign(controller, { [key]: value });
     }
     const evidence: WorkflowControllerState = {};
@@ -289,7 +280,7 @@ async function projectPackage(
     }
     const name = (id: string) => names.get(id) || id;
     const markdown = new TextDecoder().decode(plan.documents.find((doc) => doc.name === "context.md")!.bytes);
-    const attempt = await observeAttempt(identity, plan, plan.metadata.workflow?.attempt);
+    const attempt = plan.metadata.workflow?.attempt;
     const attrs = {
         ...plan.metadata.definition,
         ...(await readPlanPackageControllerState(identity, plan.metadata)),
@@ -308,17 +299,13 @@ async function projectPackage(
             : {}),
         parentPlan: parentPlanId ? name(parentPlanId) : undefined,
         dependencies: dependencyPlanIds.map(name),
-        ...(attempt
-            ? {
-                  worktreeId: attempt.id,
-                  worktreePath: attempt.path,
-                  worktreeBranch: attempt.branch,
-                  worktreeBaseBranch: attempt.baseBranch,
-                  worktreeBaseCommit: attempt.baseCommit,
-                  worktreeStatus: attempt.status,
-                  executionBaselineTree: attempt.executionBaselineTree,
-              }
-            : {}),
+        worktreeId:
+            attempt?.executionMode === "non_git_in_place"
+                ? undefined
+                : (attempt?.attemptId ??
+                  (!plan.metadata.workflow?.legacySettlement
+                      ? plan.metadata.workflow?.legacyContinuation?.attemptId
+                      : undefined)),
     } as PlanFrontMatter;
     return {
         kind: "loaded" as const,
@@ -334,27 +321,11 @@ async function projectPackage(
     };
 }
 
-async function selectWorkflowRead(
-    identity: ProjectStoreIdentity,
-    target: PackagePlanTarget,
-    selection: PackageReadSelection | undefined,
-    activeOnly: boolean,
-): Promise<RetainedExecutionRead> {
-    const checkout = projects.home.isOwner(identity) ? undefined : identity;
-    if (checkout && typeof target !== "string" && isPlanId(target.planId))
-        return await readRetainedExecutionPlan(checkout, target.planId);
-    const selected = await selectPackage(identity, target, selection, activeOnly);
-    if (checkout && selected.metadata.references.legacyImport)
-        return await projectRetainedExecutionPlan(checkout, selected);
-    return { selected };
-}
-
 type PlanDocumentFields = Pick<
     ProjectPlanDocument,
     "name" | "relativePath" | "body" | "revision" | "readAvailability"
 > & {
     attrs: PlanFrontMatter;
-    projectRevision?: string;
 };
 
 interface PlanCatalogResource extends PlanDocumentFields {
@@ -384,7 +355,7 @@ export function projectPlanDocumentFields(resource: PlanDocumentFields): Omit<Pr
         relativePath: resource.relativePath,
         attrs,
         body: resource.body,
-        revision: resource.projectRevision ?? resource.revision,
+        revision: resource.revision,
         readAvailability: resource.readAvailability,
     };
 }
@@ -643,27 +614,12 @@ function forOwner(identity: ProjectStoreIdentity) {
         selection?: PackageReadSelection,
         { activeOnly = false, requireSettledRelations = false }: PackageGenerationOptions = {},
     ) {
-        const { selected, retained, editTarget } = await selectWorkflowRead(identity, target, selection, activeOnly);
+        const selected = await select(target, selection, activeOnly);
         if (activeOnly && isArchived(selected)) throw new PlanNotFoundError(selected.metadata.planId);
         return {
             selected,
-            retained,
-            editTarget,
-            loaded: retained ?? (await projectPackage(identity, selected, requireSettledRelations)),
+            loaded: await projectPackage(identity, selected, requireSettledRelations),
         };
-    }
-
-    /**
-     * List a Plan whose original execution is gone from its package, so one lost
-     * execution cannot hide every other Plan. Reading that Plan still reports the loss.
-     */
-    async function readListedPlan(target: PackagePlanTarget, selection?: PackageReadSelection) {
-        try {
-            return (await readGeneration(target, selection)).loaded;
-        } catch (error) {
-            if (!(error instanceof RetainedExecutionUnavailableError)) throw error;
-            return await projectPackage(identity, await selectPackage(identity, target, selection));
-        }
     }
 
     /** Check and retain the package inputs owned by the lifecycle event. */
@@ -682,6 +638,8 @@ function forOwner(identity: ProjectStoreIdentity) {
             await assertInput(source, scope, input);
         }
         if (event === "hold_reset_to_draft") {
+            const entry = await observeAttempt(identity, selected, workflow.attempt);
+            if (entry?.status === "abandoned") workflow.attempt = undefined;
             workflow.review = undefined;
             workflow.readiness = undefined;
         }
@@ -740,11 +698,7 @@ function forOwner(identity: ProjectStoreIdentity) {
                 ? { checkout, attemptId: attempt.attemptId }
                 : undefined;
         try {
-            const retained =
-                !projects.home.isOwner(identity) && selected.metadata.references.legacyImport
-                    ? (await projectRetainedExecutionPlan(identity, selected)).retained
-                    : undefined;
-            const loaded = retained ?? (await projectPackage(identity, selected));
+            const loaded = await projectPackage(identity, selected);
             return { plan: resourceFields(loaded, selected.metadata), reservation };
         } catch (cause) {
             if (!reservation) throw cause;
@@ -753,8 +707,8 @@ function forOwner(identity: ProjectStoreIdentity) {
     }
 
     async function readEditorResource(planId: PlanId, activeOnly = true) {
-        const { selected, retained, loaded, editTarget } = await readGeneration({ planId }, undefined, { activeOnly });
-        return { selected, retained, editTarget, resource: resourceFields(loaded, selected.metadata) };
+        const { selected, loaded } = await readGeneration({ planId }, undefined, { activeOnly });
+        return { selected, resource: resourceFields(loaded, selected.metadata) };
     }
 
     async function readActiveWorkflowByName(name: string) {
@@ -769,7 +723,7 @@ function forOwner(identity: ProjectStoreIdentity) {
         const catalog = await listPlanPackages(identity);
         const resources = await Promise.all(
             catalog.packages.map(async (entry) =>
-                resourceFields(await readListedPlan({ planId: entry.metadata.planId }), entry.metadata),
+                resourceFields(await projectPackage(identity, entry), entry.metadata),
             ),
         );
         return {
@@ -805,13 +759,13 @@ function forOwner(identity: ProjectStoreIdentity) {
             return projectPlanCatalogFields(await readResourceCatalog(), projects.home.storeLocation(identity));
         },
         readResourceCatalog,
-        async listWorkflowPlans(selection?: PackageReadSelection) {
+        async listWorkflowPlans() {
             const catalog = await listPlanPackages(identity);
             if (catalog.issues.length) throw new Error(catalog.issues[0].message);
             const plans = await Promise.all(
-                catalog.packages.map(async ({ metadata: { name } }) => ({
-                    name,
-                    ...(await readListedPlan(name, selection)),
+                catalog.packages.map(async (entry) => ({
+                    name: entry.metadata.name,
+                    ...(await projectPackage(identity, entry)),
                 })),
             );
             return plans.sort(comparePlansForList);
@@ -857,15 +811,6 @@ function forOwner(identity: ProjectStoreIdentity) {
         readResource,
         readActionSource,
         readActiveWorkflowByName,
-        async readDocumentWriteSource(target: PackagePlanTarget, selection?: PackageReadSelection) {
-            const { selected, retained, loaded } = await readGeneration(target, selection);
-            return {
-                loaded,
-                planId: selected.metadata.planId,
-                canonicalRevision: retained ? packageWorkflowRevision(selected) : loaded.revision,
-                retained: Boolean(retained),
-            };
-        },
         async readWorkflow(target: PackagePlanTarget, selection?: PackageReadSelection): Promise<PackagePlanText> {
             return (await readGeneration(target, selection)).loaded;
         },
@@ -874,9 +819,6 @@ function forOwner(identity: ProjectStoreIdentity) {
             return { selected, loaded };
         },
         select,
-        selectLifecycleSource(planId: PlanId) {
-            return selectWorkflowRead(identity, { planId }, undefined, true);
-        },
         async archiveWorktreeStatus(plan: LoadedPlanPackage) {
             return (await observeAttempt(identity, plan, plan.metadata.workflow?.attempt))?.status;
         },

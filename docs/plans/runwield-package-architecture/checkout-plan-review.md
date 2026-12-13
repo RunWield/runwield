@@ -4,7 +4,8 @@ Use `@runwield/plans/retained-plan-review` to open or refresh an individual Plan
 opaque version of the displayed documents. Use `@runwield/plans/checkout-plan-review` to submit decisions, recover
 accepted answers, or continue an approved Plan into readiness. The Project lifecycle binds its existing owner
 before invoking the review. Workspace, terminal review, Attached, and native Session Runtime use the same Plans
-owner. The Session owns interaction and Agent dispatch.
+owner. Review and refresh use the admitted package, including during imported execution. A retained display is
+frozen decision evidence. The Session owns interaction and Agent dispatch.
 
 ## Decisions and receipts
 
@@ -73,8 +74,7 @@ reconciles the checkout. A superseded handoff cannot start a new attempt. Earlie
 transcript events remain readable as history.
 
 The committed result retains the meaning of every saved member, including edits accepted in the approval. Plans
-checks the current authority and the complete family before a new execution start. A retained family in a
-registered planning worktree stays bound to that document root through execution admission. Non-Git consent is collected
+checks the current authority and the complete family before a new execution start. A saved family uses package documents. Deliberate execution admission separately checks the original attempt. Non-Git consent is collected
 before the start acquires the family locks. Plans checks the family again under those locks and holds them through
 the start commit. It supplies fresh execution guards under the owner lock when only bookkeeping changed. Workflow
 checks reviewed meaning and uses the latest storage revision at admission. Session and Attached keep the accepted

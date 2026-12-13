@@ -41,25 +41,26 @@ needed. [Retained approval readiness](checkout-plan-review.md#readiness-and-exec
 
 ### Selection and admission
 
-| Operation                                                     | Contract                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `select(cwd, reference, expectedPlanId?, expectedProjectId?)` | Returns an opaque `PlanAccess` for a local or managed Plan. Checks the expected Project before lookup and uses an explicit Plan ID as the lookup identity. An unregistered local checkout reports how to import a Plan.                                                                                                       |
-| `capture()`                                                   | Returns the current admission, if any.                                                                                                                                                                                                                                                                                        |
-| `hasCanonicalAccess()`                                        | Reports whether the admission uses canonical package publication. A retained managed checkout may have an admission and still use its original publication source.                                                                                                                                                            |
-| `withWorkflow(cwd, name, run, planId?)`                       | Runs within the selected workflow. An explicit ID requires the canonical owner and binds the name. Nested local calls keep the admitted Project, repository, and personal owner, including across linked worktrees. An independent call can admit its own owner. An implicit legacy call may run under its existing checkout. |
-| `withAccess(cwd, access, run, planName?)`                     | Re-enters the saved admission after verifying its current owner, identity, and revision. A stale revision, mismatched identity, or archived Plan stops entry.                                                                                                                                                                 |
-| `requiresWorkflow(cwd)`                                       | Reports whether the local canonical checkout still needs admission.                                                                                                                                                                                                                                                           |
+| Operation                                                     | Contract                                                                                                                                                                                                                |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `select(cwd, reference, expectedPlanId?, expectedProjectId?)` | Returns an opaque `PlanAccess` for a local or managed Plan. Checks the expected Project before lookup and uses an explicit Plan ID as the lookup identity. An unregistered local checkout reports how to import a Plan. |
+| `capture()`                                                   | Returns the current admission, if any.                                                                                                                                                                                  |
+| `hasCanonicalAccess()`                                        | Reports whether the admission uses canonical package publication. The code attempt can still have historical publication evidence.                                                                                      |
+| `withWorkflow(cwd, name, run, planId?)`                       | Binds the saved package. An explicit ID also binds the name. Nested local calls keep the admitted Project, repository, and owner. Does not enter execution.                                                             |
+| `withAccess(cwd, access, run, planName?)`                     | Reopens the saved package after owner, identity, and revision checks. A stale revision, mismatch, or archive stops entry. Does not enter execution.                                                                     |
+| `requiresWorkflow(cwd)`                                       | Reports whether the local canonical checkout still needs admission.                                                                                                                                                     |
 
 ### Execution and recovery
 
 [Checkout Workflow recovery](session-workflow-recovery.md) resolves the saved reference through Plans before Workflow opens the attempt.
 
-| Operation                                               | Contract                                                                                                                                                                    |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `readExecutionAttemptId(cwd, planId)`                   | Passively reads the current reservation ID, if any, without taking a workflow admission. Used for current lookup, never as a substitute for the identity of a saved report. |
-| `captureExecutionContext(planName)`                     | Captures the admitted reservation and its frozen inputs together as `PlanExecutionContext`.                                                                                 |
-| `resumeAttempt(cwd, access, attemptId, run, planName?)` | Requires a nonempty, saved attempt ID. Checks its owner and current execution before running. The same attempt can use a newer Plan revision.                               |
-| `continueMissingExecution(cwd, reference, run)`         | Runs recovery when an imported attempt owns a missing checkout and reports whether the continuation ran.                                                                    |
+| Operation                                               | Contract                                                                                                                                                                                                                                       |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `withExecution(cwd, name, run, planId?)`                | Enters deliberate execution after selecting the saved Plan. Checks imported execution evidence and performs any required controller transfer before continuation.                                                                              |
+| `readExecutionAttemptId(cwd, planId)`                   | Passively reads the current reservation ID, if any, without taking a workflow admission. Used for current lookup, never as a substitute for the identity of a saved report.                                                                    |
+| `captureExecutionContext(planName)`                     | Captures the admitted reservation and its frozen inputs together as `PlanExecutionContext`.                                                                                                                                                    |
+| `resumeAttempt(cwd, access, attemptId, run, planName?)` | Requires a nonempty, saved attempt ID. Checks its owner and current execution before running. The same attempt can use a newer Plan revision.                                                                                                  |
+| `continueMissingExecution(cwd, planId, confirm)`        | Reattaches the original imported checkout only after confirmation and verification of the recorded branch, base, and any saved implementation commit. The registry records the checkout-ID change. Recovery does not read the repository Plan. |
 
 ### Reads and document discovery
 
@@ -72,28 +73,24 @@ still revalidates the selected Project, repository, personal owner, and current 
 | `captureReadContext({ preserveSelection }?)`                                         | Returns a function for later reads. It can refresh the selection within the same Project, repository, and owner, including another worktree of the repository. With `preserveSelection: false`, it binds only the matching Project. |
 | `readAdmittedDocument(cwd, access, planName)`                                        | Reads the document for the saved identity and revision without entering or recovering execution. A local admission carries the package metadata revision. Frozen inputs use their reserved document generations.                    |
 | `readRetainedInPlaceDocument(cwd, projectRoot, planName, planId, expectedRevision?)` | Reads an unfinished retained in-place Plan in its verified repository before execution has a saved attempt. Requires matching identity and any saved revision and refuses a newly bound or replaced attempt.                        |
-| `discoverDocumentRoot(cwd, reference)`                                               | Returns a `PlanDocumentTarget`, or `undefined` when the host needs its legacy lookup. The checkout command can use the result to ask for directory consent.                                                                         |
+| `discoverDocumentRoot(cwd, reference)`                                               | Finds the saved package directory or the directory for an explicit source path. Can return `undefined` when no store is admitted. Does not inspect execution.                                                                       |
 
 ### Exported types
 
-| Type or property                               | Contract                                                                                                                                                            |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PlanAccess`                                   | Opaque handle with the existing serialized shape, including admissions saved before managed adoption. Callers store and pass it back without inspecting its fields. |
-| `PlanExecutionContext.packageSelection`        | The saved `PlanAccess`.                                                                                                                                             |
-| `PlanExecutionContext.packageAttemptId`        | The exact execution reservation ID.                                                                                                                                 |
-| `PlanExecutionContext.packageInput`            | The reference to the documents frozen for that reservation.                                                                                                         |
-| `PlanDocumentTarget.path`                      | The selected document directory.                                                                                                                                    |
-| `PlanDocumentTarget.missingExecutionCheckout?` | Whether its recorded execution checkout is missing.                                                                                                                 |
-| `PlanAccessMismatchError`                      | Identifies a mismatch between the requested and verified Plan or Project binding.                                                                                   |
+| Type or property                        | Contract                                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PlanAccess`                            | Opaque handle with the existing serialized shape, including admissions saved before managed adoption. Callers store and pass it back without inspecting its fields. |
+| `PlanExecutionContext.packageSelection` | The saved `PlanAccess`.                                                                                                                                             |
+| `PlanExecutionContext.packageAttemptId` | The exact execution reservation ID.                                                                                                                                 |
+| `PlanExecutionContext.packageInput`     | The reference to the documents frozen for that reservation.                                                                                                         |
+| `PlanDocumentTarget.path`               | The selected document directory.                                                                                                                                    |
+| `PlanAccessMismatchError`               | Identifies a mismatch between the requested and verified Plan or Project binding.                                                                                   |
 
-Selection waits under the catalog lock when pending recovery prevents a consistent read. Admission rechecks the
-package around imported execution recovery. The recorded checkout remains authoritative until settlement transfers
-authority to the package. After managed adoption, a saved local admission can resume only the original retained
-attempt. A fresh connection checks the saved Project, repository, execution account, and personal owner before
-reading or refreshing the attempt. An attempt that has been cleaned up, abandoned, replaced, or found inconsistent
-cannot enter. A saved admission can still support a read of its original document revision when the Session has
-neither an attempt ID nor frozen inputs. Attached uses the retained approval operation to match existing Code
-Review progress for older in-place records. A different approval cannot supply that progress.
+Selection checks the package generation and can wait on a blocking package transaction. A saved admission can still
+read the admitted revision when there is no saved attempt or frozen input. `resumeAttempt` checks the exact recorded
+attempt, owner, Project, and repository. Cleanup, abandonment, a replacement attempt, or conflicting code evidence
+cannot authorize continuation. The package still supplies the live document. A fresh managed SSH connection keeps the
+initiating owner. Attached uses matching retained approval evidence to bind older in-place Code Review progress.
 
 The pathname import adapter can wrap its observed local binding through the restricted `checkout-access-host`
 entry. Workflow preparation and collaboration use its local selector once the host has routed managed access.
@@ -104,8 +101,7 @@ retain their restricted low-level calls where they already hold an explicit pack
 
 ### Missing retained checkouts
 
-A missing or no-longer-admitted original checkout leaves its retained receipt available for retry. A missing path
-reports source unavailability with the original filesystem cause. RunWield reports an ownership mismatch when
-a reachable checkout proves a different Project, repository, or personal owner.
+A missing or foreign original checkout blocks execution, not Plan access. The attempt and checkpoint remain available
+for deliberate recovery. Git evidence used for reattachment cannot supply a live document.
 
-Use [Checkout Workflow Plan locations](checkout-plan-locations.md) to locate the selected document and its checkout authority.
+Use [Checkout Workflow Plan locations](checkout-plan-locations.md) to distinguish saved document lookup from execution recovery.

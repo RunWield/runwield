@@ -24,13 +24,20 @@ interface ConfirmedWorktree {
     path: string;
     branch: string;
     baseCommit: string;
+    checkoutId?: string;
 }
 
 export type WorktreeCleanupDecision =
-    | { kind: "abandonment"; planId: string; expected?: ConfirmedWorktree }
-    | { kind: "user_verified"; planId: string; acceptedRevision: string; expected?: ConfirmedWorktree }
+    | { kind: "abandonment"; planId: string; expected?: ConfirmedWorktree; canonicalPlan?: boolean }
+    | {
+          kind: "user_verified";
+          planId: string;
+          acceptedRevision: string;
+          expected?: ConfirmedWorktree;
+          canonicalPlan?: boolean;
+      }
     | { kind: "preparation_failed"; planId: string; ownedPreparationCommit?: string }
-    | { kind: "publication"; planId: string; publishedCommit: string; targetBranch: string };
+    | { kind: "publication"; planId: string; publishedCommit: string; targetBranch: string; canonicalPlan?: boolean };
 
 type CleanupDisposition = "removed" | "retained" | "blocked";
 
@@ -110,7 +117,11 @@ async function proveDirtyRetainedCheckout(
     );
 }
 
-export async function assertDiscardableWorktree(projectRoot: string, entry: WorktreeRegistryEntry): Promise<void> {
+export async function assertDiscardableWorktree(
+    projectRoot: string,
+    entry: WorktreeRegistryEntry,
+    canonicalPlan = false,
+): Promise<void> {
     await validateWorktreeDiscard({ projectRoot, ...entry });
     if (await worktreePathExists(entry.path)) {
         const git = await inspectEntryGit(projectRoot, entry);
@@ -129,25 +140,31 @@ export async function assertDiscardableWorktree(projectRoot: string, entry: Work
                 "--untracked-files=all",
             ]);
             if (allStatus.code !== 0) throw new Error("Git could not inspect the older checkout for edits.");
-            if (
-                (git.dirty || allStatus.stdout) &&
-                !(await proveDirtyRetainedCheckout(projectRoot, git.path, git.headCommit, entry))
-            )
-                throw new Error(
-                    "The dirty older checkout does not prove that it belongs to the recorded Plan attempt.",
-                );
+            if (git.dirty || allStatus.stdout) {
+                if (canonicalPlan)
+                    throw new Error("The older execution checkout has files to keep and no recorded checkout ID.");
+                if (!(await proveDirtyRetainedCheckout(projectRoot, git.path, git.headCommit, entry)))
+                    throw new Error(
+                        "The dirty older checkout does not prove that it belongs to the recorded Plan attempt.",
+                    );
+            }
         }
     }
+}
+
+interface ConfirmedDiscardOptions {
+    recordPathRemoval?: () => Promise<void>;
+    noWorkBase?: string | null;
+    canonicalPlan?: boolean;
 }
 
 /** Physical discard keeps the registry intact until the caller settles its runtime operation. */
 export async function discardConfirmedWorktree(
     projectRoot: string,
     entry: WorktreeRegistryEntry,
-    recordPathRemoval?: () => Promise<void>,
-    noWorkBase: string | null = entry.baseCommit,
+    { recordPathRemoval, noWorkBase = entry.baseCommit, canonicalPlan }: ConfirmedDiscardOptions = {},
 ): Promise<WorktreeCleanupResult> {
-    await assertDiscardableWorktree(projectRoot, entry);
+    await assertDiscardableWorktree(projectRoot, entry, canonicalPlan);
     for await (const effect of discardWorktreeGitArtifacts({
         projectRoot,
         ...entry,
@@ -180,6 +197,7 @@ async function cleanupPublished(
     const publication = entry.publication;
     if (
         !publication ||
+        entry.reattachment ||
         !["publication_verified", "cleanup_complete"].includes(publication.phase) ||
         publication.publishedCommit !== decision.publishedCommit ||
         publication.targetBranch !== decision.targetBranch ||
@@ -197,7 +215,7 @@ async function cleanupPublished(
             const git = await inspectEntryGit(projectRoot, entry);
             let removalFailure: Error | undefined;
             if (git.kind === "attached") {
-                await assertDiscardableWorktree(projectRoot, entry);
+                await assertDiscardableWorktree(projectRoot, entry, decision.canonicalPlan);
                 try {
                     await removeWorktreeGitArtifacts({ projectRoot, path: entry.path });
                 } catch (error) {
@@ -207,7 +225,11 @@ async function cleanupPublished(
             // Git may detach the checkout and still leave files at its path.
             // Recheck the actual attachment before treating removal as failed.
             if (await worktreePathExists(entry.path)) {
-                const saved = await preserveUnregisteredPublicationFiles(projectRoot, entry.path);
+                const saved = await preserveUnregisteredPublicationFiles(
+                    projectRoot,
+                    entry.path,
+                    decision.canonicalPlan,
+                );
                 if (!saved) {
                     if (removalFailure) throw removalFailure;
                     return blocked("The recorded execution path has a different Git attachment.");
@@ -274,6 +296,8 @@ export async function cleanup(
     return await bound.mutate(async (projectRoot) => {
         const entry = await findById(projectRoot, bound.attemptId);
         if (!entry) {
+            if ("canonicalPlan" in decision && decision.canonicalPlan)
+                return blocked("The recorded worktree is unavailable.");
             if (decision.kind === "publication") return blocked("The publication worktree record is unavailable.");
             if ("expected" in decision && decision.expected) {
                 if (await worktreePathExists(decision.expected.path))
@@ -301,7 +325,8 @@ export async function cleanup(
             decision.expected &&
             (decision.expected.path !== entry.path ||
                 decision.expected.branch !== entry.branch ||
-                decision.expected.baseCommit !== entry.baseCommit)
+                decision.expected.baseCommit !== entry.baseCommit ||
+                (decision.canonicalPlan && decision.expected.checkoutId !== entry.checkoutId))
         )
             return blocked("The confirmed worktree reservation changed before cleanup.");
         if (!entry.planId || entry.planId !== decision.planId)
@@ -354,7 +379,9 @@ export async function cleanup(
                     details: deletion && !deletion.deleted ? [deletion.reason] : [],
                 };
             }
-            const result = await discardConfirmedWorktree(projectRoot, entry);
+            const result = await discardConfirmedWorktree(projectRoot, entry, {
+                canonicalPlan: decision.canonicalPlan,
+            });
             if (result.worktree === "removed" && result.branch !== "blocked") {
                 if (decision.kind === "user_verified") await pruneEntry(projectRoot, entry.id);
                 else await removeEntry(projectRoot, entry.id);

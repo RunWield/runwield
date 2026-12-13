@@ -53,6 +53,21 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
         return await checkoutPlanAccess.withWorkflow(getProjectRoot(args), args.planName, () =>
             runValidationPhase(args),
         );
+    if (args.frozenImportedPlan === undefined) {
+        const input = await checkoutWorkflowPreparation.readImportedValidationInput(args.planName);
+        if (input.kind === "missing") {
+            const recovery = validationRecovery.importedInputMissing();
+            return {
+                kind: "paused",
+                planName: args.planName,
+                projectRoot: getProjectRoot(args),
+                reason: recovery.message,
+                recovery,
+            };
+        }
+        if (input.kind === "frozen")
+            args = { ...args, planContent: input.markdown, frozenImportedPlan: input.markdown };
+    }
     // Admit controller reads without selecting through stale cached Session
     // paths or rejecting legacy IDs before execution-context recovery owns them.
     let documentRoot: string;
@@ -98,7 +113,7 @@ export async function runValidationPhase(args: ValidationLoopArgs): Promise<Vali
     const canonicalArgs: ValidationLoopArgs = {
         ...args,
         triageMeta: canonicalPlan.attrs as ValidationLoopArgs["triageMeta"],
-        planContent: canonicalPlan.markdown,
+        planContent: args.frozenImportedPlan ?? canonicalPlan.markdown,
         validationCheckpoint: canonicalPlan.attrs.validationCheckpoint || undefined,
         ...(revalidating ? { continuationPhase: undefined } : {}),
     };

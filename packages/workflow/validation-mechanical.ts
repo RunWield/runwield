@@ -166,7 +166,7 @@ async function reloadValidationPlanSnapshot(args: ValidationLoopArgs): Promise<V
     }
     args.triageMeta = plan.attrs as ValidationLoopArgs["triageMeta"];
     args.validationCheckpoint = plan.attrs.validationCheckpoint || undefined;
-    args.planContent = plan.markdown;
+    args.planContent = args.frozenImportedPlan ?? plan.markdown;
     return null;
 }
 

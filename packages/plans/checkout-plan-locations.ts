@@ -6,14 +6,12 @@ import type { PlanPackageMetadata } from "./package-storage.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
 import { retainLocalPlanAccess, type PlanAccess } from "./checkout-workflow-access.ts";
-import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
-import { executionWorktreePathExists, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
-import { isGitRepository } from "@runwield/project-runtime/git-probe";
+import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import {
     readMissingExecutionPlan,
-    recoverMissingExecutionCheckout,
+    recoverMissingExecutionCheckout as recoverRetainedExecutionCheckout,
     requiresTargetCheckout,
     resolveRetainedPlanLocation,
     type MissingExecutionCheckoutAttempt,
@@ -22,6 +20,15 @@ import {
 
 export type { ExecutionPlanSnapshotSource } from "./execution-git-snapshot.ts";
 export type { MissingExecutionCheckoutAttempt, MissingExecutionCheckoutRecovery };
+
+async function recoverMissingExecutionCheckout(
+    projectRoot: string,
+    attempt: MissingExecutionCheckoutAttempt,
+): Promise<MissingExecutionCheckoutRecovery> {
+    if (currentPackageSelection() || inspectLocalHomeStore(projectRoot).kind === "local")
+        return { recovered: false, reason: "Use Plan Recovery to reattach the recorded execution checkout." };
+    return await recoverRetainedExecutionCheckout(projectRoot, attempt);
+}
 
 export interface CheckoutPlanLocationOptions {
     /** Read the published child family when the parent names a target branch. */
@@ -64,23 +71,6 @@ function needsSessionPlanningWorktree(attrs: LoadedPlan["attrs"]): boolean {
     return requiresTargetCheckout(attrs);
 }
 
-async function packagePlanningSource(cwd: string, planName: string, plan: LoadedPlan, requested?: boolean) {
-    if (!requested || !requiresTargetCheckout(plan.attrs) || !(await isGitRepository(cwd)))
-        return { documentRoot: cwd };
-    const entries = await readCheckoutWorktrees(cwd);
-    const matches = entries.filter((entry) => entry.planId === plan.attrs.planId && entry.status === "planning");
-    if (matches.length > 1) throw new Error("Multiple planning worktrees are registered for this Plan.");
-    const [entry] = matches;
-    const planning =
-        entry &&
-        entry.planName === planName &&
-        entry.baseBranch === effectiveDeliveryBranch(plan.attrs) &&
-        (await executionWorktreePathExists(entry.path))
-            ? entry
-            : undefined;
-    return { documentRoot: planning?.path || cwd, planningNotStarted: !planning };
-}
-
 /** Keep a recorded attempt bound to its verified repository, including across linked clones. */
 function packageExecutionRegistry(
     identity: ProjectStoreIdentity,
@@ -118,8 +108,10 @@ async function findCheckoutPlanLocation(
                 const archived = typeof plan.attrs.archivedAt === "string";
                 return {
                     registryRoot: projects.home.requireCheckout(store.identity).checkoutRoot,
-                    [executionRegistryRoot]: packageExecutionRegistry(store.identity, metadata, plan.attrs.worktreeId),
-                    ...(await packagePlanningSource(cwd, planName, plan, options.loadFromTarget)),
+                    [executionRegistryRoot]: options.readOnly
+                        ? undefined
+                        : packageExecutionRegistry(store.identity, metadata, plan.attrs.worktreeId),
+                    documentRoot: cwd,
                     plan: archived ? null : plan,
                     archived,
                     access: retainLocalPlanAccess(selection),
@@ -144,12 +136,10 @@ async function findCheckoutPlanLocationInScope(
         const archived = typeof plan.attrs.archivedAt === "string";
         return {
             registryRoot: projects.home.requireCheckout(selection.identity).checkoutRoot,
-            [executionRegistryRoot]: packageExecutionRegistry(
-                selection.identity,
-                selected.metadata,
-                plan.attrs.worktreeId,
-            ),
-            ...(await packagePlanningSource(cwd, planName, plan, options.loadFromTarget)),
+            [executionRegistryRoot]: options.readOnly
+                ? undefined
+                : packageExecutionRegistry(selection.identity, selected.metadata, plan.attrs.worktreeId),
+            documentRoot: cwd,
             plan: archived ? null : plan,
             archived,
             access: retainLocalPlanAccess({ ...selection, expectedRevision: selected.metadata.revision }),
@@ -181,6 +171,7 @@ export const checkoutPlanLocations = {
     resolve(cwd: string, planName: string, options: CheckoutPlanLocationOptions = {}) {
         return findCheckoutPlanLocation(cwd, planName, { ...options, readOnly: false });
     },
+    /** Inspect historical Git evidence without selecting live Plan content. */
     readMissingExecutionPlan,
     recoverMissingExecutionCheckout,
     hasActiveExecutionCheckout,

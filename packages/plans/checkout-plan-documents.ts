@@ -265,7 +265,7 @@ async function readLink(
     return document;
 }
 
-/** Read one Plan resource through its admitted source, including retained execution documents. */
+/** Read one live Plan resource under the admitted Project owner. */
 async function readResource(
     cwd: string,
     identity: PlanDocumentIdentity,
@@ -465,6 +465,7 @@ async function findLocalPlanEvidenceByIdInProject(cwd: string, planId: string): 
             body: loaded.body,
             markdown: loaded.markdown,
             revision: loaded.revision,
+            controllerRevision: loaded.controllerRevision,
             readAvailability: loaded.readAvailability,
         };
     });

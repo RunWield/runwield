@@ -2,6 +2,7 @@ import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
 import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
@@ -71,7 +72,9 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
             workRecord,
         };
     }
-    const registered = await readLegacyActiveCheckoutWorktree(args.projectRoot, args.planName);
+    const registered =
+        (await checkoutPlanAccess.readImportedExecutionAttempt(args.planName)) ??
+        (await readLegacyActiveCheckoutWorktree(args.projectRoot, args.planName));
     if (registered && args.expectedWorktreeId && registered.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
     const publication = registered?.publication;
@@ -83,11 +86,17 @@ async function continueHostTurnValidation(args: ContinueHostTurnValidationArgs):
     assertHostValidationLive(args.signal);
     const publicationRecovery =
         publication && isPublicationCleanupPending(publication)
-            ? await tryCleanupConfirmedPublication(
+            ? await checkoutPlanAccess.withExecution(
                   args.projectRoot,
-                  publication,
-                  SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                  args.signal,
+                  args.planName,
+                  () =>
+                      tryCleanupConfirmedPublication(
+                          args.projectRoot,
+                          publication,
+                          SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                          args.signal,
+                      ),
+                  args.expectedPlanId,
               )
             : undefined;
     if (publicationRecovery?.kind === "unavailable")
@@ -228,7 +237,9 @@ export function createHostValidationAttempt(
             if ((state.inPlaceAttemptId || recorded) && state.inPlaceAttemptId !== recorded)
                 throw new ValidationHostRejected("The recorded in-place attempt changed.");
         }
-        const entry = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
+        const entry =
+            (await checkoutPlanAccess.readImportedExecutionAttempt(planName)) ??
+            (await readLegacyActiveCheckoutWorktree(projectRoot, planName));
         if (entry && validationAttemptId && entry.id !== validationAttemptId)
             throw new ValidationHostRejected("The recorded execution attempt changed.");
         if (state.packageAttemptId && expectedPlanId) {
@@ -243,9 +254,15 @@ export function createHostValidationAttempt(
         assertHostValidationLive(options?.signal);
         try {
             const { source, attrs } = await validateBinding(response);
+            const input = response && (await checkoutWorkflowPreparation.readImportedValidationInput(planName));
+            if (input?.kind === "missing") {
+                const recovery = validationRecovery.importedInputMissing();
+                return hostValidationPause("paused", recovery.message, recovery);
+            }
             const { resume, outcome } = await resolveHostResponse(attrs, response, options?.recover);
             if (outcome) return outcome;
-            await requireDisplayedPlan(attrs?.validationCheckpoint, source.plan?.markdown, resume);
+            const markdown = input?.kind === "frozen" ? input.markdown : source.plan?.markdown;
+            await requireDisplayedPlan(attrs?.validationCheckpoint, markdown, resume);
             return await continueHostTurnValidation({
                 projectRoot,
                 planName,
@@ -267,19 +284,23 @@ export function createHostValidationAttempt(
         answerInteraction: advance,
         async preflightHostValidation(response, options) {
             const { source, attrs, entry } = await validateBinding(response);
+            const input = await checkoutWorkflowPreparation.readImportedValidationInput(planName);
+            if (input.kind === "missing")
+                throw new ValidationHostRejected(validationRecovery.importedInputMissing().message);
             const { resume } = await resolveHostResponse(attrs, response, options?.recover);
-            await requireDisplayedPlan(attrs?.validationCheckpoint, source.plan?.markdown, resume);
+            const markdown = input.kind === "frozen" ? input.markdown : source.plan?.markdown;
+            await requireDisplayedPlan(attrs?.validationCheckpoint, markdown, resume);
             if (resume?.kind !== "reviewer") return;
-            if (!source.plan || !attrs?.validationCheckpoint)
+            if (markdown === undefined || !attrs?.validationCheckpoint)
                 throw new ValidationHostRejected("The validation checkpoint is missing.");
             await assertHostReviewerCandidate({
                 projectRoot,
-                cwd: attrs.worktreePath || source.documentRoot,
+                cwd: entry?.path ?? source.documentRoot,
                 baseBranch: entry?.baseBranch || attrs.worktreeBaseBranch || "",
                 baseRef: entry?.baseRef,
                 checkpoint: attrs.validationCheckpoint,
                 triageMeta: attrs,
-                planContent: source.plan.markdown,
+                planContent: markdown,
                 resume,
             });
         },

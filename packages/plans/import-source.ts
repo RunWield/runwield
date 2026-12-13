@@ -1,9 +1,7 @@
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import type { PreparedPlanImport } from "@runwield/plans/store";
 import type { ControllerRecord } from "@runwield/plans/controller-state";
 import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { projects, type ProjectIdentity } from "@runwield/projects";
-import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 /** Legacy document inventory and evidence capture. Persistence belongs to plan-package-store. */
 import fs from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,8 +11,8 @@ import { EPIC_ARTIFACT_FILE_NAMES, canonicalPlanStatus } from "@runwield/plans/f
 import { plans } from "@runwield/plans";
 import { getPlanDocumentRoot } from "@runwield/plans/checkout-plan-read";
 import { PlanPackageError } from "@runwield/plans/file-snapshots";
-import { WorkflowPlanDocumentUnavailable } from "@runwield/plans/retained-plan-location";
-import { controllerRecordPath, inspectControllerView, readControllerRecord } from "@runwield/plans/workflow-controller";
+import { readControllerRecordAtPath } from "./checkout-controller.ts";
+import { LEGACY_PLAN_VALIDATION_DOCUMENT } from "./package-data.ts";
 import { getWorktreeRegistryPath } from "@runwield/project-runtime/retained-registry";
 import { inspectCheckoutWorktreeRegistry } from "@runwield/project-runtime/retained-worktrees";
 import {
@@ -26,20 +24,11 @@ import {
 import type {
     ImportAllocation,
     ImportFileEvidence,
-    LegacyImportEvidence,
     PackageDefinition,
     ImportMember,
     PlanImportOptions,
     PlanPackageMetadata,
 } from "@runwield/plans/package-storage";
-import { isPublicationCleanupPending } from "@runwield/workflow-publication-format";
-import { readTargetPlanMarkdown } from "@runwield/plans/project-plan-catalog";
-
-interface SelectedImportSource {
-    source: ImportFileEvidence;
-    authority: ImportFileEvidence;
-    authorityKind: LegacyImportEvidence["authorityKind"];
-}
 
 class PlanImportSourceIssue extends Error {
     constructor(
@@ -57,14 +46,6 @@ export function skipPlanImportSource(prepared: PreparedPlanImport, path: string,
     if (!prepared.folder || error instanceof ProjectRuntimeEntryRefusedError) throw error;
     const skipped = (prepared.skipped ??= []);
     if (skipped.some((entry) => entry.path === path)) return;
-    if (error instanceof WorkflowPlanDocumentUnavailable) {
-        skipped.push({
-            path,
-            reason: "RunWield has a saved worktree for this Plan, but could not read the matching Plan file there.",
-            action: "Run `wld plans doctor --check` to find the worktree. Restore the Plan from its branch or a backup, then retry.",
-        });
-        return;
-    }
     const action =
         error instanceof PlanImportSourceIssue
             ? error.action
@@ -280,10 +261,6 @@ export async function preparePlanPackageImport(
     createdAt: string,
     options: PlanImportOptions = {},
 ): Promise<PreparedPlanImport> {
-    if (!hasRetainedCheckoutSource(identity.checkoutRoot))
-        return await withRetainedCheckoutSource(identity, () =>
-            preparePlanPackageImport(identity, selection, allocations, catalog, createdAt, options),
-        );
     if (!isAbsolute(selection) || selection.split(/[\\/]/).includes(".."))
         throw new PlanPackageError("unsafe_path", "Select an absolute path without traversal.");
     selection = resolve(selection);
@@ -299,40 +276,18 @@ export async function preparePlanPackageImport(
         observations: [],
         ...(options.includeArchived ? { includeArchived: true } : {}),
     };
-    const targetSources = new Map<string, SelectedImportSource>();
-    try {
-        if ((await fs.lstat(selection)).isDirectory()) result.folder = true;
-        result.membership = await inventory(
-            selection,
-            result.folder ? (path, error) => skipPlanImportSource(result, path, error) : undefined,
-            !options.includeArchived && !explicitlySelectedArchive
-                ? (path) => {
-                      if (!isRepositoryArchivePath(path, primaryRoot)) return false;
-                      result.archiveExcluded = true;
-                      return true;
-                  }
-                : undefined,
-        );
-    } catch (error) {
-        if (
-            !(error instanceof Error && "code" in error && error.code === "ENOENT") ||
-            !within(plansRoot, selection) ||
-            !selection.endsWith(".md")
-        )
-            throw error;
-        const name = planName(relative(plansRoot, selection));
-        const located = await checkoutPlanLocations.inspect(identity.checkoutRoot, name, { loadFromTarget: true });
-        if (!located.plan || !located.publishedSnapshot)
-            pending(`Selected Plan has no locally available target snapshot: ${name}`);
-        const bytes = Buffer.from(located.plan.markdown);
-        const source = { path: selection, bytes: bytes.toString("base64"), digest: hash(bytes) };
-        targetSources.set(selection, {
-            source,
-            authority: { ...source, path: located.plan.path },
-            authorityKind: "target-snapshot",
-        });
-        result.membership = [selection];
-    }
+    if ((await fs.lstat(selection)).isDirectory()) result.folder = true;
+    result.membership = await inventory(
+        selection,
+        result.folder ? (path, error) => skipPlanImportSource(result, path, error) : undefined,
+        !options.includeArchived && !explicitlySelectedArchive
+            ? (path) => {
+                  if (!isRepositoryArchivePath(path, primaryRoot)) return false;
+                  result.archiveExcluded = true;
+                  return true;
+              }
+            : undefined,
+    );
     const selectedDirectory = result.folder ? selection : dirname(selection);
     const names = new Map<string, Set<string>>();
     const rememberName = (name: string, id: string) => names.set(name, new Set([...(names.get(name) || []), id]));
@@ -340,13 +295,11 @@ export async function preparePlanPackageImport(
     for (const allocation of allocations)
         if (catalog.some((p) => p.metadata.planId === allocation.planId))
             rememberName(allocation.name, allocation.planId);
-    const selectedIds = new Map<string, SelectedImportSource>();
+    const selectedIds = new Map<string, ImportFileEvidence>();
     const artifacts = new Map<ImportFileEvidence, string>();
     const conflictingIds = new Set<string>();
-    const queued = new Set(result.membership);
     const observe = async (path: string) => {
-        const targetSource = targetSources.get(path);
-        const source = targetSource?.source || (await inspectImportFile(path));
+        const source = await inspectImportFile(path);
         result.observations.push(source);
         let sourceRoot = identity.checkoutRoot;
         let sourcePlansRoot = plansRoot;
@@ -402,15 +355,20 @@ export async function preparePlanPackageImport(
         };
         result.allocations.push(allocation);
         rememberName(name, id);
-        let authority = targetSource?.authority || source;
-        let authorityKind: LegacyImportEvidence["authorityKind"] = targetSource?.authorityKind || "selected";
+        if (catalog.some((item) => item.metadata.planId === id)) {
+            const duplicate = selectedIds.get(id);
+            if (duplicate && duplicate.digest !== source.digest)
+                throw new PlanPackageError("collision", `Conflicting selected sources for existing Plan ID: ${id}`);
+            selectedIds.set(id, source);
+            result.existingPlanIds.push(id);
+            return;
+        }
         let controller: ControllerRecord | null = null;
         let controllerFile: ImportFileEvidence | null = null;
         let registryFile: ImportFileEvidence | null = null;
         let attempts: WorktreeRegistryEntry[] = [];
-        let pendingControllerRepairs: string[] = [];
         if (selected.legacy && within(sourcePlansRoot, path)) {
-            await checkedProjectRuntimeLayout(identity.checkoutRoot);
+            const runtime = await checkedProjectRuntimeLayout(identity.checkoutRoot);
             const registry = await inspectCheckoutWorktreeRegistry(identity.checkoutRoot);
             if (registry.readError || registry.integrityIssues.length)
                 pending("Workflow registry evidence is unavailable or ambiguous.");
@@ -419,59 +377,8 @@ export async function preparePlanPackageImport(
                 identity.executionAccountHome,
             );
             attempts = registry.entries.filter((entry) => entry.planId === id || entry.planName === name);
-            if (
-                !archivedSource ||
-                attempts.some(
-                    (entry) => entry.status !== "abandoned" && !isPublicationCleanupPending(entry.publication),
-                )
-            ) {
-                const located = await checkoutPlanLocations.inspect(identity.checkoutRoot, name, {
-                    loadFromTarget: true,
-                });
-                const archivedPath =
-                    located.archived && archivedSource
-                        ? join(located.documentRoot, "docs", "plans", "archived", `${name}.md`)
-                        : null;
-                if (located.missingExecutionCheckout)
-                    throw new WorkflowPlanDocumentUnavailable(`The saved execution checkout is missing for ${name}.`);
-                if (!located.plan && !archivedPath)
-                    throw new PlanImportSourceIssue(
-                        "pending_recovery",
-                        "RunWield could not find the Plan version it needs from the saved worktree or target branch.",
-                        "Check that the Plan exists on its target branch or in its saved worktree, then retry the import.",
-                    );
-                if (located.plan?.readAvailability?.kind === "pending") {
-                    const idlessDraft = !selected.attrs.planId && !attempts.length && located.plan.path === source.path;
-                    const view = idlessDraft
-                        ? await inspectControllerView(identity.checkoutRoot, { planName: name }, selected.attrs)
-                        : null;
-                    if (!view || view.pendingRepairs.length) pending(`Workflow evidence is pending: ${name}`);
-                }
-                if (
-                    (located.plan?.attrs.planId && located.plan.attrs.planId !== id) ||
-                    (archivedPath &&
-                        attempts.some(
-                            (entry) => entry.path === located.documentRoot && entry.planId && entry.planId !== id,
-                        ))
-                )
-                    pending(`The authoritative Plan identity differs: ${name}`);
-                if (
-                    !located.publishedSnapshot &&
-                    (await fs.realpath(projects.checkout.primaryRoot(located.documentRoot))) !==
-                        (await fs.realpath(projects.checkout.primaryRoot(identity.checkoutRoot)))
-                )
-                    pending(`The authoritative document is not bound to this repository: ${name}`);
-                if (located.publishedSnapshot) {
-                    const bytes = Buffer.from(located.plan!.markdown);
-                    authority = { path: located.plan!.path, bytes: bytes.toString("base64"), digest: hash(bytes) };
-                    authorityKind = "target-snapshot";
-                } else {
-                    authority = await inspectImportFile(archivedPath || located.plan!.path);
-                    authorityKind = authority.path === source.path ? "selected" : "registered";
-                }
-            }
             const workflowIdentity = { planId: selected.attrs.planId, planName: name };
-            controller = await readControllerRecord(identity.checkoutRoot, workflowIdentity);
+            controller = await readControllerRecordAtPath(runtime.primary.controllerPlansDir, workflowIdentity);
             if (controller) {
                 const archivedController =
                     archivedSource &&
@@ -485,57 +392,14 @@ export async function preparePlanPackageImport(
                     pending(`Saved workflow identity does not match the Plan at ${path}.`);
             }
             controllerFile = await inspectImportFile(
-                controllerRecordPath(identity.checkoutRoot, workflowIdentity),
+                join(
+                    runtime.primary.controllerPlansDir,
+                    `${encodeURIComponent(workflowIdentity.planId || `name:${name}`)}.json`,
+                ),
                 identity.executionAccountHome,
             );
-            const view = await inspectControllerView(identity.checkoutRoot, workflowIdentity, selected.attrs);
-            pendingControllerRepairs = view.pendingRepairs;
         }
-        const parsed = document(text(authority));
-        if (selected.legacy && (!parsed.legacy || (parsed.attrs.planId && parsed.attrs.planId !== id)))
-            pending(`Authoritative document changed identity: ${name}`);
-
-        // A published child can name a sibling added after this checkout diverged from the Epic branch.
-        const targetCommit =
-            authorityKind === "target-snapshot" && authority.path.match(/^([0-9a-f]{40,64}):docs\/plans\//)?.[1];
-        const parent = parsed.attrs.parentPlan && planName(parsed.attrs.parentPlan);
-        if (result.folder && targetCommit && parent) {
-            for (const dependency of parsed.attrs.dependencies || []) {
-                const reference = planName(dependency);
-                const sibling = reference.includes("/") ? reference : `${parent}/${reference}`;
-                if (dirname(sibling) !== parent || names.has(reference) || names.has(sibling)) continue;
-                const siblingPath = join(sourcePlansRoot, `${sibling}.md`);
-                if (!within(selection, siblingPath) || queued.has(siblingPath)) continue;
-                const snapshot = await readTargetPlanMarkdown(sourceRoot, sibling, targetCommit);
-                if (!snapshot) continue;
-                const dependencyPlan = document(snapshot.markdown);
-                if (!dependencyPlan.attrs.planId || dependencyPlan.attrs.parentPlan !== parsed.attrs.parentPlan)
-                    continue;
-                const bytes = Buffer.from(snapshot.markdown);
-                const relatedSource = { path: siblingPath, bytes: bytes.toString("base64"), digest: hash(bytes) };
-                targetSources.set(siblingPath, {
-                    source: relatedSource,
-                    authority: { ...relatedSource, path: `${targetCommit}:${snapshot.relativePath}` },
-                    authorityKind: "target-snapshot",
-                });
-                queued.add(siblingPath);
-                result.membership.push(siblingPath);
-            }
-        }
-        if (catalog.some((item) => item.metadata.planId === id)) {
-            const duplicate = selectedIds.get(id);
-            if (
-                duplicate &&
-                duplicate.source.digest !== source.digest &&
-                ((authorityKind !== "registered" && duplicate.authorityKind !== "registered") ||
-                    duplicate.authority.path !== authority.path ||
-                    duplicate.authority.digest !== authority.digest)
-            )
-                throw new PlanPackageError("collision", `Conflicting selected sources for existing Plan ID: ${id}`);
-            selectedIds.set(id, { source, authority, authorityKind });
-            result.existingPlanIds.push(id);
-            return;
-        }
+        const parsed = selected;
         const definition: PackageDefinition = {
             classification: parsed.legacy
                 ? parsed.attrs.classification === "PROJECT"
@@ -585,12 +449,7 @@ export async function preparePlanPackageImport(
         };
         const duplicate = result.members.find((member) => member.metadata.planId === id);
         if (duplicate) {
-            if (
-                conflictingIds.has(id) ||
-                (authorityKind !== "registered" && duplicate.evidence.authorityKind !== "registered") ||
-                duplicate.evidence.authority.path !== authority.path ||
-                duplicate.evidence.authority.digest !== authority.digest
-            ) {
+            if (conflictingIds.has(id) || duplicate.evidence.source.digest !== source.digest) {
                 const error = new PlanPackageError(
                     "collision",
                     "Multiple files claim this Plan ID with different content.",
@@ -606,20 +465,20 @@ export async function preparePlanPackageImport(
             metadata,
             documents: {
                 "context.md": parsed.body,
-                "validation.md": "Use the verification instructions in context.md.\n",
+                "validation.md": LEGACY_PLAN_VALIDATION_DOCUMENT,
             },
             evidence: {
                 format: "legacy-markdown",
                 repositoryId: repositoryRelativePath ? identity.repositoryId : null,
                 repositoryRelativePath,
                 source,
-                authority,
-                authorityKind,
+                authority: source,
+                authorityKind: "selected",
                 controller,
                 controllerFile,
                 registryFile,
                 attempts,
-                pendingControllerRepairs,
+                pendingControllerRepairs: [],
                 legacyFields: parsed.raw,
                 retainedFields: Object.keys(parsed.raw).filter(
                     (key) =>

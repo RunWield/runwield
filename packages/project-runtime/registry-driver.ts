@@ -474,6 +474,7 @@ export async function updateEntry(
             "baseTree",
             "branch",
             "path",
+            "checkoutReattachments",
         ];
         for (const key of immutableKeys) {
             if (Object.hasOwn(updates, key) && updates[key] !== entries[index][key]) {
@@ -509,6 +510,10 @@ export async function bindReattachedCheckout(
             entry.baseCommit !== expected.baseCommit
         )
             throw new Error("The worktree changed while recording the recovered checkout.");
+        entry.checkoutReattachments = [
+            ...(entry.checkoutReattachments ?? []),
+            { fromCheckoutId: entry.checkoutId ?? null, toCheckoutId: checkoutId },
+        ];
         entry.checkoutId = checkoutId;
         entry.reattachment.checkoutId = checkoutId;
         entry.updatedAt = new Date().toISOString();

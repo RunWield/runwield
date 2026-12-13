@@ -488,7 +488,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "writeRetainedPlanMarkdown",
         ],
         "packages/plans/individual-review.ts": ["writeRetainedPlanMarkdown"],
-        "packages/plans/project-plan-documents.ts": ["readCheckoutMarkdown", "writeObservedCheckoutMarkdown"],
         "packages/plans/retained-sequence-journal.ts": [
             "readExactRetainedPlanMarkdown",
             "writeExactRetainedPlanMarkdown",
@@ -637,7 +636,6 @@ const storeOperationImports: Readonly<Record<string, Readonly<Record<string, rea
             "requiresTargetCheckout",
             "resolveRetainedPlanLocation",
         ],
-        [projectWorkflowAccess]: ["resolveRetainedPlanLocation"],
         [checkoutDocumentCatalog]: ["resolveRetainedPlanLocation"],
         "apps/cli/cmd/load-plan/index.ts": ["PlanningNotStartedError"],
         "apps/cli/cmd/plans/collaboration-commands.integration.test.ts": ["PlanningNotStartedError"],
@@ -822,7 +820,6 @@ const privateMembers = new Set([
     "packages/plans/execution-recovery-journal.ts",
     executionRecoveryEvidence,
     "packages/plans/retained-checkout.ts",
-    "packages/plans/retained-execution.ts",
     "packages/plans/checkout-controller.ts",
     "packages/plans/execution-git-snapshot.ts",
     checkoutExecution,
@@ -935,12 +932,7 @@ const publicSurface = "src/plan-store/index.ts";
 const legacyStoreFile = /^src\/plan-store\.(?:[mc])?[jt]sx?$/;
 const movedCheckoutPlanEntries: Readonly<Record<string, readonly string[]>> = {
     "packages/plans/checkout-plan-editing.ts": ["onboardExternalPlan", "savePlanBodyById", "PlanWriteOptions"],
-    "packages/plans/checkout-plan-resolution.ts": [
-        "discoverPlanDocumentRoot",
-        "resolvePlanWithPrimaryRecovery",
-        "LoadPlanResolution",
-        "readPlanPublicationCleanupTarget",
-    ],
+    "packages/plans/checkout-plan-resolution.ts": ["discoverPlanDocumentRoot", "resolveSavedPlan"],
     "packages/plans/checkout-plan-continuation.ts": ["hasPlanDeliveryEvidence", "readPlanRecordingContinuation"],
     "packages/plans/checkout-plan-rename.ts": ["renamePlan"],
     "packages/plans/checkout-plan-presentation.ts": ["editCheckoutPlanBody", "readCheckoutPlanDisplayCatalog"],

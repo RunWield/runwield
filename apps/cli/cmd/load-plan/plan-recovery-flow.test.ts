@@ -1,3 +1,4 @@
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import process from "node:process";
 import {
@@ -41,7 +42,7 @@ import {
     settleRecoveryRecords,
     type RecoveryActionContext,
 } from "./plan-recovery-actions.ts";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 
 import {
     addEntry as addWorktreeRegistryEntry,
@@ -61,11 +62,11 @@ import { planFixtureJournalDirectory as getTransitionJournalDir } from "../../..
 
 const sessionRuntimes = new Map<string, ReturnType<typeof createSessionRuntime>>();
 
-function test(name: string, run: () => Promise<void>): void {
+function test(name: string, run: (projectRoot: string) => Promise<void>): void {
     registerTest(name, () =>
         withRuntimeCommandFixture("recovery-runtime-", async ({ projectRoot }) => {
             try {
-                await withRetainedPlanFixture(projectRoot, run);
+                await withRetainedPlanFixture(projectRoot, () => run(projectRoot));
             } finally {
                 for (const runtime of sessionRuntimes.values()) runtime.closeAllSessions();
                 sessionRuntimes.clear();
@@ -296,6 +297,7 @@ async function makeActionContext(
         loadedWorktreeId: plan.attrs.worktreeId,
         worktreeContext: await resolveRecoveryWorktree(projectRoot, plan),
         unresolvedRecords: [],
+        observeRecoveryWorktree: () => resolveRecoveryWorktree(projectRoot, plan),
         refreshRecoveryWorktree: async () => {
             const resolved = await resolveRecoveryWorktree(projectRoot, plan);
             plan.attrs = await persistRecoveredWorktreeMetadata(resolved?.path || projectRoot, plan, resolved);
@@ -561,13 +563,14 @@ test("validated work already contained in its target branch is complete without 
     });
 });
 
-test("Plan Recovery actions preserve live context", async () => {
+test("Plan Recovery actions preserve live context", async (root) => {
     const inspectUi = makeUi([]);
-    const inspectPlan = makePlan({ worktreeId: "worktree-1" });
-    const inspectContext = await makeActionContext("/tmp/runwield-recovery-test", inspectPlan, inspectUi);
-    let inspectedStatusPath = "";
+    const inspectPlan = makePlan({ worktreeId: "worktree-1", failureReason: "previous run stopped" });
+    const inspectContext = await makeActionContext(root, inspectPlan, inspectUi);
     inspectContext.refreshRecoveryWorktree = () => {
-        inspectPlan.attrs.failureReason = "refreshed before report";
+        throw new Error("Inspect must not refresh saved metadata.");
+    };
+    inspectContext.observeRecoveryWorktree = () => {
         return Promise.resolve({
             id: "worktree-1",
             path: "/tmp/refreshed-worktree",
@@ -577,9 +580,7 @@ test("Plan Recovery actions preserve live context", async () => {
         });
     };
     assertEquals(await inspectRecoveryPlan(inspectContext), { kind: "menu" });
-    inspectedStatusPath = inspectContext.worktreeContext?.path || "";
     assertEquals(inspectContext.worktreeContext?.path, "/tmp/refreshed-worktree");
-    assertEquals(inspectedStatusPath, "/tmp/refreshed-worktree");
     assertEquals(
         inspectUi.messages.some((message) => message.includes("last run stopped")),
         true,
@@ -653,7 +654,7 @@ test("Plan Recovery actions preserve live context", async () => {
     assertEquals(
         (
             await withRetainedPlanFixture(abandonedProjectRoot, () =>
-                resolvePlanWithPrimaryRecovery(abandonedProjectRoot, abandonSuccess.plan.planName),
+                resolveSavedPlan(abandonedProjectRoot, abandonSuccess.plan.planName),
             )
         ).plan.path,
         primaryPath,
@@ -1333,7 +1334,7 @@ test("recovery preserves a surviving attached HEAD when the checkout and branch 
 });
 
 for (const status of ["failed", "implemented"] as const) {
-    test(`recovery resumes ${status} work from a unique rescue branch only after selection`, async () => {
+    test(`explicit recovery resumes ${status} work from a unique rescue branch without opening it as a saved Plan`, async () => {
         const container = await fsMkdtemp(join(tmpdir(), "runwield-rescue-menu-"));
         const worktreePath = join(container, "execution");
         const branch = "worktree/rescued-attempt";
@@ -1366,19 +1367,24 @@ for (const status of ["failed", "implemented"] as const) {
                 const primaryBytes = await fsReadFile(project.plan.path, "utf8");
                 const refs = await runGit(project.projectRoot, ["show-ref"]);
                 const worktrees = await runGit(project.projectRoot, ["worktree", "list", "--porcelain"]);
-                const selected = await resolvePlanWithPrimaryRecovery(project.projectRoot, project.plan.planName);
+                const selected = await resolveSavedPlan(project.projectRoot, project.plan.planName);
                 const action = status === "failed" ? "continue" : "validate";
                 const cancelled = makeUi(["cancel"]);
                 assertEquals(
                     await handlePlanRecovery(await makeOptions(selected.plan, cancelled, project.projectRoot)),
                     "handled",
                 );
-                assertEquals(cancelled.prompts[0].includes(action), true);
-                assertEquals(cancelled.prompts[0].includes("stop_lost"), false);
+                assertEquals(cancelled.prompts[0].includes("stop_lost"), true);
                 assertEquals(await fileExists(worktreePath), false);
                 assertEquals(await runGit(project.projectRoot, ["show-ref"]), refs);
                 assertEquals(await runGit(project.projectRoot, ["worktree", "list", "--porcelain"]), worktrees);
 
+                const entry = await findWorktreeRegistryEntryById(project.projectRoot, "rescued-attempt");
+                if (!entry) throw new Error("Missing rescue fixture attempt.");
+                assertEquals(await checkoutPlanLocations.recoverMissingExecutionCheckout(project.projectRoot, entry), {
+                    recovered: true,
+                    sourceRef: "refs/heads/rescue/saved-work",
+                });
                 const ui = makeUi([action]);
                 const options = await makeOptions(selected.plan, ui, project.projectRoot);
                 const resumedActions: Array<"continue" | "validate"> = [];

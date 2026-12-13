@@ -1,7 +1,6 @@
 import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
-import { executionRecoveryEvidence } from "@runwield/plans/execution-recovery-evidence";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments, type SelectableCheckoutPlan } from "@runwield/plans/checkout-plan-documents";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
@@ -9,13 +8,8 @@ import { projects } from "@runwield/projects";
 import { checkoutPlanAccess, PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
-import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import process from "node:process";
-import {
-    confirmMissingManagedProjectDirectory,
-    confirmProjectDirectory,
-    DirectoryStartupCanceled,
-} from "../../../tui/directory-warning.ts";
+import { confirmProjectDirectory, DirectoryStartupCanceled } from "../../../tui/directory-warning.ts";
 import {
     isEpicPlan,
     isProjectPlan,
@@ -74,11 +68,11 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { printCommandHelp } from "../help/index.ts";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
 import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
-import { discoverPlanDocumentRoot, resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { discoverPlanDocumentRoot, resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { resumePlanPublicationCleanup } from "@runwield/workflow/checkout-publication-cleanup";
 import type { CommandContext } from "../registry.ts";
 import type { UiAPI } from "../../../tui/api.ts";
-import { buildPlanRecoveryUserMessage, buildValidationRecoveryNotice } from "@runwield/workflow/decisions";
+import { buildPlanRecoveryUserMessage } from "@runwield/workflow/decisions";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { findPlanAssociatedSessions, verifyPlanAssociatedSession } from "@runwield/session-runtime/transcript";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
@@ -90,14 +84,23 @@ export { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
 
 type TransitionRecoveryRecord = TransitionReconciliation;
 
-async function finishSavedPublicationCleanup(projectRoot: string, uiAPI: UiAPI, planArg: string): Promise<boolean> {
-    const notices = await resumePlanPublicationCleanup(projectRoot, planArg);
+async function finishSavedPublicationCleanup(
+    projectRoot: string,
+    uiAPI: UiAPI,
+    planId: string,
+    attemptId: string,
+): Promise<boolean> {
+    const notices = await resumePlanPublicationCleanup(projectRoot, planId, attemptId);
     for (const notice of notices) {
         uiAPI.appendSystemMessage(
             buildPlanRecoveryUserMessage({ kind: "publication_cleanup_resumed", ...notice }),
             !notice.complete,
             "RunWield",
         );
+    }
+    if (!notices.length) {
+        uiAPI.appendSystemMessage("No matching publication cleanup record is available.", true, "RunWield");
+        return false;
     }
     return notices.every((notice) => notice.complete);
 }
@@ -132,7 +135,6 @@ export async function runLoadPlanCommand(
     let selectedPlan: SelectableCheckoutPlan | undefined;
     let planCatalog: SelectableCheckoutPlan[] | undefined;
     let [planArg] = parsedArgs._.map(String);
-    const explicitlyLoaded = Boolean(planArg);
     if (!planArg) {
         if (options.uiAPI) {
             const clearEditor = () => {
@@ -188,22 +190,9 @@ export async function runLoadPlanCommand(
         if (!(await confirmProjectDirectory(startupProjectRoot))) return;
         if (!(await confirmProjectDirectory(projects.checkout.primaryRoot(startupProjectRoot)))) return;
         if (!(await admitProjectWithIdentityChoice(startupProjectRoot))) return;
-        await prepareWorktreeRegistry(startupProjectRoot);
         const discovered = await discoverPlanDocumentRoot(startupProjectRoot, planArg);
-        if (
-            !(await (discovered.missingExecutionCheckout
-                ? confirmMissingManagedProjectDirectory(discovered.path)
-                : confirmProjectDirectory(discovered.path)))
-        )
-            return;
-        if (
-            discovered.missingExecutionCheckout &&
-            (await checkoutPlanAccess.continueMissingExecution(startupProjectRoot, planArg, () =>
-                runLoadPlanCommand(argv, options),
-            ))
-        )
-            return;
-        const startupResolved = await resolvePlanWithPrimaryRecovery(startupProjectRoot, planArg);
+        if (!(await confirmProjectDirectory(discovered.path))) return;
+        const startupResolved = await resolveSavedPlan(startupProjectRoot, planArg);
         if (!checkoutPlanAccess.capture()) {
             const selection = await checkoutPlanAccess.select(
                 startupProjectRoot,
@@ -215,7 +204,6 @@ export async function runLoadPlanCommand(
                     runLoadPlanCommand([startupResolved.plan.planName], options),
                 );
         }
-        if (!discovered.missingExecutionCheckout && !(await confirmProjectDirectory(discovered.path))) return;
         let startupPlan = startupResolved.plan;
         if (!startupPlan.attrs.planId) {
             const location = await checkoutPlanLocations.resolve(startupProjectRoot, startupPlan.planName);
@@ -344,7 +332,6 @@ export async function runLoadPlanCommand(
                     runSlicerAgent,
                     loadChildPlan,
                     session,
-                    reconcilePublication: explicitlyLoaded,
                     savedChildren: catalog.filter((candidate) => candidate.attrs.parentPlan === plan.planName),
                     runAction,
                 });
@@ -364,15 +351,8 @@ export async function runLoadPlanCommand(
               )
             : undefined;
         if (options.slashSurface !== "acp" && !(await admitProjectWithIdentityChoice(projectRoot))) return;
-        await prepareWorktreeRegistry(projectRoot);
         const discovered = options.slashSurface === "acp" ? null : await discoverPlanDocumentRoot(projectRoot, planArg);
-        if (
-            discovered &&
-            !(await (discovered.missingExecutionCheckout
-                ? confirmMissingManagedProjectDirectory(discovered.path)
-                : confirmProjectDirectory(discovered.path)))
-        )
-            return;
+        if (discovered && !(await confirmProjectDirectory(discovered.path))) return;
         if (pickerAccess) {
             skipRouterRestore = true;
             return await checkoutPlanAccess.withAccess(
@@ -382,7 +362,7 @@ export async function runLoadPlanCommand(
                 planArg,
             );
         }
-        const resolved = await resolvePlanWithPrimaryRecovery(projectRoot, planArg);
+        const resolved = await resolveSavedPlan(projectRoot, planArg);
         if (!checkoutPlanAccess.selectsPlan(resolved.plan.attrs.planId)) {
             const selection = await checkoutPlanAccess.select(
                 projectRoot,
@@ -396,21 +376,7 @@ export async function runLoadPlanCommand(
                 );
             }
         }
-        if (discovered && !discovered.missingExecutionCheckout && !(await confirmProjectDirectory(discovered.path)))
-            return;
         const plan = resolved.plan;
-        if (resolved.recoveredStatus) {
-            uiAPI.appendSystemMessage(
-                buildValidationRecoveryNotice({
-                    kind: "plan_status_restored",
-                    planName: plan.planName,
-                    from: resolved.recoveredStatus.from,
-                    to: resolved.recoveredStatus.to,
-                }),
-                false,
-                "RunWield",
-            );
-        }
         loadedPlanName = plan.planName;
         const rawStatus = getPlanContentStatus(plan.markdown);
         if (rawStatus !== undefined && !canonicalPlanStatus(rawStatus)) {
@@ -420,90 +386,6 @@ export async function runLoadPlanCommand(
                 "RunWield",
             );
             return;
-        }
-        if (plan.attrs.planId) {
-            try {
-                if (
-                    await executionRecoveryEvidence.reconcileRetainedRecreation(
-                        projectRoot,
-                        plan.planName,
-                        plan.attrs.planId,
-                    )
-                ) {
-                    const selection = await checkoutPlanAccess.select(projectRoot, plan.planName, plan.attrs.planId);
-                    if (!selection) throw new Error("The recovered Plan could not be reopened.");
-                    skipRouterRestore = true;
-                    return await checkoutPlanAccess.withAccess(projectRoot, selection, () =>
-                        runLoadPlanCommand([plan.planName], options, epicReview),
-                    );
-                }
-            } catch (error) {
-                uiAPI.appendSystemMessage(
-                    buildPlanRecoveryUserMessage({
-                        kind: "worktree_cleanup_result",
-                        failed: true,
-                        detail: error instanceof Error ? error.message : String(error),
-                    }),
-                    true,
-                    "RunWield",
-                );
-                return;
-            }
-        }
-        // Clear our own leftovers before doing anything with the Plan. An interrupted
-        // lifecycle operation blocks every later one, and the record is RunWield's
-        // bookkeeping, not the user's problem — so anything the repository proves is
-        // finished gets closed here and the load simply continues. Only what genuinely
-        // needs a decision is surfaced, and then with the command that resolves it.
-        try {
-            const healed = await transitionRecovery.reconcile(projectRoot, { planName: plan.planName });
-            unresolvedLifecycleRecords = healed.remaining;
-            if (healed.closed.length > 0) {
-                uiAPI.appendSystemMessage(
-                    `Cleared ${healed.closed.length} unfinished lifecycle record${
-                        healed.closed.length === 1 ? "" : "s"
-                    } for ${plan.planName} that the repository proves are already settled. Continuing.`,
-                    false,
-                    "RunWield",
-                );
-            }
-            for (const remaining of healed.remaining) {
-                uiAPI.appendSystemMessage(
-                    `${plan.planName} has an unfinished ${
-                        remaining.operation || "lifecycle operation"
-                    } that RunWield cannot confirm on its own: ${remaining.reason}. ` +
-                        `Lifecycle changes to this Plan stay blocked until it is resolved. ` +
-                        `Plan Recovery opens below with "Close the unfinished lifecycle record" as the first option; ` +
-                        `run \`${CLI_BIN} plans doctor\` first if you want to see the exact evidence that is missing.`,
-                    true,
-                    "RunWield",
-                );
-            }
-        } catch (healError) {
-            // Never let bookkeeping cleanup stop a Plan from loading.
-            uiAPI.appendSystemMessage(
-                `Could not check for unfinished lifecycle records: ${
-                    healError instanceof Error ? healError.message : String(healError)
-                }`,
-                true,
-                "RunWield",
-            );
-        }
-        const recordedAttempt = await resolveRecoveryWorktree(projectRoot, plan);
-        let cleanupPending = isPublicationCleanupPending(recordedAttempt?.publication);
-        if (recordedAttempt?.path && !cleanupPending) {
-            const executionPlan = await checkoutPlanDocuments
-                .open(recordedAttempt.path)
-                .load(plan.planName)
-                .catch(() => null);
-            if (executionPlan) {
-                plan.path = executionPlan.path;
-                plan.attrs = executionPlan.attrs;
-                plan.markdown = executionPlan.markdown;
-                plan.body = executionPlan.body;
-                plan.revision = executionPlan.revision;
-                plan.hasFrontMatter = true;
-            }
         }
         // Loading is the deliberate action that adopts a plain markdown file the user
         // wrote into docs/plans/. Reads elsewhere tolerate the missing Front Matter and
@@ -617,6 +499,41 @@ export async function runLoadPlanCommand(
             "RunWield",
         );
 
+        // Execution observations inform the recovery menu after the saved document opens.
+        try {
+            const inspected = await transitionRecovery.reconcile(projectRoot, {
+                planName: plan.planName,
+                apply: false,
+            });
+            unresolvedLifecycleRecords = inspected.remaining;
+            for (const remaining of unresolvedLifecycleRecords) {
+                uiAPI.appendSystemMessage(
+                    `${plan.planName} has an unfinished ${
+                        remaining.operation || "lifecycle operation"
+                    } that RunWield cannot confirm on its own: ${remaining.reason}. ` +
+                        `Lifecycle changes to this Plan stay blocked until it is resolved. ` +
+                        `Plan Recovery opens below with "Close the unfinished lifecycle record" as the first option; ` +
+                        `run \`${CLI_BIN} plans doctor\` first if you want to see the exact evidence that is missing.`,
+                    true,
+                    "RunWield",
+                );
+            }
+        } catch (healError) {
+            // Never let bookkeeping cleanup stop a Plan from loading.
+            uiAPI.appendSystemMessage(
+                `Could not check for unfinished lifecycle records: ${
+                    healError instanceof Error ? healError.message : String(healError)
+                }`,
+                true,
+                "RunWield",
+            );
+        }
+        const recordedAttempt = await resolveRecoveryWorktree(projectRoot, plan).catch((error: Error) => {
+            uiAPI.appendSystemMessage(`Could not inspect the saved execution: ${error.message}`, true, "RunWield");
+            return null;
+        });
+        let cleanupPending = isPublicationCleanupPending(recordedAttempt?.publication);
+
         // The Session keeps its current name until the user actually chooses to
         // continue work on this Plan. Selecting, viewing, or canceling must not
         // hydrate and rename a persisted Session; continuation actions call
@@ -723,7 +640,6 @@ export async function runLoadPlanCommand(
                 uiAPI,
                 runSlicerAgent,
                 loadChildPlan: loadAnotherPlan,
-                reconcilePublication: explicitlyLoaded,
                 session,
             }));
         if (epicResult === "architect_re_review") {
@@ -797,9 +713,9 @@ export async function runLoadPlanCommand(
             cleanupPending
         ) {
             uiAPI.appendSystemMessage(
-                cleanupPending || plan.attrs.status === "validated" || plan.attrs.status === "verified"
-                    ? "This plan is already verified."
-                    : "This plan is User Verified by user attestation.",
+                plan.attrs.status === "user_verified"
+                    ? "This plan is User Verified by user attestation."
+                    : `Saved Plan status: ${plan.attrs.status}. Opening this Plan does not check delivery.`,
                 false,
                 "RunWield",
             );
@@ -821,7 +737,10 @@ export async function runLoadPlanCommand(
                     return;
                 }
                 if (answer === "cleanup") {
-                    if (await finishSavedPublicationCleanup(projectRoot, uiAPI, plan.planName)) cleanupPending = false;
+                    if (!planId || !recordedAttempt?.id)
+                        throw new Error("Cleanup requires saved Plan and attempt IDs.");
+                    if (await finishSavedPublicationCleanup(projectRoot, uiAPI, planId, recordedAttempt.id))
+                        cleanupPending = false;
                     continue;
                 }
                 if (answer === "view") {

@@ -1,11 +1,20 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
+import { checkoutPlanPublication } from "@runwield/plans/checkout-publication";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import type { ValidationHostResume } from "@runwield/workflow/host-contract";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
+import { coverage } from "../../../../test-support/integration/workflow/testing/validation-host-fixture.ts";
 import {
     create as createPlanPackageFixture,
     packageFixture,
 } from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import {
+    legacyPlanFixturePath,
     recordPlanEvent,
     seedPlanState,
     seedPlan,
@@ -21,7 +30,10 @@ import {
     scriptedReviewer,
     type ReviewerCall,
 } from "../../../../test-support/integration/workflow/epic-integration-test-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import {
+    importCanonicalPlanFixture,
+    withRetainedPlanFixture,
+} from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
@@ -39,7 +51,12 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import {
+    assertEquals,
+    assertExists,
+    assertRejects,
+    assertStringIncludes,
+} from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import {
     fauxAssistantMessage,
@@ -61,8 +78,15 @@ import {
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { createPlanSessionSurface } from "./plan-session-surface.ts";
 import { discardWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
-import { addEntry, findById, listEntries, removeEntry, updateEntry } from "@runwield/project-runtime/test-fixtures";
-import { setCustomSetting } from "@runwield/pi-ai/settings";
+import {
+    addEntry,
+    findById,
+    listEntries,
+    pruneEntry,
+    removeEntry,
+    updateEntry,
+} from "@runwield/project-runtime/test-fixtures";
+import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { importPlans } from "@runwield/plans/plan-import";
@@ -223,6 +247,17 @@ async function prepareImplementedFollowUpPlan(
     return { planName: "follow-up", worktreePath, worktreeBranch: branch };
 }
 
+async function prepareImportedFollowUpPlan(projectRoot: string) {
+    const fixture = await withRetainedPlanFixture(projectRoot, () => prepareImplementedFollowUpPlan(projectRoot));
+    const source = legacyPlanFixturePath(projectRoot, fixture.planName);
+    assertEquals((await importCanonicalPlanFixture(projectRoot, source)).kind, "committed");
+    await fsRm(source);
+    await fsRm(legacyPlanFixturePath(fixture.worktreePath, fixture.planName));
+    await git(fixture.worktreePath, ["add", "-u"]);
+    await git(fixture.worktreePath, ["commit", "-m", "Remove the checkout Plan"]);
+    return fixture;
+}
+
 async function prepareValidatedPublicationPlan(
     projectRoot: string,
     planName = "published-session-context",
@@ -290,7 +325,7 @@ async function assertImplementedFollowUpRebindsFromAgent(initialAgentName: strin
     await withRuntimeCommandFixture(
         `runwield-load-plan-follow-up-${initialAgentName}-`,
         async ({ projectRoot, setModelResponseFactory }) => {
-            const fixture = await prepareImplementedFollowUpPlan(projectRoot);
+            const fixture = await prepareImportedFollowUpPlan(projectRoot);
             const { runtime, sessionId } = await createRuntime(projectRoot, initialAgentName);
             const ui = makeUi(["follow_up"]);
             let replacementId = "";
@@ -345,7 +380,7 @@ test("load-plan follow-up replaces the TUI Session with one rooted in the execut
     await withRuntimeCommandFixture(
         "runwield-load-plan-follow-up-replacement-",
         async ({ projectRoot, setModelResponseFactory }) => {
-            const fixture = await prepareImplementedFollowUpPlan(projectRoot);
+            const fixture = await prepareImportedFollowUpPlan(projectRoot);
             const { runtime, sessionId } = await createRuntime(projectRoot, "planner");
             const ui = makeUi(["follow_up"]);
             let replacementId = "";
@@ -703,7 +738,7 @@ test("load-plan resumes an older retained release draft before its unnamed Epic 
 });
 
 for (const branchParent of ["missing", "foreign"] as const) {
-    test(`load-plan rejects a legacy release child when the published branch Epic is ${branchParent}`, async () => {
+    test(`Retained child lookup rejects a release child when the published Epic is ${branchParent}`, async () => {
         await withRuntimeCommandFixture("runwield-legacy-release-ownership-", async () => {
             const root = await recoverableArchiveFixture.checkout();
             await withRetainedPlanFixture(root, async () => {
@@ -739,32 +774,22 @@ for (const branchParent of ["missing", "foreign"] as const) {
                 });
                 const path = await seedPlan(root, name, "# Retained release-specific Plan", child);
                 const before = await fsReadFile(path, "utf8");
-                const { runtime, sessionId } = await createRuntime(root);
-                try {
-                    await assertRejects(
-                        () =>
-                            runLoadPlanCommand([name], {
-                                sessionRuntime: runtime,
-                                sessionId,
-                                uiAPI: makeUi(["cancel"]).uiAPI,
-                            }),
-                        PlanAccessMismatchError,
-                        "different or unverified Epic identity",
-                    );
-                    assertEquals(await fsReadFile(path, "utf8"), before);
-                    assertEquals(await git(root, ["rev-parse", branch]), head);
-                    assertEquals((await listEntries(root)).length, 0);
-                } finally {
-                    runtime.closeAllSessions();
-                }
+                await assertRejects(
+                    () => checkoutPlanLocations.inspect(root, name),
+                    PlanAccessMismatchError,
+                    "different or unverified Epic identity",
+                );
+                assertEquals(await fsReadFile(path, "utf8"), before);
+                assertEquals(await git(root, ["rev-parse", branch]), head);
+                assertEquals(await listEntries(root), []);
             });
         });
     });
 }
 
 for (const scenario of ["explicit opt-out", "older saved target", "distinct independent child"] as const) {
-    test(`load-plan follows a published Epic child name by identity: ${scenario}`, async () => {
-        await withRuntimeCommandFixture("runwield-retained-child-rename-", async ({ setModelResponseFactory }) => {
+    test(`Retained child preparation follows the published name by identity: ${scenario}`, async () => {
+        await withRuntimeCommandFixture("runwield-retained-child-rename-", async () => {
             const root = await recoverableArchiveFixture.checkout();
             await withRetainedPlanFixture(root, async () => {
                 const epic = "family";
@@ -813,55 +838,36 @@ for (const scenario of ["explicit opt-out", "older saved target", "distinct inde
                     delivery?.children.map(({ name }) => name).sort(),
                     independent ? [newName, oldName] : [newName],
                 );
-                setModelResponseFactory(() => fauxAssistantMessage(fauxText("The Plan is open.")));
-                const open = async (name: string) => {
-                    process.chdir(root);
-                    const { runtime, sessionId } = await createRuntime(root);
-                    try {
-                        await runLoadPlanCommand([name], {
-                            sessionRuntime: runtime,
-                            sessionId,
-                            uiAPI: makeUi(["resume"]).uiAPI,
-                        });
-                    } finally {
-                        runtime.closeAllSessions();
-                    }
-                };
-                try {
-                    if (independent) {
-                        await open(oldName);
-                        const [legacy] = await listEntries(root);
-                        assertEquals([legacy?.planName, legacy?.baseBranch], [oldName, "release"]);
-                        assertStringIncludes(
-                            await fsReadFile(join(legacy.path, "docs/plans", `${oldName}.md`), "utf8"),
-                            localProse,
-                        );
-                    } else {
-                        await assertRejects(() => open(oldName), PlanAccessMismatchError, `now named ${newName}`);
-                        assertEquals(await listEntries(root), []);
-                        assertEquals(
-                            (await git(root, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)?.length,
-                            1,
-                        );
-                    }
-                    assertEquals(await fsReadFile(oldPath, "utf8"), before);
-                    assertEquals(await git(root, ["rev-parse", "release"]), release);
-                    await open(newName);
-                    const current = (await listEntries(root)).find(({ planName }) => planName === newName);
-                    if (!current) throw new Error("The current published child has no planning worktree.");
-                    assertEquals(current.baseBranch, branch);
-                    assertEquals(current.baseCommit, publishedHead);
-                    assertStringIncludes(
-                        await fsReadFile(join(current.path, "docs/plans", `${newName}.md`), "utf8"),
-                        currentProse,
-                    );
+                const prepare = (planName: string) => checkoutPlanning.prepareSession({ projectRoot: root, planName });
+                if (independent) {
+                    const legacy = await prepare(oldName);
+                    const [entry] = await listEntries(root);
+                    assertEquals([entry?.planName, entry?.baseBranch], [oldName, "release"]);
+                    assertEquals(legacy.documentRoot, entry.path);
+                    assertEquals(legacy.plan?.attrs.planId, planId);
+                    assertStringIncludes(legacy.plan?.body || "", localProse);
+                } else {
+                    await assertRejects(() => prepare(oldName), PlanAccessMismatchError, `now named ${newName}`);
+                    assertEquals(await listEntries(root), []);
                     assertEquals(
-                        (await listEntries(root)).map(({ planName }) => planName).sort(),
-                        independent ? [newName, oldName] : [newName],
+                        (await git(root, ["worktree", "list", "--porcelain"])).match(/^worktree /gm)?.length,
+                        1,
                     );
-                } finally {
-                    process.chdir(root);
                 }
+                assertEquals(await fsReadFile(oldPath, "utf8"), before);
+                assertEquals(await git(root, ["rev-parse", "release"]), release);
+                const prepared = await prepare(newName);
+                const current = (await listEntries(root)).find(({ planName }) => planName === newName);
+                assertExists(current, "The current published child has no planning worktree.");
+                assertEquals(current.baseBranch, branch);
+                assertEquals(current.baseCommit, publishedHead);
+                assertEquals(prepared.documentRoot, current.path);
+                assertEquals(prepared.plan?.attrs.planId, independent ? "different-published-child" : planId);
+                assertStringIncludes(prepared.plan?.body || "", currentProse);
+                assertEquals(
+                    (await listEntries(root)).map(({ planName }) => planName).sort(),
+                    independent ? [newName, oldName] : [newName],
+                );
             });
         });
     });
@@ -949,90 +955,169 @@ test("load-plan archives a verified Plan through the real Plan store", async () 
     });
 });
 
-test("load-plan offers lifecycle actions for a validated Plan already published to its target branch", async () => {
-    await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
-        return await withRetainedPlanFixture(projectRoot, async () => {
-            await git(projectRoot, ["init", "-b", "main"]);
-            await git(projectRoot, ["config", "user.email", "tests@example.com"]);
-            await git(projectRoot, ["config", "user.name", "RunWield Tests"]);
-            await git(projectRoot, ["commit", "--allow-empty", "-m", "fixture baseline"]);
-            const executionCommit = await git(projectRoot, ["rev-parse", "HEAD"]);
-            await writePlan(projectRoot, "published", {
-                planId: "published-plan",
-                status: "validated",
-                targetBranch: "main",
-                executionMode: "worktree",
-                deliveryEvidence: {
-                    version: 1,
-                    mode: "worktree_merge",
-                    executionCommit,
-                    targetBranch: "main",
-                    targetHeadBeforeMerge: executionCommit,
-                },
+for (const classification of ["PLANNED_CHANGE", "PROJECT"] as const) {
+    test(`loading a reviewed ${classification} with a contained candidate does not settle publication`, async () => {
+        await withRuntimeCommandFixture("runwield-load-unsettled-", async () => {
+            const fixture = await packageFixture();
+            let closeSession: (() => void) | undefined;
+            try {
+                const { root, identity } = fixture;
+                const branch = await git(root, ["branch", "--show-current"]);
+                const commit = await git(root, ["rev-parse", "HEAD"]);
+                await createPlanPackageFixture(identity, {
+                    name: "unsettled",
+                    definition: {
+                        classification,
+                        status: "reviewed",
+                        targetBranch: branch,
+                        ...(classification === "PROJECT"
+                            ? { epicDeliveryTargetBranch: branch }
+                            : { executionAgent: "engineer", collaborationRecommendation: "autonomous" }),
+                    },
+                });
+                const documents = checkoutPlanDocuments.open(root);
+                const reviewed = await documents.resolve("unsettled");
+                const evidence: Partial<PlanFrontMatterInput> =
+                    classification === "PROJECT"
+                        ? { validatedCommit: commit }
+                        : {
+                              deliveryEvidence: {
+                                  version: 1,
+                                  mode: "worktree_merge",
+                                  executionCommit: commit,
+                                  targetBranch: branch,
+                                  targetHeadBeforeMerge: commit,
+                              },
+                          };
+                await seedPlanState(root, "unsettled", evidence, reviewed.attrs, {
+                    expectedRevision: reviewed.revision,
+                });
+                const before = await documents.resolve("unsettled");
+                assertEquals(
+                    classification === "PROJECT" ? before.attrs.validatedCommit : before.attrs.deliveryEvidence,
+                    classification === "PROJECT" ? commit : evidence.deliveryEvidence,
+                );
+                const { runtime, sessionId } = await createRuntime(root);
+                closeSession = () => runtime.closeAllSessions();
+                const ui = makeUi(["cancel"]);
+                await runLoadPlanCommand(["unsettled"], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+                assertStringIncludes(ui.messages.join("\n"), "Status: reviewed");
+                assertEquals((await documents.resolve("unsettled")).revision, before.revision);
+                assertEquals(
+                    ui.promptOptions[0]?.some(
+                        ({ value }) => value === (classification === "PROJECT" ? "resume_publication" : "validate"),
+                    ),
+                    true,
+                );
+                assertEquals(await git(root, ["rev-parse", branch]), commit);
+            } finally {
+                closeSession?.();
+                await fixture.cleanup();
+            }
+        });
+    });
+}
+
+async function verifyPlanForArchive(projectRoot: string, planName: string, hasGit: boolean): Promise<string> {
+    if (hasGit) {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await git(projectRoot, ["config", "user.email", "tests@example.com"]);
+        await git(projectRoot, ["config", "user.name", "RunWield Tests"]);
+    } else {
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
+    }
+    setExactProjectCustomSetting("verification_command", "test -f result.txt", projectRoot);
+    setExactProjectCustomSetting("codereview", "none", projectRoot);
+    await setCustomSetting("workRecords", { autoGenerateOnPlanCompletion: false }, "project", projectRoot);
+    if (hasGit) {
+        await git(projectRoot, ["add", "."]);
+        await git(projectRoot, ["commit", "-m", "Save verification settings"]);
+    }
+    const planId = `${planName}-plan`;
+    await writePlan(projectRoot, planName, {
+        planId,
+        status: "draft",
+        executionAgent: "engineer",
+        collaborationRecommendation: "autonomous",
+        ...(hasGit && { targetBranch: "main" }),
+    });
+    return await checkoutPlanAccess.withWorkflow(projectRoot, planName, async () => {
+        await recordPlanEvent({ cwd: projectRoot, planName, event: "review_approved", currentStatus: "draft" });
+        await recordPlanEvent({ cwd: projectRoot, planName, event: "readiness_passed", currentStatus: "approved" });
+        const ready = await checkoutPlanDocuments.open(projectRoot).resolve(planName);
+        const workflow = await startActiveExecutionWorkflow({
+            cwd: projectRoot,
+            planName,
+            currentStatus: "ready_for_work",
+            triageMeta: ready.attrs,
+        });
+        assertExists(workflow.executionCwd);
+        await fsWriteFile(join(workflow.executionCwd, "result.txt"), "Verified change\n");
+        const planWorkflow = await openCheckoutWorkflow({ cwd: projectRoot, planName, planId });
+        const attemptId = workflow.packageAttemptId || workflow.worktreeId;
+        assertExists(attemptId);
+        const attempt = await planWorkflow.resumeAttempt({ attemptId });
+        await attempt.acceptCompletion({});
+        let hostResume: ValidationHostResume | undefined;
+        for (let turn = 0; turn < 8; turn++) {
+            const result = await runValidationAttempt({
+                projectRoot,
+                planName,
+                runtime: { kind: "host" },
+                hostResume,
             });
-            await git(projectRoot, ["add", "docs/plans/published.md"]);
-            await git(projectRoot, ["commit", "-m", "Publish validated Plan"]);
-            // Completed Plans must remain usable after all controller bookkeeping is lost.
-            await fsRm(join(resolveProjectRuntimeLayout(projectRoot).primary.internalRoot, "controller"), {
-                recursive: true,
-            });
+            if (result.kind === "verified") return attemptId;
+            const request = result.kind === "host_request" ? result.hostRequest : undefined;
+            if (request?.kind !== "reviewer")
+                throw new Error(`Unexpected validation result: ${JSON.stringify(result)}`);
+            hostResume = {
+                kind: "reviewer",
+                identity: request.identity,
+                outcome: { approved: true },
+                coverage: coverage(request),
+            };
+        }
+        throw new Error("Workflow Validation did not finish.");
+    });
+}
+
+for (const hasGit of [true, false]) {
+    test(`load-plan archives a verified Plan after ${hasGit ? "Git publication" : "non-Git in-place validation"}`, async () => {
+        await withRuntimeCommandFixture("runwield-load-plan-completed-", async ({ projectRoot }) => {
+            const planName = "finished";
+            const attemptId = await verifyPlanForArchive(projectRoot, planName, hasGit);
+            const controller = join(resolveProjectRuntimeLayout(projectRoot).primary.internalRoot, "controller");
+            await fsRm(controller, { recursive: true, force: true });
+            const documents = checkoutPlanDocuments.open(projectRoot);
+            const verified = await documents.resolve(planName);
+            assertEquals(verified.attrs.status, "verified");
+            assertEquals(verified.attrs.deliveryEvidence?.mode, hasGit ? "worktree_merge" : "non_git_in_place");
+            const receipt = await checkoutPlanPublication.readReference(projectRoot, planName, verified.attrs.planId);
+            assertEquals(receipt?.attemptId, attemptId);
+            assertEquals(await pathExists(join(projectRoot, "docs/plans", `${planName}.md`)), false);
+            if (hasGit) assertEquals(await git(projectRoot, ["show", "main:result.txt"]), "Verified change");
+            else assertEquals(await fsReadFile(join(projectRoot, "result.txt"), "utf8"), "Verified change\n");
+
             const { runtime, sessionId } = await createRuntime(projectRoot);
             const ui = makeUi(["archive"]);
             try {
-                await runLoadPlanCommand(["published"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: ui.uiAPI,
-                    editor: ui.editor,
-                });
+                await runLoadPlanCommand([planName], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
                 await waitForArchive(ui);
-
-                assertEquals(ui.prompts.includes("What would you like to do?"), true);
-                assertEquals(await checkoutPlanDocuments.open(projectRoot).load("published"), null);
-                assertEquals(
-                    (await checkoutPlanDocuments.open(projectRoot).archived("published"))?.attrs.archivedFromStatus,
-                    "verified",
+                assertEquals(ui.prompts[0], "What would you like to do?");
+                assertStringIncludes(
+                    ui.messages.join("\n"),
+                    "Saved Plan status: verified. Opening this Plan does not check delivery.",
                 );
+                assertEquals(await documents.load(planName), null);
+                const archived = await documents.archived(planName);
+                assertEquals(archived?.attrs.archivedFromStatus, "verified");
+                assertEquals(archived?.body, verified.body);
             } finally {
                 runtime.closeAllSessions();
             }
         });
     });
-});
-
-test("load-plan offers completed actions for a validated non-Git Plan without controller state", async () => {
-    await withRuntimeCommandFixture("runwield-load-plan-non-git-completed-", async ({ projectRoot }) => {
-        return await withRetainedPlanFixture(projectRoot, async () => {
-            await writePlan(projectRoot, "finished", { status: "validated" });
-            await fsRm(join(resolveProjectRuntimeLayout(projectRoot).primary.internalRoot, "controller"), {
-                recursive: true,
-            }).catch((error) => {
-                if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-            });
-            const { runtime, sessionId } = await createRuntime(projectRoot);
-            const ui = makeUi(["archive"]);
-            try {
-                await runLoadPlanCommand(["finished"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: ui.uiAPI,
-                    editor: ui.editor,
-                });
-                await waitForArchive(ui);
-                assertEquals(
-                    ui.prompts.some((prompt) => prompt.startsWith("Plan recovery")),
-                    false,
-                );
-                assertEquals(
-                    (await checkoutPlanDocuments.open(projectRoot).archived("finished"))?.attrs.archivedFromStatus,
-                    "verified",
-                );
-            } finally {
-                runtime.closeAllSessions();
-            }
-        });
-    });
-});
+}
 
 test("load-plan resumes publication, removes the worktree, and leaves Engineer in the primary checkout", async () => {
     await withRuntimeCommandFixture(
@@ -2903,6 +2988,43 @@ test("load-plan recovery rejects replaced worktree registry evidence before muta
     });
 });
 
+for (const action of ["abandon", "reset"] as const) {
+    test(`load-plan ${action} leaves a same-name replacement untouched if the attempt changes during confirmation`, async () => {
+        await withRuntimeCommandFixture("runwield-imported-recovery-replaced-", async ({ projectRoot }) => {
+            const fixture = await prepareImportedFollowUpPlan(projectRoot);
+            const original = await findById(projectRoot, "follow-up-worktree");
+            assertExists(original);
+            const replacement = { ...original, id: "replacement-attempt" };
+            const before = await checkoutPlanDocuments.open(projectRoot).resolve(fixture.planName);
+            const refs = await git(projectRoot, ["show-ref"]);
+            const { runtime, sessionId } = await createRuntime(projectRoot);
+            const ui = makeUi([action, "confirm", "cancel"]);
+            const promptSelect = ui.uiAPI.promptSelect;
+            ui.uiAPI.promptSelect = async (title, options) => {
+                if (options.some(({ value }) => value === "confirm")) {
+                    await pruneEntry(projectRoot, original.id);
+                    await addEntry(projectRoot, replacement);
+                }
+                return await promptSelect(title, options);
+            };
+            try {
+                await runLoadPlanCommand([fixture.planName], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+                assertStringIncludes(ui.messages.join("\n"), "The confirmed recovery attempt changed.");
+                assertEquals(await pathExists(fixture.worktreePath), true);
+                assertEquals(await git(projectRoot, ["show-ref"]), refs);
+                assertEquals(await findById(projectRoot, replacement.id), replacement);
+                assertEquals(await findById(projectRoot, original.id), null);
+                assertEquals(
+                    (await checkoutPlanDocuments.open(projectRoot).resolve(fixture.planName)).revision,
+                    before.revision,
+                );
+            } finally {
+                runtime.closeAllSessions();
+            }
+        });
+    });
+}
+
 test("load-plan enters real recovery for a failed Plan and cancellation preserves it", async () => {
     await withRuntimeCommandFixture("runwield-load-plan-command-", async ({ projectRoot }) => {
         await writePlan(projectRoot, "failed", {
@@ -3173,7 +3295,7 @@ test("activateForPlan renames the Session exactly once across repeated continuat
 
 test("load-plan abandon names a rescue branch and cleanup can be retried after merging it", async () => {
     await withRuntimeCommandFixture("runwield-discard-rescue-", async ({ projectRoot }) => {
-        const attempt = await prepareImplementedFollowUpPlan(projectRoot);
+        const attempt = await prepareImportedFollowUpPlan(projectRoot);
         await fsWriteFile(`${attempt.worktreePath}/rescue.txt`, "keep this work\n");
         await git(attempt.worktreePath, ["add", "rescue.txt"]);
         await git(attempt.worktreePath, ["commit", "-m", "unique work"]);
@@ -3594,62 +3716,70 @@ for (const attrs of [
     });
 }
 
-test("Epic send-back uses the registered ready parent instead of a stale primary draft", async () => {
+test("Epic send-back reopens the saved parent and leaves both checkout copies unchanged", async () => {
     await withRuntimeCommandFixture("epic-send-back-authority-", async ({ projectRoot, setModelResponseFactory }) => {
         await git(projectRoot, ["init", "-b", "main"]);
         await git(projectRoot, ["config", "user.email", "tests@example.com"]);
         await git(projectRoot, ["config", "user.name", "RunWield Tests"]);
-        return await withRetainedPlanFixture(projectRoot, async () => {
-            await fsWriteFile(`${projectRoot}/.gitignore`, ".wld/internal/\n");
-            await writePlan(projectRoot, "epic", {
-                planId: "parent",
-                classification: "PROJECT",
-                status: "draft",
-                targetBranch: "epic/epic",
-                deliveryBranch: "main",
-            });
+        const parent = {
+            planId: "parent",
+            classification: "PROJECT",
+            targetBranch: "epic/epic",
+            deliveryBranch: "main",
+        } as const;
+        const primaryPath = join(projectRoot, "docs/plans/epic.md");
+        const worktreePath = await withRetainedPlanFixture(projectRoot, async () => {
+            await fsWriteFile(join(projectRoot, ".gitignore"), ".wld/internal/\n");
+            await writePlan(projectRoot, "epic", { ...parent, status: "draft" }, "# Stale primary draft\n");
             await git(projectRoot, ["add", "."]);
             await git(projectRoot, ["commit", "-m", "Primary draft"]);
             await git(projectRoot, ["branch", "epic/epic"]);
             const location = await checkoutPlanning.prepareSession({ projectRoot, planName: "epic" });
             assertEquals(location.documentRoot === projectRoot, false);
-            const saved = await checkoutPlanDocuments.open(location.documentRoot).load("epic");
-            if (!saved) throw new Error("Registered parent missing");
+            assertExists(location.plan);
             await seedPlan(
                 location.documentRoot,
                 "epic",
-                "# Authoritative Epic\n",
-                { ...saved.attrs, status: "ready_for_decomposition" },
-                { expectedRevision: saved.revision },
+                "# Stale planning draft\n",
+                { ...location.plan.attrs, status: "draft" },
+                { expectedRevision: location.plan.revision },
             );
-            const primaryBefore = await fsReadFile(`${projectRoot}/docs/plans/epic.md`, "utf8");
-            const { runtime, sessionId } = await createRuntime(projectRoot);
-            let modelCwd = "";
-            let statusAtTurn = "";
-            setModelResponseFactory(async () => {
-                modelCwd = runtime.getSessionSnapshot(sessionId)?.cwd || "";
-                statusAtTurn = (await checkoutPlanDocuments.open(modelCwd).load("epic"))?.attrs.status || "";
-                return fauxAssistantMessage(fauxText("Discuss the authoritative Epic."));
-            });
-            runtime.setInteractionAdapter(sessionId, {
-                requestInteraction: () => {
-                    throw new Error("Review must not open first");
-                },
-            });
-            const ui = makeUi(["architect_re_review"]);
-            try {
-                await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
-                assertEquals(modelCwd, location.documentRoot);
-                assertEquals(statusAtTurn, "draft");
-                assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "architect");
-                assertEquals(await fsReadFile(`${projectRoot}/docs/plans/epic.md`, "utf8"), primaryBefore);
-                assertEquals(
-                    (await checkoutPlanDocuments.open(location.documentRoot).load("epic"))?.body,
-                    "# Authoritative Epic\n",
-                );
-            } finally {
-                runtime.closeAllSessions();
-            }
+            return location.documentRoot;
         });
+        const checkoutPath = join(worktreePath, "docs/plans/epic.md");
+        const checkoutState = async () => ({
+            primary: await fsReadFile(primaryPath, "utf8"),
+            planning: await fsReadFile(checkoutPath, "utf8"),
+            entries: await listEntries(projectRoot),
+            refs: await git(projectRoot, ["show-ref"]),
+        });
+        const body = "# Saved Epic scope\n";
+        await writePlan(projectRoot, "epic", { ...parent, status: "ready_for_decomposition" }, body);
+        const before = await checkoutState();
+        const { runtime, sessionId } = await createRuntime(projectRoot);
+        const turns: Array<{ cwd?: string; status?: string; body?: string }> = [];
+        setModelResponseFactory(async () => {
+            const cwd = runtime.getSessionSnapshot(sessionId)?.cwd;
+            const saved = await checkoutPlanDocuments.open(projectRoot).resolve("epic");
+            turns.push({ cwd, status: saved.attrs.status, body: saved.body });
+            return fauxAssistantMessage(fauxText("Discuss the saved Epic."));
+        });
+        runtime.setInteractionAdapter(sessionId, {
+            requestInteraction: () => {
+                throw new Error("Review must not open first");
+            },
+        });
+        const ui = makeUi(["architect_re_review"]);
+        try {
+            await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+            assertEquals(turns, [{ cwd: await fsRealpath(projectRoot), status: "draft", body }]);
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.activeAgent, "architect");
+            assertEquals(await checkoutState(), before);
+            const reopened = await checkoutPlanDocuments.open(worktreePath).resolve("epic");
+            assertEquals(reopened.attrs.status, "draft");
+            assertEquals(reopened.body, body);
+        } finally {
+            runtime.closeAllSessions();
+        }
     });
 });

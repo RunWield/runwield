@@ -54,7 +54,7 @@ import type {
 } from "./project-plan-catalog.ts";
 import { listPlanPackageHeaders } from "./package-storage.ts";
 import { projectPlanCatalogFields, projectPlanDocumentFields, projectPlanFiles } from "./project-plan-files.ts";
-import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
+import { currentPackageProject } from "./project-workflow-scope.ts";
 import {
     PlanAccessMismatchError,
     PlanNotFoundError,
@@ -112,7 +112,7 @@ export async function listPlans(cwd: string): Promise<Array<PlanListEntry>> {
  */
 async function listPlansInProject(cwd: string): Promise<Array<PlanListEntry>> {
     const owner = currentPackageProject();
-    if (owner) return await projectPlanFiles.forOwner(owner).listWorkflowPlans(currentPackageSelection());
+    if (owner) return await projectPlanFiles.forOwner(owner).listWorkflowPlans();
     return await listPlansWithTargetChildren(cwd, null);
 }
 

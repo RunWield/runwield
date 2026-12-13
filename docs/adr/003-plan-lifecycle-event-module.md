@@ -8,8 +8,9 @@ status: accepted
 
 Ordinary local and manual-SSH Plan and Work Record access now uses the executing account's personal Project store
 under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project catalog authority is separate from
-revision-checked workflow selection. Explicit import preserves original execution ownership until publication is proven
-or the user deliberately abandons the attempt; it never starts a replacement attempt or weakens publication evidence.
+revision-checked execution admission. Imported and newly authored Plans use the same live package before and after
+execution. Import preserves original execution ownership until proven publication and cleanup or deliberate abandonment;
+opening or editing the Plan does not admit or replace the attempt.
 Session bundle authority and managed-remote personal ownership retain their existing contracts.
 
 ## Product constraints
@@ -36,19 +37,16 @@ repository facts before proceeding; never guess success, blindly replay
 uncertain Git operations, or claim a rollback that did not occur. A failed
 transition remains an intermediate workflow condition.
 
-Metadata transitions compare front matter identity and preserve the latest
-user-written body. Writers that replace the body still compare the whole file to
-prevent overwriting concurrent edits. A compensating transition may restore only
-its owned front matter onto the latest body. Details live in the
-[Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption).
+Metadata transitions check the package generation and leave live Markdown unchanged. Edits that replace prose check
+the observed document revision. Compensation restores only owned metadata; it does not restore older prose. Details
+live in the [Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption).
 
-Explicitly admitted canonical packages use those same event and review rules, with definition and controller metadata
-committed together beside the documents. Immutable input and complex-controller references preserve the evidence used
-by an action. Package metadata compensation never restores document bytes. The package owner takes catalog and sorted
-Plan-ID native locks before repository/attempt locks, with nested writes reusing ownership. A package-wide attempt
-binding prevents two linked clones from creating competing unfinished executions; the recorded repository registry
-continues to own physical Git facts. Neither a path nor a matching name admits package authority. This bounded internal
-path does not change ordinary public selection or the publication decision in ADR-016.
+Definition and controller metadata commit together beside the documents. Immutable inputs preserve the version used
+by the action. The package owner takes catalog and sorted Plan-ID locks before repository and attempt locks. Deliberate
+preparation transfers the current verified legacy controller once under the original locks and records completion even
+for empty state. The package-wide binding prevents linked clones from starting competing attempts. The recorded
+execution registry still owns physical Git facts. Settlement cannot replace live prose; delivery proof follows
+[ADR-015](015-proof-bearing-publication-state-machine.md).
 
 Diagnostics must inspect malformed stores without first requiring the invariants
 they diagnose. Retain per-item facts and corruption details; a migration must

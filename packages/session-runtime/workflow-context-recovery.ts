@@ -4,81 +4,96 @@ import {
     type ActiveExecutionWorkflow,
 } from "@runwield/workflow/state";
 import type { WorkflowContext } from "./workflow-context-session.ts";
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { parseProjectId, type ProjectIdentity } from "@runwield/projects";
+import { parseProjectId, projects, type ProjectIdentity } from "@runwield/projects";
 
-// Legacy transcripts lack accepted progress. Reconcile only confirmed same-Plan delivery,
-// including after a metadata-only activation; neither Plan nor transcript is rewritten.
+/** Check delivery for the attempt saved in the Session, never a replacement found by Plan ID. */
+async function confirmRecordedDelivery(
+    cwd: string,
+    projectId: string,
+    planId: string,
+    workflow: ActiveExecutionWorkflow | null | undefined,
+) {
+    const attemptId = recordedExecutionAttemptId(workflow);
+    if (!workflow || workflow.triageMeta?.planId !== planId || !attemptId) return false;
+    return await withProjectRuntimeReadScope(async () => {
+        try {
+            const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
+            const transitions = await transitionRecovery.reconcile(cwd, { planName: workflow.planName, apply: false });
+            if (transitions.remaining.length) return false;
+            if (await confirmExecutionDelivery(cwd, projectId, workflow)) return true;
+            if (workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace || workflow.inPlaceAttemptId)
+                return false;
+
+            const checkout = projects.checkout.inspect(cwd);
+            if (checkout.kind !== "existing" || checkout.identity.projectId !== projectId) return false;
+            const { openPublication } = await import("@runwield/workflow/publication-runtime");
+            const owner = openPublication(checkout.identity.checkoutRoot);
+            const record = await owner.attempt(attemptId).load();
+            if (record?.attemptId !== attemptId || record.planId !== planId || record.revalidation) return false;
+            return await owner.resume(record).confirmDelivery();
+        } catch {
+            return false;
+        }
+    });
+}
+
+/** Legacy transcripts may lack progress even when a saved attempt has a current delivery receipt. */
 export async function reconcileLegacyCompletion(
     cwd: string,
+    projectId: string,
     context: WorkflowContext | null,
+    workflow: ActiveExecutionWorkflow | null | undefined,
 ): Promise<WorkflowContext | null> {
     if (!context?.planId || context.validationProgress || context.status === "verified") return context;
-    const result = await loadPlanActionEvidence(cwd, context.planId);
-    return result.kind === "success" && result.evidence.status === "verified"
-        ? { ...context, status: "verified", planName: result.evidence.planName }
+    return (await confirmRecordedDelivery(cwd, projectId, context.planId, workflow))
+        ? { ...context, status: "verified" }
         : context;
 }
 
-/** Reconnect projects remote authority into memory. It never resumes a workflow or writes its evidence. */
+/** Reconnect displays the saved Plan status and confirms completion separately. */
 export async function reconcileRemoteWorkflow(
     cwd: string,
+    projectId: string,
     context: WorkflowContext | null,
+    workflow: ActiveExecutionWorkflow | null | undefined,
 ): Promise<WorkflowContext | null> {
-    if (!context?.planId || !context.validationProgress || context.validationProgress.outcome === "verified")
-        return await reconcileLegacyCompletion(cwd, context);
-    if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
-    return await withProjectRuntimeReadScope(async () => {
-        const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
-        const { readCheckoutWorktrees } = await import("@runwield/project-runtime/retained-worktrees");
-        const { openPublication } = await import("@runwield/workflow/publication-runtime");
-        let verified = false;
-        let status = context.status;
-        try {
-            const transitions = await transitionRecovery.reconcile(cwd, {
-                planName: context.planName || undefined,
-                apply: false,
-            });
-            const plan = await loadPlanActionEvidence(cwd, context.planId!);
-            const attempts = (await readCheckoutWorktrees(cwd)).filter((entry) => entry.planId === context.planId);
-            const publication =
-                attempts.length === 1 && attempts[0].publication
-                    ? await openPublication(cwd).resume(attempts[0].publication).reconcile({ apply: false })
-                    : null;
-            if (plan.kind === "success") status = plan.evidence.status;
-            verified =
-                transitions.remaining.length === 0 &&
-                ((plan.kind === "success" && plan.evidence.status === "verified") ||
-                    publication?.phase === "publication_verified" ||
-                    publication?.phase === "cleanup_complete");
-        } catch {
-            // No permission to infer a result from absent or contradictory evidence.
-        }
-        return {
-            ...context,
-            status: verified ? "verified" : status,
-            validationProgress: verified
-                ? completeValidationProgress(
-                      {
-                          ...context.validationProgress!,
-                          checks: {
-                              ...context.validationProgress!.checks,
-                              merge: context.validationProgress!.kind === "workflow" ? "passed" : "skipped",
-                          },
+    if (!context?.planId || !context.validationProgress)
+        return await reconcileLegacyCompletion(cwd, projectId, context, workflow);
+    const { planId, validationProgress } = context;
+    if (!["running", "paused"].includes(validationProgress.outcome)) return context;
+    let status = context.status;
+    try {
+        const plan = await checkoutPlanDocuments.open(cwd).byId(planId);
+        status = plan.attrs.status;
+    } catch {
+        // Preserve the displayed status if the saved Plan cannot be read.
+    }
+    const verified = await confirmRecordedDelivery(cwd, projectId, planId, workflow);
+    return {
+        ...context,
+        status: verified ? "verified" : status,
+        validationProgress: verified
+            ? completeValidationProgress(
+                  {
+                      ...validationProgress,
+                      checks: {
+                          ...validationProgress.checks,
+                          merge: validationProgress.kind === "workflow" ? "passed" : "skipped",
                       },
-                      true,
-                      "Publication confirmed from remote delivery evidence. No workflow was repeated.",
-                  )
-                : {
-                      ...context.validationProgress!,
-                      outcome: "paused",
-                      message:
-                          "The interrupted result is uncertain. Remote evidence does not prove completion. No workflow was repeated.",
                   },
-        };
-    });
+                  true,
+                  "Publication confirmed from remote delivery evidence. No workflow was repeated.",
+              )
+            : {
+                  ...validationProgress,
+                  outcome: "paused",
+                  message:
+                      "The interrupted result is uncertain. Remote evidence does not prove completion. No workflow was repeated.",
+              },
+    };
 }
 
 /** Release only the active owner covered by the current Plan's settled delivery. */

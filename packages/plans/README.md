@@ -1,6 +1,6 @@
 # Plan store
 
-Plans owns Plan and Work Record storage, the checkout and package formats, review inputs, individual and
+Plans owns the live personal packages for all saved Plans and Work Records, review inputs, individual and
 Sequence decisions, and recovery journals. Apps use the Project-bound Plan store and named checkout entry
 points for reads, writes and decisions. Workflow coordinates the Git publication effects.
 [Checkout Plan review decisions](../../docs/plans/runwield-package-architecture/checkout-plan-review.md)
@@ -11,8 +11,8 @@ Workspace uses its active registration for the Board, sidebar, attention dashboa
 The TUI picker carries the selected Project and Plan IDs into the load operation. Hosted and attached
 `plan_written` use `withPlanSubmission` from `@runwield/plans/checkout-plan-submission` for bound authoring,
 definition changes, and review reopening. [Checkout submission contract](../../docs/plans/runwield-package-architecture.md#checkout-plan-submission).
-Core workflows read richer execution documents through
-`checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the selected Plan and its admitted source.
+Core workflows read saved Plan documents through
+`checkoutPlanDocuments.open(cwd)` from `@runwield/plans/checkout-plan-documents`, which preserves the admitted package and Plan identity.
 Checkout hosts use `checkoutPlanStore` from `@runwield/plans/checkout-plan-store` for passive opening, deliberate
 Project admission and checkout command operations. [Checkout store contract](../../docs/plans/runwield-package-architecture.md#project-bound-plan-store).
 The runtime selects the owner and
@@ -49,17 +49,17 @@ Use `store.artifacts` to read and save Epic documents, check a child's Manual QA
 
 ## Supported operations
 
-| Intent                      | Interface examples                                                                                        | Invariants owned here                                                                       |
-| --------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                                       | Complete authoring generations, protected fields, identity and stale-write refusal          |
-| Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                       | Admitted live source, passive reads, authorized resource resolution                         |
-| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                        | Required input capture, complete Sequence membership, one guarded decision                  |
-| Execute                     | `reservePlanExecution`, `checkoutPlanAccess.captureExecutionContext`, `readFrozenPlanExecutionDocuments`  | Target binding and reservation under the same lock; exact recorded input and attempt        |
+| Intent                      | Interface examples                                                                                                                          | Invariants owned here                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Author and edit             | `store.create`, `store.revise`, `store.editBody`, `operatePlanFile`                                                                         | Complete authoring generations, protected fields, identity and stale-write refusal          |
+| Browse                      | `store.list`, `store.read`, `store.readArchived`, `checkoutPlanDocuments.open(cwd)`                                                         | Canonical live package; no checkout or execution inspection for documents                   |
+| Review                      | `preparePlanReviewVersion`, `prepareSequenceReviewVersion`, `lifecycle.applyEvent`                                                          | Required input capture, complete Sequence membership, one guarded decision                  |
+| Execute                     | `checkoutPlanAccess.withExecution`, `reserveExecution`, `captureExecutionContext`                                                           | Target binding and reservation under the same lock; exact recorded input and attempt        |
 | Persist events and evidence | `lifecycle.applyEvent`, `checkoutPlanLifecycle.applyWorkflowEvent`, `recordPlanHumanReview`, `checkoutPlanUpdates.saveValidationCheckpoint` | Central lifecycle policy, named fields and revision/attempt preconditions                   |
-| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                   | Revalidated identity, original continuation, fixed recovery writes and compensation         |
-| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                     | Explicit import, provenance, complete durable units and recoverable changes                 |
-| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
-| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                    | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
+| Recover                     | `resetPlanExecutionMetadata`, `restoreRecreatedPlanExecution`, `retainUserVerifiedPlan`                                                     | Revalidated identity, original continuation, fixed recovery writes and compensation         |
+| Import and archive          | `importPlans`, `renamePlan`, `lifecycle.archive`, `lifecycle.restore`                                                                       | Explicit import, provenance, complete durable units and recoverable changes                 |
+| Publish                     | `store.publicationCopies.read`, `publicationCopiesForCheckout`, `checkoutPlanPublication.settle`                                            | Frozen copies, retained receipts and persistence settlement; Git phase policy stays outside |
+| Prepare legacy Git effects  | `preparePlanningMergeDocuments`, `retainedPublicationCopiesForCheckout(root).preserve`                                                      | Opaque prepared documents/backups; callers cannot edit a raw persistence payload            |
 
 Applications open or refresh the selected Plan or complete Sequence review through
 `@runwield/plans/retained-plan-review`. The Plans owner retains the source, checks the displayed revision,
@@ -77,22 +77,22 @@ journaled `recordPlanHumanReview` transition.
 [Checkout Plan writes](../../docs/plans/runwield-package-architecture/checkout-plan-documents.md#writes)
 
 The public entry points expose named Plan operations. Use `@runwield/plans/plan-import` for explicit import
-and the saved delivery-copy choice, `@runwield/plans/checkout-plan-resolution` to load or inspect a checkout
-Plan, and `@runwield/plans/checkout-plan-sharing` to share, push, pull, or unshare. Collaboration handlers bind
+and the saved delivery-copy choice, `resolveSavedPlan` from `@runwield/plans/checkout-plan-resolution` to open
+a saved Plan or explicitly import a source path, and `@runwield/plans/checkout-plan-sharing` to share, push, pull, or unshare. Collaboration handlers bind
 the execution account's credential store to the admitted Project or to the personal scope requested by the host.
 Package compare-and-swap, lock acquisition, controller writes, and collaboration metadata updates stay inside
 Plans. Generic atomic file replacement belongs to `@runwield/resources/fs`.
 
 ## Context and bootstrap contracts
 
-Use `checkoutPlanAccess` from `@runwield/plans/checkout-access` for Plan admission, saved attempt
-continuation, and request read scope. The opaque handle keeps its existing JSON shape for session restart.
-Plans rechecks Project, personal owner, repository, Plan, and attempt on use. Write admission checks the
-observed revision. `captureReadContext` lets a long-lived surface observe a fresh revision for the same
-admitted identity. [Checkout Plan access](../../docs/plans/runwield-package-architecture/checkout-plan-access.md)
+Use `checkoutPlanAccess` from `@runwield/plans/checkout-access` for Plan admission and saved attempts. `withAccess`
+and `withWorkflow` select or reopen the package without preparing execution. Use `withExecution` or `resumeAttempt`
+for deliberate execution entry. The opaque handle keeps its existing JSON shape. A read context can refresh the
+revision within its original Project, repository, and personal owner. A saved attempt still checks its original
+identity and checkout independently of the Plan body. [Checkout Plan access](../../docs/plans/runwield-package-architecture/checkout-plan-access.md)
 
-Use `checkoutPlanLocations` from `@runwield/plans/checkout-plan-locations` to inspect Workflow Plan documents and
-resolve their checkout authority for actions. [Checkout Workflow Plan locations](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md)
+Use `checkoutPlanLocations.inspect` for passive saved Plan lookup. Discovering a document root does not search
+Git history or reattach a checkout. [Checkout Workflow Plan locations](../../docs/plans/runwield-package-architecture/checkout-plan-locations.md)
 
 Use `checkoutWorkflowPreparation` from `@runwield/plans/checkout-workflow-preparation` for deliberate controller
 and Plan preparation, sibling dependency preparation, execution admission and reservation, and retained validation
@@ -106,9 +106,16 @@ entering the runtime again.
 
 Workflow and Session adapters use named checkout review operations for approval readiness, committed Sequence
 handoff, and retained evidence transport. Workspace uses the Plan receipt reference to recover an interrupted
-answer. The boundary checker lists the callers and operations for each handoff. Canonical live packages,
-retained legacy execution documents, explicit import provenance, and Git delivery copies are distinct sources
-inside Plans. A missing canonical store never enables checkout fallback.
+answer. The boundary checker lists the callers and operations for each handoff. The package is the sole live document source, including for imported Plans with unfinished attempts. An explicit
+import uses the selected bytes and preserves provenance; reimport keeps later package edits. Frozen inputs record
+past decisions and execution instructions. Optional Git delivery copies are one-way outputs. The store never falls
+back to checkout prose or copies it back during settlement.
+
+An import initializes validated controller evidence. Deliberate continuation of an existing imported package can
+transfer the current verified controller once under the package, original controller, and attempt locks. The durable
+receipt also records an empty transfer. Scalar and referenced controller fields change together so a retry cannot
+restore cleared fields. Historical import bytes cannot prove approval or publication. Missing code blocks the action
+and retains recovery evidence, while package reads and edits continue.
 The SSH launcher makes the initiating laptop’s personal Plan Store available through the mounted filesystem. Ordinary
 local and manual SSH entry uses the execution account’s store. If the mount becomes unavailable, access to that
 store stops.

@@ -760,6 +760,10 @@ async function runLockedPublicationPhase(
             publicationAttempt = await publication.resume(publicationAttempt).commitCopies();
         }
         if (publicationAttempt.phase === "candidate_sealed") {
+            if (await checkoutPlanAccess.readImportedExecutionAttempt(args.planName))
+                throw new Error(
+                    "The original attempt has no committed publication artifacts. Recover that evidence before publishing.",
+                );
             const manualQa = await atStage(
                 "artifact_preparation",
                 async () => await prepareEpicChildManualQaArtifact(args, context.executionCwd, context.projectRoot),

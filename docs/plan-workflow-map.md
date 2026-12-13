@@ -28,13 +28,13 @@ the producer's turn to return before claiming its accepted event. That timing di
 
 ## The state owners
 
-| State                                                                                                   | Owner in current code                                                   | What it establishes                                                                                                                |
-| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Plan definition and lifecycle status                                                                    | Plan store: canonical home package, or explicit retained legacy source  | What the work is and how far validation has progressed.                                                                            |
-| Validation checkpoint, review issues, repair receipt, counters, human review decision, execution report | Plan store: canonical controller evidence or retained controller record | Which phase may resume and which repair/review generation it belongs to. `loadPlan` joins this state into its returned attributes. |
-| Execution attempt and publication phase                                                                 | Execution registry in the admitted runtime, backed by Git facts         | Which checkout/branch is owned and whether publication and cleanup completed.                                                      |
-| Accepted root tool calls and acknowledgements                                                           | Structured custom entries in the Session's JSONL storage                | Pending handoffs, not a replacement for Plan/controller truth. Isolated event delivery is in memory.                               |
-| Interrupted non-publication mutation                                                                    | Plans transition journal                                                | Which effects can be proved, completed, or rolled back. Publication uses its registry record instead.                              |
+| State                                                                                                   | Owner in current code                                           | What it establishes                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan definition and lifecycle status                                                                    | Plan store: canonical home package                              | What the work is and how far validation has progressed.                                                                                         |
+| Validation checkpoint, review issues, repair receipt, counters, human review decision, execution report | Plan store: package controller evidence                         | Which phase may resume and which repair/review generation it belongs to. The package projects saved state without inspecting the code checkout. |
+| Execution attempt and publication phase                                                                 | Execution registry in the admitted runtime, backed by Git facts | Which checkout/branch is owned and whether publication and cleanup completed.                                                                   |
+| Accepted root tool calls and acknowledgements                                                           | Structured custom entries in the Session's JSONL storage        | Pending handoffs, not a replacement for Plan/controller truth. Isolated event delivery is in memory.                                            |
+| Interrupted non-publication mutation                                                                    | Plans transition journal                                        | Which effects can be proved, completed, or rolled back. Publication uses its registry record instead.                                           |
 
 Sources: [Checkout Workflow Plan locations](plans/runwield-package-architecture/checkout-plan-locations.md),
 [checked Plan definition and evidence writes](plans/runwield-package-architecture/checkout-plan-documents.md#writes),
@@ -104,7 +104,7 @@ P: Plan creation and review
 ## P — Planner or Architect through Plan Review
 
 ```text
-P0. Planner/Architect writes docs/plans/<name>.md
+P0. Planner/Architect submits Markdown and definition to the Plan Store
 ├─ prose says “ready” but no accepted plan_written → no planning completion
 └─ T plan_written(planName, execution policy)
    ├─ missing file / reserved artifact name / invalid policy / failed prerequisite

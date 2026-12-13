@@ -38,7 +38,9 @@ export interface RecordedPublicationClaim {
 }
 
 /** Extract the target and exact candidate from current and retained Plan evidence. */
-export function recordedPublicationClaim(attrs: PlanFrontMatter): RecordedPublicationClaim {
+export function recordedPublicationClaim(
+    attrs: Pick<PlanFrontMatter, "targetBranch" | "deliveryBranch" | "deliveryEvidence" | "validatedCommit">,
+): RecordedPublicationClaim {
     const evidence = attrs.deliveryEvidence;
     const legacy = evidence?.mode === "worktree_merge" ? evidence : undefined;
     return {

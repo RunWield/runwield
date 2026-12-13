@@ -651,7 +651,10 @@ export async function runReviewerRound(
             args.planContent,
             inspection,
             epicContext?.section || "",
-            args.hostTurn ? await checkoutPlanDocuments.open(context.executionCwd).reference(args.planName) : undefined,
+            args.hostTurn && args.frozenImportedPlan === undefined
+                ? await checkoutPlanDocuments.open(context.executionCwd).reference(args.planName)
+                : undefined,
+            args.frozenImportedPlan !== undefined,
         );
         const correction = nudgeReason;
         nudgeReason = undefined;
@@ -1037,6 +1040,7 @@ export function buildSemanticReviewAttempt(
     inspection?: ReviewInspection,
     epicContextSection = "",
     planPath?: string,
+    frozenImportedPlan = false,
 ): SemanticReviewAttempt {
     const hasRepairScope = state.repairBaselineTree.trim() !== "";
     const requiredScope = reviewMode === "verify" ? "repair" : "full";
@@ -1111,7 +1115,15 @@ export function buildSemanticReviewAttempt(
             ? [
                   `Read the complete approved Plan at ${planPath}. Attached hosts can use MCP read_plan with their workflow and action IDs; otherwise use the authorized file read tools. Read every page; the Plan is not inlined here.`,
               ]
-            : [workflowPrompts.engineerPlanBody(planContent)]),
+            : [
+                  ...(frozenImportedPlan
+                      ? [
+                            "Use the frozen Plan below for this review. Current Plan documents may include later edits.",
+                            "",
+                        ]
+                      : []),
+                  workflowPrompts.engineerPlanBody(planContent),
+              ]),
     );
     return {
         prompt: sections.join("\n"),

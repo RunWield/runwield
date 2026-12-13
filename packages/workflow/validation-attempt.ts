@@ -102,7 +102,9 @@ async function validationPlanSource(args: ValidationAttemptOptions) {
     // Plan IDs. Select its registered directory here without rejecting those
     // repairable IDs first, and never substitute a cached Session directory.
     const attempt =
-        (await readLegacyActiveCheckoutWorktree(projectRoot, args.planName)) ?? (await renameRecordedAttempt(args));
+        (await checkoutPlanAccess.readImportedExecutionAttempt(args.planName)) ??
+        (await readLegacyActiveCheckoutWorktree(projectRoot, args.planName)) ??
+        (await renameRecordedAttempt(args));
     if (args.expectedWorktreeId && attempt?.id !== args.expectedWorktreeId)
         throw new ValidationHostRejected("The recorded execution attempt changed.");
     if (attempt) return { cwd: attempt.path, worktreeId: attempt.id, worktreePlanId: attempt.planId };

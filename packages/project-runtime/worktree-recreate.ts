@@ -17,6 +17,8 @@ export interface WorktreeReplacement {
     originalPath: string;
     originalBranch: string;
     originalBaseCommit: string;
+    originalCheckoutId?: string;
+    canonicalPlan?: boolean;
     replacementAttemptId: string;
     baseCommit: string;
     baseBranch?: string;
@@ -49,8 +51,9 @@ async function assertRetired(
     projectRoot: string,
     original: WorktreeRegistryEntry,
     branch: "removed" | "retained",
+    canonicalPlan?: boolean,
 ): Promise<void> {
-    await assertDiscardableWorktree(projectRoot, original);
+    await assertDiscardableWorktree(projectRoot, original, canonicalPlan);
     if (await worktreePathExists(original.path)) throw new Error("The discarded execution path has reappeared.");
     const exists = await runGitResult(projectRoot, [
         "show-ref",
@@ -95,6 +98,7 @@ export async function recreate(bound: WorktreeBinding, request: WorktreeReplacem
             original.path !== request.originalPath ||
             original.branch !== request.originalBranch ||
             original.baseCommit !== request.originalBaseCommit ||
+            (request.canonicalPlan && original.checkoutId !== request.originalCheckoutId) ||
             original.creationContext ||
             original.publication
         )
@@ -125,7 +129,7 @@ export async function recreate(bound: WorktreeBinding, request: WorktreeReplacem
         } else {
             if (replacement && original.status !== "abandoned")
                 throw new Error("The replacement reservation already belongs to another execution.");
-            await assertDiscardableWorktree(projectRoot, original);
+            await assertDiscardableWorktree(projectRoot, original, request.canonicalPlan);
             operation = { attemptId: request.replacementAttemptId, baseCommit, baseBranch };
             if (replacement) assertReplacement(replacement, original, operation);
             await updateEntry(projectRoot, original.id, { replacement: operation });
@@ -135,18 +139,23 @@ export async function recreate(bound: WorktreeBinding, request: WorktreeReplacem
             if ((replacement || operation.pathRemoved) && (await worktreePathExists(original.path)))
                 throw new Error("The original checkout reappeared after its replacement began.");
             const prepared = operation;
-            const cleanup = await discardConfirmedWorktree(projectRoot, original, async () => {
-                if (!prepared.pathRemoved) {
-                    await updateEntry(projectRoot, original.id, { replacement: { ...prepared, pathRemoved: true } });
-                }
+            const cleanup = await discardConfirmedWorktree(projectRoot, original, {
+                canonicalPlan: request.canonicalPlan,
+                recordPathRemoval: async () => {
+                    if (!prepared.pathRemoved) {
+                        await updateEntry(projectRoot, original.id, {
+                            replacement: { ...prepared, pathRemoved: true },
+                        });
+                    }
+                },
             });
             if (cleanup.worktree !== "removed" || cleanup.branch === "blocked")
                 throw new Error(cleanup.details.join("\n"));
-            await assertRetired(projectRoot, original, cleanup.branch);
+            await assertRetired(projectRoot, original, cleanup.branch, request.canonicalPlan);
             operation = { ...operation, pathRemoved: true, retiredBranch: cleanup.branch };
             await updateEntry(projectRoot, original.id, { status: "abandoned", replacement: operation });
         }
-        await assertRetired(projectRoot, original, operation.retiredBranch!);
+        await assertRetired(projectRoot, original, operation.retiredBranch!, request.canonicalPlan);
         if (!replacement || replacement.creationContext) {
             const worktreeRoot = replacement
                 ? dirname(replacement.path)

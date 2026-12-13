@@ -14,6 +14,7 @@ import {
     resolveTargetBranchName,
 } from "@runwield/project-runtime/retained-worktree-git";
 import { isNonterminalWorktreeStatus, readWorktreeRegistryAtPath } from "@runwield/project-runtime/registry-inspection";
+import { withWorktreeRegistryLock } from "@runwield/project-runtime/publication-registry";
 import { assertNoTrackedOrIndexedRuntimePaths, gitStatusPaths } from "@runwield/project-runtime/git-runtime-safety";
 import { isRunWieldOwnedGitPath } from "@runwield/project-runtime/owned-paths";
 import {
@@ -51,6 +52,13 @@ import {
 import { workRecordFiles } from "./work-record-files.ts";
 import { normalizeRecorderOutput } from "./work-records/recorder-output.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
+import {
+    assertImportedPublicationAttempt,
+    ownsImportedPublication,
+    readImportedAttempt,
+    retainImportedPublicationInput,
+    settleImportedPlanExecution,
+} from "./imported-publication.ts";
 import { PlanAccessMismatchError } from "./store-errors.ts";
 import { VALIDATION_CHECKPOINT_VERSION } from "./validation-checkpoint.ts";
 import {
@@ -111,7 +119,15 @@ async function readPublicationExecution(cwd: string, name: string): Promise<Publ
     if (plan.metadata.planId !== planId)
         throw new PlanAccessMismatchError("Publication scope belongs to another Plan.");
     const attempt = plan.metadata.workflow?.attempt;
-    if (!attempt) return null;
+    if (!attempt) {
+        if (
+            projects.home.isOwner(selection.identity) ||
+            !plan.metadata.workflow?.legacyContinuation?.controllerTransferred
+        )
+            return null;
+        requireExecutionRepository(cwd, selection.identity);
+        return await readImportedAttempt(selection.identity, plan);
+    }
     const checkout = inspectPackageAttemptOwner(selection.identity, planId, attempt);
     if (!checkout) return null;
     requireExecutionRepository(cwd, checkout);
@@ -300,7 +316,7 @@ type AttemptPublicationSource =
     | { kind: "settled"; final: ImmutablePublicationInput }
     | {
           kind: "active";
-          binding: PackageAttemptReference;
+          binding?: PackageAttemptReference;
           policy?: ExecutionPublicationPolicy;
           final?: ImmutablePublicationInput;
           exactFinal?: ImmutablePublicationInput;
@@ -371,10 +387,11 @@ async function resolveAttemptPublicationSource(
         return { kind: "settled", final: { reference, manifest } };
     }
     if (
-        !binding ||
-        binding.attemptId !== attemptId ||
-        binding.repositoryId !== identity.repositoryId ||
-        binding.personalOwner !== identity.personalOwner.identity
+        binding
+            ? binding.attemptId !== attemptId ||
+              binding.repositoryId !== identity.repositoryId ||
+              binding.personalOwner !== identity.personalOwner.identity
+            : !(await ownsImportedPublication(identity, plan, attemptId))
     )
         throw new Error("Publication belongs to a different execution attempt.");
 
@@ -403,7 +420,7 @@ async function resolveAttemptPublicationSource(
     let recording: ImmutablePublicationInput | undefined;
     for (const input of inputs.values()) {
         const { manifest } = input;
-        assertPublicationBinding(manifest, binding);
+        if (binding) assertPublicationBinding(manifest, binding);
         if (
             policy &&
             ((manifest.workRecordCopies !== undefined && manifest.workRecordCopies !== policy.workRecords) ||
@@ -591,17 +608,19 @@ async function sealPackagePublication(
             const exactRecording = recording?.manifest.validatedCommit === validatedCommit;
             const needsManagedGitProof =
                 projects.home.isOwner(selection.identity) &&
-                binding.executionMode !== "non_git_in_place" &&
+                binding?.executionMode !== "non_git_in_place" &&
                 !exactFinal &&
                 !exactRecording;
             const matchesReviewedCandidate =
                 delivery?.mode === "worktree_merge" &&
                 delivery.executionCommit === validatedCommit &&
                 delivery.targetBranch === targetBranch;
+            const reviewed = controller.validationCheckpoint;
             if (
                 current.metadata.definition.status !== "reviewed" ||
                 controller.validationPhase !== "delivery" ||
-                ((changedCandidate || needsManagedGitProof || delivery?.mode === "worktree_merge") &&
+                (!binding && (reviewed?.attemptId !== attemptId || !reviewed.candidateIdentity)) ||
+                ((!binding || changedCandidate || needsManagedGitProof || delivery?.mode === "worktree_merge") &&
                     !matchesReviewedCandidate)
             )
                 throw new Error(
@@ -659,16 +678,27 @@ async function sealPackagePublication(
                 });
                 return publication;
             }
-            await files.assertReviewInput(target, selection, binding.input);
+            let importedInput;
+            if (binding) await files.assertReviewInput(target, selection, binding.input);
+            else {
+                // The original Git evidence proves this Plan only. Do not freeze live family documents.
+                if (current.metadata.parentPlanId || family.some((member) => member.metadata.planId !== target.planId))
+                    throw new Error("The imported attempt has no approved package input for its Plan family.");
+                importedInput = await retainImportedPublicationInput(
+                    projects.home.requireCheckout(selection.identity),
+                    current,
+                );
+            }
             if (publicationPolicy && !original.policy)
                 workflow = withPackagePublicationPolicy(workflow, attemptId, publicationPolicy);
             const members = [];
             for (const member of family) {
                 const fresh = await readPlanPackage(selection.identity, { planId: member.metadata.planId });
                 if (fresh.kind !== "loaded") throw new Error(fresh.message);
-                const input =
-                    binding.input.inputs.find((ref) => ref.planId === fresh.metadata.planId) ||
-                    (await capturePlanPackageInput(selection.identity, fresh.metadata.planId));
+                const input = binding
+                    ? (binding.input.inputs.find((ref) => ref.planId === fresh.metadata.planId) ??
+                      (await capturePlanPackageInput(selection.identity, fresh.metadata.planId)))
+                    : importedInput!;
                 members.push({
                     metadata: fresh.metadata,
                     controller: await projectPlanFiles.forOwner(selection.identity).readController(fresh),
@@ -685,10 +715,8 @@ async function sealPackagePublication(
             if (copies.some((copy) => copy.kind !== "work-record"))
                 throw new Error("Prepared Work Record payload has another document kind.");
             if (planCopies) {
-                const retained = await readPlanPackageInput(
-                    selection.identity,
-                    binding.input.inputs.find((ref) => ref.planId === current.metadata.planId)!,
-                );
+                const own = members.find((member) => member.metadata.planId === target.planId)!;
+                const retained = await readPlanPackageInput(selection.identity, own.input);
                 copies.push(
                     ...retained.documents.map((doc) => ({
                         kind: "plan" as const,
@@ -791,17 +819,21 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
         await settlePackageParent(manifest, attempt.verifiedAt);
         return planKind;
     }
-    if (prior && (plan.metadata.definition.status !== "reviewed" || binding?.attemptId !== attempt.attemptId)) {
+    const imported = !binding && (await ownsImportedPublication(selection.identity, plan, attempt.attemptId));
+    if (
+        prior &&
+        (plan.metadata.definition.status !== "reviewed" || (!imported && binding?.attemptId !== attempt.attemptId))
+    ) {
         // Historical receipt proof can settle records, but cannot mutate a reopened/newer Plan attempt.
         await readPublishedDeliverySources(root, { ...attempt, phase: "publication_verified" });
         return;
     }
     if (
         plan.metadata.definition.status !== "reviewed" ||
-        !binding ||
-        binding.attemptId !== attempt.attemptId ||
-        binding.repositoryId !== attempt.packageInput.repositoryId ||
-        binding.personalOwner !== attempt.packageInput.personalOwner ||
+        (!imported &&
+            (binding?.attemptId !== attempt.attemptId ||
+                binding.repositoryId !== attempt.packageInput.repositoryId ||
+                binding.personalOwner !== attempt.packageInput.personalOwner)) ||
         !samePackagePublicationReference(plan.metadata.workflow?.publication, attempt.packageInput)
     )
         throw new Error("Publication proof does not apply to the current package attempt.");
@@ -828,6 +860,16 @@ async function settlePackagePublication(root: string, attempt: PublicationAttemp
                 mode: attempt.publicationMode,
                 verifiedAt: attempt.verifiedAt,
             },
+            ...(imported && {
+                legacySettlement: {
+                    outcome: "published",
+                    attemptId: attempt.attemptId,
+                    importRecordId: plan.metadata.workflow!.legacyContinuation!.importRecordId,
+                    settledAt: attempt.verifiedAt,
+                    targetBranch: attempt.targetBranch,
+                    commit: attempt.validatedCommit,
+                },
+            }),
             attempt: undefined,
         },
     );
@@ -950,11 +992,12 @@ async function assertPackagePublicationOwner(attempt: PublicationOwnerClaim): Pr
     )
         throw new Error("Package publication reference no longer matches the active attempt.");
     if (
-        binding &&
-        binding.attemptId === attempt.attemptId &&
-        binding.repositoryId === attempt.packageInput.repositoryId &&
-        binding.personalOwner === attempt.packageInput.personalOwner &&
-        selected.metadata.definition.status === "reviewed"
+        selected.metadata.definition.status === "reviewed" &&
+        (binding
+            ? binding.attemptId === attempt.attemptId &&
+              binding.repositoryId === attempt.packageInput.repositoryId &&
+              binding.personalOwner === attempt.packageInput.personalOwner
+            : await ownsImportedPublication(currentPackageSelection()!.identity, selected, attempt.attemptId))
     )
         return;
     const receipt = workflow?.delivery;
@@ -1045,6 +1088,55 @@ function packageOwnerForPublication(attempt: PublicationAttempt): ProjectStoreId
     return selection?.planId === attempt.planId ? selection.identity : undefined;
 }
 
+/** Keep the saved Plan and the exact registry entry fixed through cleanup. */
+async function withPublicationCleanup<T>(cwd: string, planId: string, cleanup: () => Promise<T>): Promise<T> {
+    return await packageWorkflowLocks([{ planId }], () => withWorktreeRegistryLock(cwd, cleanup));
+}
+
+/** Confirm canonical ownership before retaining receipts, recording delivery, or changing Git. */
+async function assertPublicationCleanupOwner(
+    cwd: string,
+    attempt: PublicationAttempt,
+    registered: boolean,
+): Promise<void> {
+    const selection = currentPackageSelection();
+    if (!selection) return;
+    if (selection.planId !== attempt.planId)
+        throw new PlanAccessMismatchError("Publication cleanup does not match the selected Plan ID.");
+    const checkout = requireExecutionRepository(cwd, projects.home.requireCheckout(selection.identity));
+    if (attempt.packageInput) {
+        if (
+            attempt.packageInput.repositoryId !== checkout.repositoryId ||
+            attempt.packageInput.personalOwner !== checkout.personalOwner.identity
+        )
+            throw new PlanAccessMismatchError("Publication cleanup requires the recorded execution repository.");
+        await assertPackagePublicationOwner(attempt);
+        const selected = await selectedPackage({ planId: attempt.planId, expectedName: attempt.planName });
+        if (selected.metadata.workflow?.legacyContinuation?.attemptId === attempt.attemptId)
+            await assertImportedPublicationAttempt(checkout, selected, attempt.attemptId, registered);
+        return;
+    }
+    const plan = await selectedPackage({ planId: attempt.planId, expectedName: attempt.planName });
+    await assertImportedPublicationAttempt(checkout, plan, attempt.attemptId, registered);
+}
+
+async function settleImportedPublication(attempt: PublicationAttempt): Promise<void> {
+    const selection = currentPackageSelection();
+    if (!selection || projects.home.isOwner(selection.identity) || attempt.packageInput) return;
+    if (selection.planId !== attempt.planId || attempt.phase !== "cleanup_complete")
+        throw new PlanAccessMismatchError("Publication does not match the selected Plan's completed attempt.");
+    await settleImportedPlanExecution(selection.identity, attempt.planId);
+    const plan = await selectedPackage(attempt.planName);
+    const settled = plan.metadata.workflow?.legacySettlement;
+    if (
+        settled?.outcome !== "published" ||
+        settled.attemptId !== attempt.attemptId ||
+        settled.targetBranch !== attempt.targetBranch ||
+        settled.commit !== attempt.validatedCommit
+    )
+        throw new Error("Original publication settlement could not be verified. The attempt record was kept.");
+}
+
 export const checkoutPlanPublication = {
     withScope: withPlanPublication,
     withReviewedCandidate,
@@ -1057,7 +1149,10 @@ export const checkoutPlanPublication = {
     seal: sealPackagePublication,
     sealWithPolicy: sealPlanPublicationWithPolicy,
     assertOwner: assertPackagePublicationOwner,
+    withCleanup: withPublicationCleanup,
+    assertCleanupOwner: assertPublicationCleanupOwner,
     settle: settlePackagePublication,
+    settleImported: settleImportedPublication,
     prepareRecording: preparePlanPublicationRecording,
     prepareInPlace: preparePlanInPlacePublication,
     settleInPlace: settlePackageInPlace,

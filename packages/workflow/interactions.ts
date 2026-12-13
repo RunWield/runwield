@@ -31,6 +31,7 @@ export interface ValidationInteractionContext<
     Metadata extends ValidationInteractionRequestMetadata = ValidationInteractionRequestMetadata,
 > extends ValidationCheckpointContext {
     planContent: string;
+    frozenImportedPlan?: string;
     hostTurn?: ValidationHostTurn;
     session: ValidationCheckpointContext["session"] &
         Pick<ValidationSessionPort<Metadata>, "requestInteraction" | "emitStatus">;
@@ -121,7 +122,9 @@ export async function requestInteraction<Metadata extends ValidationInteractionR
                     [identity.key]: await hostDecisionResponseDigest(answer),
                 },
             },
-            request.type === ValidationInteractionTypes.CODE_REVIEW ? args.planContent : undefined,
+            request.type === ValidationInteractionTypes.CODE_REVIEW && args.frozenImportedPlan === undefined
+                ? args.planContent
+                : undefined,
         );
         return answer;
     }

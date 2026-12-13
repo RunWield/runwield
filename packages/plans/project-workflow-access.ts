@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { isPlanId } from "@runwield/plan-storage-format";
 import { projects, type ProjectIdentity, type ProjectStoreIdentity } from "@runwield/projects";
-import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import { PlanPackageError } from "./file-snapshots.ts";
 import { PlanNotFoundError } from "./store-errors.ts";
 import { readRetainedManagedAttempt } from "./managed-retained-execution-files.ts";
@@ -11,11 +10,12 @@ import {
     withPlanPackageCatalogRead,
     type LoadedPlanPackage,
 } from "./package-storage.ts";
-import { assertOriginalWorktree, openImportedPlanRecovery } from "./imported-publication.ts";
+import {
+    admitImportedPlanExecution,
+    assertOriginalWorktree,
+    settleImportedPlanExecution,
+} from "./imported-publication.ts";
 import { preparePackageWorkflow, type PackageWorkflowSelection } from "./project-workflow-scope.ts";
-import { withoutRetainedCheckoutSource } from "./retained-checkout.ts";
-import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
-import { transitionRecovery } from "./transition-recovery.ts";
 
 /** Resolve the canonical binding within the caller's workflow observation. */
 export async function lookupLocalPlanWorkflow(
@@ -89,34 +89,20 @@ export async function withPackageWorkflow<T>(
         }
         return await canonical();
     }
-    return await continueImportedPackage(selection.identity, selected, run, canonical);
+    return await continueImportedPackage(selection.identity, selected, canonical);
 }
 
-/** Resume the original execution under its checked checkout and return to the package after settlement. */
+/** Continue using canonical documents after admitting the original execution evidence. */
 async function continueImportedPackage<T>(
     identity: ProjectIdentity,
     selected: LoadedPlanPackage,
-    run: () => Promise<T>,
     canonical: (expectedRevision?: number) => Promise<T>,
 ): Promise<T> {
-    const recovery = await openImportedPlanRecovery(identity, selected);
-    if (!recovery) return await canonical();
-    const { planName } = recovery;
-    return await recovery.withOriginalCheckout(async () => {
-        await recovery.checkOriginalWorktree();
-        const recovered = await transitionRecovery.reconcile(identity.checkoutRoot, { planName });
-        if (recovered.remaining.length) throw new Error(recovered.remaining[0].reason);
-        const settle = async () => {
-            const location = await withProjectRuntimeReadScope(() =>
-                resolveRetainedPlanLocation(identity.checkoutRoot, planName, { readOnly: true, loadFromTarget: true }),
-            );
-            return await recovery.settle(location.plan);
-        };
-        const committed = await settle();
-        if (committed !== false) return await withoutRetainedCheckoutSource(() => canonical(committed));
-        await recovery.assertOriginalDocumentAvailable();
-        const result = await run();
-        await settle();
-        return result;
-    });
+    const { planId, references, workflow } = selected.metadata;
+    if (!references.legacyImport || workflow?.legacySettlement || workflow?.attempt) return await canonical();
+    const admitted = await admitImportedPlanExecution(identity, selected);
+    const current = await settleImportedPlanExecution(identity, planId);
+    const result = await canonical(Math.max(admitted, current));
+    await settleImportedPlanExecution(identity, planId);
+    return result;
 }

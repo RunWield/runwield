@@ -557,7 +557,7 @@ test("local Plan owner operations are limited to their named adapters", () => {
 });
 
 test("the retained execution reader stays private to the Plan owner and independent of the application", () => {
-    for (const module of ["retained-execution", "checkout-controller", "execution-git-snapshot"]) {
+    for (const module of ["checkout-controller", "execution-git-snapshot"]) {
         const reader = `packages/plans/${module}.ts`;
         const relativeImport = `await import("../../${reader}");`;
         equal(
@@ -1193,10 +1193,7 @@ test("Workspace consumers import moved checkout document types from the Plans ow
     equal(
         inspectPlanStoreImports(
             consumer,
-            artifactEntry.replace(
-                "@runwield/plans/session-artifacts",
-                "../../../packages/plans/session-artifacts.ts",
-            ),
+            artifactEntry.replace("@runwield/plans/session-artifacts", "../../../packages/plans/session-artifacts.ts"),
         ).length,
         1,
     );
@@ -1358,7 +1355,10 @@ test("checkout Plan publication has one owner entry point", async () => {
         "seal",
         "sealWithPolicy",
         "assertOwner",
+        "withCleanup",
+        "assertCleanupOwner",
         "settle",
+        "settleImported",
         "prepareRecording",
         "prepareInPlace",
         "settleInPlace",

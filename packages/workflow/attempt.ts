@@ -164,10 +164,15 @@ export async function resumeAttempt(
             const run = () => resumeSelectedAttempt(location, options, source, { project, retained });
             return source?.localReservationId
                 ? await checkoutPlanAccess.resumeAttempt(cwd, selection, source.localReservationId, run, planName)
-                : await checkoutPlanAccess.withAccess(cwd, selection, run, planName);
+                : await checkoutPlanAccess.withExecution(cwd, planName, run, planId);
         }
     }
-    return await resumeSelectedAttempt(location, options, source, { project });
+    return await checkoutPlanAccess.withExecution(
+        cwd,
+        planName,
+        () => resumeSelectedAttempt(location, options, source, { project }),
+        planId,
+    );
 }
 
 export async function resumeSavedAttempt(
@@ -218,11 +223,14 @@ async function resumeSelectedAttempt(
 ): Promise<WorkflowAttempt> {
     const { cwd, planName, planId } = location;
     const projectRoot = projects.checkout.primaryRoot(cwd);
-    const entry = source
-        ? await observeWorkflowAttempt(source, Boolean(attemptId))
-        : attemptId
-          ? await readCheckoutWorktree(projectRoot, attemptId)
-          : await readLegacyActiveCheckoutWorktree(projectRoot, planName);
+    const original = await checkoutPlanAccess.readImportedExecutionAttempt(planName);
+    const entry =
+        original ??
+        (source
+            ? await observeWorkflowAttempt(source, Boolean(attemptId))
+            : attemptId
+              ? await readCheckoutWorktree(projectRoot, attemptId)
+              : await readLegacyActiveCheckoutWorktree(projectRoot, planName));
     if (
         entry &&
         ((!source && entry.planName !== planName) ||
@@ -235,7 +243,7 @@ async function resumeSelectedAttempt(
     }
     const executionCwd = entry?.path ?? projectRoot;
     const loadPlan = () => checkoutPlanDocuments.open(executionCwd).load(planName);
-    const attrs = source?.attrs ?? (await loadPlan())?.attrs;
+    const attrs = original ? (await loadPlan())?.attrs : (source?.attrs ?? (await loadPlan())?.attrs);
     if (planId && attrs?.planId && attrs.planId !== planId)
         throw new PlanAccessMismatchError("Workflow belongs to a different Plan.");
     const deliveredAttemptId = attrs && deliveredWorkflowAttemptId(attrs, source?.deliveredAttemptId);
@@ -290,6 +298,8 @@ async function resumeSelectedAttempt(
                     }),
         },
         hostedSession,
-        access,
+        retained && original
+            ? { ...access, retained: { selection: retained.packageSelection, attemptId: retained.packageAttemptId } }
+            : access,
     );
 }
