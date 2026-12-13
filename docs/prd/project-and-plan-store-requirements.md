@@ -16,14 +16,14 @@ to application code or lifecycle rules.
 The local folder layout, direct Markdown editing, file locks, and `rsync` scenarios describe the filesystem
 adapter. PostgreSQL implementation is future work.
 
-| Component | Responsibility |
-| --- | --- |
-| Projects | Resolve the Project ID and saved Project folder for Sessions and the Plan Store. The proposed merged package also manages checkout and worktree operations separately from identity lookup. |
-| Sessions | Use the saved Project folder for Session storage. Session persistence can run without loading the Plan Store or the application that runs agents. |
-| Plan Lifecycle | Given the current state and an event, return the next state or explain why the transition is invalid. Own the rules for completion and dependency readiness. Run without storage, Git, or Sessions. |
-| Plan Store | Expose Plan and Work Record operations. Assign stable IDs, coordinate writers, and apply approval and lifecycle rules to Plans. |
+| Component       | Responsibility                                                                                                                                                                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Projects        | Resolve the Project ID and saved Project folder for Sessions and the Plan Store. The proposed merged package also manages checkout and worktree operations separately from identity lookup.                                                           |
+| Sessions        | Use the saved Project folder for Session storage. Session persistence can run without loading the Plan Store or the application that runs agents.                                                                                                     |
+| Plan Lifecycle  | Given the current state and an event, return the next state or explain why the transition is invalid. Own the rules for completion and dependency readiness. Run without storage, Git, or Sessions.                                                   |
+| Plan Store      | Expose Plan and Work Record operations. Assign stable IDs, coordinate writers, and apply approval and lifecycle rules to Plans.                                                                                                                       |
 | Storage adapter | Store and retrieve Plans and Work Records, including their bodies, metadata, and relationships. Implement Plan archiving, exclusive writes, and confirmed takeover. The filesystem adapter owns the files and directories for both kinds of document. |
-| Plan Server | Remain an optional sharing add-on. Use the public Plan Store for local Plan operations. Keep the sharing protocol and encrypted review data in the add-on. Local Plan use must work without a server. |
+| Plan Server     | Remain an optional sharing add-on. Use the public Plan Store for local Plan operations. Keep the sharing protocol and encrypted review data in the add-on. Local Plan use must work without a server.                                                 |
 
 ### Proposed application interface
 
@@ -64,13 +64,13 @@ A Project is a folder. The folder's `.wld/project.json` holds a stable Project I
 When available, a stable Git URI helps RunWield match folders across machines, including a remote folder
 and a laptop Project. A folder can be a Project without Git.
 
-| When I run `wld` | What happens |
-| --- | --- |
-| The folder has a valid `.wld/project.json`. | RunWield uses its Project ID, even after a move. |
-| The file is missing and one saved Project in `~/.wld/` matches the Git URI. | RunWield restores the existing ID and opens my saved work automatically. |
-| The file is missing and several saved Projects match the Git URI. | I choose one of the matching Projects or create a new one. RunWield saves my choice in `.wld/project.json`. |
-| The file is missing and the folder has no Git URI. | RunWield looks for a saved Project whose last known absolute folder path matches the current path. A match restores the existing ID. |
-| The file is missing and the applicable lookup finds no match. | RunWield creates a new ID and writes the file. The next start uses the same ID. |
+| When I run `wld`                                                            | What happens                                                                                                                         |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| The folder has a valid `.wld/project.json`.                                 | RunWield uses its Project ID, even after a move.                                                                                     |
+| The file is missing and one saved Project in `~/.wld/` matches the Git URI. | RunWield restores the existing ID and opens my saved work automatically.                                                             |
+| The file is missing and several saved Projects match the Git URI.           | I choose one of the matching Projects or create a new one. RunWield saves my choice in `.wld/project.json`.                          |
+| The file is missing and the folder has no Git URI.                          | RunWield looks for a saved Project whose last known absolute folder path matches the current path. A match restores the existing ID. |
+| The file is missing and the applicable lookup finds no match.               | RunWield creates a new ID and writes the file. The next start uses the same ID.                                                      |
 
 An unambiguous match needs no confirmation, import, registration, or manual repair. The old machine and its
 paths can be gone. Running `wld` again must show the same Project without duplicate Plans.
@@ -88,14 +88,14 @@ paths can be gone. Running `wld` again must show the same Project without duplic
 
 One copy of the saved Project folder carries everything below.
 
-| Content | What travels |
-| --- | --- |
-| Plans | Active and archived Plans, including children and their metadata. |
-| Attachments | Files referenced by Plans and Sessions remain available after the move. |
-| Sessions | All Project Sessions, including transcripts, attachments, and Sessions without a Plan. The existing Session storage uses the saved Project folder as its base path. |
-| Work Records | The records themselves and their links to the work they describe. |
-| Work in progress | Worktree files and publication staging areas in the copied folder. Keep the files even if the original Git checkout is unavailable. |
-| Registry | A simple map from each Plan to its worktree, if any, and its list of associated Sessions. The registry does not determine which Plans exist. |
+| Content          | What travels                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plans            | Active and archived Plans, including children and their metadata.                                                                                                   |
+| Attachments      | Files referenced by Plans and Sessions remain available after the move.                                                                                             |
+| Sessions         | All Project Sessions, including transcripts, attachments, and Sessions without a Plan. The existing Session storage uses the saved Project folder as its base path. |
+| Work Records     | The records themselves and their links to the work they describe.                                                                                                   |
+| Work in progress | Worktree files and publication staging areas in the copied folder. Keep the files even if the original Git checkout is unavailable.                                 |
+| Registry         | A simple map from each Plan to its worktree, if any, and its list of associated Sessions. The registry does not determine which Plans exist.                        |
 
 Prototypes will travel with the Project when RunWield supports them.
 
@@ -313,14 +313,14 @@ Plannotator review must never appear as the basis for an external edit.
 - Edit C in a text editor to change a requirement. RunWield asks for confirmation without showing a diff.
   Confirm the change and reopen the Plan. RunWield recognizes the accepted text.
 
-| After approval… | Expected result |
-| --- | --- |
-| An editor switches between LF and CRLF, wraps a paragraph, or adjusts table padding. | Approval stands. RunWield preserves the edited text. |
-| Whitespace changes the meaning of a code example or moves an instruction under a different list item. | RunWield asks me to accept the change. |
-| Execution advances or a validation check finishes. | RunWield saves the new status without invalidating approval. |
-| I change a run setting before execution. | RunWield uses the current value and keeps the approved hash unchanged. |
-| During review, a requirement changes from supporting two platforms to supporting one. | RunWield waits for my decision. Accepting once covers the new requirement on restart. Declining preserves my work and stops execution. |
-| The requirement changes again while I decide. | My answer applies only to the content I saw. RunWield asks about the newer change before continuing. |
+| After approval…                                                                                       | Expected result                                                                                                                        |
+| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| An editor switches between LF and CRLF, wraps a paragraph, or adjusts table padding.                  | Approval stands. RunWield preserves the edited text.                                                                                   |
+| Whitespace changes the meaning of a code example or moves an instruction under a different list item. | RunWield asks me to accept the change.                                                                                                 |
+| Execution advances or a validation check finishes.                                                    | RunWield saves the new status without invalidating approval.                                                                           |
+| I change a run setting before execution.                                                              | RunWield uses the current value and keeps the approved hash unchanged.                                                                 |
+| During review, a requirement changes from supporting two platforms to supporting one.                 | RunWield waits for my decision. Accepting once covers the new requirement on restart. Declining preserves my work and stops execution. |
+| The requirement changes again while I decide.                                                         | My answer applies only to the content I saw. RunWield asks about the newer change before continuing.                                   |
 
 ## Acceptance scenario — move to a new machine
 
@@ -341,17 +341,17 @@ Project. Resuming the old execution or publication is optional.
 
 These stories come from existing product docs. We still need to decide which belong in the replacement.
 
-| As a developer, I want to… | How I can tell it works |
-| --- | --- |
-| Start a Project before I have a Plan or a Git repository. | I can come back after I create the repository and find the work I started. An empty Project looks different from one RunWield cannot open. |
-| Return to the right Project. | Opening a subdirectory or linked worktree keeps my Plans. |
-| Find my work from wherever I use RunWield. | I can draft in the terminal, review in the browser, and reopen the same Plan in my editor. I see the latest saved text, decisions, and next step. Browsing changes nothing. |
-| Keep control of my writing. | I can edit Markdown directly. If an agent saves while I edit, I can recover both edits. Approval applies to the work I reviewed. |
-| Keep related work together. | When I rename a Plan, I can still follow old links, find its attachments, and see its place in an Epic or Sequence. |
-| Pick up after an interruption. | If a save succeeds just before I lose the connection, retrying leaves one saved change. I can tell what finished and what still needs attention. |
-| Keep working when one Plan is damaged. | I can open and update the other Plans. RunWield identifies the damaged Plan and preserves my writing and recorded decisions. |
-| Revisit finished work. | I can archive and reopen a finished Plan and read its Work Record. |
-| Choose what others can see. | I can work privately and deliberately share a Plan for review. Removing a Project from Workspace leaves my work intact. |
+| As a developer, I want to…                                | How I can tell it works                                                                                                                                                     |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start a Project before I have a Plan or a Git repository. | I can come back after I create the repository and find the work I started. An empty Project looks different from one RunWield cannot open.                                  |
+| Return to the right Project.                              | Opening a subdirectory or linked worktree keeps my Plans.                                                                                                                   |
+| Find my work from wherever I use RunWield.                | I can draft in the terminal, review in the browser, and reopen the same Plan in my editor. I see the latest saved text, decisions, and next step. Browsing changes nothing. |
+| Keep control of my writing.                               | I can edit Markdown directly. If an agent saves while I edit, I can recover both edits. Approval applies to the work I reviewed.                                            |
+| Keep related work together.                               | When I rename a Plan, I can still follow old links, find its attachments, and see its place in an Epic or Sequence.                                                         |
+| Pick up after an interruption.                            | If a save succeeds just before I lose the connection, retrying leaves one saved change. I can tell what finished and what still needs attention.                            |
+| Keep working when one Plan is damaged.                    | I can open and update the other Plans. RunWield identifies the damaged Plan and preserves my writing and recorded decisions.                                                |
+| Revisit finished work.                                    | I can archive and reopen a finished Plan and read its Work Record.                                                                                                          |
+| Choose what others can see.                               | I can work privately and deliberately share a Plan for review. Removing a Project from Workspace leaves my work intact.                                                     |
 
 ## Sources
 

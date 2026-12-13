@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { committedTranscriptMatches, markRecoveryAfterAbandonedWriter } from "./file-session-activation-state.ts";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import {
     mkdirSync,
@@ -17,7 +15,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { platform } from "node:process";
 import {
-    catalogLockPath,
     ensureProject,
     FileSessionManifestCache,
     listManifests,
@@ -28,7 +25,7 @@ import {
     sessionProjectView,
     writeManifest,
 } from "./file-session-storage.ts";
-import { manifestPath, recoveryDescriptorPath } from "@runwield/session-files";
+import { FILE_SESSION_STORE_VERSION, manifestPath, recoveryDescriptorPath } from "@runwield/session-files";
 import type { FileSessionManifest } from "./file-session-store-types.ts";
 import { projects } from "@runwield/projects";
 
@@ -54,7 +51,7 @@ function fixture() {
     const transcriptPath = join(sessionDir, "transcript.jsonl");
     writeFileSync(transcriptPath, "transcript\n");
     const manifest: FileSessionManifest = {
-        version: 1,
+        version: FILE_SESSION_STORE_VERSION,
         runwieldSessionId: "session",
         projectId: project.projectId,
         transcriptCwd: projectRoot,
@@ -63,18 +60,6 @@ function fixture() {
         createdAt: timestamp,
         updatedAt: timestamp,
         currentSegmentId: "segment",
-        fence: 0,
-        activation: {
-            state: "idle",
-            phase: null,
-            ownerInstanceId: null,
-            ownerProcessKind: null,
-            operationId: null,
-            expectedGeneration: null,
-            acquiredAt: null,
-            blockedReason: null,
-        },
-        generation: null,
         segments: [
             {
                 segmentId: "segment",
@@ -85,7 +70,6 @@ function fixture() {
                 transcriptCwd: projectRoot,
                 ordinal: 0,
                 kind: "planning",
-                sealedAt: null,
                 headerVersion: 3,
                 headerTimestamp: timestamp,
                 firstCatalogedAt: timestamp,
@@ -94,9 +78,6 @@ function fixture() {
                 lineageParentPiSessionId: null,
                 lineageGroupKey: null,
                 lineageRecordedAt: null,
-                sealedByteLength: null,
-                sealedDigestHex: null,
-                sealedTerminalEntryId: null,
             },
         ],
     };
@@ -132,9 +113,6 @@ registerCase("portable Project identity uses the saved Project Session directory
             const alias = join(f.root, "alias");
             symlinkSync(f.projectRoot, alias);
             equal(ensureProject(f.baseDir, alias).projectId, f.project.projectId);
-            const transcriptAlias = join(f.sessionDir, "alias.jsonl");
-            symlinkSync(f.transcriptPath, transcriptAlias);
-            equal(catalogLockPath(f.sessionDir, transcriptAlias), catalogLockPath(f.sessionDir, f.transcriptPath));
         }
     } finally {
         rmSync(f.projectPath, { recursive: true, force: true });
@@ -179,10 +157,8 @@ registerCase("manifest cache observes atomic replacements even with the same len
         ok(first);
         first.manifest.displayName = "caller mutation";
         first.manifest.segments[0].transcriptPath = "caller-mutated transcript";
-        first.manifest.activation.state = "uncertain";
         equal(cache.readPath(f.path)?.manifest.displayName, "first");
         equal(cache.readPath(f.path)?.manifest.segments[0].transcriptPath, f.transcriptPath);
-        equal(cache.readPath(f.path)?.manifest.activation.state, "idle");
         const before = statSync(f.path);
         f.manifest.displayName = "other";
         writeManifest(f.manifest, f.path);
@@ -233,7 +209,6 @@ for (const ownerState of ["intact", "missing manifest", "missing manifest and pr
             const worktreeSessionDir = sessionDirForRoot(f.baseDir, worktreeRoot);
             const repairTranscript = join(worktreeSessionDir, "repair.jsonl");
             writeFileSync(repairTranscript, "repair transcript\n");
-            f.manifest.segments[0].sealedAt = timestamp;
             f.manifest.segments.push({
                 ...f.manifest.segments[0],
                 segmentId: "repair",
@@ -242,7 +217,6 @@ for (const ownerState of ["intact", "missing manifest", "missing manifest and pr
                 transcriptCwd: worktreeRoot,
                 ordinal: 1,
                 kind: "semantic_repair",
-                sealedAt: null,
             });
             f.manifest.currentSegmentId = "repair";
             writeManifest(f.manifest, f.path);
@@ -257,7 +231,7 @@ for (const ownerState of ["intact", "missing manifest", "missing manifest and pr
             deepEqual(
                 listManifests(worktreeSessionDir),
                 [],
-                "A repair transcript must not create another writer bundle",
+                "A repair transcript must not create another saved Session bundle",
             );
             equal(pathExists(f.path), true);
             deepEqual(
@@ -272,77 +246,3 @@ for (const ownerState of ["intact", "missing manifest", "missing manifest and pr
         }
     });
 }
-
-registerCase("abandoned initial writers reconcile changed bytes and release unchanged baselines", () => {
-    const f = fixture();
-    try {
-        const bytes = readFileSync(f.transcriptPath);
-        const active = {
-            ...f.manifest.activation,
-            state: "active" as const,
-            baselineByteLength: bytes.byteLength,
-            baselineDigestHex: createHash("sha256").update(bytes).digest("hex"),
-        };
-        f.manifest.activation = { ...active };
-        markRecoveryAfterAbandonedWriter(f.manifest, timestamp, f.baseDir);
-        equal(f.manifest.activation.state, "uninitialized");
-        f.manifest.activation = { ...active };
-        const changed = Buffer.from(bytes);
-        changed[0] ^= 1;
-        writeFileSync(f.transcriptPath, changed);
-        markRecoveryAfterAbandonedWriter(f.manifest, timestamp, f.baseDir);
-        equal(f.manifest.activation.state, "reconcile_required");
-        equal(f.manifest.activation.blockedReason, "transcript_changed_before_initial_checkpoint");
-        equal(f.manifest.activation.baselineDigestHex, active.baselineDigestHex);
-        f.manifest.activation = { ...active };
-        f.manifest.currentSegmentId = "missing";
-        markRecoveryAfterAbandonedWriter(f.manifest, timestamp, f.baseDir);
-        equal(f.manifest.activation.state, "uncertain");
-        equal(f.manifest.activation.blockedReason, "session_transcript_is_unavailable");
-    } finally {
-        rmSync(f.projectPath, { recursive: true, force: true });
-        rmSync(f.root, { recursive: true, force: true });
-    }
-});
-
-registerCase("committed transcript verification rejects changed or appended bytes and missing evidence", () => {
-    const f = fixture();
-    try {
-        const bytes = readFileSync(f.transcriptPath);
-        f.manifest.generation = {
-            runwieldSessionId: "session",
-            projectId: f.project.projectId,
-            generation: 1,
-            evidenceVersion: 1,
-            digestAlgorithm: "sha256",
-            byteLength: bytes.byteLength,
-            terminalEntryId: null,
-            digestHex: createHash("sha256").update(bytes).digest("hex"),
-            operationId: "operation",
-            fence: 1,
-            currentSegmentId: "segment",
-            committedAt: timestamp,
-        };
-        equal(committedTranscriptMatches(f.manifest, f.baseDir), true);
-        f.manifest.activation.state = "active";
-        markRecoveryAfterAbandonedWriter(f.manifest, timestamp, f.baseDir);
-        equal(f.manifest.activation.state, "idle");
-        const changed = Buffer.from(bytes);
-        changed[0] ^= 1;
-        for (const altered of [changed, Buffer.concat([bytes, Buffer.from("appended")])]) {
-            writeFileSync(f.transcriptPath, altered);
-            equal(committedTranscriptMatches(f.manifest, f.baseDir), false);
-            f.manifest.activation.state = "active";
-            markRecoveryAfterAbandonedWriter(f.manifest, timestamp, f.baseDir);
-            equal(f.manifest.activation.state, "reconcile_required");
-            equal(f.manifest.activation.blockedReason, "transcript_changed_before_writer_checkpoint");
-        }
-        rmSync(f.transcriptPath);
-        equal(committedTranscriptMatches(f.manifest, f.baseDir), false);
-        f.manifest.currentSegmentId = "missing";
-        equal(committedTranscriptMatches(f.manifest, f.baseDir), false);
-    } finally {
-        rmSync(f.projectPath, { recursive: true, force: true });
-        rmSync(f.root, { recursive: true, force: true });
-    }
-});

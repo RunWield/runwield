@@ -1,6 +1,5 @@
 /** Reverse lookup from a durable Plan ID to Sessions that recorded that Plan. */
 
-import { dirname } from "node:path";
 import type { ManifestPlanAssociation } from "./plan-association.ts";
 import type { LocalFileSessionStore } from "./persistence/file-session-store-types.ts";
 import { projectAggregateTranscript } from "./session-transcript-manifest.ts";
@@ -14,22 +13,11 @@ export interface PlanAssociatedSession {
     associations: ManifestPlanAssociation[];
     latestPurpose: ManifestPlanAssociation["purpose"];
     currentSegmentKind: string;
-    activationState: string;
-    activeSurface: string | null;
     safePlanningResume: boolean;
     reason: string | null;
 }
 
-export function reasonForCandidate(
-    activationState: string,
-    currentSegmentKind: string,
-    latestPurpose: string,
-): string | null {
-    if (activationState !== "idle") {
-        if (activationState === "active") return "active_elsewhere";
-        if (activationState === "uncertain" || activationState === "reconcile_required") return activationState;
-        return "non_idle";
-    }
+export function reasonForCandidate(currentSegmentKind: string, latestPurpose: string): string | null {
     if (currentSegmentKind === "execution") return "execution_segment";
     if (currentSegmentKind === "semantic_repair") return "semantic_repair_segment";
     if (currentSegmentKind !== "planning") return "non_planning_segment";
@@ -58,21 +46,18 @@ export async function findPlanAssociatedSessions(
         const associations = (
             session.planAssociations ||
             sessionStore.listSessionPlanAssociations(session.runwieldSessionId, project.projectId)
-        ).filter((association) => association.planId === planId && association.committedGeneration !== null);
+        ).filter((association) => association.planId === planId);
         const latest = associations.at(-1);
         if (!latest) continue;
         const currentSegment = sessionStore.getCurrentSessionSegment(session.runwieldSessionId);
-        const activation = sessionStore.inspectSessionActivation(session.runwieldSessionId);
-        const activationState = activation.activation?.state || "unknown";
         const currentSegmentKind = currentSegment?.kind || "session";
-        const reason = reasonForCandidate(activationState, currentSegmentKind, latest.purpose);
+        const reason = reasonForCandidate(currentSegmentKind, latest.purpose);
         let displayName = session.displayName?.trim() || null;
-        if (activation.generation) {
+        if (currentSegment) {
             const projection = await projectAggregateTranscript({
                 runwieldSessionId: session.runwieldSessionId,
                 cwd: session.transcriptCwd,
-                sessionDir: dirname(session.transcriptPath),
-                generation: activation.generation,
+                currentSegmentId: currentSegment.segmentId,
                 segments: sessionStore.listSessionTranscriptSegments(session.runwieldSessionId),
             });
             if (projection.ok) {
@@ -92,8 +77,6 @@ export async function findPlanAssociatedSessions(
             associations: associations.map((association) => ({ ...association })),
             latestPurpose: latest.purpose,
             currentSegmentKind,
-            activationState,
-            activeSurface: activation.activation?.ownerProcessKind || null,
             safePlanningResume: reason === null,
             reason,
         });
@@ -106,14 +89,13 @@ export async function verifyPlanAssociatedSession(
     candidate: PlanAssociatedSession,
 ): Promise<{ ok: true } | { ok: false; reason: "degraded" }> {
     const session = sessionStore.getSessionById(candidate.runwieldSessionId);
-    const generation = sessionStore.inspectSessionActivation(candidate.runwieldSessionId).generation;
-    if (!session || !generation) return { ok: false, reason: "degraded" };
+    const segment = sessionStore.getCurrentSessionSegment(candidate.runwieldSessionId);
+    if (!session || !segment) return { ok: false, reason: "degraded" };
     const segments = sessionStore.listSessionTranscriptSegments(candidate.runwieldSessionId);
     const result = await projectAggregateTranscript({
         runwieldSessionId: candidate.runwieldSessionId,
         cwd: session.transcriptCwd,
-        sessionDir: dirname(candidate.transcriptPath),
-        generation,
+        currentSegmentId: segment.segmentId,
         segments,
     });
     return result.ok ? { ok: true } : { ok: false, reason: "degraded" };

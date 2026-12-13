@@ -75,7 +75,7 @@ test("closing a Session during replay does not emit its history into a replaceme
             });
             const pending = handle.runtime.replaySession(handle.adoptedSessionId);
             await handle.runtime.closeSession(handle.adoptedSessionId);
-            const replacement = handle.runtime.adoptManagedSession({ session: second.session, generation: 0 });
+            const replacement = handle.runtime.adoptManagedSession({ session: second.session });
             const newReplies: string[] = [];
             handle.runtime.subscribeSessionEvents(replacement.sessionId, (event) => {
                 if (event.type === "assistant_text_delta") newReplies.push(event.delta);

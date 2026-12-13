@@ -1,6 +1,3 @@
-import { manifestPath } from "@runwield/session-files";
-import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { InterviewResultDetails } from "@runwield/tools";
 import type {
@@ -12,7 +9,6 @@ import type {
 } from "@agentclientprotocol/sdk/unstable";
 import type { Message, TranscriptContext } from "@earendil-works/pi-ai";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { getSystemMessageText } from "@earendil-works/pi-ai";
@@ -190,6 +186,7 @@ export interface AcpTestSteeringMetadata {
 }
 
 export interface AcpTestRunWieldMetadata {
+    runtimeSessionId?: string;
     persistedSessionId?: string;
     closed?: boolean;
     contentTypes?: string[];
@@ -449,13 +446,6 @@ export async function createSession(handle: TestServerHandle, cwd: string) {
     };
 }
 
-export async function forceActivationToRequireHydration(cwd: string, runwieldSessionId: string) {
-    const path = manifestPath(getRunWieldSessionDir(cwd), runwieldSessionId);
-    const manifest: FileSessionManifest = JSON.parse(await fsReadFile(path, "utf8"));
-    manifest.activation!.state = "idle";
-    await fsWriteFile(path, `${JSON.stringify(manifest, null, 4)}\n`);
-}
-
 export async function createIdleUngeneratedPersistedSession(cwd: string) {
     const store = openFileSessionStore();
     const manager = await createRootSessionManager("new", cwd);
@@ -470,22 +460,13 @@ export async function createIdleUngeneratedPersistedSession(cwd: string) {
             timestamp: Date.now(),
             content: [{ type: "text", text: "load this session" }],
         });
-        const acquired = await store.ensureSessionCatalogRecordAndAcquire({
-            locator: {
-                projectId: project.projectId,
-                piSessionId,
-                transcriptPath,
-                transcriptCwd: cwd,
-                source: "created",
-            },
-            activation: {
-                ownerInstanceId: "acp-load-auth-test",
-                ownerProcessKind: "test",
-                phase: "preparing",
-            },
+        await store.ensureSessionCatalogRecord({
+            projectId: project.projectId,
+            piSessionId,
+            transcriptPath,
+            transcriptCwd: cwd,
+            source: "created",
         });
-        store.releaseUnchangedActivation(acquired.proof);
-        await forceActivationToRequireHydration(cwd, acquired.session.runwieldSessionId);
         return { piSessionId, transcriptPath };
     } finally {
         await Promise.resolve((manager as DisposableFixtureManager).dispose?.());

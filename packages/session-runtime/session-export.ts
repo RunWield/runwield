@@ -1,21 +1,20 @@
-/** Adapter-neutral, lossless export of one committed Session. */
+/** Adapter-neutral, lossless export of one saved Session. */
 import type { ManifestPlanAssociation } from "./plan-association.ts";
 import type { SessionArtifactReference, FileSessionManifest } from "./persistence/file-session-store-types.ts";
 import type { SessionRuntimeEvent } from "./events.ts";
 import {
-    readVerifiedTranscriptSegments,
+    readSavedTranscriptSegments,
     projectSegmentReplayEvents,
-    type VerifiedTranscriptSegment,
+    type SavedTranscriptSegment,
 } from "./session-transcript-manifest.ts";
 import { summarizeProjectedEntries } from "./session-transcript-projection.ts";
 import type { TranscriptEntry } from "./transcript-records.ts";
 
 export type SessionExportSegment = {
     ordinal: number;
-    kind: VerifiedTranscriptSegment["kind"];
+    kind: SavedTranscriptSegment["kind"];
     label: string;
     piSessionId: string;
-    sealed: boolean;
     current: boolean;
     entries: TranscriptEntry[];
 };
@@ -50,7 +49,7 @@ export type SessionExport = {
 
 type BuildSessionExportDocumentOptions = {
     session: SessionExportIdentity;
-    segments: VerifiedTranscriptSegment[];
+    segments: SavedTranscriptSegment[];
     artifacts: SessionArtifactReference[];
     planAssociations: ManifestPlanAssociation[];
 };
@@ -63,48 +62,41 @@ export function buildSessionExportDocument(options: BuildSessionExportDocumentOp
         session: options.session,
         artifacts: options.artifacts,
         planAssociations: options.planAssociations,
-        segments: options.segments.map(({ ordinal, kind, label, piSessionId, sealed, current, entries }) => ({
+        segments: options.segments.map(({ ordinal, kind, label, piSessionId, current, entries }) => ({
             ordinal,
             kind,
             label,
             piSessionId,
-            sealed,
             current,
             entries,
         })),
     };
 }
 
-/** Pin all committed evidence before returning a file-free complete snapshot. */
-export async function readCommittedSessionExport(
-    manifest: FileSessionManifest,
-    sessionId: string,
-): Promise<SessionExport> {
-    if (!manifest.generation) throw new Error("Committed generation is unavailable.");
+/** Read all saved segments before returning the export. */
+export async function readSavedSessionExport(manifest: FileSessionManifest, sessionId: string): Promise<SessionExport> {
     const options = {
         cwd: manifest.transcriptCwd,
         runwieldSessionId: manifest.runwieldSessionId,
         runtimeSessionId: sessionId,
-        generation: manifest.generation,
+        currentSegmentId: manifest.currentSegmentId,
         segments: manifest.segments,
     };
-    const verified = await readVerifiedTranscriptSegments(options);
-    // Older manifests keep the Session Name only in committed Pi session_info entries.
-    const committedName = summarizeProjectedEntries(verified.flatMap((segment) => segment.entries)).name;
+    const verified = await readSavedTranscriptSegments(options);
+    // Older manifests keep the Session Name only in Pi session_info entries.
+    const savedName = summarizeProjectedEntries(verified.flatMap((segment) => segment.entries)).name;
     return {
         document: buildSessionExportDocument({
             session: {
                 runwieldSessionId: manifest.runwieldSessionId,
-                name: manifest.displayName || committedName || null,
+                name: manifest.displayName || savedName || null,
                 cwd: manifest.transcriptCwd,
                 createdAt: manifest.createdAt,
                 updatedAt: manifest.updatedAt,
             },
             segments: verified,
             artifacts: manifest.artifacts || [],
-            planAssociations: (manifest.planAssociations || []).filter(
-                (association) => association.committedGeneration !== null,
-            ),
+            planAssociations: manifest.planAssociations || [],
         }),
         timeline: projectSegmentReplayEvents(verified, options).map(
             (event) => ({ ...event, sessionId }) as SessionExportTimelineEvent,

@@ -1,3 +1,4 @@
+import { getHomeDir } from "@runwield/resources/home";
 import { open as fsOpen } from "node:fs/promises";
 /**
  * @module session-runtime/persistence/file-session-storage
@@ -7,10 +8,9 @@ import { open as fsOpen } from "node:fs/promises";
 import { projects, type Project } from "@runwield/projects";
 import {
     FILE_SESSION_STORE_VERSION,
+    isSessionManifestVersion,
     listSessionManifestFiles,
-    lockPath,
     manifestPath,
-    metadataDir,
     projectPath,
     readRecoveryDescriptors,
     recoveryDescriptorPath,
@@ -20,11 +20,10 @@ import {
     sessionTranscriptStoragePath,
 } from "@runwield/session-files";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
-import { constants, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, lstatSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { ensurePrivateDir, openNativeFileLock, syncParentDirectory, writeJsonAtomically } from "@runwield/resources/fs";
-import { getHomeDir } from "@runwield/resources/home";
+import { writeJsonAtomically } from "@runwield/resources/fs";
 export { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "@runwield/resources/fs";
 import type {
     FileSessionManifest,
@@ -33,13 +32,7 @@ import type {
 } from "./file-session-store-types.ts";
 import type { SessionRemoteHost, RemoteSessionProjectTarget } from "./file-session-store-types.ts";
 
-export {
-    bundleDir,
-    FILE_SESSION_STORE_VERSION,
-    lockPath,
-    manifestPath,
-    recoveryDescriptorPath,
-} from "@runwield/session-files";
+export { bundleDir, FILE_SESSION_STORE_VERSION, manifestPath, recoveryDescriptorPath } from "@runwield/session-files";
 
 export function isoNow(now?: () => string): string {
     return now ? now() : new Date().toISOString();
@@ -57,14 +50,6 @@ export function pathExists(path: string): boolean {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
         throw error;
     }
-}
-
-export function catalogLockPath(sessionDir: string, transcriptPath: string): string {
-    const directory = join(metadataDir(sessionDir), "catalog-locks");
-    ensurePrivateDir(directory);
-    const canonicalPath = realpathSync.native(transcriptPath);
-    const key = createHash("sha256").update(canonicalPath).digest("hex");
-    return join(directory, `${key}.lock`);
 }
 
 export function projectSessionDirectory(project: Project): string {
@@ -106,7 +91,7 @@ export function readStoredProject(_baseDir: string, sessionDir: string): StoredS
     return { ...saved, projectId, currentRoot, sessionDirectory: sessionDir };
 }
 
-/** A Session's transcript segments stay with the Project that owns its writer lock. */
+/** A Session's transcript segments stay with their saved Project. */
 export function sessionDirForSuccessor(
     baseDir: string,
     manifestPath: string,
@@ -175,8 +160,19 @@ export function ensureRemoteProject(
 ): FileSessionProject {
     const root = binding?.checkoutRoot ?? remoteProjectRoot(target);
     const identity = JSON.stringify([
-        host.hostname, host.user, host.port, host.hostKeyFingerprint, root,
-        ...(binding ? [binding.projectId, binding.executionAccountHome, binding.personalOwnerIdentity, binding.checkoutDirectory] : []),
+        host.hostname,
+        host.user,
+        host.port,
+        host.hostKeyFingerprint,
+        root,
+        ...(binding
+            ? [
+                  binding.projectId,
+                  binding.executionAccountHome,
+                  binding.personalOwnerIdentity,
+                  binding.checkoutDirectory,
+              ]
+            : []),
     ]);
     const storageKey = `remote-${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
     const project = binding && personalSessionStore(baseDir) ? projects.byIdSync(binding.projectId) : undefined;
@@ -234,7 +230,7 @@ export function remoteSessionProjectMatches(
     );
 }
 
-/** Preserve the Session namespace and writer lock while updating its verified location. */
+/** Preserve the Session namespace while updating its verified location. */
 export function bindRemoteSessionProject(
     baseDir: string,
     project: FileSessionProject,
@@ -248,7 +244,11 @@ export function bindRemoteSessionProject(
     if (!saved.remote || !remoteSessionProjectMatches(saved, target, binding))
         throw new Error("Remote Session Project binding changed.");
     const root = binding.checkoutRoot;
-    if (saved.remote.binding?.checkoutDirectory && saved.remote.root === root && saved.remote.targetLabel === targetLabel)
+    if (
+        saved.remote.binding?.checkoutDirectory &&
+        saved.remote.root === root &&
+        saved.remote.targetLabel === targetLabel
+    )
         return project;
     if (saved.projectId !== binding.projectId) {
         saved.legacyProjectId = saved.projectId;
@@ -292,7 +292,10 @@ export function listProjectsFromDisk(baseDir: string): StoredSessionProject[] {
     const stored: StoredSessionProject[] = [];
     const projectsOnDisk = projects.list();
     const directories = new Set(projectsOnDisk.map(projectSessionDirectory));
-    const containers = [baseDir, ...(personalSessionStore(baseDir) ? projectsOnDisk.map(remoteSessionDirectories) : [])];
+    const containers = [
+        baseDir,
+        ...(personalSessionStore(baseDir) ? projectsOnDisk.map(remoteSessionDirectories) : []),
+    ];
     for (const container of containers) {
         try {
             for (const entry of readdirSync(container, { withFileTypes: true })) {
@@ -332,7 +335,6 @@ function projectManifest(manifest: FileSessionManifest, project: StoredSessionPr
     if (project && project.legacyProjectId === manifest.projectId) {
         const previousProjectId = manifest.projectId;
         manifest.projectId = project.projectId;
-        if (manifest.generation?.projectId === previousProjectId) manifest.generation.projectId = project.projectId;
         for (const segment of manifest.segments) {
             if (segment.projectId === previousProjectId) segment.projectId = project.projectId;
         }
@@ -376,10 +378,8 @@ export function requireStoredSessionProjectRoot(baseDir: string, projectId: stri
 
 export function catalogedSession(manifest: FileSessionManifest) {
     const first = manifest.segments[0];
-    const current =
-        manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId) ||
-        manifest.segments.at(-1);
-    if (!first || !current) throw new Error("Session manifest has no transcript segment");
+    const current = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
+    if (!first || !current) throw new Error("Session manifest does not select a transcript segment");
     return {
         runwieldSessionId: manifest.runwieldSessionId,
         projectId: manifest.projectId,
@@ -393,9 +393,7 @@ export function catalogedSession(manifest: FileSessionManifest) {
         headerTimestamp: current.headerTimestamp,
         firstCatalogedAt: first.firstCatalogedAt,
         lastCatalogedAt: manifest.updatedAt,
-        planAssociations: (manifest.planAssociations || [])
-            .filter((association) => association.committedGeneration !== null)
-            .map((association) => ({ ...association })),
+        planAssociations: (manifest.planAssociations || []).map((association) => ({ ...association })),
     };
 }
 
@@ -434,9 +432,78 @@ function writeRecoveryDescriptors(manifest: FileSessionManifest, stored: FileSes
             const descriptor = dirname(transcript) === sessionDirForManifestPath(path) ? stored : manifest;
             writeJsonAtomically(recoveryDescriptorPath(transcript), descriptor);
         } catch {
-            // The primary manifest is already durable. A later checkpoint refreshes the recovery descriptors.
+            // The primary manifest is already durable. A later successful
+            // metadata write will refresh all redundant recovery descriptors.
         }
     }
+}
+
+interface LegacyManifestFields {
+    activation?: import("@runwield/parsing/jsonc").JsonValue;
+    generation?: import("@runwield/parsing/jsonc").JsonValue;
+    fence?: number;
+}
+
+interface LegacySegmentFields {
+    sealedAt?: string | null;
+    sealedByteLength?: number | null;
+    sealedDigestHex?: string | null;
+    sealedTerminalEntryId?: string | null;
+}
+
+/** Read both formats without trusting writer state or rewriting the transcript. */
+function parseSessionManifest(text: string): FileSessionManifest {
+    const saved: FileSessionManifest & LegacyManifestFields = JSON.parse(text);
+    if (
+        !saved ||
+        !isSessionManifestVersion(saved.version) ||
+        typeof saved.runwieldSessionId !== "string" ||
+        typeof saved.projectId !== "string" ||
+        !Array.isArray(saved.segments)
+    ) {
+        throw new Error("Invalid Session manifest");
+    }
+    const { activation: _activation, generation: _generation, fence: _fence, ...manifest } = saved;
+    const segments = manifest.segments
+        .map((segment: FileSessionManifest["segments"][number] & LegacySegmentFields) => {
+            const {
+                sealedAt: _seal,
+                sealedByteLength: _length,
+                sealedDigestHex: _digest,
+                sealedTerminalEntryId: _entry,
+                ...saved
+            } = segment;
+            if (
+                saved.runwieldSessionId !== manifest.runwieldSessionId ||
+                saved.projectId !== manifest.projectId ||
+                typeof saved.segmentId !== "string" ||
+                typeof saved.piSessionId !== "string" ||
+                typeof saved.transcriptPath !== "string" ||
+                typeof saved.transcriptCwd !== "string" ||
+                !Number.isInteger(saved.ordinal)
+            ) {
+                throw new Error("Invalid Session transcript segment");
+            }
+            return saved;
+        })
+        .sort((left, right) => left.ordinal - right.ordinal || left.segmentId.localeCompare(right.segmentId));
+    if (!segments.some(({ segmentId }) => segmentId === manifest.currentSegmentId)) {
+        throw new Error("Session manifest does not select a transcript segment");
+    }
+    const planAssociations = manifest.planAssociations?.map(
+        ({
+            committedGeneration: _generation,
+            ...entry
+        }: NonNullable<FileSessionManifest["planAssociations"]>[number] & {
+            committedGeneration?: number | null;
+        }) => entry,
+    );
+    return {
+        ...manifest,
+        version: FILE_SESSION_STORE_VERSION,
+        segments,
+        ...(planAssociations && { planAssociations }),
+    };
 }
 
 function recoveryProject(baseDir: string, manifest: FileSessionManifest): StoredSessionProject | null {
@@ -450,32 +517,40 @@ function recoveryProject(baseDir: string, manifest: FileSessionManifest): Stored
     );
 }
 
-function restoreManifestsFromRecoveryDescriptors(sessionDir: string): void {
+function restoreManifest(path: string, manifest: FileSessionManifest): void {
+    if (pathExists(path)) {
+        try {
+            const primary = parseSessionManifest(readFileSync(path, "utf8"));
+            if (primary.runwieldSessionId === manifest.runwieldSessionId) return;
+        } catch {
+            // Preserve the damaged primary before restoring the descriptor.
+        }
+        try {
+            renameSync(path, `${path}.damaged-${Date.now()}`);
+        } catch {
+            return;
+        }
+    }
+    writeJsonAtomically(path, storedManifest(manifest, sessionDirForManifestPath(path)));
+}
+
+function restoreManifestsFromRecoveryDescriptors(sessionDir: string, onlySessionId?: string): void {
     for (const { runwieldSessionId, text } of readRecoveryDescriptors(sessionDir)) {
-        const candidate = resolveManifestPaths(JSON.parse(text), sessionDir);
-        // Repair segments can live in a worktree's transcript directory. Their
-        // recovery descriptors still belong to the original Project's bundle.
+        if (onlySessionId && runwieldSessionId !== onlySessionId) continue;
+        let candidate: FileSessionManifest;
+        try {
+            candidate = resolveManifestPaths(parseSessionManifest(text), sessionDir);
+        } catch {
+            continue;
+        }
+        // A repair transcript's descriptor still belongs to the original Project's bundle.
         const baseDir = dirname(sessionDir);
         const project = recoveryProject(baseDir, candidate);
         const identity = !project ? projects.byIdSync(candidate.projectId) : undefined;
         const ownerSessionDir = project?.sessionDirectory ?? (identity && projectSessionDirectory(identity));
         if (!ownerSessionDir || dirname(candidate.segments[0]?.transcriptPath ?? "") !== ownerSessionDir) continue;
         const path = manifestPath(ownerSessionDir, runwieldSessionId);
-
-        if (pathExists(path)) {
-            try {
-                const existing = readJson<FileSessionManifest>(path);
-                if (existing.version === FILE_SESSION_STORE_VERSION) continue;
-            } catch {
-                const damagedPath = `${path}.damaged-${Date.now()}`;
-                try {
-                    renameSync(path, damagedPath);
-                } catch {
-                    continue;
-                }
-            }
-        }
-        writeJsonAtomically(path, storedManifest(projectManifest(candidate, project), ownerSessionDir));
+        restoreManifest(path, projectManifest(candidate, project));
     }
 }
 
@@ -486,7 +561,7 @@ export function listManifests(
 ): Array<{ path: string; manifest: FileSessionManifest; hasPrimaryManifest: boolean }> {
     if (!readOnly) restoreManifestsFromRecoveryDescriptors(sessionDir);
     return listSessionManifestFiles(sessionDir, readOnly).flatMap(({ path, text, hasPrimaryManifest }) => {
-        const manifest = resolveManifestPaths(JSON.parse(text), sessionDir);
+        const manifest = resolveManifestPaths(parseSessionManifest(text), sessionDir);
         if (
             project &&
             !hasPrimaryManifest &&
@@ -521,47 +596,20 @@ interface LocatedManifest {
     manifest: FileSessionManifest;
 }
 
-function sameRecoveryState(primary: FileSessionManifest, copy: FileSessionManifest): boolean {
-    if (primary.activation.state === "idle") {
-        return isDeepStrictEqual(primary, { ...copy, updatedAt: primary.updatedAt });
-    }
-    // The writer locks distinguish an abandoned activation from a live one.
-    return primary.activation.state === "active" && isDeepStrictEqual(primary, copy);
-}
-
-function selectManifest(baseDir: string, claims: LocatedManifest[], readOnly: boolean): LocatedManifest | null {
+function selectManifest(baseDir: string, claims: LocatedManifest[]): LocatedManifest | null {
     if (claims.length <= 1) return claims[0] ?? null;
-    const conflict = new Error("Conflicting Session identity claims");
-    if (readOnly || claims.length !== 2) throw conflict;
-    const [first, second] = claims;
-    const initialTranscript = first.manifest.segments[0]?.transcriptPath;
-    if (!initialTranscript || first.manifest.projectId !== second.manifest.projectId) throw conflict;
-    const originalDir = dirname(sessionStoragePath(initialTranscript, baseDir));
-    const primaryPath = manifestPath(originalDir, first.manifest.runwieldSessionId);
-    const primary = claims.find((claim) => claim.path === primaryPath);
-    if (!primary) throw conflict;
-    const copy = primary === first ? second : first;
-    const original = readJson<FileSessionManifest>(primary.path);
-    if (!sameRecoveryState(original, readJson(copy.path))) throw conflict;
-
-    // Both locks must stay held until the copy no longer claims Session authority.
-    const locks: ReturnType<typeof openNativeFileLock>[] = [];
-    try {
-        for (const path of [primary.path, copy.path].sort()) {
-            const lock = openNativeFileLock(
-                lockPath(sessionDirForManifestPath(path), primary.manifest.runwieldSessionId),
-            );
-            locks.push(lock);
-            if (!lock.tryLockSync(true)) throw conflict;
-        }
-        const current = readJson<FileSessionManifest>(primary.path);
-        if (!sameRecoveryState(original, current) || !sameRecoveryState(current, readJson(copy.path))) throw conflict;
-        renameSync(copy.path, `${copy.path}.redundant-${randomUUID()}`);
-        syncParentDirectory(copy.path);
-        return primary;
-    } finally {
-        for (const lock of locks.reverse()) lock.close();
+    const original = claims[0].manifest;
+    const directory = dirname(sessionStoragePath(original.segments[0].transcriptPath, baseDir));
+    const primary = claims.find((claim) => claim.path === manifestPath(directory, original.runwieldSessionId));
+    if (
+        !primary ||
+        claims.some(
+            ({ manifest }) => !isDeepStrictEqual(manifest, { ...primary.manifest, updatedAt: manifest.updatedAt }),
+        )
+    ) {
+        throw new Error("Conflicting Session identity claims");
     }
+    return primary;
 }
 
 function findManifestById(baseDir: string, runwieldSessionId: string, readOnly: boolean): LocatedManifest | null {
@@ -572,7 +620,7 @@ function findManifestById(baseDir: string, runwieldSessionId: string, readOnly: 
                 manifest.runwieldSessionId === runwieldSessionId && manifest.projectId === project.projectId,
         );
     });
-    return selectManifest(baseDir, claims, readOnly);
+    return selectManifest(baseDir, claims);
 }
 
 interface ManifestFingerprint {
@@ -603,7 +651,7 @@ function sameManifestFingerprint(left: ManifestFingerprint, right: ManifestFinge
 /**
  * Keeps the manifest locator and last parsed value for Sessions this process
  * has actually touched. Cache hits still stat that one manifest so changes
- * published by another RunWield surface remain visible without a catalog scan.
+ * saved by another RunWield surface remain visible without a catalog scan.
  */
 export class FileSessionManifestCache {
     readonly #baseDir: string;
@@ -651,9 +699,13 @@ export class FileSessionManifestCache {
             const manifest = structuredClone(cached.manifest);
             return { path, manifest: this.#projectManifest(manifest, path) };
         }
-        const manifest = resolveManifestPaths(readJson(path), sessionDirForManifestPath(path));
-        if (manifest.version !== FILE_SESSION_STORE_VERSION || manifest.runwieldSessionId !== basename(dirname(path)))
-            return null;
+        const manifest = resolveManifestPaths(
+            parseSessionManifest(readFileSync(path, "utf8")),
+            sessionDirForManifestPath(path),
+        );
+        if (manifest.runwieldSessionId !== basename(dirname(path))) {
+            throw new Error(`Session manifest identity does not match its path: ${path}`);
+        }
         this.#cacheManifest(path, manifest, fingerprint);
         return { path, manifest: this.#projectManifest(manifest, path) };
     }
@@ -663,7 +715,7 @@ export class FileSessionManifestCache {
         const cachedId = this.#manifestIdsByTranscriptPath.get(resolvedTranscriptPath);
         const cached = cachedId ? this.#manifests.get(cachedId) : undefined;
         if (cached) {
-            const found = this.readPath(cached.path);
+            const found = this.#readRestoringPath(cached.path);
             if (
                 found?.manifest.segments.some(
                     (segment) => sessionStoragePath(segment.transcriptPath, this.#baseDir) === resolvedTranscriptPath,
@@ -675,13 +727,15 @@ export class FileSessionManifestCache {
         let recovery: FileSessionManifest;
         try {
             const transcript = sessionTranscriptStoragePath(resolvedTranscriptPath, this.#baseDir);
-            recovery = resolveManifestPaths(readJson(recoveryDescriptorPath(transcript)), dirname(transcript));
+            recovery = resolveManifestPaths(
+                parseSessionManifest(readFileSync(recoveryDescriptorPath(transcript), "utf8")),
+                dirname(transcript),
+            );
         } catch (error) {
             if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
             throw error;
         }
         if (
-            recovery.version !== FILE_SESSION_STORE_VERSION ||
             !recovery.segments.some(
                 (segment) => sessionStoragePath(segment.transcriptPath, this.#baseDir) === resolvedTranscriptPath,
             )
@@ -690,12 +744,8 @@ export class FileSessionManifestCache {
         const project = recoveryProject(this.#baseDir, recovery);
         if (!project) return null;
         const path = manifestPath(sessionDirForProject(this.#baseDir, project), recovery.runwieldSessionId);
-        const found = this.readPath(path);
-        if (found) return found;
-        projectManifest(recovery, project);
-        writeManifest(recovery, path);
-        this.remember(path, recovery);
-        return { path, manifest: structuredClone(recovery) };
+        restoreManifest(path, projectManifest(recovery, project));
+        return this.readPath(path);
     }
 
     resolve(
@@ -725,18 +775,18 @@ export class FileSessionManifestCache {
             if (!current || (projectId && !sessionProjectMatches(this.#baseDir, current.manifest.projectId, projectId)))
                 return null;
             claims.push(current);
-            found = selectManifest(this.#baseDir, claims, readOnly);
+            found = selectManifest(this.#baseDir, claims);
         } else if (projectId) {
             const claims = relatedSessionProjects(this.#baseDir, projectId).flatMap((project) => {
                 const path = manifestPath(sessionDirForProject(this.#baseDir, project), runwieldSessionId);
                 const item = readOnly ? this.readPath(path) : this.#readRestoringPath(path);
                 return item?.manifest.projectId === project.projectId ? [item] : [];
             });
-            found = selectManifest(this.#baseDir, claims, readOnly);
+            found = selectManifest(this.#baseDir, claims);
         } else {
             found = findManifestById(this.#baseDir, runwieldSessionId, readOnly);
         }
-        return found ? this.readPath(found.path) : null;
+        return found;
     }
 
     write(manifest: FileSessionManifest, path: string): void {
@@ -752,7 +802,7 @@ export class FileSessionManifestCache {
             // The targeted recovery below preserves the damaged manifest before
             // restoring it from transcript-adjacent evidence.
         }
-        restoreManifestsFromRecoveryDescriptors(sessionDirForManifestPath(path));
+        restoreManifestsFromRecoveryDescriptors(sessionDirForManifestPath(path), basename(dirname(path)));
         return this.readPath(path);
     }
 

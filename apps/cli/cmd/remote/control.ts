@@ -247,13 +247,13 @@ export function startRemoteControlService(
         try {
             sessions?.close();
         } catch {
-            /* Continue cleanup and release the listener. */
+            /* Continue cleanup and close the listener. */
         }
         for (const operation of sessionOwners.keys()) {
             try {
                 releaseRemoteSessionOperation(operation);
             } catch {
-                /* Other operations must still be released. */
+                /* Other channels must still close. */
             }
             sessionOwners.delete(operation);
         }

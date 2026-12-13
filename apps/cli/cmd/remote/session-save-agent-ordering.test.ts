@@ -5,22 +5,22 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
-import { deferred, makeControlFixture, within } from "./testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "./testing/session-channel-fixture.ts";
+import { deferred, within } from "./testing/session-save-test-fixture.ts";
 import { verificationClient } from "./testing/session-save-verification-fixture.ts";
 import { makeSaveModelRuntime } from "./testing/session-save-agent-fixture.ts";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
 
 for (const barrier of ["user", "toolCall", "toolResult"] as const) {
     test(`real Pi ${barrier} save acknowledgement blocks dependent model or remote tool progress`, async () => {
-        const f = await makeControlFixture();
-        await f.ready();
+        const f = await makeSaveChannelFixture();
         const contexts: string[] = [];
         const modelBridge = new LocalModelBridge(await makeSaveModelRuntime(contexts));
         const saved = deferred();
         const release = deferred();
         let held = false;
         const server = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
-            if (request.headers.get("Authorization") !== `Bearer ${f.control.credential}`) {
+            if (request.headers.get("Authorization") !== `Bearer ${f.service.credential}`) {
                 return new Response(null, { status: 401 });
             }
             const path = new URL(request.url).pathname;
@@ -51,7 +51,7 @@ for (const barrier of ["user", "toolCall", "toolResult"] as const) {
         assert(server.addr.transport === "tcp");
         const client = verificationClient(f, `http://127.0.0.1:${server.addr.port}`, {
             mode: "turn",
-            modelConnection: { port: server.addr.port, credential: f.control.credential },
+            modelConnection: { port: server.addr.port, credential: f.service.credential },
         });
         try {
             await within(saved.promise);
@@ -61,7 +61,16 @@ for (const barrier of ["user", "toolCall", "toolResult"] as const) {
             } else {
                 await assertRejects(() => fsStat(join(f.remoteProject, "dependent-marker")), Error, "ENOENT");
             }
-            assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).generation, null);
+            const savedTranscript = f.read();
+            assert(
+                savedTranscript.includes(
+                    barrier === "user"
+                        ? '"role":"user"'
+                        : barrier === "toolCall"
+                          ? '"type":"toolCall"'
+                          : '"role":"toolResult"',
+                ),
+            );
             release.resolve();
             const result = await client.result();
             assertEquals(result.effects, 1);

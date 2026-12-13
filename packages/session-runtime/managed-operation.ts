@@ -27,7 +27,6 @@ export type ManagedOperationName =
 export type ManagedOperationDescriptor = {
     name: ManagedOperationName;
     options?: {
-        expectedGeneration?: number | null;
         initialRequest?: string;
         generatedTaskId?: string;
         initialImages?: ImageAttachment[];
@@ -40,9 +39,6 @@ export type ManagedOperationDescriptor = {
         onTurnStarted?: ManagedTurnStarted;
         emitBusyEvents?: boolean;
     };
-    /** Command selection depends on the generation observed before the writer lease. */
-    pinRemoteGeneration?: boolean;
-    hydrate?: boolean;
     activateAgent?: boolean;
     emitPromptEvents?: boolean;
 };
@@ -52,16 +48,6 @@ export type ManagedOperationInternalFacade = {
     getRootSessionManager(): SessionManager | null;
     getRootAgentSession(): AgentSession | null;
 };
-
-export type ManagedOperationResult<T> =
-    | {
-          ok: true;
-          value: T;
-      }
-    | {
-          ok: false;
-          error: "refresh_required" | "reconcile_required" | "managed_operation_in_progress";
-      };
 
 export type ManagedOperationCapability = {
     readonly runtimeSessionId: string;

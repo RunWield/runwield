@@ -25,7 +25,8 @@ import { openFileSessionStore } from "@runwield/session-runtime/persistence/file
 import { startRemoteControlService } from "../apps/cli/cmd/remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "../apps/cli/cmd/remote/testing/remote-runtime-lines.ts";
-import { customEntry, makeControlFixture } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
+import { customEntry } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "../apps/cli/cmd/remote/testing/session-channel-fixture.ts";
 import type {
     RuntimeClientCommand,
     RuntimeClientReport,
@@ -199,12 +200,11 @@ async function main(): Promise<void> {
             ) as { runtime?: string; runtimeVersion?: string };
             equal(identity.runtime, "bun");
             equal(identity.runtimeVersion, bunVersion, "Production CLI Bun must match .bun-version");
-            const fixture = await makeControlFixture();
+            const fixture = await makeSaveChannelFixture();
             let forward: Awaited<ReturnType<typeof startForward>> | undefined;
             try {
-                await fixture.ready();
                 const port = await freePort(true);
-                forward = await startForward(["-R", `127.0.0.1:${port}:127.0.0.1:${fixture.control.port}`]);
+                forward = await startForward(["-R", `127.0.0.1:${port}:127.0.0.1:${fixture.service.port}`]);
                 const home = `${remoteRoot}/production-home`;
                 await ssh(`mkdir -p ${quote(home)}`);
                 const contents = customEntry();
@@ -220,23 +220,23 @@ async function main(): Promise<void> {
                     JSON.stringify({
                         connection: {
                             baseUrl: `http://127.0.0.1:${port}`,
-                            credential: fixture.control.credential,
-                            operation: fixture.owner.operation,
+                            credential: fixture.service.credential,
+                            operation: fixture.initialChannel.operation,
                             timeoutMs: 5000,
                         },
                         contents,
                     }),
                 );
-                equal(fixture.owner.inspect().contents, fixture.initial + contents);
-                equal(
-                    fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation?.generation,
-                    0,
-                );
+                equal(fixture.read(), fixture.initial + contents);
+                await fixture.initialChannel.close();
+                const fresh = await fixture.begin();
+                equal((await fresh.send("hydrate", 0)).contents, fixture.initial + contents);
+                await fresh.close();
                 await record("compiled-production-cli-save", {
                     binary: productionBinary,
                     sha256: productionHash,
                     stdout: stdout.trim(),
-                    checkpointed: true,
+                    rehydrated: true,
                 });
             } finally {
                 await forward?.close();
@@ -573,6 +573,9 @@ async function main(): Promise<void> {
                     memoryRequests: [],
                     store,
                     control: new RemoteSessionControl(localConnection),
+                    get laptopControl() {
+                        return new RemoteSessionControl(service);
+                    },
                     controls: [],
                     saves: [],
                     modelRequests: [],

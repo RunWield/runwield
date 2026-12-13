@@ -80,7 +80,10 @@ export async function requestLocalReviewInteraction(request, signal, options = {
             agentLabel: typeof meta.agentLabel === "string" ? meta.agentLabel : undefined,
             signal,
             browser: NO_OPEN_BROWSER_PORT,
-            onSurfaceReady: typeof meta.onSurfaceReady === "function" ? meta.onSurfaceReady : options.onSurfaceReady,
+            onSurfaceReady: (surface) => {
+                meta.onSurfaceReady?.(surface);
+                options.onSurfaceReady?.(surface.url);
+            },
         });
         return {
             outcome:

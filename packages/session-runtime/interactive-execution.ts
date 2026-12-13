@@ -34,7 +34,7 @@ export interface PlanExecutionResult extends PostExecutionReport {
 /** Execution request with an identified Plan and live Session. */
 export interface ExecutePlanOptions extends Omit<
     RuntimeExecutePlanOptions,
-    "planName" | "expectedGeneration" | "initialRequest" | "planContent"
+    "planName" | "initialRequest" | "planContent"
 > {
     planName: string;
     hostedSession: HostedSession;

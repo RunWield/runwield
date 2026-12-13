@@ -53,8 +53,9 @@ erDiagram
     PROJECT ||--o{ SESSION : scopes
     SESSION ||--|| SESSION_TRANSCRIPT : persists
     SESSION_TRANSCRIPT ||--|{ SESSION_TRANSCRIPT_SEGMENT : orders
-    SESSION ||--o{ AGENT_SESSION : contains
-    SESSION ||--o{ SESSION_CONTROL : grants
+    SESSION ||--o{ LIVE_EXECUTION : supplies_history_to
+    LIVE_EXECUTION ||--o{ AGENT_SESSION : contains
+    LIVE_EXECUTION ||--o{ CLIENT_ATTACHMENT : receives
     AGENT_SESSION }o--|| AGENT : invokes
     AGENT ||--|| AGENT_DEFINITION : configured_by
     AGENT_SESSION }o--o{ SKILL : loads
@@ -66,8 +67,9 @@ erDiagram
 - **Identity:** A `Session` is the stable user-facing thread in one Project. The in-process Runtime session ID, Pi
   Session Manager ID, and ACP protocol ID are scoped handles around that durable thread and must not be treated as the
   same identity.
-- **Ownership:** Session transcript storage owns private raw message and event history. `HostedSession` owns live
-  mutable state while the process is running; adapters only hold opaque Runtime IDs and render Runtime events.
+- **Ownership:** Session transcript storage holds private raw messages and events. Each `HostedSession` holds an
+  execution's mutable state. Several executions can use the same saved Session. A client attachment routes input and
+  Stop to its selected execution without taking exclusive control.
 - **Lifecycle:** An `Agent Session` is one invocation context inside a Session. Delegated Agent Sessions are disposable,
   context-isolated children whose result returns to the parent Agent Session.
 - **Source-of-truth caveats:** Session Transcripts are private Session history. They are not Work Records, shared

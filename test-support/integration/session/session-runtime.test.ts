@@ -1,3 +1,6 @@
+import { appendFile as fsAppendFile } from "node:fs/promises";
+import { makeManagedSessionFixture } from "../session-runtime/testing/managed-session-fixture.ts";
+import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { projectGit, projects } from "@runwield/projects";
@@ -119,7 +122,12 @@ test("SessionRuntime exposes opaque ids and snapshots, never HostedSession objec
     assertEquals("hostedSession" in created, false);
     assertEquals("sessionManager" in created, false);
     assertEquals(Object.hasOwn(runtime, "sessionHost"), false);
-    assertEquals(runtime.getSessionSnapshot(created.sessionId)?.sessionStats, null);
+    assertEquals(runtime.getSessionSnapshot(created.sessionId)?.sessionStats, {
+        assistantMessages: 0,
+        userMessages: 0,
+        toolCalls: 0,
+        compactionCount: 0,
+    });
     assertEquals(runtime.listSessions(), [runtime.getSessionSnapshot(created.sessionId)]);
     assertEquals("getActiveOnMessage" in runtime.listSessions()[0], false);
 });
@@ -460,8 +468,6 @@ test("SessionRuntime persists a newly managed Pi transcript before cataloging it
                 );
 
                 await runtime.switchAgent(created.sessionId, { agentName: "Ideator" });
-                const snapshot = runtime.getSessionSnapshot(created.sessionId);
-                assertEquals(snapshot?.managed?.generation, 2);
             } finally {
                 await runtime.closeAllSessionsWhenIdle?.();
             }
@@ -505,57 +511,7 @@ test("SessionRuntime automatically segments new Sessions in unregistered local p
     });
 });
 
-test("SessionRuntime publishes generation zero before dehydrating newly managed Sessions", async () => {
-    await withProcessGlobalTestLock(async () => {
-        const previousHome = getHomeDir();
-        const home = await fsMkdtemp(join(tmpdir(), "runwield-runtime-managed-create-"));
-        process.env["HOME"] = home;
-        const cwd = `${home}/project`;
-        await fsMkdir(cwd, { recursive: true });
-        const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
-        try {
-            ensureRuntimeModelFixture();
-            const project = store.projects.register({ root: cwd });
-            const runtime = createSessionRuntime({
-                sessionStore: store,
-                ownerProcessKind: "test",
-                ownerInstanceId: "runtime-test-owner",
-            });
-            try {
-                const created = await runtime.createSession({
-                    cwd,
-                });
-                assertEquals(typeof created.sessionManagerId, "string");
-                const active = store.inspectSessionActivation(
-                    runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId || "",
-                );
-                assertEquals(active.activation?.state, "idle");
-
-                await runtime.switchAgent(created.sessionId, { agentName: "Ideator" });
-                const snapshot = runtime.getSessionSnapshot(created.sessionId);
-                const managed = snapshot?.managed;
-                assertEquals(snapshot?.activeAgent, "ideator");
-                assertEquals(managed?.projectId, store.ensureRuntimeProject({ root: cwd }).projectId);
-                assertEquals(managed?.projectId, project.projectId);
-                assertEquals(managed?.generation, 1);
-                assertEquals(managed?.acknowledgedGeneration, 1);
-                assertEquals(managed?.syncState?.status, "current");
-                const inspected = store.inspectSessionActivation(managed?.runwieldSessionId || "");
-                assertEquals(inspected.activation?.state, "idle");
-                assertEquals(inspected.generation?.generation, 1);
-            } finally {
-                await runtime.closeAllSessionsWhenIdle?.();
-            }
-        } finally {
-            store.close();
-            if (previousHome === undefined) delete process.env["HOME"];
-            else process.env["HOME"] = previousHome;
-            await removeTempDir(home);
-        }
-    });
-});
-
-test("SessionRuntime automatically recovers append-only output written before generation zero", async () => {
+test("SessionRuntime reopens append-only output saved before the first turn settles", async () => {
     await withProcessGlobalTestLock(async () => {
         const previousHome = getHomeDir();
         const home = await fsMkdtemp(join(tmpdir(), "runwield-runtime-initial-recovery-"));
@@ -577,14 +533,6 @@ test("SessionRuntime automatically recovers append-only output written before ge
             });
             const segment = interruptedStore.getCurrentSessionSegment(session.runwieldSessionId);
             if (!segment) throw new Error("fixture segment missing");
-            interruptedStore.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "interrupted-owner",
-                ownerProcessKind: "test",
-                expectedGeneration: null,
-                expectedCurrentSegmentId: segment.segmentId,
-            });
             manager.appendMessage({
                 role: "user",
                 timestamp: Date.now(),
@@ -606,9 +554,11 @@ test("SessionRuntime automatically recovers append-only output written before ge
                     runtime.getSessionSnapshot(loaded.sessionId)?.managed?.runwieldSessionId,
                     session.runwieldSessionId,
                 );
-                const recovered = resumedStore.inspectSessionActivation(session.runwieldSessionId);
-                assertEquals(recovered.activation?.state, "idle");
-                assertEquals(recovered.generation?.generation, 0);
+                assert(
+                    loaded.replayEvents.some(
+                        (event) => event.type === RuntimeEventTypes.USER_MESSAGE && event.text === "preserved output",
+                    ),
+                );
             } finally {
                 await runtime.closeAllSessionsWhenIdle?.();
                 resumedStore.close();
@@ -622,7 +572,7 @@ test("SessionRuntime automatically recovers append-only output written before ge
     });
 });
 
-test("SessionRuntime synchronization recovers safe append-only output after a later interrupted turn", async () => {
+test("SessionRuntime replays saved backend failure after an interrupted turn", async () => {
     await withRuntimeCommandFixture("runtime-managed-later-recovery-", async ({ homeDir: home, projectRoot: cwd }) => {
         const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
         const runtime = createSessionRuntime({
@@ -636,16 +586,6 @@ test("SessionRuntime synchronization recovers safe append-only output after a la
             if (!managed) throw new Error("Fixture Session was not managed");
             const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
             if (!segment) throw new Error("Fixture Session segment was unavailable");
-            const state = store.inspectSessionActivation(managed.runwieldSessionId);
-            const proof = store.acquireSessionActivation({
-                runwieldSessionId: managed.runwieldSessionId,
-                projectId: managed.projectId,
-                ownerInstanceId: "interrupted-claude-turn",
-                ownerProcessKind: "test",
-                expectedGeneration: state.generation?.generation ?? null,
-                expectedCurrentSegmentId: managed.currentSegmentId,
-                phase: "turning",
-            });
             await fsWriteFile(
                 segment.transcriptPath,
                 `${JSON.stringify({
@@ -662,69 +602,18 @@ test("SessionRuntime synchronization recovers safe append-only output after a la
                 })}\n`,
                 { flag: "a" },
             );
-            store.markSessionUncertain(proof, { reason: "Claude Code exited before completing the turn." });
-
-            const synchronized = await runtime.synchronizeManagedSession(sessionId);
-
-            assertEquals(synchronized.ok, true);
-            assertEquals(
-                store.inspectSessionActivation(managed.runwieldSessionId).generation?.generation,
-                (state.generation?.generation ?? 0) + 1,
+            await runtime.closeSession(sessionId);
+            const reopened = await runtime.resumeSession({ cwd, sessionId: managed.runwieldSessionId });
+            assert(
+                reopened.replayEvents.some(
+                    (event) =>
+                        event.type === RuntimeEventTypes.SYSTEM_STATUS &&
+                        event.message === "Claude Code exited before completing the turn.",
+                ),
             );
-            assertEquals(store.inspectSessionActivation(managed.runwieldSessionId).activation?.state, "idle");
-            assertEquals(runtime.getSessionSnapshot(sessionId)?.managed?.syncState?.status, "current");
-            assertEquals(runtime.getUserTurnSubmissionBlockMessage(sessionId), null);
+            assertEquals(reopened.sessionPath, segment.transcriptPath);
         } finally {
             await runtime.closeAllSessionsWhenIdle?.();
-            store.close();
-        }
-    });
-});
-
-test("SessionRuntime does not emit unchanged current managed sync state on idle polls", async () => {
-    await withRuntimeCommandFixture("runtime-managed-idle-sync-", async ({ homeDir, projectRoot }) => {
-        const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
-        try {
-            const writerRuntime = createSessionRuntime({
-                sessionStore: store,
-                ownerProcessKind: "test",
-                ownerInstanceId: "runtime-idle-sync-writer",
-            });
-            let runwieldSessionId = "";
-            try {
-                const created = await writerRuntime.createSession({ cwd: projectRoot });
-                await writerRuntime.switchAgent(created.sessionId, { agentName: "Ideator" });
-                runwieldSessionId =
-                    writerRuntime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId || "";
-                assert(runwieldSessionId);
-            } finally {
-                await writerRuntime.closeAllSessionsWhenIdle?.();
-            }
-
-            const observerRuntime = createSessionRuntime({
-                sessionStore: store,
-                ownerProcessKind: "test",
-                ownerInstanceId: "runtime-idle-sync-observer",
-            });
-            try {
-                const resumed = await observerRuntime.resumeSession({
-                    cwd: projectRoot,
-                    sessionId: runwieldSessionId,
-                });
-                await observerRuntime.synchronizeManagedSession(resumed.sessionId);
-                const events: string[] = [];
-                observerRuntime.subscribeSessionEvents(resumed.sessionId, (event) => {
-                    if (event.type === RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED) events.push(event.status);
-                });
-
-                await observerRuntime.synchronizeManagedSession(resumed.sessionId);
-                await observerRuntime.synchronizeManagedSession(resumed.sessionId);
-
-                assertEquals(events, []);
-            } finally {
-                await observerRuntime.closeAllSessionsWhenIdle?.();
-            }
-        } finally {
             store.close();
         }
     });
@@ -752,7 +641,6 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
                         deferPersistenceUntilFirstMessage: true,
                     });
                     await runtime.switchAgent(created.sessionId, { agentName: "planner" });
-                    assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed?.generation, 0);
                     assertEquals(typeof runtime.getSessionSnapshot(created.sessionId)?.sessionManagerId, "string");
 
                     const result = await runtime.runPlanningAgent(created.sessionId, {
@@ -764,7 +652,6 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
 
                     assertEquals(result, { outcome: "no_call" });
                     const snapshot = runtime.getSessionSnapshot(created.sessionId);
-                    assertEquals(snapshot?.managed?.generation, 1);
                     assert(snapshot?.managed);
                     const associations = store.listSessionPlanAssociations(
                         snapshot.managed.runwieldSessionId,
@@ -1288,135 +1175,108 @@ test("SessionRuntime resumes the latest saved Session or the explicitly requeste
     }
 });
 
-test("SessionRuntime does not apply dormant local mutations when Session evidence is absent", async () => {
-    const sessionHost = new SessionHost();
-    const session = sessionHost.createSession({
-        id: "managed-pending-agent",
-        cwd: runtimeProjectRoot(),
-        sessionManager: null,
-        managed: {
-            runwieldSessionId: "rw-pending-agent",
-            projectId: "project-pending-agent",
-            piSessionId: "pi-pending-agent",
-            transcriptPath: `${runtimeProjectRoot()}/transcript.jsonl`,
-            generation: 3,
-            acknowledgedGeneration: 3,
-            name: "Pending Agent",
-            activeAgent: "router",
-            workflowContext: null,
-        },
+test("SessionRuntime does not apply dormant local mutations when the saved transcript is missing", async () => {
+    await withRuntimeCommandFixture("missing-saved-transcript-", async ({ homeDir, projectRoot }) => {
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        const handle = fixture.openRuntime("test", "missing-transcript");
+        try {
+            const id = handle.adoptedSessionId;
+            await fsRm(fixture.transcriptPath);
+            const changedAgents: string[] = [];
+            handle.runtime.subscribeSessionEvents(id, (event) => {
+                if (event.type === RuntimeEventTypes.AGENT_CHANGED) changedAgents.push(event.agentName);
+            });
+            await assertRejects(() => handle.runtime.switchAgent(id, { agentName: "engineer" }), Error);
+            await assertRejects(() => handle.runtime.reconfigureSessionModel(id, "gpt-next", "test-provider"), Error);
+            await assertRejects(async () => await handle.runtime.setSessionThinkingLevel(id, "high"), Error);
+            assertEquals(changedAgents, []);
+            assertEquals(handle.runtime.getSessionSnapshot(id)?.managed?.dormant, true);
+            assertEquals(handle.runtime.getSessionSnapshot(id)?.activeModel, { model: "", provider: "" });
+            assertEquals(handle.runtime.getSessionSnapshot(id)?.thinkingLevel, "off");
+            await assertRejects(() => fsStat(fixture.transcriptPath), Error);
+        } finally {
+            await handle.close();
+            await fixture.cleanup();
+        }
     });
-    const home = getHomeDir();
-    const store = openOwnerCoordinationStore({
-        dbPath: join(home, `owner-no-authority-${crypto.randomUUID()}.sqlite3`),
-    });
-    const runtime = new SessionRuntime({
-        sessionHost,
-        sessionStore: store,
-        ownerProcessKind: "test",
-        ownerInstanceId: crypto.randomUUID(),
-    });
-    const changedAgents: string[] = [];
-    runtime.subscribeSessionEvents(session.id, (event) => {
-        if (event.type === RuntimeEventTypes.AGENT_CHANGED) changedAgents.push(event.agentName);
-    });
-
-    assertEquals((await runtime.switchAgent(session.id, { agentName: "engineer" })).error, "refresh_required");
-    assertEquals(
-        (await runtime.reconfigureSessionModel(session.id, "gpt-next", "test-provider")).error,
-        "refresh_required",
-    );
-    assertEquals((await runtime.setSessionThinkingLevel(session.id, "high")).error, "refresh_required");
-
-    const snapshot = runtime.getSessionSnapshot(session.id);
-
-    assertEquals(changedAgents, []);
-    assertEquals(session.getPendingManagedTurnIntent(), {});
-    assertEquals(snapshot?.activeAgent, "router");
-    assertEquals(snapshot?.activeModel, { model: "", provider: "" });
-    assertEquals(snapshot?.thinkingLevel, "off");
-    store.close();
 });
 
-test("SessionRuntime keeps dormant managed projection separate from runtime authority", () => {
-    const sessionHost = new SessionHost();
-    const session = sessionHost.createSession({
-        id: "managed-authority-separation",
-        cwd: runtimeProjectRoot(),
-        sessionManager: null,
-        managed: {
-            runwieldSessionId: "rw-authority-separation",
-            projectId: "project-authority-separation",
-            piSessionId: "pi-authority-separation",
-            transcriptPath: `${runtimeProjectRoot()}/transcript.jsonl`,
-            generation: 9,
-            acknowledgedGeneration: 9,
-            name: "Managed Authority Separation",
-            activeAgent: "router",
-            model: "cached-model",
-            provider: "cached-provider",
-            thinkingLevel: "medium",
-            workflowContext: { routingIntent: "PLANNED_CHANGE", complexity: "LOW" },
-        },
-    });
-    const runtime = makeRuntime({ sessionHost });
+test("SessionRuntime displays saved settings without activating their Agent or workflow", async () => {
+    await withRuntimeCommandFixture("saved-settings-", async ({ homeDir, projectRoot }) => {
+        const workflowContext = { routingIntent: "PLANNED_CHANGE", complexity: "LOW" } as const;
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot, workflowContext });
+        const handle = fixture.openRuntime("test", "saved-settings");
+        try {
+            const entries = [
+                {
+                    type: "model_change",
+                    id: "saved-model",
+                    parentId: "entry-workflow",
+                    provider: "test",
+                    modelId: "saved-model",
+                },
+                {
+                    type: "thinking_level_change",
+                    id: "saved-thinking",
+                    parentId: "saved-model",
+                    thinkingLevel: "medium",
+                },
+            ];
+            await fsAppendFile(
+                fixture.transcriptPath,
+                entries
+                    .map((entry) => JSON.stringify({ ...entry, timestamp: "2026-01-01T00:00:02.000Z" }) + "\n")
+                    .join(""),
+            );
+            const { runtime, store } = handle;
+            const manifest = store.readSessionManifest(fixture.session.runwieldSessionId, fixture.session.projectId);
+            assert(manifest);
+            const projection = await projectAggregateTranscript({ ...manifest, cwd: projectRoot });
+            assert(projection.ok);
+            const { activeAgent, model, provider, thinkingLevel, name } = projection.snapshot;
+            const { sessionId } = runtime.adoptManagedSession({
+                session: fixture.session,
+                activeAgent,
+                model,
+                provider,
+                thinkingLevel,
+                name,
+                workflowContext: projection.snapshot.workflowContext,
+            });
 
-    assertEquals(runtime.isManagedSessionDormant(session.id), true);
-    assertEquals(runtime.getRuntimeActiveAgentName(session.id), null);
-    assertEquals(runtime.getEffectiveAgentName(session.id), "router");
-    assertEquals(runtime.getRuntimeActiveExecutionWorkflow(session.id), null);
-    assertEquals(runtime.getSessionSnapshot(session.id)?.activeAgent, "router");
-    assertEquals(runtime.getSessionSnapshot(session.id)?.activeModel, {
-        model: "cached-model",
-        provider: "cached-provider",
+            const snapshot = runtime.getSessionSnapshot(sessionId);
+            assertEquals(snapshot?.managed?.dormant, true);
+            assertEquals(runtime.getRuntimeActiveAgentName(sessionId), null);
+            assertEquals(runtime.getEffectiveAgentName(sessionId), agentRegistry.ids.primary.IDEATOR);
+            assertEquals(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            assertEquals(snapshot?.activeAgent, agentRegistry.ids.primary.IDEATOR);
+            assertEquals(snapshot?.activeModel, { model: "saved-model", provider: "test" });
+            assertEquals(snapshot?.thinkingLevel, "medium");
+            assertEquals(snapshot?.workflowContext?.routingIntent, "PLANNED_CHANGE");
+            assertEquals(snapshot?.workflowContext?.complexity, "LOW");
+        } finally {
+            await handle.close();
+            await fixture.cleanup();
+        }
     });
-    assertEquals(runtime.getSessionSnapshot(session.id)?.thinkingLevel, "medium");
-    assertEquals(runtime.getSessionSnapshot(session.id)?.workflowContext, {
-        canReopenPlanReview: false,
-        liveQuestion: false,
-        livePlanReview: false,
-        liveCodeReview: false,
-        liveReviewUrl: undefined,
-        routingIntent: "PLANNED_CHANGE",
-        complexity: "LOW",
-    });
-
-    assertEquals(session.getRootSessionManager?.(), null);
-
-    assertEquals(runtime.getRuntimeActiveAgentName(session.id), null);
-    assertEquals(runtime.getSessionSnapshot(session.id)?.activeAgent, "router");
 });
 
-test("SessionRuntime blocks dormant reload and compaction when Session evidence is absent", async () => {
-    const sessionHost = new SessionHost();
-    const session = sessionHost.createSession({
-        id: "managed-reload-compact",
-        cwd: runtimeProjectRoot(),
-        sessionManager: null,
-        managed: {
-            runwieldSessionId: "rw-reload-compact",
-            projectId: "project-reload-compact",
-            piSessionId: "pi-reload-compact",
-            transcriptPath: `${runtimeProjectRoot()}/transcript.jsonl`,
-            generation: 3,
-            acknowledgedGeneration: 3,
-            name: "Managed Reload Compact",
-            activeAgent: "router",
-            workflowContext: null,
-        },
+test("SessionRuntime blocks dormant reload and compaction when the saved transcript is missing", async () => {
+    await withRuntimeCommandFixture("missing-saved-transcript-", async ({ homeDir, projectRoot }) => {
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        const handle = fixture.openRuntime("test", "missing-transcript");
+        try {
+            const id = handle.adoptedSessionId;
+            await fsRm(fixture.transcriptPath);
+            await assertRejects(() => handle.runtime.reloadSession(id), Error);
+            await assertRejects(() => handle.runtime.compactSession(id), Error);
+            assertEquals(handle.runtime.getSessionSnapshot(id)?.managed?.dormant, true);
+            await assertRejects(() => fsStat(fixture.transcriptPath), Error);
+        } finally {
+            await handle.close();
+            await fixture.cleanup();
+        }
     });
-    const home = getHomeDir();
-    const store = openOwnerCoordinationStore({ dbPath: join(home, `owner-no-reload-${crypto.randomUUID()}.sqlite3`) });
-    const runtime = new SessionRuntime({
-        sessionHost,
-        sessionStore: store,
-        ownerProcessKind: "test",
-        ownerInstanceId: crypto.randomUUID(),
-    });
-
-    assertEquals((await runtime.reloadSession(session.id)).error, "refresh_required");
-    assertEquals((await runtime.compactSession(session.id)).error, "refresh_required");
-    store.close();
 });
 
 test("SessionRuntime reload preserves the canonical hidden-agent selection", async () => {
@@ -1485,9 +1345,6 @@ test("SessionRuntime emits the first user message before busy and persistence", 
                 resolvePresentationTurn();
             }, 0);
         }
-        if (event.type === RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED) {
-            events.push(`sync:${runtime.getSessionSnapshot(created.sessionId)?.sessionManagerId || "none"}`);
-        }
     });
     try {
         runtime.markPromptReadyAgent(created.sessionId, { agentName: "router" });
@@ -1499,7 +1356,6 @@ test("SessionRuntime emits the first user message before busy and persistence", 
         assertEquals(userEventCount, 1);
         assertEquals(events.slice(0, 2), ["user:none", "busy:none"]);
         assertEquals(presentationTurnRanBeforePersistence, true);
-        assert(events.some((event) => event.startsWith("sync:")));
     } finally {
         await runtime.closeAllSessionsWhenIdle?.();
     }
@@ -1633,7 +1489,7 @@ export interface ManagedModelTurnSample {
     model: string;
 }
 
-test("SessionRuntime releases managed activation after a completed TUI turn", async () => {
+test("SessionRuntime retains its manager and saves a completed TUI turn", async () => {
     await withRuntimeCommandFixture(
         "runtime-managed-turn-release-",
         async ({ projectRoot, setModelResponseFactory }) => {
@@ -1650,15 +1506,18 @@ test("SessionRuntime releases managed activation after a completed TUI turn", as
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "guide" });
                 const managed = runtime.getSessionSnapshot(sessionId)?.managed;
                 assert(managed);
-                const before = store.inspectSessionActivation(managed.runwieldSessionId);
+                const manager = sessionHost.requireSession(sessionId).getRootSessionManager();
+                assert(manager);
                 setModelResponseFactory(() => fauxAssistantMessage(fauxText("The TUI turn finished.")));
 
                 const result = await runtime.promptUserTurn(sessionId, { initialRequest: "Continue from TUI." });
 
                 assertEquals(result.ok, true);
-                const inspected = store.inspectSessionActivation(managed.runwieldSessionId);
-                assertEquals(inspected.activation?.state, "idle");
-                assertEquals(inspected.generation?.generation, (before.generation?.generation ?? 0) + 1);
+                assertEquals(runtime.getSessionSnapshot(sessionId)?.busy, false);
+                assertStrictEquals(sessionHost.requireSession(sessionId).getRootSessionManager(), manager);
+                const saved = store.getCurrentSessionSegment(managed.runwieldSessionId);
+                assert(saved);
+                assertStringIncludes(await fsReadFile(saved.transcriptPath, "utf8"), "The TUI turn finished.");
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
@@ -1715,7 +1574,7 @@ export interface ManagedActivationSample {
     writable: boolean;
 }
 
-test("SessionRuntime managed workflow operations hold activation during model execution and publish afterward", async () => {
+test("SessionRuntime isolated workflow operations stay busy while their model runs without replacing the root manager", async () => {
     await withRuntimeCommandFixture(
         "runtime-operation-publication-",
         async ({ projectRoot, setModelResponseFactory }) => {
@@ -1729,25 +1588,17 @@ test("SessionRuntime managed workflow operations hold activation during model ex
             });
             try {
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "guide" });
-                const managed = sessionHost.getSession(sessionId)?.getManagedMetadata();
-                assert(managed);
-                const samples: ManagedActivationSample[] = [];
+                const manager = sessionHost.requireSession(sessionId).getRootSessionManager();
+                assert(manager);
+                const samples: boolean[] = [];
                 setModelResponseFactory(() => {
-                    const activation = store.inspectSessionActivation(managed.runwieldSessionId).activation;
-                    samples.push({
-                        state: activation?.state,
-                        phase: activation?.phase,
-                        writable: Boolean(sessionHost.getSession(sessionId)?.getRootSessionManager()),
-                    });
+                    samples.push(runtime.getSessionSnapshot(sessionId)?.busy === true);
                     return fauxAssistantMessage(fauxText("The isolated operation completed."));
                 });
                 await runtime.runIsolatedAgent(sessionId, { agentName: "guide", userRequest: "Inspect this project." });
-                assertEquals(samples, [{ state: "active", phase: "turning", writable: true }]);
-                const published = store.inspectSessionActivation(managed.runwieldSessionId);
-                assertEquals(published.activation?.state, "idle");
-                assertEquals(published.generation?.generation, (managed.generation ?? 0) + 1);
-                assertEquals(published.generation?.byteLength, (await fsStat(managed.transcriptPath)).size);
-                assertEquals(sessionHost.getSession(sessionId)?.getRootSessionManager(), null);
+                assertEquals(samples, [true]);
+                assertEquals(runtime.getSessionSnapshot(sessionId)?.busy, false);
+                assertStrictEquals(sessionHost.requireSession(sessionId).getRootSessionManager(), manager);
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
@@ -1756,7 +1607,7 @@ test("SessionRuntime managed workflow operations hold activation during model ex
     );
 });
 
-test("SessionRuntime persists tutorial context before the first model turn and restores it dormant", async () => {
+test("SessionRuntime persists tutorial context before the first model turn and restores it on a fresh open", async () => {
     const sessionHost = new SessionHost();
     const runtime = makeRuntime({ sessionHost });
     const cwd = runtimeProjectRoot();
@@ -1783,7 +1634,7 @@ test("SessionRuntime persists tutorial context before the first model turn and r
         });
         assertEquals(first.ok, true);
         assertEquals(contextSeenByModel, { ...initialTutorialContext, shownExplanationIds: ["welcome"] });
-        assertEquals(runtime.getSessionSnapshot(sessionId)?.managed?.dormant, true);
+        assertEquals(runtime.getSessionSnapshot(sessionId)?.managed?.dormant, false);
 
         const rejected = await runtime.updateTutorialContext(sessionId, { planId: "plan-1" });
         assertEquals(rejected, { ok: false, error: "tutorial_context_plan_association_required" });
@@ -1817,7 +1668,7 @@ test("SessionRuntime persists tutorial context before the first model turn and r
                 cwd,
                 sessionId: runwieldSessionId,
             });
-            assertEquals(reloaded.getSessionSnapshot(loaded.sessionId)?.managed?.dormant, true);
+            assertEquals(reloaded.getSessionSnapshot(loaded.sessionId)?.managed?.dormant, false);
             assertEquals(reloaded.getSessionSnapshot(loaded.sessionId)?.tutorialContext, updated.tutorialContext);
             assertEquals(
                 reloaded.getSessionSnapshot(loaded.sessionId)?.planAssociations?.map((entry) => entry.planId),

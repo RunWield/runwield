@@ -4,8 +4,8 @@
  * Artifacts and all scratch evidence are retained. A failed assertion is never a pass.
  */
 import { equal, ok } from "node:assert/strict";
+import { readSavedRemoteTranscripts } from "@runwield/session-runtime/persistence/host";
 import { spawn, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -93,29 +93,21 @@ async function savedSession(home: string, id?: string) {
         const manifest: FileSessionManifest = JSON.parse(manifestText);
         if (id && manifest.runwieldSessionId !== id) continue;
         const current = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
-        ok(current, "Committed current segment exists");
-        ok(current.transcriptPath.startsWith(home + "/"), "Session bytes belong to the disposable laptop HOME");
-        const observed = await readFile(current.transcriptPath);
-        const bytes = manifest.generation ? observed.subarray(0, manifest.generation.byteLength) : observed;
-        // A concurrent save can replace the manifest. Retry rather than accepting uncommitted bytes.
-        if (manifest.generation && createHash("sha256").update(bytes).digest("hex") !== manifest.generation.digestHex)
-            continue;
-        for (const segment of manifest.segments.filter((entry) => entry.sealedDigestHex)) {
-            ok(segment.transcriptPath.startsWith(home + "/"));
-            const sealed = (await readFile(segment.transcriptPath)).subarray(0, segment.sealedByteLength!);
-            equal(createHash("sha256").update(sealed).digest("hex"), segment.sealedDigestHex);
+        ok(current, "Saved current segment exists");
+        for (const segment of manifest.segments) {
+            ok(segment.transcriptPath.startsWith(home + "/"), "Session bytes belong to the disposable laptop HOME");
         }
-        // A running operation has fsynced saves beyond its last committed generation.
-        // Keep those bytes distinct from a completed checkpoint; fault cuts need the saved tail.
+        const observed = await readFile(current.transcriptPath);
         if (!observed.length || observed.at(-1) !== 10 || (await readFile(path, "utf8")) !== manifestText) continue;
+        // Validate each predecessor and the catalog's selected segment as saved history.
+        readSavedRemoteTranscripts(manifest);
         const contents = observed.toString("utf8");
-        const committed = Boolean(manifest.generation && observed.length === manifest.generation.byteLength);
         const entries: TranscriptEntry[] = contents
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line));
         const progress = entries.filter((entry) => entry.data?.validationProgress).at(-1)?.data?.validationProgress;
-        return { path, manifest, contents, committed, progress };
+        return { path, manifest, contents, progress };
     }
     return undefined;
 }
@@ -471,12 +463,7 @@ export async function qualifyRemoteCliWorkflows(archivesInput: string, version: 
                 );
                 const atCut = await wait(async () => {
                     const saved = await savedSession(home, id);
-                    return (
-                        saved?.manifest.generation &&
-                        saved.progress?.outcome === "running" &&
-                        saved.progress.checks?.ci === "running" &&
-                        saved
-                    );
+                    return saved?.progress?.outcome === "running" && saved.progress.checks?.ci === "running" && saved;
                 }, "saved running CI marker after the verification gate");
                 await driver.showWorkflowStage(/Verification|Validation/, "visible validation stage");
                 await writeFile(join(caseRoot, "cut-session.json"), JSON.stringify(atCut, null, 2));
@@ -488,8 +475,8 @@ export async function qualifyRemoteCliWorkflows(archivesInput: string, version: 
                     await driver.shown(/Session complete/, "completed Session", 400_000);
                     const delivered = await wait(async () => {
                         const saved = await savedSession(home, id);
-                        return saved?.committed && saved.progress?.outcome === "verified" && saved;
-                    }, "committed verified delivery");
+                        return saved?.progress?.outcome === "verified" && saved;
+                    }, "saved verified delivery");
                     await writeFile(join(caseRoot, "delivery-result-session.json"), JSON.stringify(delivered, null, 2));
                 } else {
                     await wait(
@@ -500,10 +487,7 @@ export async function qualifyRemoteCliWorkflows(archivesInput: string, version: 
                     );
                     await driver.showWorkflowStage(/Publication/, "visible publication stage");
                     const atCut = await savedSession(home, id);
-                    ok(
-                        atCut?.manifest.generation && atCut.progress?.outcome === "running",
-                        "Publication cut has saved running progress and a prior checkpoint",
-                    );
+                    ok(atCut?.progress?.outcome === "running", "Publication cut has saved running progress");
                     ok(!atCut.contents.includes('"outcome":"verified"'), "Cut precedes durable verified result");
                     equal(ssh(`wc -l < ${quote(scratch + "/push.log")}`), "1");
                     await writeFile(join(caseRoot, "cut-session.json"), JSON.stringify(atCut, null, 2));
@@ -518,14 +502,15 @@ export async function qualifyRemoteCliWorkflows(archivesInput: string, version: 
             const rolled = await savedSession(home, id);
             ok(rolled);
             await writeFile(join(caseRoot, "pre-cut-session.json"), JSON.stringify(rolled, null, 2));
-            ok(rolled.manifest.generation, "The execution successor has a prior committed generation");
             ok(
                 rolled.manifest.segments.some((segment) => segment.kind === "execution"),
                 "Production CLI must roll over to an execution successor",
             );
             ok(
-                rolled.manifest.segments.some((segment) => segment.kind === "planning" && segment.sealedDigestHex),
-                "Planning predecessor is sealed",
+                rolled.manifest.segments.some(
+                    (segment) => segment.kind === "planning" && segment.segmentId !== rolled.manifest.currentSegmentId,
+                ),
+                "The catalog keeps the planning predecessor",
             );
             const successor = rolled.manifest.currentSegmentId;
             await record("rollover", {

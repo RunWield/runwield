@@ -1,5 +1,8 @@
 import { approvalHash, openPlanStore, planRevision, type PlanStatus, type PlanType } from "@runwield/plan-store";
 import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
+
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -13,7 +16,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -22,15 +25,11 @@ import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { projects } from "@runwield/projects";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
 import { latestLiveWorkflowInteraction } from "./islands/SessionSurface.tsx";
 import { WorkflowSidebar } from "./react/WorkflowSidebar.tsx";
 import { loadOwnerDashboard } from "./server/owner-dashboard.ts";
 import { createWorkspaceSessionContinuationService } from "./server/session-continuation.ts";
-import {
-    makeManagedSessionFixture,
-    readTranscriptEvidence,
-} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 
@@ -529,9 +528,7 @@ test("live Plan reviews use Plan titles and ordinary questions retain their Sess
                     const managed = service.runtime.getSessionSnapshot(created.sessionId)?.managed;
                     if (!managed) throw new Error("Missing managed Session");
                     await service.runtime.closeSessionWhenIdle(created.sessionId);
-                    const generation = service.store.inspectSessionActivation(managed.runwieldSessionId).generation;
-                    if (!generation) throw new Error("Missing committed generation");
-                    return { runwieldSessionId: managed.runwieldSessionId, expectedGeneration: generation.generation };
+                    return { runwieldSessionId: managed.runwieldSessionId };
                 },
             );
         });
@@ -692,66 +689,81 @@ test("Dashboard includes every ready Plan without an outstanding Session interac
 });
 
 test("Dashboard distinguishes stopped execution from an active Agent and an ordinary idle Session", async () => {
-    const fixture = await makeManagedSessionFixture();
-    const { store, session, project } = fixture;
-    const service = createWorkspaceSessionContinuationService({ store });
-    try {
-        const unfinished = await saveDashboardPlan(fixture.projectRoot, "unfinished", "# Unfinished\n", {
-            status: "in_progress",
-        });
-        const before = await loadOwnerDashboard(store, service);
-        assertEquals(before.dashboard.sections.find((section) => section.key === "needs-you")?.items.length, 0);
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "dashboard-test",
-            ownerProcessKind: "test",
-            expectedGeneration: 0,
-        });
-        const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-        store.stagePlanAssociation(proof, {
-            planId: unfinished.id,
-            planName: "unfinished",
-            purpose: "execution",
-            segmentId: segment.segmentId,
-            segmentKind: segment.kind,
-            recordedAt: new Date().toISOString(),
-        });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        store.publishGenerationAndRelease(proof, {
-            generation: 1,
-            currentSegmentId: segment.segmentId,
-            ...(await readTranscriptEvidence(fixture.transcriptPath)),
-        });
-        const stopped = await loadOwnerDashboard(store, service);
-        const attention = stopped.dashboard.sections.find((section) => section.key === "needs-you")?.items;
-        assertEquals(
-            attention?.map((item) => item.planId),
-            [unfinished.id],
-        );
-        assertEquals(attention?.[0].href, `/projects/${project.projectId}/sessions/${session.runwieldSessionId}`);
-        proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "dashboard-test",
-            ownerProcessKind: "test",
-            expectedGeneration: 1,
-        });
-        try {
-            const running = await loadOwnerDashboard(store, service);
-            assertEquals(running.dashboard.sections.find((section) => section.key === "needs-you")?.items.length, 0);
-            assertEquals(
-                running.dashboard.sections.find((section) => section.key === "in-progress")?.items[0]?.planId,
-                unfinished.id,
-            );
-        } finally {
-            store.releaseUnchangedActivation(proof);
-        }
-    } finally {
-        await service.close();
-        await fixture.cleanup();
-    }
+    await withRuntimeCommandFixture(
+        "dashboard-stopped-execution-",
+        async ({ projectRoot, setModelResponse, setModelResponseFactory }) => {
+            const store = openOwnerCoordinationStore();
+            const project = store.projects.register({ root: projectRoot });
+            const service = createWorkspaceSessionContinuationService({ store });
+            // The Dashboard must find this Agent without a Workspace operation.
+            const runtime = createInteractiveSessionRuntime({ sessionStore: store, ownerProcessKind: "tui" });
+            const release = Promise.withResolvers<void>();
+            try {
+                const unfinished = await saveDashboardPlan(projectRoot, "unfinished", "# Unfinished\n", {
+                    status: "in_progress",
+                });
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "operator" });
+                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                assertExists(managed);
+                const { runwieldSessionId } = managed;
+                setModelResponse("Ready for your next message.");
+                assertEquals((await runtime.promptUserTurn(sessionId, { initialRequest: "Hello." })).ok, true);
+                const before = await loadOwnerDashboard(store, service);
+                assertEquals(before.dashboard.sections.find((section) => section.key === "needs-you")?.items.length, 0);
+                assertEquals(
+                    before.projects[0].sessions.some((session) => session.runwieldSessionId === runwieldSessionId),
+                    true,
+                );
+
+                await runtime.recordPlanAssociation(sessionId, {
+                    planId: unfinished.id,
+                    planName: "unfinished",
+                    purpose: "execution",
+                });
+                await runtime.closeSessionWhenIdle(sessionId);
+                const stopped = await loadOwnerDashboard(store, service);
+                const attention = stopped.dashboard.sections.find((section) => section.key === "needs-you")?.items;
+                assertEquals(
+                    attention?.map((item) => item.planId),
+                    [unfinished.id],
+                );
+                assertEquals(attention?.[0].href, `/projects/${project.projectId}/sessions/${runwieldSessionId}`);
+
+                const entered = Promise.withResolvers<void>();
+                setModelResponseFactory(async () => {
+                    entered.resolve();
+                    await release.promise;
+                    return fauxAssistantMessage(fauxText("Still working on the Plan."));
+                });
+                const session = store.getSessionById(runwieldSessionId);
+                assertExists(session);
+                const adopted = runtime.adoptManagedSession({ session });
+                const turn = runtime.promptUserTurn(adopted.sessionId, { initialRequest: "Continue the work." });
+                await Promise.race([
+                    entered.promise,
+                    turn.then((result) => {
+                        throw new Error(`The Agent stopped before reaching the provider: ${JSON.stringify(result)}`);
+                    }),
+                ]);
+                const running = await loadOwnerDashboard(store, service);
+                assertEquals(
+                    running.dashboard.sections.find((section) => section.key === "needs-you")?.items.length,
+                    0,
+                );
+                assertEquals(
+                    running.dashboard.sections.find((section) => section.key === "in-progress")?.items[0]?.planId,
+                    unfinished.id,
+                );
+                release.resolve();
+                assertEquals((await turn).ok, true);
+            } finally {
+                release.resolve();
+                await runtime.closeAllSessionsWhenIdle();
+                await service.close();
+                store.close();
+            }
+        },
+    );
 });
 
 test("personal remote Workspace v2 owner home has bounded refresh and visible failure handling", async () => {
@@ -851,17 +863,8 @@ test("personal remote Workspace v2 Dashboard promotes associated live questions 
                         const managed = service.runtime.getSessionSnapshot(created.sessionId)?.managed;
                         if (!managed) throw new Error("Missing managed Session");
                         await service.runtime.closeSessionWhenIdle(created.sessionId);
-                        if (name === "done") completedSessionId = managed.runwieldSessionId;
-                        else {
-                            const generation = service.store.inspectSessionActivation(
-                                managed.runwieldSessionId,
-                            ).generation;
-                            if (!generation) throw new Error("Missing committed generation");
-                            return {
-                                runwieldSessionId: managed.runwieldSessionId,
-                                expectedGeneration: generation.generation,
-                            };
-                        }
+                        if (name === "active") return { runwieldSessionId: managed.runwieldSessionId };
+                        completedSessionId = managed.runwieldSessionId;
                     }
                     throw new Error("Question Session was not prepared");
                 },
@@ -933,34 +936,85 @@ test("personal remote Workspace v2 Dashboard does not mark READY status ready wh
     }
 });
 
-test("Plan workflow API refuses a stale committed generation without starting work", async () => {
-    const fixture = await makeManagedSessionFixture();
-    const service = createWorkspaceSessionContinuationService({ store: fixture.store });
-    const validationPlan = await saveDashboardPlan(fixture.projectRoot, "validate", "# Validate\n\nBody\n", {
-        status: "implemented",
+test("Plan workflow API ignores a stale legacy generation and does not repeat work on retry", async () => {
+    await withRuntimeCommandFixture("workspace-plan-workflow-resume-", async (fixture) => {
+        const { homeDir, projectRoot, setModelResponseFactory } = fixture;
+        const { store, ownerApp, app } = pairedApp(homeDir);
+        const service = ownerApp.sessionContinuation;
+        try {
+            const project = store.projects.register({ root: projectRoot });
+            const epic = await saveDashboardPlan(projectRoot, "epic", "# Epic\n\nSplit the work into child Plans.\n", {
+                status: "ready_for_decomposition",
+                type: "epic",
+            });
+            const { sessionId } = await service.runtime.createSession({ cwd: projectRoot, agentName: "operator" });
+            const managed = service.runtime.getSessionSnapshot(sessionId)?.managed;
+            assertExists(managed);
+            const { runwieldSessionId } = managed;
+            await service.runtime.closeSessionWhenIdle(sessionId);
+
+            const reply = "Preparing to split the Epic into child Plans.";
+            let turns = 0;
+            setModelResponseFactory(() => {
+                turns++;
+                return fauxAssistantMessage(fauxText(reply));
+            });
+            const origin = "http://127.0.0.1:8787";
+            const submit = (expectedGeneration?: number) =>
+                app(
+                    new Request(
+                        `${origin}/api/owner/projects/${project.projectId}/sessions/${runwieldSessionId}/plan-workflow`,
+                        {
+                            method: "POST",
+                            headers: {
+                                origin,
+                                cookie: cookiePair("credential-secret"),
+                                "x-runwield-csrf": "csrf-secret",
+                                "content-type": "application/json",
+                            },
+                            body: JSON.stringify({
+                                action: "resume",
+                                planId: epic.id,
+                                requestId: "resume-epic",
+                                expectedGeneration,
+                            }),
+                        },
+                    ),
+                );
+            const response = await submit(99);
+            const payload: { operationId?: string } = await response.json();
+            assertEquals(response.status, 202, JSON.stringify(payload));
+            assertExists(payload.operationId);
+            const { operationId } = payload;
+
+            const retry = await submit();
+            const retried: { operationId?: string } = await retry.json();
+            assertEquals(retry.status, 202, JSON.stringify(retried));
+            assertEquals(retried.operationId, operationId);
+
+            const settled = Promise.withResolvers<string>();
+            const unsubscribe = service.subscribeOperationChanges(operationId, (status) => {
+                if (status !== "running" && status !== "accepted") settled.resolve(status);
+            });
+            const timeout = setTimeout(() => settled.reject(new Error("Plan workflow did not settle")), 10_000);
+            try {
+                assertEquals(await settled.promise, "completed", JSON.stringify(service.getOperation(operationId)));
+            } finally {
+                clearTimeout(timeout);
+                unsubscribe();
+            }
+            assertEquals(turns, 1);
+            const history = await service.timeline(runwieldSessionId, { projectId: project.projectId });
+            assertEquals(
+                history.ok &&
+                    history.events.some((event) => event.type === "assistant_text_delta" && event.delta === reply),
+                true,
+            );
+        } finally {
+            await ownerApp.close();
+            store.close();
+        }
     });
-    try {
-        const before = fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId);
-        const response = await ownerSessionPlanWorkflowApi({
-            req: new Request("http://workspace.local", {
-                method: "POST",
-                body: JSON.stringify({ action: "recover", planId: validationPlan.id, expectedGeneration: 99 }),
-            }),
-            params: { projectId: fixture.project.projectId, runwieldSessionId: fixture.session.runwieldSessionId },
-            state: { store: fixture.store, sessionContinuation: service },
-        });
-        assertEquals(response.status, 409);
-        assertStringIncludes((await response.json()).error, "exact committed generation");
-        assertEquals(fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId), before);
-        assertEquals(service.operations.size, 0);
-        assertEquals(
-            (await openPlanStore(await projects.open(fixture.projectRoot)).plans.get(validationPlan.id)).state.status,
-            "implemented",
-        );
-    } finally {
-        service.close();
-        await fixture.cleanup();
-    }
 });
 
 test("personal remote Workspace v2 live workflow evidence ignores historical interactions", () => {

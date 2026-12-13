@@ -206,7 +206,6 @@ test("completed tutorial recap restores after reload without changing saved prog
             const saved = runtime.getSessionSnapshot(created.sessionId);
             assertEquals(saved?.tutorialContext?.recapShown, true);
             const savedContext = structuredClone(saved?.tutorialContext);
-            const savedGeneration = saved?.managed?.generation;
             const managed = saved?.managed;
             await runtime.closeAllSessionsWhenIdle();
             const loaded = await restarted.resumeSession({
@@ -225,7 +224,6 @@ test("completed tutorial recap restores after reload without changing saved prog
             assertEquals(messages.length, 1, "Ordinary idle events must not repeat the restored recap.");
             const restored = restarted.getSessionSnapshot(loaded.sessionId);
             assertEquals(restored?.tutorialContext, savedContext);
-            assertEquals(restored?.managed?.generation, savedGeneration);
 
             await plans.delete(planId);
             const replacement = await writeSavedTuiPlan(projectRoot, planName, "# An unrelated draft\n");
@@ -266,23 +264,14 @@ test("verified tutorial recap links a registered QA artifact from its real Sessi
         await runtime.updateTutorialContext(sessionId, { planId });
         const managed = runtime.getSessionSnapshot(sessionId)?.managed;
         if (!managed) throw new Error("Missing managed tutorial Session");
-        const proof = store.acquireSessionActivation({
-            runwieldSessionId: managed.runwieldSessionId,
-            projectId: managed.projectId,
-            ownerInstanceId: "tutorial-artifacts",
-            ownerProcessKind: "test",
+        const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
+        if (!segment) throw new Error("Missing tutorial transcript");
+        store.registerSessionArtifact(segment, {
+            kind: "report",
+            path: "docs/reports/manual-qa.md",
+            title: "Manual QA report",
+            registeredBy: "Engineer",
         });
-        try {
-            store.registerSessionArtifact(proof, {
-                kind: "report",
-                path: "docs/reports/manual-qa.md",
-                title: "Manual QA report",
-                registeredBy: "Engineer",
-            });
-        } finally {
-            store.releaseUnchangedActivation(proof);
-        }
-        await runtime.synchronizeManagedSession(sessionId);
         const view = createUiApiFixture();
         try {
             await presentTutorialEvent({

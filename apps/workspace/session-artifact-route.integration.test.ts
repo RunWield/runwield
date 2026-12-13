@@ -3,7 +3,7 @@ import { projects } from "@runwield/projects";
 import { versions } from "node:process";
 import { mkdir as fsMkdir, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { loadOwnerSessionArtifact } from "./server/astro-owner-data.ts";
@@ -28,21 +28,14 @@ for (const kind of ["plan", "prd", "adr", "work-record", "epic-artifact", "repor
             } else {
                 await fsWriteFile(`${fixture.projectRoot}/artifact.md`, body);
             }
-            const proof = store.acquireSessionActivation({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                projectId: fixture.project.projectId,
-                ownerInstanceId: "artifact-test",
-                ownerProcessKind: "test",
-                operationId: "artifact-test-op",
-                expectedGeneration: 0,
-            });
-            const artifact = store.registerSessionArtifact(proof, {
+            const segment = store.getCurrentSessionSegment(fixture.session.runwieldSessionId);
+            assertExists(segment);
+            const artifact = store.registerSessionArtifact(segment, {
                 kind,
                 path,
                 title: "Saved Plan",
                 registeredBy: "Planner",
             });
-            store.releaseUnchangedActivation(proof);
             const pairing = store.createPairingRequest();
             store.approvePairingRequest(pairing.code);
             const device = store.claimPairingRequest(pairing.proof);

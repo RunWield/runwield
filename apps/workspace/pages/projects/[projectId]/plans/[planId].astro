@@ -9,20 +9,12 @@ import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-
 import type { WorkspaceSessionContinuationService } from "../../../../server/session-continuation.ts";
 import {
     getAstroOwnerWorkspaceSessionContinuation,
-    getAstroOwnerWorkspaceStore,
     loadOwnerProjectPlanDetail,
 } from "../../../../server/astro-owner-data.ts";
 
 type CanonicalPlanError = { error: string; repair: string };
 
 type WorkspaceSessionContinuation = Pick<WorkspaceSessionContinuationService, "getLivePlanReview">;
-
-type OwnerWorkspaceStore = {
-    inspectSessionActivation?: (runwieldSessionId: string) => {
-        activation?: { state?: string };
-        generation?: { generation?: number | null; currentSegmentId?: string | null };
-    };
-};
 
 const projectId = Astro.params.projectId ?? "";
 const planId = Astro.params.planId ?? "";
@@ -34,8 +26,6 @@ let liveReview: Awaited<ReturnType<NonNullable<WorkspaceSessionContinuation["get
 let plan: PlanDetailData | null = null;
 let error: CanonicalPlanError | null = null;
 let reviewError: CanonicalPlanError | null = null;
-let recoveryGeneration: number | null = null;
-let recoveryCurrentSegmentId: string | null = null;
 try {
     plan = await loadOwnerProjectPlanDetail(projectId, planId, { reviewOnly: Boolean(operationId && interactionId), documentName });
 } catch (caught) {
@@ -45,7 +35,6 @@ try {
         ? 404
         : 409;
 }
-const store = getAstroOwnerWorkspaceStore() as OwnerWorkspaceStore | null;
 const provenSessionId = requestedSessionId;
 if (provenSessionId && operationId && interactionId) {
     try {
@@ -73,16 +62,6 @@ try {
     searchReturnHref = "";
 }
 const sessionId = provenSessionId;
-if (store && plan && sessionId && recoveryGeneration === null && !error) {
-    try {
-        const inspected = store.inspectSessionActivation?.(sessionId);
-        recoveryGeneration = inspected?.generation?.generation ?? null;
-        recoveryCurrentSegmentId = inspected?.generation?.currentSegmentId ?? null;
-    } catch {
-        recoveryGeneration = null;
-        recoveryCurrentSegmentId = null;
-    }
-}
 const sessionHref = sessionId
     ? `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`
     : `/projects/${encodeURIComponent(projectId)}/sessions?plan=${encodeURIComponent(planId)}`;
@@ -117,10 +96,7 @@ const planHomePayload = plan
         planWorkflowUrl: sessionId
             ? `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/plan-workflow`
             : "",
-        recoveryUrl: "",
         canRecover,
-        expectedGeneration: recoveryGeneration,
-        expectedCurrentSegmentId: recoveryCurrentSegmentId,
         workflow: {
             sessionState: "",
             degradedMessage: plan.readAvailability?.kind === "pending" ? plan.readAvailability.message || "Workflow details pending." : "",
@@ -160,13 +136,8 @@ const reviewPayload = plan && liveReview
             encodeURIComponent(operationId)
         }/interactions`,
         interactionId,
-        operationStatusUrl: `/api/owner/session-operations/${encodeURIComponent(operationId)}`,
+        operationStatusUrl: `/api/owner/session-operations/${encodeURIComponent(operationId)}?view=plan-review`,
         planDetailUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
-        recoveryUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${
-            encodeURIComponent(sessionId)
-        }/force-recovery`,
-        recoveryExpectedGeneration: recoveryGeneration,
-        recoveryExpectedCurrentSegmentId: recoveryCurrentSegmentId,
         progressUrl: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${
             encodeURIComponent(sessionId)
         }`,

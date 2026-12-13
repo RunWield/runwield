@@ -25,6 +25,7 @@ export async function createRemoteRootSessionManager(
         const entries = parseRemoteSessionTranscript(snapshot.contents);
         const manager = SessionManager.inMemory(cwd, undefined, entries);
         if (
+            manager.getSessionId() !== bridge.selection.piSessionId ||
             manager.getSessionFile() !== undefined ||
             manager.isPersisted() ||
             JSON.stringify([manager.getHeader(), ...manager.getEntries()]) !== JSON.stringify(entries) ||

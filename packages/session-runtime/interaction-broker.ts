@@ -1,6 +1,10 @@
 import { emitHostedSessionRuntimeEvent, type HostedSessionEventPublisher } from "./event-publication.ts";
 import { RuntimeEventTypes, type NotificationSurface } from "./events.ts";
-import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interactions.ts";
+import {
+    InteractionPresenterUnavailableError,
+    RuntimeInteractionOutcomes,
+    RuntimeInteractionTypes,
+} from "./interactions.ts";
 
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { LastPlanReviewReference, PlanReviewImages } from "@runwield/session-runtime/persistence";
@@ -21,7 +25,9 @@ export interface ActiveInteractionRecord {
     abortController?: AbortController;
     lastPlanReview?: LastPlanReviewReference;
     planReviewSubmissionSource?: PlanReviewVersion;
+    planReviewSegmentId?: string;
     answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
+    present?: (adapter: RuntimeInteractionAdapter | null) => void;
 }
 
 export interface PlanReviewLookup {
@@ -31,6 +37,7 @@ export interface PlanReviewLookup {
 
 interface ManagedInteractionSessionIdentity {
     runwieldSessionId: string;
+    currentSegmentId?: string;
 }
 
 /** Hosted Session state used by the interaction broker for requests and answers. */
@@ -38,6 +45,7 @@ export interface HostedInteractionSession extends HostedSessionEventPublisher {
     readonly cwd: string;
     readonly planReviewConversations: Pick<PlanReviewConversationOwner, "rememberReviewBase" | "stopCapture">;
     readonly localInputSurface: NotificationSurface | null;
+    readonly keepInteractionsOnDetach?: boolean;
     notificationSurface: NotificationSurface | null;
     getInteractionAdapter(): RuntimeInteractionAdapter | null;
     getManagedOperationCapability(): ManagedOperationCapability | null;
@@ -49,13 +57,23 @@ export interface HostedInteractionSession extends HostedSessionEventPublisher {
     setLiveCodeReviewUrl(url: string): void;
 }
 
-/** Check whether a Hosted Session's current adapter advertises the interaction kind. */
+const DETACHABLE_INTERACTION_TYPES = new Set<string>([
+    RuntimeInteractionTypes.SELECT,
+    RuntimeInteractionTypes.TEXT,
+    RuntimeInteractionTypes.APPROVAL,
+    RuntimeInteractionTypes.PLAN_REVIEW,
+    RuntimeInteractionTypes.CODE_REVIEW,
+    RuntimeInteractionTypes.ARTIFACT_REVIEW,
+]);
+
+/** Check whether the current adapter or a replacement can present the interaction kind. */
 export function supportsHostedSessionInteraction(
     hostedSession: HostedInteractionSession | undefined | null,
     type: string,
 ): boolean {
     const adapter = hostedSession?.getInteractionAdapter?.();
-    if (!adapter || typeof adapter.supportsInteraction !== "function") return false;
+    if (!adapter) return Boolean(hostedSession?.keepInteractionsOnDetach && DETACHABLE_INTERACTION_TYPES.has(type));
+    if (typeof adapter.supportsInteraction !== "function") return false;
     try {
         return adapter.supportsInteraction(type) === true;
     } catch {
@@ -156,6 +174,7 @@ export async function requestHostedSessionInteraction(
     let reviewContainerPlanId: string | null = null;
     let lastPlanReview: LastPlanReviewReference | undefined;
     let planReviewSubmissionSource: PlanReviewVersion | undefined;
+    let planReviewSegmentId: string | undefined;
     if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
         const meta = { ...interaction._meta };
         interaction._meta = meta;
@@ -178,7 +197,10 @@ export async function requestHostedSessionInteraction(
             )
                 throw new Error("Plan review requires a Plan ID, name, and planning Agent with writer authority");
             lastPlanReview = capability.recordLastPlanReview({ planId, planName, planningAgentName });
-            planReviewSubmissionSource = meta.displayedVersion;
+            planReviewSegmentId = hostedSession.getManagedMetadata()?.currentSegmentId;
+            if (meta.displayedVersion) {
+                planReviewSubmissionSource = meta.displayedVersion;
+            }
         }
         if (
             typeof planId === "string" &&
@@ -244,7 +266,10 @@ export async function requestHostedSessionInteraction(
             ...(reviewMeta && { review: reviewMeta }),
         });
     const adapter = hostedSession.getInteractionAdapter?.();
-    if (!adapter || typeof adapter.requestInteraction !== "function") {
+    const detachable =
+        adapter?.detachable === true ||
+        Boolean(hostedSession.keepInteractionsOnDetach && DETACHABLE_INTERACTION_TYPES.has(request.type));
+    if (!adapter && !detachable) {
         if (request.type === RuntimeInteractionTypes.CODE_REVIEW) hostedSession.setLiveCodeReviewUrl("");
         emitRequested();
         if (reviewContainerPlanId) hostedSession.planReviewConversations.stopCapture(reviewContainerPlanId);
@@ -274,32 +299,83 @@ export async function requestHostedSessionInteraction(
             operationSignal?.removeEventListener("abort", abort);
         };
     }
-    let activeInteraction: ActiveInteractionRecord | undefined;
-    const remoteAnswer = new Promise<RuntimeInteractionResponse>((resolve) => {
-        activeInteraction = {
-            request: interaction,
-            abortController,
-            lastPlanReview,
-            planReviewSubmissionSource,
-            answer: (response, source) => {
-                if (!hostedSession.getActiveInteractions().has(id)) {
-                    throw new Error("This question has already been answered.");
-                }
-                const normalized = normalizeInteractionResponse(response);
-                if (
-                    normalized.outcome === "text" &&
-                    !interaction.allowEmpty &&
-                    !String(normalized.value || "").trim()
-                ) {
-                    throw new Error("An answer is required.");
-                }
-                if (source) hostedSession.notificationSurface = source;
-                hostedSession.removeActiveInteraction(id);
-                resolve(normalized);
-            },
-        };
-        hostedSession.addActiveInteraction(id, activeInteraction);
-    });
+    const remoteAnswer = Promise.withResolvers<RuntimeInteractionResponse>();
+    const presentationAnswer = Promise.withResolvers<RuntimeInteractionResponse>();
+    let presentation: AbortController | undefined;
+    function releasePresentation() {
+        if (!presentation) return;
+        const previous = presentation;
+        presentation = undefined;
+        previous.abort();
+        delete interaction.reviewUrl;
+        if (request.type === RuntimeInteractionTypes.CODE_REVIEW) hostedSession.setLiveCodeReviewUrl("");
+    }
+    function present(next: RuntimeInteractionAdapter | null) {
+        releasePresentation();
+        if (!next || abortController.signal.aborted || !hostedSession.getActiveInteractions().has(id)) return;
+        const current = new AbortController();
+        presentation = current;
+        const signal = AbortSignal.any([abortController.signal, current.signal]);
+        const onSurfaceReady = interaction._meta?.onSurfaceReady;
+        const presentedRequest = onSurfaceReady
+            ? {
+                  ...interaction,
+                  _meta: {
+                      ...interaction._meta,
+                      onSurfaceReady: (surface: string | RuntimeInteractionSurface) => {
+                          if (!signal.aborted) return onSurfaceReady(surface);
+                      },
+                  },
+              }
+            : interaction;
+        void Promise.resolve()
+            .then(() => {
+                if (!signal.aborted) return next.requestInteraction(presentedRequest, signal);
+            })
+            .then(
+                (response) => {
+                    if (signal.aborted || !hostedSession.getActiveInteractions().has(id)) return;
+                    if (
+                        response &&
+                        ["selected", "text", "accepted"].includes(response.outcome) &&
+                        hostedSession.localInputSurface
+                    ) {
+                        hostedSession.notificationSurface = hostedSession.localInputSurface;
+                    }
+                    hostedSession.removeActiveInteraction(id);
+                    presentationAnswer.resolve(normalizeInteractionResponse(response));
+                },
+                (error) => {
+                    if (signal.aborted || !hostedSession.getActiveInteractions().has(id)) return;
+                    if (detachable && error instanceof InteractionPresenterUnavailableError) {
+                        releasePresentation();
+                        return;
+                    }
+                    presentationAnswer.reject(error);
+                },
+            );
+    }
+    const activeInteraction: ActiveInteractionRecord = {
+        request: interaction,
+        abortController,
+        lastPlanReview,
+        planReviewSubmissionSource,
+        planReviewSegmentId,
+        answer: (response, source) => {
+            if (abortController.signal.aborted || !hostedSession.getActiveInteractions().has(id)) {
+                throw new Error("This question has already been answered.");
+            }
+            const normalized = normalizeInteractionResponse(response);
+            if (normalized.outcome === "text" && !interaction.allowEmpty && !String(normalized.value || "").trim()) {
+                throw new Error("An answer is required.");
+            }
+            if (source) hostedSession.notificationSurface = source;
+            hostedSession.removeActiveInteraction(id);
+            remoteAnswer.resolve(normalized);
+        },
+        ...(detachable && { present }),
+    };
+    hostedSession.addActiveInteraction(id, activeInteraction);
     let retainCodeReview = false;
     try {
         emitRequested();
@@ -323,25 +399,11 @@ export async function requestHostedSessionInteraction(
                 { once: true },
             );
         });
-        const response = normalizeInteractionResponse(
-            await Promise.race([
-                Promise.resolve(adapter.requestInteraction(interaction, abortController.signal)).then((response) => {
-                    if (
-                        response &&
-                        ["selected", "text", "accepted"].includes(response.outcome || "") &&
-                        hostedSession.getActiveInteractions().has(id) &&
-                        hostedSession.localInputSurface
-                    ) {
-                        hostedSession.notificationSurface = hostedSession.localInputSurface;
-                    }
-                    return response;
-                }),
-                remoteAnswer,
-                canceled,
-            ]),
-        );
+        // Attach the current presenter after publishing the pending request. A subscriber can answer it first.
+        if (!presentation) present(hostedSession.getInteractionAdapter());
+        const response = await Promise.race([presentationAnswer.promise, remoteAnswer.promise, canceled]);
         const submitted = response._meta?.committedPlanReview;
-        const savedReview = activeInteraction?.lastPlanReview;
+        const savedReview = activeInteraction.lastPlanReview;
         if (
             submitted &&
             savedReview?.approvalImages &&

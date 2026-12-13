@@ -1,32 +1,37 @@
+import { statSync } from "node:fs";
+import { dirname } from "node:path";
+import { sessionStoragePath } from "@runwield/session-files";
 import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
 import { posix } from "node:path";
 import type { RemoteProjectIdentity } from "./project-identity.ts";
 import {
-    readCommittedRemoteLineage,
+    readSavedRemoteTranscripts,
     getRunWieldSessionsBaseDir,
     bindRemoteSessionProject,
     createRemoteRootTranscript,
     ensureRemoteProject,
     listProjectsFromDisk,
+    readCatalogSafeRootSessionLocator,
     readSessionProjectManifests,
     remoteSessionProjectMatches,
+    type StoredSessionProject,
 } from "@runwield/session-runtime/persistence/host";
 import type {
     FileSessionManifest,
     FileSessionProject,
     RemoteSessionProjectBinding,
+    SessionTranscriptSegment,
 } from "@runwield/session-runtime/persistence";
 import type { FileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { openFileSessionStore, type RemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
 
 import {
     buildProjectedSessionInfo,
-    readCommittedSessionExport,
+    readSavedSessionExport,
     summarizeResumableTranscript,
 } from "@runwield/session-runtime/transcript";
-import { serializeSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
+import { serializeSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import {
-    REMOTE_SESSION_IDENTITY_ENTRY,
     type RemoteSessionControlRequest,
     type RemoteSessionControlResponse,
     type RemoteSessionRequest,
@@ -44,15 +49,26 @@ export interface SavedRemoteSession {
     summary: RemoteSessionSummary;
     targetLabel: string;
     contents: string;
-    currentContents?: string;
-    active?: true;
 }
 
-/** History follows only the committed current segment's parent chain. Hydration remains segment-local. */
-function savedSession(project: FileSessionProject, manifest: FileSessionManifest): SavedRemoteSession | null {
-    const generation = manifest.generation;
-    if (!project.remote || manifest.archivedAt || !generation) return null;
-    const { entries, currentContents } = readCommittedRemoteLineage(manifest);
+/** Project saved history across segments. The live channel still uses one segment. */
+function manifestBelongsToProject(project: StoredSessionProject, manifest: FileSessionManifest) {
+    return (
+        manifest.projectId === project.projectId &&
+        manifest.segments.every(
+            ({ transcriptPath }) =>
+                dirname(sessionStoragePath(transcriptPath, project.sessionDirectory)) === project.sessionDirectory,
+        )
+    );
+}
+
+function savedSession(
+    project: StoredSessionProject,
+    manifest: FileSessionManifest,
+    includeEmpty: boolean,
+): SavedRemoteSession | null {
+    if (!project.remote || manifest.archivedAt || !manifestBelongsToProject(project, manifest)) return null;
+    const { entries } = readSavedRemoteTranscripts(manifest);
     const contents = serializeSessionTranscript(entries);
     const resumed = summarizeResumableTranscript(entries);
     const info = buildProjectedSessionInfo(entries, {
@@ -60,22 +76,23 @@ function savedSession(project: FileSessionProject, manifest: FileSessionManifest
         cwd: manifest.transcriptCwd,
         transcriptPath: "",
     });
-    if (!resumed.firstMessage && !info.name) return null;
+    if (!includeEmpty && !resumed.firstMessage && !info.name) return null;
+    const modified = Math.max(
+        Date.parse(manifest.updatedAt),
+        ...manifest.segments.map((segment) => statSync(segment.transcriptPath).mtimeMs),
+    );
     return {
         summary: {
             id: manifest.runwieldSessionId,
             name: info.name || manifest.displayName || "",
             firstMessage: resumed.firstMessage || "",
             messageCount: resumed.messageCount,
-            modified: generation.committedAt,
-            generation: generation.generation,
+            modified: new Date(modified).toISOString(),
         },
         targetLabel:
             project.remote.targetLabel ||
             `${project.remote.host.user}@${project.remote.host.hostname}:${project.remote.root}`,
         contents,
-        currentContents,
-        ...(manifest.activation.state === "active" ? { active: true } : {}),
     };
 }
 
@@ -95,7 +112,7 @@ export function listSavedRemoteSessions(
         for (const manifest of readSessionProjectManifests(project)) {
             if (scope?.sessionId && manifest.runwieldSessionId !== scope.sessionId) continue;
             try {
-                const session = savedSession(project, manifest);
+                const session = savedSession(project, manifest, Boolean(scope?.sessionId));
                 if (session) saved.push(session);
             } catch {
                 // A global history list does not invent content from damaged evidence.
@@ -114,13 +131,11 @@ interface SessionAdmission {
 /** Recent terminal admissions are tombstones, not replayable results. */
 const MAX_SETTLED_ADMISSIONS = 1024;
 
-/** Laptop lifecycle authority. The wire holds ids, never native proofs or file locators. */
+/** Opens channels for the authenticated target. The wire never holds laptop file locators. */
 export class LaptopSessionControl {
-    readonly #ownerInstanceId = crypto.randomUUID();
     #closed = false;
     readonly #store: FileSessionStore;
     readonly #owners = new Map<string, RemoteSessionOwner>();
-    readonly #rollovers = new Map<string, string>();
     #creating = new Set<string>();
     #admissions = new Map<string, SessionAdmission>();
     #operationAdmissions = new Map<string, string>();
@@ -128,8 +143,6 @@ export class LaptopSessionControl {
     #binding?: RemoteSessionProjectBinding;
 
     #settleAdmission(admissionId: string): void {
-        const admission = this.#admissions.get(admissionId);
-        if (admission?.operation) this.#operationAdmissions.delete(admission.operation);
         this.#admissions.delete(admissionId);
         this.#settledAdmissions.add(admissionId);
         if (this.#settledAdmissions.size > MAX_SETTLED_ADMISSIONS) {
@@ -137,13 +150,16 @@ export class LaptopSessionControl {
         }
     }
 
-    #settleOperation(operation: string): void {
-        this.#owners.delete(operation);
-        for (const [prior, successor] of this.#rollovers) {
-            if (successor === operation) this.#rollovers.delete(prior);
+    #closeAdmission(admissionId: string): void {
+        const admission = this.#admissions.get(admissionId);
+        if (admission) admission.cancelled = true;
+        for (const [operation, ownerAdmission] of this.#operationAdmissions) {
+            if (ownerAdmission !== admissionId) continue;
+            this.#owners.get(operation)?.close();
+            this.#owners.delete(operation);
+            this.#operationAdmissions.delete(operation);
         }
-        const admissionId = this.#operationAdmissions.get(operation);
-        if (admissionId) this.#settleAdmission(admissionId);
+        this.#settleAdmission(admissionId);
     }
 
     constructor(readonly connection: LaptopSessionTarget) {
@@ -157,10 +173,14 @@ export class LaptopSessionControl {
         if (identity) {
             const relative = posix.relative(identity.checkoutRoot, target.cwd);
             if (
-                identity.cwd !== target.cwd || identity.executionAccountHome !== target.home ||
+                identity.cwd !== target.cwd ||
+                identity.executionAccountHome !== target.home ||
                 (target.gitRoot && identity.checkoutRoot !== target.gitRoot) ||
-                relative === ".." || relative.startsWith("../") || posix.isAbsolute(relative)
-            ) throw new Error("Remote Project identity does not match this checkout.");
+                relative === ".." ||
+                relative.startsWith("../") ||
+                posix.isAbsolute(relative)
+            )
+                throw new Error("Remote Project identity does not match this checkout.");
         }
         this.#binding = identity
             ? {
@@ -195,20 +215,16 @@ export class LaptopSessionControl {
     async #rollover(input: RemoteSessionRequest, owner: RemoteSessionOwner) {
         const admissionId = this.#operationAdmissions.get(input.operation);
         const { successor, response } = await owner.handleRollover(input);
-        this.#owners.delete(input.operation);
-        this.#operationAdmissions.delete(input.operation);
         const admission = admissionId ? this.#admissions.get(admissionId) : undefined;
         if (this.#closed || !admission || admission.cancelled) {
-            successor.markUncertain();
+            successor.close();
             throw new Error("Session rollover was cancelled");
         }
-        for (const [prior, current] of this.#rollovers) {
-            if (current === input.operation) this.#rollovers.set(prior, successor.operation);
+        // Keep the predecessor's receipts available until this channel closes.
+        if (!this.#owners.has(successor.operation)) {
+            this.#owners.set(successor.operation, successor);
+            this.#operationAdmissions.set(successor.operation, admissionId!);
         }
-        this.#rollovers.set(input.operation, successor.operation);
-        admission.operation = successor.operation;
-        this.#owners.set(successor.operation, successor);
-        this.#operationAdmissions.set(successor.operation, admissionId!);
         return response;
     }
 
@@ -220,8 +236,10 @@ export class LaptopSessionControl {
         for (const project of listProjectsFromDisk(this.#store.path).filter((project) =>
             this.#projectMatches(project),
         )) {
-            if (readSessionProjectManifests(project).some((manifest) => manifest.runwieldSessionId === sessionId))
-                return project;
+            const manifest = readSessionProjectManifests(project).find(
+                (item) => item.runwieldSessionId === sessionId && manifestBelongsToProject(project, item),
+            );
+            if (manifest) return { project, manifest };
         }
         throw new Error("Session does not belong to this remote target");
     }
@@ -231,27 +249,11 @@ export class LaptopSessionControl {
         if (this.#closed) throw new Error("Session connection is closed");
         const store = this.#store;
         if (input.kind === "export") {
-            const project = this.#locate(input.sessionId);
-            const manifest = store.readSessionManifest(input.sessionId, project.projectId);
-            if (!manifest) throw new Error("Session Manifest is unavailable.");
-            return { exported: await readCommittedSessionExport(manifest, input.sessionId) };
+            const { manifest } = this.#locate(input.sessionId);
+            return { exported: await readSavedSessionExport(manifest, input.sessionId) };
         }
         if (input.kind === "list") {
-            // A first interrupted turn can have saved entries but no published
-            // generation yet. Connected discovery repairs it; offline viewing
-            // remains a read of published evidence only.
             const projects = listProjectsFromDisk(store.path).filter((project) => this.#projectMatches(project));
-            for (const project of projects) {
-                for (const manifest of readSessionProjectManifests(project)) {
-                    if (manifest.generation || (input.sessionId && input.sessionId !== manifest.runwieldSessionId)) {
-                        continue;
-                    }
-                    const state = store.inspectSessionActivation(manifest.runwieldSessionId).activation?.state;
-                    if (state === "uncertain" || state === "reconcile_required") {
-                        store.recoverRemoteSession(manifest.runwieldSessionId, this.#ownerInstanceId);
-                    }
-                }
-            }
             if (input.sessionId) this.#locate(input.sessionId);
             return {
                 sessions: listSavedRemoteSessions(store.path, {
@@ -259,52 +261,18 @@ export class LaptopSessionControl {
                     sessionId: input.sessionId,
                 }).map((saved) => ({
                     ...saved.summary,
-                    ...(input.sessionId
-                        ? { contents: saved.contents, ...(saved.active ? { active: true as const } : {}) }
-                        : {}),
+                    ...(input.sessionId ? { contents: saved.contents } : {}),
                 })),
             };
         }
-        if (input.kind === "markUncertain" && "admissionId" in input) {
-            const admission = this.#admissions.get(input.admissionId);
-            if (!admission) {
-                // Cancellation can arrive before the admitting HTTP request.
-                this.#settleAdmission(input.admissionId);
-                return {};
-            }
-            admission.cancelled = true;
-            if (admission.operation) {
-                try {
-                    this.#owners.get(admission.operation)?.markUncertain();
-                } finally {
-                    this.#settleOperation(admission.operation);
-                }
-            }
-            // An acquisition still in progress must release its proof when it completes.
-            return {};
-        }
-        if (input.kind === "checkpoint" || input.kind === "markUncertain") {
-            const operation =
-                input.kind === "markUncertain"
-                    ? this.#rollovers.get(input.operation) || input.operation
-                    : input.operation;
-            const owner = this.#owners.get(operation);
-            if (!owner) throw new Error("Stale Session operation");
-            try {
-                if (input.kind === "checkpoint") owner.checkpoint();
-                else owner.markUncertain();
-            } catch (error) {
-                owner.markUncertain();
-                throw error;
-            } finally {
-                this.#settleOperation(operation);
-            }
+        if (input.kind === "close") {
+            const admissionId =
+                "admissionId" in input ? input.admissionId : this.#operationAdmissions.get(input.operation);
+            if (admissionId) this.#closeAdmission(admissionId);
             return {};
         }
         const payload = JSON.stringify(
-            input.kind === "create"
-                ? [input.kind, input.sessionId, input.name]
-                : { kind: input.kind, sessionId: input.sessionId, expectedGeneration: input.expectedGeneration },
+            input.kind === "create" ? [input.kind, input.sessionId, input.name] : [input.kind, input.sessionId],
         );
         if (this.#settledAdmissions.has(input.admissionId)) throw new Error("Session admission is settled");
         const prior = this.#admissions.get(input.admissionId);
@@ -316,7 +284,7 @@ export class LaptopSessionControl {
         const admission: SessionAdmission = { payload, cancelled: false };
         this.#admissions.set(input.admissionId, admission);
         try {
-            let proof;
+            let transcript: SessionTranscriptSegment | undefined;
             if (input.kind === "create") {
                 if (this.#creating.has(input.sessionId)) throw new Error("Session creation is already running");
                 this.#creating.add(input.sessionId);
@@ -333,87 +301,55 @@ export class LaptopSessionControl {
                         );
                     if (!this.#projectMatches(project)) throw new Error("Remote Session Project identity changed.");
                     project = this.#bind(project);
-                    const { transcriptPath, timestamp } = createRemoteRootTranscript(store.path, {
+                    const { transcriptPath } = createRemoteRootTranscript(store.path, {
                         project,
                         piSessionId: input.sessionId,
                         headerVersion: CURRENT_SESSION_VERSION,
                         cwd: this.connection.target.cwd,
                     });
-                    const acquired = await store.ensureSessionCatalogRecordAndAcquire({
-                        locator: {
-                            projectId: project.projectId,
-                            piSessionId: input.sessionId,
-                            transcriptPath,
-                            transcriptCwd: this.connection.target.cwd,
-                            source: "created",
-                            idFactory: () => input.sessionId,
-                        },
-                        activation: {
-                            ownerInstanceId: this.#ownerInstanceId,
-                            ownerProcessKind: "tui",
-                            phase: "preparing",
-                        },
+                    await store.ensureSessionCatalogRecord({
+                        projectId: project.projectId,
+                        piSessionId: input.sessionId,
+                        transcriptPath,
+                        transcriptCwd: this.connection.target.cwd,
+                        source: "created",
+                        idFactory: () => input.sessionId,
                     });
-                    proof = acquired.proof;
-                    const initial = store.readActiveSessionTranscript(proof);
-                    store.writeActiveSessionTranscript(
-                        proof,
-                        initial +
-                            serializeSessionTranscript([
-                                {
-                                    type: "custom",
-                                    id: crypto.randomUUID(),
-                                    parentId: null,
-                                    timestamp,
-                                    customType: REMOTE_SESSION_IDENTITY_ENTRY,
-                                    data: {
-                                        projectId: project.projectId,
-                                        currentSegmentId: acquired.segment.segmentId,
-                                    },
-                                },
-                            ]),
-                        sessionDigest(initial),
-                    );
-                } catch (error) {
-                    if (proof) store.markSessionUncertain(proof, { reason: "remote_save_uncertain" });
-                    throw error;
+                    transcript = store
+                        .readSessionManifest(input.sessionId, project.projectId)
+                        ?.segments.find((segment) => segment.transcriptPath === transcriptPath);
                 } finally {
                     this.#creating.delete(input.sessionId);
                 }
             } else {
-                const project = this.#locate(input.sessionId);
-                const boundProject = this.#bind(project);
-                const state = store.inspectSessionActivation(input.sessionId);
-                if (state.activation && ["uncertain", "reconcile_required"].includes(state.activation.state)) {
-                    store.recoverRemoteSession(input.sessionId, this.#ownerInstanceId);
-                }
-                proof = store.acquireSessionActivation({
-                    runwieldSessionId: input.sessionId,
-                    projectId: boundProject.projectId,
-                    ownerInstanceId: this.#ownerInstanceId,
-                    ownerProcessKind: "tui",
-                    phase: "preparing",
-                });
-                if (input.expectedGeneration !== undefined && proof.expectedGeneration !== input.expectedGeneration) {
-                    store.releaseUnchangedActivation(proof);
-                    return { refreshRequired: true };
+                const { project, manifest } = this.#locate(input.sessionId);
+                const bound = this.#bind(project);
+                if (!manifest.archivedAt) {
+                    const selected = manifest.segments.find(
+                        (segment) => segment.segmentId === manifest.currentSegmentId,
+                    );
+                    if (selected) {
+                        const locator = await readCatalogSafeRootSessionLocator({
+                            cwd: selected.transcriptCwd,
+                            sessionDir: project.sessionDirectory,
+                            sessionPath: selected.transcriptPath,
+                        });
+                        if (
+                            locator.piSessionId === selected.piSessionId &&
+                            locator.headerCwd === selected.transcriptCwd
+                        ) {
+                            transcript = { ...selected, projectId: bound.projectId };
+                        }
+                    }
                 }
             }
-            try {
-                if (this.#closed || admission.cancelled) throw new Error("Session admission was cancelled");
-                const owner = store.createRemoteSessionOwner(proof);
-                this.#owners.set(owner.operation, owner);
-                admission.operation = owner.operation;
-                this.#operationAdmissions.set(owner.operation, input.admissionId);
-                return { operation: owner.operation };
-            } catch (error) {
-                try {
-                    store.markSessionUncertain(proof, { reason: "remote_save_uncertain" });
-                } catch {
-                    /* Preserve acquisition failure. */
-                }
-                throw error;
-            }
+            if (this.#closed || admission.cancelled) throw new Error("Session admission was cancelled");
+            if (!transcript) throw new Error("Selected Session transcript is unavailable");
+            const owner = store.createRemoteSessionOwner(transcript);
+            this.#owners.set(owner.operation, owner);
+            admission.operation = owner.operation;
+            this.#operationAdmissions.set(owner.operation, input.admissionId);
+            return { operation: owner.operation };
         } finally {
             if (!admission.operation) this.#settleAdmission(input.admissionId);
         }
@@ -421,17 +357,7 @@ export class LaptopSessionControl {
 
     close(): void {
         this.#closed = true;
-        for (const admission of this.#admissions.values()) admission.cancelled = true;
-        try {
-            for (const [operation, owner] of this.#owners) {
-                try {
-                    owner.markUncertain();
-                } finally {
-                    this.#settleOperation(operation);
-                }
-            }
-        } finally {
-            this.#store.close();
-        }
+        for (const admissionId of this.#admissions.keys()) this.#closeAdmission(admissionId);
+        this.#store.close();
     }
 }

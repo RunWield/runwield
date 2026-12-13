@@ -263,13 +263,21 @@ test("remote personal resources select mounted files while project settings keep
         assertEquals(getExactProjectCustomSetting("marker", linked), "linked");
         assertEquals(getMergedCustomSetting("marker", linked), "updated primary");
 
-        assertThrows(() => getRunWieldSessionsBaseDir(), Error, "laptop-native writer guard");
+        assertThrows(
+            () => getRunWieldSessionsBaseDir(),
+            Error,
+            "Remote managed Sessions must use laptop Session storage",
+        );
         assertThrows(
             () => openFileSessionStore({ baseDir: join(root, "sessions") }),
             Error,
-            "laptop-native writer guard",
+            "Remote managed Sessions must use laptop Session storage",
         );
-        await assertRejects(() => createRootSessionManager("new", project), Error, "laptop-native writer guard");
+        await assertRejects(
+            () => createRootSessionManager("new", project),
+            Error,
+            "Remote managed Sessions must use laptop Session storage",
+        );
         await assertRejects(
             () => setCustomSetting("marker", "changed", "global", project),
             Error,

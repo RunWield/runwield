@@ -19,7 +19,6 @@ import {
     openPersistedRootSession,
     resolveCreatedRootSessionPath,
 } from "@runwield/session-runtime/persistence/host";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import type { TranscriptEntry } from "@runwield/session-runtime/transcript";
 
 async function withExportHome(run: (home: string, cwd: string) => Promise<void>): Promise<void> {
@@ -57,33 +56,19 @@ async function createExportFixture(home: string, cwd: string) {
     });
     const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
     assert(segment);
-    let proof = store.acquireSessionActivation({
-        runwieldSessionId: session.runwieldSessionId,
-        projectId: project.projectId,
-        ownerInstanceId: "export-test",
-        ownerProcessKind: "test",
-        phase: "preparing",
-    });
-    proof = store.changeSessionActivationPhase(proof, "hydrated");
-    store.registerSessionArtifact(proof, {
+    store.registerSessionArtifact(segment, {
         kind: "report",
         path: "report.md",
         title: "Export report",
         registeredBy: "test",
     });
-    store.stagePlanAssociation(proof, {
+    store.recordPlanAssociation(segment, {
         planId: "export-plan",
         planName: "complete-export",
         purpose: "planning",
         segmentId: segment.segmentId,
         segmentKind: "planning",
         recordedAt: "2026-01-01T00:00:00.000Z",
-    });
-    proof = store.changeSessionActivationPhase(proof, "checkpointing");
-    store.publishGenerationAndRelease(proof, {
-        ...(await captureTranscriptEvidence({ transcriptPath, transcriptCwd: cwd })),
-        generation: 0,
-        currentSegmentId: segment.segmentId,
     });
     const host = new SessionHost();
     const runtime = new SessionRuntime({
@@ -92,21 +77,11 @@ async function createExportFixture(home: string, cwd: string) {
         ownerProcessKind: "test",
         ownerInstanceId: "export-test",
     });
-    const adopted = runtime.adoptManagedSession({ session, generation: 0 });
+    const adopted = runtime.adoptManagedSession({ session });
     const rollover = await runtime.rollManagedSessionSegment(adopted.sessionId, {
         kind: "execution",
         continuation: { next: "engineer" },
     });
-    let successorProof = store.acquireSessionActivation({
-        runwieldSessionId: session.runwieldSessionId,
-        projectId: project.projectId,
-        ownerInstanceId: "export-test",
-        ownerProcessKind: "test",
-        expectedGeneration: rollover.generation,
-        expectedCurrentSegmentId: rollover.successorSegmentId,
-        phase: "preparing",
-    });
-    successorProof = store.changeSessionActivationPhase(successorProof, "hydrated");
     const { sessionManager: successor } = await openPersistedRootSession({
         cwd,
         sessionId: rollover.piSessionId,
@@ -117,12 +92,6 @@ async function createExportFixture(home: string, cwd: string) {
         successor.appendCustomEntry("runwield.backend_status", { backend: "cli", message: `status ${index}` });
     }
     successor.appendMessage(fauxAssistantMessage("implemented"));
-    successorProof = store.changeSessionActivationPhase(successorProof, "checkpointing");
-    store.publishGenerationAndRelease(successorProof, {
-        ...(await captureTranscriptEvidence({ transcriptPath: rollover.transcriptPath, transcriptCwd: cwd })),
-        generation: rollover.generation + 1,
-        currentSegmentId: rollover.successorSegmentId,
-    });
     return { store, runtime, host, sessionId: adopted.sessionId, session, rollover };
 }
 
@@ -144,7 +113,7 @@ async function snapshotFile(path: string) {
     return { bytes: await readFile(path, "utf8"), mtimeMs: (await stat(path)).mtimeMs };
 }
 
-test("exports every committed segment, raw entry, Manifest fact, and timeline page", async () => {
+test("exports every saved segment, raw entry, Manifest fact, and timeline page", async () => {
     await withExportHome(async (home, cwd) => {
         const fixture = await createExportFixture(home, cwd);
         try {
@@ -154,10 +123,10 @@ test("exports every committed segment, raw entry, Manifest fact, and timeline pa
             equal(document.version, 1);
             assert(Number.isFinite(Date.parse(document.exportedAt)));
             equal(
-                document.segments.map(({ ordinal, kind, sealed, current }) => ({ ordinal, kind, sealed, current })),
+                document.segments.map(({ ordinal, kind, current }) => ({ ordinal, kind, current })),
                 [
-                    { ordinal: 0, kind: "planning", sealed: true, current: false },
-                    { ordinal: 1, kind: "execution", sealed: false, current: true },
+                    { ordinal: 0, kind: "planning", current: false },
+                    { ordinal: 1, kind: "execution", current: true },
                 ],
             );
             equal(
@@ -221,27 +190,20 @@ async function snapshotSessionFiles(cwd: string) {
     return files.filter((file) => file !== null);
 }
 
-for (const target of ["sealed", "current"] as const) {
-    test(`rejects ${target} segment digest tampering without changing the bundle`, async () => {
+for (const target of ["predecessor", "current"] as const) {
+    test(`export reports a malformed ${target} without changing bundle files`, async () => {
         await withExportHome(async (home, cwd) => {
             const fixture = await createExportFixture(home, cwd);
             try {
-                const path = target === "sealed" ? fixture.session.transcriptPath : fixture.rollover.transcriptPath;
+                const path =
+                    target === "predecessor" ? fixture.session.transcriptPath : fixture.rollover.transcriptPath;
                 const original = await readFile(path, "utf8");
-                const tampered =
-                    target === "sealed"
-                        ? original.replace("planned", "changed")
-                        : original.replace("implemented", "tampered!!!");
-                equal(tampered.length, original.length);
-                await writeFile(path, tampered);
+                await writeFile(path, original + "{broken\n");
                 const before = await snapshotSessionFiles(cwd);
-                const catalogBefore = fixture.store.getSessionById(fixture.session.runwieldSessionId);
-                await rejects(
-                    fixture.runtime.readSessionExport(fixture.sessionId),
-                    /Committed transcript projection is unavailable/,
-                );
+                await rejects(fixture.runtime.readSessionExport(fixture.sessionId));
                 equal(await snapshotSessionFiles(cwd), before);
-                equal(fixture.store.getSessionById(fixture.session.runwieldSessionId), catalogBefore);
+                await writeFile(path, original);
+                equal((await fixture.runtime.readSessionExport(fixture.sessionId)).document.segments.length, 2);
             } finally {
                 await closeFixture(fixture);
             }
@@ -249,7 +211,7 @@ for (const target of ["sealed", "current"] as const) {
     });
 }
 
-test("a live managed Session exports committed history, not its writable branch", async () => {
+test("a live managed Session exports saved entries without using its private branch", async () => {
     await withExportHome(async (home, cwd) => {
         const fixture = await createExportFixture(home, cwd);
         const liveHost = new SessionHost();
@@ -261,29 +223,24 @@ test("a live managed Session exports committed history, not its writable branch"
         });
         const managed = fixture.host.requireSession(fixture.sessionId).getManagedMetadata();
         assert(managed);
-        const proof = fixture.store.acquireSessionActivation({
-            runwieldSessionId: managed.runwieldSessionId,
-            projectId: managed.projectId,
-            ownerInstanceId: "live-export",
-            ownerProcessKind: "test",
-            phase: "preparing",
-        });
         try {
             const expected = await fixture.runtime.readSessionExport(fixture.sessionId);
-            const { sessionManager } = await openPersistedRootSession({
+            const sessionManager = SessionManager.inMemory(cwd);
+            sessionManager.appendMessage({ role: "user", timestamp: Date.now(), content: "private live text" });
+            const { sessionManager: saved } = await openPersistedRootSession({
                 cwd,
                 sessionPath: fixture.rollover.transcriptPath,
                 sessionId: fixture.rollover.piSessionId,
             });
-            sessionManager.appendMessage({ role: "user", timestamp: Date.now(), content: "uncommitted live text" });
+            saved.appendMessage({ role: "user", timestamp: Date.now(), content: "new saved text" });
             const live = liveHost.createSession({ cwd, sessionManager, managed });
             const before = await snapshotFile(fixture.rollover.transcriptPath);
             const exported = await liveRuntime.readSessionExport(live.id);
-            equal(exported.document.segments, expected.document.segments);
-            assert(!JSON.stringify(exported).includes("uncommitted live text"));
+            equal(exported.document.segments[0], expected.document.segments[0]);
+            assert(JSON.stringify(exported).includes("new saved text"));
+            assert(!JSON.stringify(exported).includes("private live text"));
             equal(await snapshotFile(fixture.rollover.transcriptPath), before);
         } finally {
-            fixture.store.markSessionUncertain(proof, { reason: "Discard active test writer" });
             await liveRuntime.closeAllSessions();
             await closeFixture(fixture);
         }
@@ -342,38 +299,18 @@ test("an unmanaged Pi Session exports its original header and live branch", asyn
     });
 });
 
-for (const tampered of [false, true]) {
-    test(`export ${tampered ? "failure" : "success"} does not recover an abandoned writer or change bundle files`, async () => {
-        await withExportHome(async (home, cwd) => {
-            const fixture = await createExportFixture(home, cwd);
-            try {
-                fixture.store.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.session.projectId,
-                    ownerInstanceId: "abandoned-export",
-                    ownerProcessKind: "test",
-                    phase: "preparing",
-                });
-                fixture.store.close(); // Process exit releases the lock, not the saved activation.
-                if (tampered) {
-                    const path = fixture.session.transcriptPath;
-                    await writeFile(path, (await readFile(path, "utf8")).replace("planned", "changed"));
-                }
-                const before = await snapshotSessionFiles(cwd);
-                if (tampered) await rejects(fixture.runtime.readSessionExport(fixture.sessionId));
-                else equal((await fixture.runtime.readSessionExport(fixture.sessionId)).document.segments.length, 2);
-                equal(await snapshotSessionFiles(cwd), before);
-                equal(
-                    fixture.store.readSessionManifest(fixture.session.runwieldSessionId, fixture.session.projectId)
-                        ?.activation.state,
-                    "active",
-                );
-            } finally {
-                await closeFixture(fixture);
-            }
-        });
+test("successful export leaves every saved bundle file unchanged", async () => {
+    await withExportHome(async (home, cwd) => {
+        const fixture = await createExportFixture(home, cwd);
+        try {
+            const before = await snapshotSessionFiles(cwd);
+            equal((await fixture.runtime.readSessionExport(fixture.sessionId)).document.segments.length, 2);
+            equal(await snapshotSessionFiles(cwd), before);
+        } finally {
+            await closeFixture(fixture);
+        }
     });
-}
+});
 
 test("export refuses another Session's primary manifest in the requested bundle", async () => {
     await withExportHome(async (home, cwd) => {
@@ -387,12 +324,25 @@ test("export refuses another Session's primary manifest in the requested bundle"
             const primary = (await snapshotSessionFiles(cwd)).find((file) => file.path.endsWith("/manifest.json"));
             assert(primary);
             const path = join((await projects.open(cwd)).path, "sessions", primary.path);
-            await writeFile(path, JSON.stringify({ ...saved, runwieldSessionId: crypto.randomUUID() }));
-            equal(
-                fixture.store.readSessionManifest(fixture.session.runwieldSessionId, fixture.session.projectId),
-                null,
-            );
-            await rejects(fixture.runtime.readSessionExport(fixture.sessionId));
+            const other = crypto.randomUUID();
+            try {
+                await writeFile(
+                    path,
+                    JSON.stringify({
+                        ...saved,
+                        runwieldSessionId: other,
+                        segments: saved.segments.map((segment) => ({ ...segment, runwieldSessionId: other })),
+                    }),
+                );
+                const before = await snapshotSessionFiles(cwd);
+                await rejects(
+                    fixture.runtime.readSessionExport(fixture.sessionId),
+                    /transcript projection is unavailable/i,
+                );
+                equal(await snapshotSessionFiles(cwd), before);
+            } finally {
+                await writeFile(path, primary.bytes);
+            }
         } finally {
             await closeFixture(fixture);
         }

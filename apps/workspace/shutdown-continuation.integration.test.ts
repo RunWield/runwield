@@ -30,7 +30,6 @@ test("Workspace shutdown cancels an active turn before draining accepted work", 
                 await service.startContinuation({
                     projectId: fixture.project.projectId,
                     runwieldSessionId: fixture.session.runwieldSessionId,
-                    expectedGeneration: 0,
                     requestId: "shutdown-active-turn",
                     text: "Wait for cancellation.",
                 });
@@ -77,7 +76,6 @@ test("Workspace shutdown cancels a pending browser question without an answer", 
                 const started = await service.startContinuation({
                     projectId: fixture.project.projectId,
                     runwieldSessionId: fixture.session.runwieldSessionId,
-                    expectedGeneration: 0,
                     requestId: "shutdown-browser-question",
                     text: "Ask before continuing.",
                 });
@@ -130,7 +128,6 @@ test("Workspace shutdown settles an accepted continuation before closing its sto
                 const started = await service.startContinuation({
                     projectId: fixture.project.projectId,
                     runwieldSessionId: fixture.session.runwieldSessionId,
-                    expectedGeneration: 0,
                     requestId: "shutdown-during-turn",
                     text: "Continue before shutdown.",
                 });

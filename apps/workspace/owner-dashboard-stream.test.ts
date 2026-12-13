@@ -10,11 +10,9 @@ import { tmpdir } from "node:os";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { type LiveSessionTarget, liveSessionTargetKey } from "@runwield/session-runtime/live/host";
 import { getHomeDir } from "@runwield/resources/home";
-import {
-    makeManagedSessionFixture,
-    readTranscriptEvidence,
-} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
@@ -164,31 +162,53 @@ test("dashboard reads an empty Project without waiting for its registry writer l
     }
 });
 
+// Hold only the external HTTP snapshot. Let the real discovery probe finish.
+async function holdDashboardSocket(target: LiveSessionTarget) {
+    const home = getHomeDir();
+    const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+    const base = `/tmp/runwield-${digest(home).slice(0, 24)}`;
+    const address = `${base}/${digest(JSON.stringify([home, target.runwieldSessionId, target.operationId])).slice(0, 40)}.sock`;
+    const descriptors = join(home, ".wld", "live-operations");
+    const descriptor = join(descriptors, `${liveSessionTargetKey(target)}.json`);
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const socket = createServer(async (request, response) => {
+        response.setHeader("content-type", "application/json");
+        if (request.url === "/descriptor") {
+            response.end(JSON.stringify(target));
+            return;
+        }
+        entered.resolve();
+        await gate.promise;
+        response.end(
+            JSON.stringify({ operationId: target.operationId, events: [], queuedMessages: [], interaction: null }),
+        );
+    });
+    await fsMkdir(base, { recursive: true, mode: 0o700 });
+    await fsMkdir(descriptors, { recursive: true, mode: 0o700 });
+    await new Promise<void>((resolve, reject) => {
+        socket.once("error", reject);
+        socket.listen(address, resolve);
+    });
+    const close = async () => {
+        gate.resolve();
+        await fsRm(descriptor, { force: true });
+        await new Promise<void>((resolve) => socket.close(() => resolve()));
+    };
+    try {
+        await fsWriteFile(descriptor, JSON.stringify(target), { flag: "wx", mode: 0o600 });
+        return { entered: entered.promise, release: gate.resolve, close };
+    } catch (error) {
+        await close();
+        throw error;
+    }
+}
+
 test("one Project streams a finished row before its unrelated live socket responds", async () => {
     if (process.platform === "win32") return; // The live connection uses a named pipe there.
     const fixture = await makeManagedSessionFixture();
     const { store, session, project } = fixture;
-    const operationId = "dashboard-blocked-operation";
-    const socketKey = createHash("sha256")
-        .update(`${getHomeDir()}:${session.runwieldSessionId}:${operationId}`)
-        .digest("hex")
-        .slice(0, 40);
-    const socketPath = `/tmp/runwield-${socketKey}.sock`;
-    let releaseSocket = () => {};
-    const socketGate = new Promise<void>((resolve) => {
-        releaseSocket = resolve;
-    });
-    let socketEntered = () => {};
-    const entered = new Promise<void>((resolve) => {
-        socketEntered = resolve;
-    });
-    const socket = createServer(async (_request, response) => {
-        socketEntered();
-        await socketGate;
-        response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ operationId, events: [], queuedMessages: [], interaction: null }));
-    });
-    let socketListening = false;
+    let socket: Awaited<ReturnType<typeof holdDashboardSocket>> | undefined;
     const appObject = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let lateReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -196,15 +216,8 @@ test("one Project streams a finished row before its unrelated live socket respon
         const blocked_planId = await dashboardPlan(fixture.projectRoot, "blocked", "in_progress");
         const early_planId = await dashboardPlan(fixture.projectRoot, "finished", "user_verified");
         await dashboardPlan(fixture.projectRoot, "validated", "validated");
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "dashboard-test",
-            ownerProcessKind: "test",
-            expectedGeneration: 0,
-        });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-        store.stagePlanAssociation(proof, {
+        store.recordPlanAssociation(segment, {
             planId: blocked_planId,
             planName: "blocked",
             purpose: "execution",
@@ -212,26 +225,14 @@ test("one Project streams a finished row before its unrelated live socket respon
             segmentKind: segment.kind,
             recordedAt: new Date().toISOString(),
         });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        store.publishGenerationAndRelease(proof, {
-            generation: 1,
-            currentSegmentId: segment.segmentId,
-            ...(await readTranscriptEvidence(fixture.transcriptPath)),
-        });
-        store.acquireSessionActivation({
+        socket = await holdDashboardSocket({
+            wireVersion: 1,
             runwieldSessionId: session.runwieldSessionId,
             projectId: project.projectId,
-            ownerInstanceId: "dashboard-test",
-            ownerProcessKind: "test",
-            expectedGeneration: 1,
-            operationId,
+            runtimeSessionId: "blocked-execution",
+            operationId: crypto.randomUUID(),
+            cwd: fixture.projectRoot,
         });
-        await new Promise<void>((resolve, reject) => {
-            socket.once("error", reject);
-            socket.listen(socketPath, () => resolve());
-        });
-        socketListening = true;
         const pairing = store.createPairingRequest({ codeFactory: () => "EAR123", proofFactory: () => "early-proof" });
         store.approvePairingRequest(pairing.code);
         const claimed = store.claimPairingRequest(pairing.proof, {
@@ -283,7 +284,7 @@ test("one Project streams a finished row before its unrelated live socket respon
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
             await Promise.race([
-                Promise.all([entered, early]),
+                Promise.all([socket.entered, early]),
                 new Promise<never>((_, reject) => {
                     timeout = setTimeout(() => reject(new Error("No early row while live socket was held")), 2500);
                 }),
@@ -324,7 +325,7 @@ test("one Project streams a finished row before its unrelated live socket respon
         );
         await lateReader!.cancel();
         lateReader = undefined;
-        releaseSocket();
+        socket.release();
         let finalFrame = await nextFrame(reader!);
         while (finalFrame.type !== "complete") finalFrame = await nextFrame(reader!);
         assertEquals(finalFrame.progress.pending, false);
@@ -344,10 +345,10 @@ test("one Project streams a finished row before its unrelated live socket respon
         assertEquals(freshFrames[0].progress.pending, true);
         assertEquals(freshFrames.at(-1).type, "complete");
     } finally {
-        releaseSocket();
+        socket?.release();
         await reader?.cancel();
         await lateReader?.cancel();
-        if (socketListening) await new Promise<void>((resolve) => socket.close(() => resolve()));
+        await socket?.close();
         if ("close" in appObject && typeof appObject.close === "function") await appObject.close();
         await fixture.cleanup();
     }
@@ -451,37 +452,18 @@ test("HTTP dashboard stream completes its producer and starts a fresh read after
         const root = await dashboardScopeFixture.checkout({ prefix: "rw-dashboard-scope-" });
         const fixture = await makeManagedSessionFixture({ projectRoot: root });
         const { store, session, project } = fixture;
-        const operationId = "dashboard-scope-operation";
-        const socketKey = createHash("sha256")
-            .update(`${getHomeDir()}:${session.runwieldSessionId}:${operationId}`)
-            .digest("hex")
-            .slice(0, 40);
-        const socketPath = `/tmp/runwield-${socketKey}.sock`;
-        const gate = Promise.withResolvers<void>();
-        const entered = Promise.withResolvers<void>();
-        const socket = createServer(async (_request, response) => {
-            entered.resolve();
-            await gate.promise;
-            response.setHeader("content-type", "application/json");
-            response.end(JSON.stringify({ operationId, events: [], queuedMessages: [], interaction: null }));
-        });
-        let listening = false;
+        let socket: Awaited<ReturnType<typeof holdDashboardSocket>> | undefined;
         const appObject = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
         try {
             const scope_planId = await dashboardPlan(root, "finished", "user_verified");
-            store.acquireSessionActivation({
+            socket = await holdDashboardSocket({
+                wireVersion: 1,
                 runwieldSessionId: session.runwieldSessionId,
                 projectId: project.projectId,
-                ownerInstanceId: "dashboard-scope-test",
-                ownerProcessKind: "test",
-                expectedGeneration: 0,
-                operationId,
+                runtimeSessionId: "scope-execution",
+                operationId: crypto.randomUUID(),
+                cwd: root,
             });
-            await new Promise<void>((resolve, reject) => {
-                socket.once("error", reject);
-                socket.listen(socketPath, resolve);
-            });
-            listening = true;
             const pairing = store.createPairingRequest({
                 codeFactory: () => "SCP123",
                 proofFactory: () => "scope-proof",
@@ -498,10 +480,10 @@ test("HTTP dashboard stream completes its producer and starts a fresh read after
             assertEquals(response.status, 200);
             // The route has returned, but the live socket still holds the producer open.
             await Promise.race([
-                entered.promise,
+                socket.entered,
                 new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Live socket not reached")), 5000)),
             ]);
-            gate.resolve();
+            socket.release();
             const frames: StreamFrame[] = (await response.text())
                 .trim()
                 .split("\n")
@@ -528,8 +510,7 @@ test("HTTP dashboard stream completes its producer and starts a fresh read after
                 true,
             );
         } finally {
-            gate.resolve();
-            if (listening) await new Promise<void>((resolve) => socket.close(() => resolve()));
+            await socket?.close();
             if ("close" in appObject && typeof appObject.close === "function") await appObject.close();
             await fixture.cleanup();
             await fsRm(root, { recursive: true });
@@ -545,27 +526,14 @@ test("archived Sessions stay under Plans in dashboard and sidebar but leave stan
     const continuation = new WorkspaceSessionContinuationService({ store });
     try {
         const archive_planId = await dashboardPlan(fixture.projectRoot, "archive-plan", "on_hold");
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "archive-test",
-            ownerProcessKind: "test",
-        });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-        store.stagePlanAssociation(proof, {
+        store.recordPlanAssociation(segment, {
             planId: archive_planId,
             planName: "archive-plan",
             purpose: "execution",
             segmentId: segment.segmentId,
             segmentKind: segment.kind,
             recordedAt: new Date().toISOString(),
-        });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        store.publishGenerationAndRelease(proof, {
-            generation: 1,
-            currentSegmentId: segment.segmentId,
-            ...(await readTranscriptEvidence(fixture.transcriptPath)),
         });
         const path = `${fixture.sessionDir}/2026-01-02T00-00-00-000Z_standalone-archive.jsonl`;
         await fsWriteFile(
@@ -595,8 +563,8 @@ test("archived Sessions stay under Plans in dashboard and sidebar but leave stan
             transcriptCwd: fixture.projectRoot,
         });
         assertEquals((await continuation.listSessions(project.projectId)).sessions.length, 2);
-        store.archiveSession(session.runwieldSessionId);
-        store.archiveSession(standalone.runwieldSessionId);
+        store.archiveSession(session.runwieldSessionId, project.projectId);
+        store.archiveSession(standalone.runwieldSessionId, project.projectId);
         assertEquals((await continuation.listSessions(project.projectId)).sessions.length, 0);
         const dashboard = await loadOwnerDashboard(store, continuation);
         const sidebar = await loadOwnerSidebar(store, continuation);

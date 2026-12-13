@@ -1,5 +1,6 @@
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import type { JsonRecord } from "@runwield/parsing/jsonc";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -7,8 +8,8 @@ import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import {
+    appendTranscriptEntry,
     makeManagedSessionFixture,
-    readTranscriptEvidence,
 } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { startRunWieldAcpServer } from "./server.ts";
 
@@ -35,21 +36,18 @@ function startTestServer() {
     };
 }
 
-async function sendMessage(handle: ReturnType<typeof startTestServer>, message: Record<string, unknown>) {
+async function sendMessage(handle: ReturnType<typeof startTestServer>, message: JsonRecord) {
     await handle.inputWriter.write(encoder.encode(`${JSON.stringify(message)}\n`));
 }
 
 async function readMessage(handle: ReturnType<typeof startTestServer>) {
     const chunk = await handle.outputReader.read();
     assert(!chunk.done, "server should write a message");
-    return JSON.parse(decoder.decode(chunk.value).trim().split("\n")[0]) as Record<
-        string,
-        { runwield?: Record<string, string | number> } | string | number | Record<string, string>
-    >;
+    return JSON.parse(decoder.decode(chunk.value).trim().split("\n")[0]) as JsonRecord;
 }
 
 async function readThroughResponse(handle: ReturnType<typeof startTestServer>, requestId: string) {
-    const messages: Array<Record<string, unknown>> = [];
+    const messages: JsonRecord[] = [];
     for (let index = 0; index < 80; index++) {
         const message = await readMessage(handle);
         messages.push(message);
@@ -77,66 +75,16 @@ async function writeAcpSuccessorTranscript(
     return path;
 }
 
-test("ACP load queues a prompt while Workspace owns activation and sends it after release", async () => {
+test("ACP keeps an open segment while a new load reads the saved successor from an older Pi ID", async () => {
     await withRuntimeCommandFixture(
         "acp-managed-session-",
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
-            const workspace = fixture.openStore();
-            const server = startTestServer();
-            try {
-                setModelResponseFactories([
-                    fixture.recordedModelResponse("ACP first queued turn."),
-                    fixture.recordedModelResponse("ACP second queued turn."),
-                    fixture.recordedModelResponse("ACP accepted turn."),
-                ]);
-                const initial = workspace.inspectSessionActivation(fixture.session.runwieldSessionId).generation;
-                const predecessorId = initial?.currentSegmentId ?? "";
-                let rolloverProof = workspace.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    ownerInstanceId: "workspace-rollover-owner",
-                    ownerProcessKind: "workspace",
-                    operationId: "workspace-rollover-before-acp-load",
-                    expectedGeneration: 0,
-                    expectedCurrentSegmentId: predecessorId,
-                    phase: "preparing",
-                });
-                rolloverProof = workspace.changeSessionActivationPhase(rolloverProof, "hydrated");
-                rolloverProof = workspace.changeSessionActivationPhase(rolloverProof, "turning");
-                rolloverProof = workspace.changeSessionActivationPhase(rolloverProof, "checkpointing");
-                const successorPath = await writeAcpSuccessorTranscript(
-                    fixture.projectRoot,
-                    "pi-acp-successor",
-                    fixture.sessionDir,
-                );
-                const successorSafeLocator = await workspace.validateSuccessorSegmentLocator({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    piSessionId: "pi-acp-successor",
-                    transcriptPath: successorPath,
-                    transcriptCwd: fixture.projectRoot,
-                });
-                workspace.commitSegmentRolloverAndPublish(rolloverProof, {
-                    predecessorSegmentId: predecessorId,
-                    predecessorEvidence: await readTranscriptEvidence(fixture.transcriptPath),
-                    successor: {
-                        runwieldSessionId: fixture.session.runwieldSessionId,
-                        projectId: fixture.project.projectId,
-                        piSessionId: "pi-acp-successor",
-                        transcriptPath: successorPath,
-                        transcriptCwd: fixture.projectRoot,
-                        kind: "execution",
-                        idFactory: () => "acp-successor-segment",
-                    },
-                    successorSafeLocator,
-                    generationEvidence: {
-                        generation: 1,
-                        currentSegmentId: "acp-successor-segment",
-                        ...(await readTranscriptEvidence(successorPath)),
-                    },
-                });
-
+            const store = fixture.openStore();
+            const earlier = startTestServer();
+            const reopened = startTestServer();
+            const { runwieldSessionId, piSessionId } = fixture.session;
+            async function load(server: ReturnType<typeof startTestServer>) {
                 await sendMessage(server, {
                     jsonrpc: "2.0",
                     id: "initialize",
@@ -145,101 +93,73 @@ test("ACP load queues a prompt while Workspace owns activation and sends it afte
                 });
                 const initialized = await readThroughResponse(server, "initialize");
                 assert(initialized.response.result, JSON.stringify(initialized.response));
-
-                const loadId = fixture.session.piSessionId;
                 await sendMessage(server, {
                     jsonrpc: "2.0",
                     id: "load",
                     method: "session/load",
                     params: {
-                        sessionId: loadId,
-                        cwd: fixture.projectRoot,
+                        sessionId: piSessionId,
+                        cwd: projectRoot,
                         mcpServers: [],
                         _meta: { runwield: { sessionPath: fixture.transcriptPath } },
                     },
                 });
                 const loaded = await readThroughResponse(server, "load");
-                const loadResponse = loaded.response;
-                assert(loadResponse.result, JSON.stringify(loadResponse));
-                const loadMeta = loadResponse.result as { _meta?: { runwield?: Record<string, string | number> } };
-                assertEquals(loadMeta._meta?.runwield?.persistedSessionId, fixture.session.runwieldSessionId);
-
-                const currentSegmentId =
-                    workspace.inspectSessionActivation(fixture.session.runwieldSessionId).generation
-                        ?.currentSegmentId ?? null;
-                assertEquals(currentSegmentId, "acp-successor-segment");
-                const proof = workspace.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
+                assert(loaded.response.result, JSON.stringify(loaded.response));
+                const result = loaded.response.result as { _meta?: { runwield?: { persistedSessionId?: string } } };
+                assertEquals(result._meta?.runwield?.persistedSessionId, runwieldSessionId);
+                return JSON.stringify(loaded.messages);
+            }
+            async function continueSession(server: ReturnType<typeof startTestServer>, text: string) {
+                await sendMessage(server, {
+                    jsonrpc: "2.0",
+                    id: "continue",
+                    method: "session/prompt",
+                    params: { sessionId: piSessionId, prompt: [{ type: "text", text }] },
+                });
+                const continued = await readThroughResponse(server, "continue");
+                assertEquals(continued.response.result, { stopReason: "end_turn" }, JSON.stringify(continued.response));
+            }
+            try {
+                assert((await load(earlier)).includes("Committed hello."));
+                const predecessor = store.getCurrentSessionSegment(runwieldSessionId);
+                assert(predecessor);
+                const successorPiId = "pi-acp-successor";
+                const successorPath = await writeAcpSuccessorTranscript(projectRoot, successorPiId, fixture.sessionDir);
+                await appendTranscriptEntry(successorPath, "successor-reply", "Saved successor response.");
+                const successor = await store.appendSessionTranscriptSegment({
+                    runwieldSessionId,
                     projectId: fixture.project.projectId,
-                    ownerInstanceId: "workspace-owner",
-                    ownerProcessKind: "workspace",
-                    operationId: "workspace-active",
-                    expectedGeneration: 1,
-                    expectedCurrentSegmentId: currentSegmentId,
-                    phase: "preparing",
+                    piSessionId: successorPiId,
+                    transcriptPath: successorPath,
+                    transcriptCwd: projectRoot,
+                    lineageParentSegmentId: predecessor.segmentId,
+                    lineageParentPiSessionId: predecessor.piSessionId,
+                    kind: "planning",
                 });
-                await sendMessage(server, {
-                    jsonrpc: "2.0",
-                    id: "blocked-prompt",
-                    method: "session/prompt",
-                    params: { sessionId: loadId, prompt: [{ type: "text", text: "blocked" }] },
-                });
-                const blocked = await readThroughResponse(server, "blocked-prompt");
-                assert(blocked.response.result, JSON.stringify(blocked.response));
-                const blockedResult = blocked.response.result as {
-                    _meta?: { runwield?: { queued?: boolean; queuedMessageId?: string } };
-                };
-                assertEquals(blockedResult._meta?.runwield?.queued, true);
-                await sendMessage(server, {
-                    jsonrpc: "2.0",
-                    id: "second-blocked-prompt",
-                    method: "session/prompt",
-                    params: { sessionId: loadId, prompt: [{ type: "text", text: "second blocked" }] },
-                });
-                const secondBlocked = await readThroughResponse(server, "second-blocked-prompt");
-                assert(secondBlocked.response.result, JSON.stringify(secondBlocked.response));
-                assertEquals(fixture.modelRequests.length, 0);
-                workspace.releaseUnchangedActivation(proof);
-                for (let index = 0; index < 200; index++) {
-                    const idle =
-                        workspace.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state ===
-                        "idle";
-                    if (fixture.modelRequests.length === 2 && idle) break;
-                    await new Promise((resolve) => setTimeout(resolve, 10));
-                }
-                assertEquals(fixture.modelRequests.length, 2);
-                assert(fixture.modelRequests[0]?.messages.includes("blocked"));
-                assert(!fixture.modelRequests[0]?.messages.includes("second blocked"));
-                assert(fixture.modelRequests[1]?.messages.includes("second blocked"));
+                setModelResponseFactories([
+                    fixture.recordedModelResponse("ACP continued the original segment."),
+                    fixture.recordedModelResponse("ACP continued the saved successor."),
+                ]);
+                assert((await load(reopened)).includes("Saved successor response."));
+                assertEquals(fixture.modelRequests.length, 0, "Loading history must not call the model");
 
-                await sendMessage(server, {
-                    jsonrpc: "2.0",
-                    id: "accepted-prompt",
-                    method: "session/prompt",
-                    params: { sessionId: loadId, prompt: [{ type: "text", text: "accepted" }] },
-                });
-                const accepted = await readThroughResponse(server, "accepted-prompt");
-                assert(accepted.response.result, JSON.stringify(accepted.response));
-                for (let index = 0; index < 200; index++) {
-                    const idle =
-                        workspace.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state ===
-                        "idle";
-                    if (fixture.modelRequests.length === 3 && idle) break;
-                    await new Promise((resolve) => setTimeout(resolve, 10));
-                }
-                assertEquals(fixture.modelRequests.length, 3);
-                const acceptedGeneration = workspace.inspectSessionActivation(
-                    fixture.session.runwieldSessionId,
-                ).generation;
-                assertEquals(acceptedGeneration?.generation, 4);
-                assertEquals(acceptedGeneration?.currentSegmentId, "acp-successor-segment");
-                assertEquals(
-                    server.diagnostics.every((message) => !message.trim().startsWith("{")),
-                    true,
+                await continueSession(earlier, "Continue in the original binding.");
+                await continueSession(reopened, "Continue in the reopened binding.");
+                assertEquals(fixture.modelRequests.length, 2);
+                assert(fixture.modelRequests[0]?.messages.includes("Committed hello."));
+                assert(!fixture.modelRequests[0]?.messages.includes("Saved successor response."));
+                assert(fixture.modelRequests[1]?.messages.includes("Saved successor response."));
+                assert(!fixture.modelRequests[1]?.messages.includes("ACP continued the original segment."));
+                assertEquals(store.getCurrentSessionSegment(runwieldSessionId)?.segmentId, successor.segmentId);
+                assert(
+                    [...earlier.diagnostics, ...reopened.diagnostics].every(
+                        (message) => !message.trim().startsWith("{"),
+                    ),
                 );
             } finally {
-                await closeTestServer(server).catch(() => {});
-                workspace.close();
+                await Promise.allSettled([closeTestServer(earlier), closeTestServer(reopened)]);
+                store.close();
                 await fixture.cleanup();
             }
         },

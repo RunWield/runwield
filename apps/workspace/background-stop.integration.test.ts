@@ -45,7 +45,6 @@ setInterval(() => {}, 1000);
                 const started = await service.startContinuation({
                     projectId: fixture.project.projectId,
                     runwieldSessionId: fixture.session.runwieldSessionId,
-                    expectedGeneration: 0,
                     requestId: "stop-retained-owner",
                     text: "Start a delayed task.",
                 });

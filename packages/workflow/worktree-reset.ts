@@ -110,8 +110,7 @@ export async function confirmPlanWorktreeReset(project: Project, plan: Plan, con
         throw new Error("The execution worktree changed. Inspect it and confirm the reset again.");
     return async () => {
         const current = await inspectWorktreeReset(project, plan);
-        if (current.revision !== confirmedRevision)
-            throw new Error("The worktree changed before the reset began.");
+        if (current.revision !== confirmedRevision) throw new Error("The worktree changed before the reset began.");
         await restoreBaseline(project, plan, current);
     };
 }

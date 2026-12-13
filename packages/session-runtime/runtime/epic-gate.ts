@@ -15,7 +15,6 @@ import type { HostedSession } from "../host.ts";
 /** Which Epic the integration gate checks. */
 export interface RuntimeEpicIntegrationGateOptions {
     epicPlanName: string;
-    expectedGeneration?: number;
 }
 
 /** Bind the workflow's external capabilities to a live Session. */

@@ -7,9 +7,8 @@ import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { confirmExecutionDelivery } from "../workflow-context-recovery.ts";
 import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 import { readPlanAssociations } from "../plan-association.ts";
-import { readVerifiedCurrentTranscript, readVerifiedSealedTranscript } from "../session-transcript-manifest.ts";
+import { readSavedTranscriptSegment } from "../session-transcript-manifest.ts";
 import { readPersistedPendingSegmentContinuation } from "../workflow-context-session.ts";
-import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
 import { requireStoredSessionProjectRoot } from "../persistence/file-session-storage.ts";
 import type { FileSessionManifest, SessionTranscriptSegment } from "../persistence/file-session-store-types.ts";
 import {
@@ -35,35 +34,9 @@ function belongsToManifest(manifest: FileSessionManifest, segment: SessionTransc
     return segment.projectId === manifest.projectId && segment.runwieldSessionId === manifest.runwieldSessionId;
 }
 
-async function readCommittedWorkflow(
-    manifest: FileSessionManifest,
-    segment: SessionTranscriptSegment,
-    captured?: CommittedTranscriptEvidence,
-) {
-    const generation = manifest.generation;
-    if (generation?.currentSegmentId !== segment.segmentId) return undefined;
-    const evidence = captured ?? (await readVerifiedCurrentTranscript(segment, generation));
-    if (
-        evidence.byteLength !== generation.byteLength ||
-        evidence.digestHex !== generation.digestHex ||
-        evidence.terminalEntryId !== generation.terminalEntryId
-    )
-        throw new Error("The Session's committed checkout is unavailable.");
-    return observeCommittedWorkflow(segment, evidence);
-}
-
-/** Read the saved attempt even when the in-memory owner has been released. */
-export async function readCommittedExecutionWorkflow(manifest: FileSessionManifest, segment: SessionTranscriptSegment) {
-    if (!belongsToManifest(manifest, segment)) return;
-    return (await readCommittedWorkflow(manifest, segment))?.snapshot?.workflow;
-}
-
-function observeCommittedWorkflow(segment: SessionTranscriptSegment, { entries }: CommittedTranscriptEvidence) {
-    const header = entries[0];
-    if (header?.type !== "session" || header.id !== segment.piSessionId || header.cwd !== segment.transcriptCwd) {
-        throw new Error("The Session's committed checkout is unavailable.");
-    }
-    const manager = SessionManager.inMemory(header.cwd, undefined, entries);
+async function readSavedWorkflow(segment: SessionTranscriptSegment) {
+    const entries = await readSavedTranscriptSegment(segment);
+    const manager = SessionManager.inMemory(segment.transcriptCwd, undefined, entries);
     return {
         ...observeExecutionWorkflow(manager),
         branch: manager.getBranch(),
@@ -71,7 +44,7 @@ function observeCommittedWorkflow(segment: SessionTranscriptSegment, { entries }
     };
 }
 
-type CommittedExecution = NonNullable<Awaited<ReturnType<typeof readCommittedWorkflow>>>;
+type CommittedExecution = NonNullable<Awaited<ReturnType<typeof readSavedWorkflow>>>;
 
 async function recoverReleasedWorkflow(
     manifest: FileSessionManifest,
@@ -106,7 +79,7 @@ async function recoverReleasedWorkflow(
         return;
     }
 
-    // Old repair segments could inherit the execution from their sealed predecessor.
+    // Old repair segments could inherit the execution from their predecessor.
     // Require the exact successor Plan association and both cataloged parent links.
     const parent = manifest.segments.find((entry) => entry.segmentId === segment.lineageParentSegmentId);
     if (
@@ -114,14 +87,13 @@ async function recoverReleasedWorkflow(
         !parent ||
         !belongsToManifest(manifest, parent) ||
         parent.piSessionId !== segment.lineageParentPiSessionId ||
-        parent.ordinal + 1 !== segment.ordinal ||
+        parent.ordinal >= segment.ordinal ||
         (parent.lineageGroupKey ?? parent.segmentId) !== segment.lineageGroupKey ||
         !associations.length
     )
         return;
-    const sealed = await readVerifiedSealedTranscript(parent).catch(() => undefined);
-    if (!sealed) return;
-    const predecessor = observeCommittedWorkflow(parent, sealed);
+    const predecessor = await readSavedWorkflow(parent).catch(() => undefined);
+    if (!predecessor) return;
     const workflow = predecessor.snapshot?.workflow;
     const attemptId = recordedExecutionAttemptId(workflow);
     const planId = associations[0].planId;
@@ -215,8 +187,8 @@ async function publishedExecutionRoot(
     // then require the retained receipt for that exact attempt to prove current delivery.
     if (!transcriptBinding) return;
     const owner = projects.inspect(projectRoot);
-    if (!owner || owner.id !== transcriptBinding.id) return;
-    const recorded = committed ?? (await readCommittedWorkflow(manifest, segment));
+    if (owner?.id !== transcriptBinding.id) return;
+    const recorded = committed ?? (await readSavedWorkflow(segment));
     const planId = workflow && recoverReleasedPlanId(segment.segmentId, workflow, recorded);
     const identified = workflow
         ? planId && { ...workflow, triageMeta: { ...workflow.triageMeta, planId } }
@@ -230,10 +202,9 @@ export async function releasedSessionProjectRoot(
     baseDir: string,
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
-    captured?: CommittedTranscriptEvidence,
 ): Promise<string | undefined> {
     if (!belongsToManifest(manifest, segment)) return;
-    const committed = await readCommittedWorkflow(manifest, segment, captured);
+    const committed = await readSavedWorkflow(segment);
     const current = committed?.snapshot?.workflow;
     const retired = committed?.retiredWorkflow;
     const workflow = current?.executionCwd
@@ -307,7 +278,7 @@ async function resolveExecutionCheckout(
     }
 }
 
-/** Check a live writer against its own current execution selection. */
+/** Check a running execution against its own current execution selection. */
 export async function liveExecutionCheckout(
     baseDir: string,
     manifest: FileSessionManifest,
@@ -321,7 +292,7 @@ export async function liveExecutionCheckout(
     return await resolveExecutionCheckout(baseDir, manifest, segment, binding, active, retired);
 }
 
-/** Resolve the commit-backed checkout shared by resume, startup, and dormant commands. */
+/** Resolve the saved checkout shared by resume, startup, and dormant commands. */
 export async function catalogedTranscriptCheckout(
     launcherCwd: string,
     baseDir: string,
@@ -330,7 +301,7 @@ export async function catalogedTranscriptCheckout(
 ): Promise<CatalogedSessionCheckout | null> {
     if (!belongsToManifest(manifest, segment)) return null;
     const binding = catalogedTranscriptStorageBinding(manifest.projectId, segment.transcriptPath);
-    const observed = await readCommittedWorkflow(manifest, segment);
+    const observed = await readSavedWorkflow(segment);
     const active = observed?.snapshot?.workflow;
     if (active?.executionCwd || isExecutionSegment(segment)) {
         return await resolveExecutionCheckout(

@@ -1,6 +1,16 @@
 import { projects } from "@runwield/projects";
-import { projectPath, lockPath, manifestPath } from "@runwield/session-files";
-import { platform } from "node:process";
+import {
+    FILE_SESSION_STORE_VERSION,
+    projectPath,
+    lockPath,
+    manifestPath,
+    recoveryDescriptorPath,
+} from "@runwield/session-files";
+import { execPath, platform } from "node:process";
+import { getCwd } from "@runwield/resources/home";
+import { spawnNativeProcess } from "@runwield/resources/process";
+import { collectProcessOutput } from "../../subprocess-output.ts";
+import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import { test } from "node:test";
@@ -9,14 +19,9 @@ import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertFalse, assertThrows } from "../../assertions.ts";
 import { dirname, join } from "node:path";
-import { createHash } from "node:crypto";
 import { classifyRootSessionLocator, sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
-import {
-    openLocalFileSessionStore,
-    type LocalFileSessionStore as FileSessionStore,
-} from "@runwield/session-runtime/persistence";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import type { PlanAssociation, SessionSegmentLineageEvidence } from "@runwield/session-runtime/transcript";
-import { catalogLockPath } from "@runwield/session-runtime/persistence/testing";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 
 const TIMESTAMP = "2026-01-01T00:00:00.000Z";
@@ -154,17 +159,13 @@ test("a new Session can start in the current store when an older store shares it
         });
         await writeFile(projectPath(oldSessionDir), JSON.stringify({ ...previous, projectId: project.projectId }));
         const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "new-session");
-        const { session, proof } = await store.ensureSessionCatalogRecordAndAcquire({
-            locator: {
-                projectId: project.projectId,
-                piSessionId: "new-session",
-                transcriptPath,
-                transcriptCwd: fixture.projectRoot,
-                source: "created",
-            },
-            activation: { ownerInstanceId: "creator", ownerProcessKind: "test" },
+        const session = await store.ensureSessionCatalogRecord({
+            projectId: project.projectId,
+            piSessionId: "new-session",
+            transcriptPath,
+            transcriptCwd: fixture.projectRoot,
+            source: "created",
         });
-        store.releaseUnchangedActivation(proof);
         assertEquals(session.transcriptPath, transcriptPath);
         const { sessions } = await store.listProjectSessions(project.projectId);
         assertEquals(sessions.map((item) => item.transcriptPath).sort(), [oldTranscript, transcriptPath].sort());
@@ -200,39 +201,32 @@ test("Core catalogs every local Session without creating a Workspace database", 
     }
 });
 
-test(
-    "Windows aliases share Session authority and transcript catalog locks",
-    { skip: platform !== "win32" },
-    async () => {
-        const fixture = await makeFixture();
-        const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        try {
-            const canonicalRoot = await realpath(fixture.projectRoot);
-            const alias = fixture.projectRoot.toUpperCase();
-            const project = store.ensureRuntimeProject({ root: alias });
-            assertEquals(project.currentRoot, canonicalRoot);
-            assertEquals(store.ensureRuntimeProject({ root: canonicalRoot }).projectId, project.projectId);
-            assertEquals(
-                store.listSessionProjects().filter((entry) => entry.projectId === project.projectId).length,
-                1,
-            );
-            assertEquals(sessionDirForRoot(fixture.sessionBaseDir, alias), fixture.sessionDir);
-            const transcriptPath = await writeTranscript(fixture.sessionDir, alias, "Alias Transcript");
-            assertEquals(
-                catalogLockPath(fixture.sessionDir, transcriptPath.toUpperCase()),
-                catalogLockPath(fixture.sessionDir, await realpath(transcriptPath)),
-            );
-            const sessions = await store.listProjectSessions(project.projectId);
-            assertEquals(
-                sessions.sessions.map((session) => session.piSessionId),
-                ["Alias Transcript"],
-            );
-        } finally {
-            store.close();
-            await rm(fixture.rootDir, { recursive: true });
-        }
-    },
-);
+test("Windows aliases share one saved Session authority", { skip: platform !== "win32" }, async () => {
+    const fixture = await makeFixture();
+    const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
+    try {
+        const canonicalRoot = await realpath(fixture.projectRoot);
+        const alias = fixture.projectRoot.toUpperCase();
+        const project = store.ensureRuntimeProject({ root: alias });
+        assertEquals(project.currentRoot, canonicalRoot);
+        assertEquals(store.ensureRuntimeProject({ root: canonicalRoot }).projectId, project.projectId);
+        assertEquals(store.listSessionProjects().length, 1);
+        assertEquals(sessionDirForRoot(fixture.sessionBaseDir, alias), fixture.sessionDir);
+        const transcriptPath = await writeTranscript(fixture.sessionDir, alias, "Alias Transcript");
+        const sessions = await store.listProjectSessions(project.projectId);
+        assertEquals(
+            sessions.sessions.map((session) => session.piSessionId),
+            ["Alias Transcript"],
+        );
+        assertEquals(
+            store.findSessionByLocator({ transcriptPath: transcriptPath.toUpperCase() })?.runwieldSessionId,
+            sessions.sessions[0].runwieldSessionId,
+        );
+    } finally {
+        store.close();
+        await rm(fixture.rootDir, { recursive: true });
+    }
+});
 
 test("Project Session listing paginates and provides a sorted unpaged snapshot", async () => {
     const fixture = await makeFixture();
@@ -327,86 +321,44 @@ test("successor segments stay in the saved Project store when their transcript c
         const worktreeSessionDir = fixture.sessionDir;
         const transcriptPath = await writeTranscript(worktreeSessionDir, linkedWorktreeRoot, "successor-session");
 
-        const safe = await store.validateSuccessorSegmentLocator({
+        const predecessor = store.getCurrentSessionSegment(session.runwieldSessionId);
+        assert(predecessor);
+        const safe = await store.appendSessionTranscriptSegment({
             runwieldSessionId: session.runwieldSessionId,
             projectId: project.projectId,
             piSessionId: "successor-session",
             transcriptPath,
             transcriptCwd: linkedWorktreeRoot,
+            kind: "execution",
+            lineageParentSegmentId: predecessor.segmentId,
+            lineageParentPiSessionId: predecessor.piSessionId,
         });
 
         assertEquals(safe.piSessionId, "successor-session");
-        assertEquals(safe.sessionPath, transcriptPath);
+        assertEquals(safe.transcriptPath, transcriptPath);
         store.close();
     } finally {
         await rm(fixture.rootDir, { recursive: true });
     }
 });
 
-test("new Session catalog publication acquires its writer lock atomically", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "atomic-session");
-        const firstStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const secondStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = firstStore.ensureRuntimeProject({ root: fixture.projectRoot });
-        const acquired = await firstStore.ensureSessionCatalogRecordAndAcquire({
-            locator: {
-                projectId: project.projectId,
-                piSessionId: "atomic-session",
-                transcriptPath,
-                transcriptCwd: fixture.projectRoot,
-                source: "created",
-            },
-            activation: {
-                ownerInstanceId: "creator",
-                ownerProcessKind: "test",
-                operationId: "create-operation",
-            },
-        });
-        assertThrows(
-            () =>
-                secondStore.acquireSessionActivation({
-                    runwieldSessionId: acquired.session.runwieldSessionId,
-                    projectId: project.projectId,
-                    ownerInstanceId: "racer",
-                    ownerProcessKind: "test",
-                    expectedGeneration: null,
-                    expectedCurrentSegmentId: acquired.segment.segmentId,
-                }),
-            Error,
-            "another RunWield surface",
-        );
-        firstStore.releaseUnchangedActivation(acquired.proof);
-        firstStore.close();
-        secondStore.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("active Session turns register durable artifact references without changing the writer phase", async () => {
+test("artifact references deduplicate and retain their source segment after reopen", async () => {
     const fixture = await makeFixture();
     try {
         const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "artifact-session");
         const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
         const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
-        const acquired = await store.ensureSessionCatalogRecordAndAcquire({
-            locator: {
-                projectId: project.projectId,
-                piSessionId: "artifact-session",
-                transcriptPath,
-                transcriptCwd: fixture.projectRoot,
-                source: "created",
-            },
-            activation: {
-                ownerInstanceId: "artifact-writer",
-                ownerProcessKind: "test",
-                operationId: "artifact-operation",
-            },
+        const session = await store.ensureSessionCatalogRecord({
+            projectId: project.projectId,
+            piSessionId: "artifact-session",
+            transcriptPath,
+            transcriptCwd: fixture.projectRoot,
+            source: "created",
         });
+        const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
+        assert(segment);
 
-        const artifact = store.registerSessionArtifact(acquired.proof, {
+        const artifact = store.registerSessionArtifact(segment, {
             kind: "prd",
             path: "docs/prd/session-sidebar.md",
             title: "Session Sidebar",
@@ -414,7 +366,7 @@ test("active Session turns register durable artifact references without changing
             idFactory: () => "artifact-1",
             now: () => TIMESTAMP,
         });
-        const duplicate = store.registerSessionArtifact(acquired.proof, {
+        const duplicate = store.registerSessionArtifact(segment, {
             kind: "prd",
             path: "docs/prd/session-sidebar.md",
             title: "Changed title",
@@ -429,16 +381,14 @@ test("active Session turns register durable artifact references without changing
             title: "Session Sidebar",
             registeredAt: TIMESTAMP,
             registeredBy: "Ideator",
-            sourceSegmentId: acquired.segment.segmentId,
+            sourceSegmentId: segment.segmentId,
         });
         assertEquals(duplicate, artifact);
-        assertEquals(store.listSessionArtifacts(acquired.session.runwieldSessionId), [artifact]);
-        assertEquals(store.inspectSessionActivation(acquired.session.runwieldSessionId).activation?.phase, "preparing");
+        assertEquals(store.listSessionArtifacts(session.runwieldSessionId), [artifact]);
 
-        store.releaseUnchangedActivation(acquired.proof);
         store.close();
         const reopened = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        assertEquals(reopened.listSessionArtifacts(acquired.session.runwieldSessionId), [artifact]);
+        assertEquals(reopened.listSessionArtifacts(session.runwieldSessionId), [artifact]);
         reopened.close();
     } finally {
         await rm(fixture.rootDir, { recursive: true });
@@ -517,15 +467,7 @@ test("cached Session manifests refresh after another surface publishes a change"
         assertEquals(reader.listSessionArtifacts(session.runwieldSessionId), []);
 
         const writer = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const proof = writer.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "artifact-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-            expectedCurrentSegmentId: segment.segmentId,
-        });
-        const artifact = writer.registerSessionArtifact(proof, {
+        const artifact = writer.registerSessionArtifact(segment, {
             kind: "report",
             path: "reports/fresh.md",
             title: "Fresh report",
@@ -533,7 +475,6 @@ test("cached Session manifests refresh after another surface publishes a change"
             idFactory: () => "fresh-artifact",
             now: () => TIMESTAMP,
         });
-        writer.releaseUnchangedActivation(proof);
 
         assertEquals(reader.listSessionArtifacts(session.runwieldSessionId), [artifact]);
         writer.close();
@@ -543,87 +484,61 @@ test("cached Session manifests refresh after another surface publishes a change"
     }
 });
 
-test("concurrent legacy migration converges on one Session identity", async () => {
+test("concurrent legacy imports in separate processes return the same saved Session ID", async () => {
     const fixture = await makeFixture();
+    const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
+    const controller = new AbortController();
     try {
         const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "legacy-race");
-        const firstStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const secondStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = firstStore.ensureRuntimeProject({ root: fixture.projectRoot });
-        const migrate = (store: FileSessionStore, id: string) =>
-            store.ensureSessionCatalogRecord({
-                projectId: project.projectId,
-                piSessionId: "legacy-race",
-                transcriptPath,
-                transcriptCwd: fixture.projectRoot,
-                source: "catalog",
-                idFactory: () => id,
+        const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
+        const gate = join(fixture.rootDir, "start-import");
+        const workers = ["first", "second"].map((name) => {
+            const ready = join(fixture.rootDir, name);
+            const source = `
+                import { existsSync, writeFileSync } from "node:fs";
+                import { openLocalFileSessionStore } from ${JSON.stringify(import.meta.resolve("@runwield/session-runtime/persistence"))};
+                const store = openLocalFileSessionStore({ baseDir: ${JSON.stringify(store.path)} });
+                writeFileSync(${JSON.stringify(ready)}, "ready");
+                while (!existsSync(${JSON.stringify(gate)})) await new Promise(resolve => setTimeout(resolve, 5));
+                const session = await store.ensureSessionCatalogRecord({
+                    projectId: ${JSON.stringify(project.projectId)}, piSessionId: "legacy-race",
+                    transcriptCwd: ${JSON.stringify(fixture.projectRoot)}, transcriptPath: ${JSON.stringify(transcriptPath)},
+                    source: "catalog", idFactory: () => ${JSON.stringify(name)},
+                });
+                console.log(session.runwieldSessionId);
+                store.close();
+            `;
+            const worker = spawnNativeProcess(execPath, {
+                args: runtimeSourceArgs(["eval", source]),
+                cwd: getCwd(),
+                stdin: "null",
+                stdout: "piped",
+                stderr: "piped",
+                signal: controller.signal,
             });
-        const [first, second] = await Promise.all([
-            migrate(firstStore, "first-identity"),
-            migrate(secondStore, "second-identity"),
-        ]);
-        assertEquals(first.runwieldSessionId, second.runwieldSessionId);
-        assertEquals((await firstStore.listProjectSessions(project.projectId)).sessions.length, 1);
-        firstStore.close();
-        secondStore.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("the Session file lock permits exactly one writer and is released when its store closes", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "locked-session");
-        const firstStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = firstStore.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await firstStore.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "locked-session",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "created",
+            return { ready, output: collectProcessOutput(worker) };
         });
-        const segment = firstStore.getCurrentSessionSegment(session.runwieldSessionId);
-        assert(segment);
-        const proof = firstStore.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "first",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-            expectedCurrentSegmentId: segment.segmentId,
+        const deadline = Date.now() + 5000;
+        while (!(await Promise.all(workers.map(({ ready }) => exists(ready)))).every(Boolean)) {
+            assert(Date.now() < deadline, "Both import processes must reach the start gate");
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        await writeFile(gate, "start");
+        const outputs = await Promise.all(workers.map(({ output }) => output));
+        const ids = outputs.map(({ success, stderr, stdout }) => {
+            assert(success, new TextDecoder().decode(stderr));
+            return new TextDecoder().decode(stdout).trim();
         });
-
-        const secondStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        assertThrows(
-            () =>
-                secondStore.acquireSessionActivation({
-                    runwieldSessionId: session.runwieldSessionId,
-                    projectId: project.projectId,
-                    ownerInstanceId: "second",
-                    ownerProcessKind: "test",
-                    expectedGeneration: null,
-                    expectedCurrentSegmentId: segment.segmentId,
-                }),
-            Error,
-            "another RunWield surface",
+        assert(ids[0]);
+        assertEquals(ids[0], ids[1]);
+        const listing = await store.listProjectSessions(project.projectId, { catalog: false });
+        assertEquals(
+            listing.sessions.map(({ runwieldSessionId }) => runwieldSessionId),
+            [ids[0]],
         );
-        firstStore.close();
-
-        const recovered = secondStore.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "second",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-            expectedCurrentSegmentId: segment.segmentId,
-        });
-        assertEquals(recovered.fence, proof.fence + 1);
-        secondStore.releaseUnchangedActivation(recovered);
-        secondStore.close();
     } finally {
+        controller.abort();
+        store.close();
         await rm(fixture.rootDir, { recursive: true });
     }
 });
@@ -651,62 +566,18 @@ test("a missing or damaged manifest is restored from transcript-adjacent recover
         await rm(manifestPath);
         assertEquals(store.getSessionById(session.runwieldSessionId)?.runwieldSessionId, session.runwieldSessionId);
         await writeFile(manifestPath, "not json\n");
-        assertEquals(store.getSessionById(session.runwieldSessionId)?.runwieldSessionId, session.runwieldSessionId);
+        const fresh = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
+        try {
+            assertEquals(
+                fresh.findSessionByLocator({ transcriptPath, projectId: project.projectId })?.runwieldSessionId,
+                session.runwieldSessionId,
+            );
+        } finally {
+            fresh.close();
+        }
         const bundleEntries = [...readdirSync(dirname(manifestPath), { withFileTypes: true })];
         assert(bundleEntries.some((entry) => entry.name.startsWith("manifest.json.damaged-")));
         store.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("recovery descriptor retains the initial writer baseline when the manifest is lost", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "baseline-recovery");
-        const firstStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = firstStore.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await firstStore.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "baseline-recovery",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "catalog",
-        });
-        firstStore.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "interrupted-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-        });
-        await writeFile(transcriptPath, `${JSON.stringify({ type: "message", message: { role: "user" } })}\n`, {
-            flag: "a",
-        });
-        const manifestPath = join(
-            fixture.sessionDir,
-            ".runwield",
-            "session-bundles",
-            session.runwieldSessionId,
-            "manifest.json",
-        );
-        await rm(manifestPath);
-        firstStore.close();
-
-        const recoveredStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        assertThrows(
-            () =>
-                recoveredStore.acquireSessionActivation({
-                    runwieldSessionId: session.runwieldSessionId,
-                    projectId: project.projectId,
-                    ownerInstanceId: "recovery-writer",
-                    ownerProcessKind: "test",
-                    expectedGeneration: null,
-                }),
-            Error,
-            "requires recovery",
-        );
-        recoveredStore.close();
     } finally {
         await rm(fixture.rootDir, { recursive: true });
     }
@@ -722,8 +593,8 @@ test("transcript lineage reconstructs one ordered Session without a database or 
                 type: "custom",
                 customType: "runwield.plan_association",
                 data: {
-                    planId: "committed-plan",
-                    planName: "committed-plan",
+                    planId: "planning-plan",
+                    planName: "planning-plan",
                     purpose: "planning",
                     segmentId: "planning-segment",
                     segmentKind: "planning",
@@ -773,16 +644,14 @@ test("transcript lineage reconstructs one ordered Session without a database or 
                 { piSessionId: "execution", kind: "execution", ordinal: 1 },
             ],
         );
-        assertEquals(store.inspectSessionActivation("stable-session").generation?.generation, 1);
         assertEquals(store.listSessionPlanAssociations("stable-session"), [
             {
-                planId: "committed-plan",
-                planName: "committed-plan",
+                planId: "planning-plan",
+                planName: "planning-plan",
                 purpose: "planning",
                 segmentId: "planning-segment",
                 segmentKind: "planning",
                 recordedAt: TIMESTAMP,
-                committedGeneration: 1,
             },
             {
                 planId: "continuation-boundary-plan",
@@ -791,7 +660,6 @@ test("transcript lineage reconstructs one ordered Session without a database or 
                 segmentId: "execution-segment",
                 segmentKind: "execution",
                 recordedAt: TIMESTAMP,
-                committedGeneration: 1,
             },
         ]);
         store.close();
@@ -800,7 +668,7 @@ test("transcript lineage reconstructs one ordered Session without a database or 
     }
 });
 
-test("lineage recovery ignores uncommitted current root transcript associations", async () => {
+test("lineage recovery restores saved associations even without a successor", async () => {
     const fixture = await makeFixture();
     try {
         const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "planning", {
@@ -833,8 +701,10 @@ test("lineage recovery ignores uncommitted current root transcript associations"
         assertEquals(result.diagnostics, []);
         assertEquals(result.sessions.length, 1);
         assertEquals(result.sessions[0].runwieldSessionId, "root-only-session");
-        assertEquals(store.inspectSessionActivation("root-only-session").generation?.generation, 0);
-        assertEquals(store.listSessionPlanAssociations("root-only-session"), []);
+        assertEquals(
+            store.listSessionPlanAssociations("root-only-session").map(({ planId }) => planId),
+            ["tail-plan"],
+        );
         store.close();
     } finally {
         await rm(fixture.rootDir, { recursive: true });
@@ -938,225 +808,6 @@ test("conflicting lineage entries fail closed", async () => {
     }
 });
 
-test("recovery rejects evidence that omits trailing transcript entries", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "stale-prefix");
-        const original = await readFile(transcriptPath);
-        const firstStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = firstStore.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await firstStore.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "stale-prefix",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "created",
-        });
-        const proof = firstStore.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "abandoned-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-        });
-        firstStore.close();
-        await writeFile(
-            transcriptPath,
-            `${JSON.stringify({ type: "message", message: { role: "user", content: "trailing" } })}\n`,
-            { flag: "a" },
-        );
-
-        const recoveryStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        assertThrows(
-            () =>
-                recoveryStore.recoverSessionControl({
-                    runwieldSessionId: session.runwieldSessionId,
-                    projectId: project.projectId,
-                    expectedFence: proof.fence,
-                    expectedGeneration: null,
-                    ownerInstanceId: "recovery",
-                    ownerProcessKind: "test",
-                    transcriptEvidence: {
-                        byteLength: original.byteLength,
-                        terminalEntryId: null,
-                        digestHex: createHash("sha256").update(original).digest("hex"),
-                    },
-                }),
-            Error,
-            "transcript changed",
-        );
-        recoveryStore.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("initial recovery blocks a rewritten transcript prefix", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "prefix-original");
-        const interruptedStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = interruptedStore.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await interruptedStore.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "prefix-original",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "created",
-        });
-        const proof = interruptedStore.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "interrupted-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-        });
-        interruptedStore.close();
-
-        const rewritten = (await readFile(transcriptPath, "utf8")).replace("prefix-original", "prefix-modified");
-        await writeFile(transcriptPath, rewritten);
-        const bytes = await readFile(transcriptPath);
-        const recoveryStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        assertThrows(
-            () =>
-                recoveryStore.recoverSessionControl({
-                    runwieldSessionId: session.runwieldSessionId,
-                    projectId: project.projectId,
-                    expectedFence: proof.fence,
-                    expectedGeneration: null,
-                    ownerInstanceId: "recovery",
-                    ownerProcessKind: "test",
-                    transcriptEvidence: {
-                        byteLength: bytes.byteLength,
-                        terminalEntryId: null,
-                        digestHex: createHash("sha256").update(bytes).digest("hex"),
-                    },
-                }),
-            Error,
-            "baseline changed",
-        );
-        recoveryStore.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("initial recovery retains the writer baseline after activation becomes uncertain", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "initial-uncertain");
-        const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await store.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "initial-uncertain",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "created",
-        });
-        const proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "initial-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-        });
-        await writeFile(
-            transcriptPath,
-            `${await readFile(transcriptPath, "utf8")}${JSON.stringify({
-                type: "custom",
-                customType: "writer-output",
-            })}\n`,
-        );
-        store.markSessionUncertain(proof, { reason: "agent activation failed" });
-
-        const bytes = await readFile(transcriptPath);
-        const recovered = store.recoverSessionControl({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            expectedFence: proof.fence,
-            expectedGeneration: null,
-            ownerInstanceId: "recovery",
-            ownerProcessKind: "test",
-            transcriptEvidence: {
-                byteLength: bytes.byteLength,
-                terminalEntryId: null,
-                digestHex: createHash("sha256").update(bytes).digest("hex"),
-            },
-        });
-        assertEquals(recovered.activation?.state, "idle");
-        assertEquals(recovered.generation?.generation, 0);
-        store.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("existing-generation recovery blocks a rewritten committed prefix", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "safe-prefix");
-        const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await store.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "safe-prefix",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "created",
-        });
-        const original = await readFile(transcriptPath);
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "initial-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: null,
-        });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        store.publishGenerationAndRelease(proof, {
-            generation: 0,
-            byteLength: original.byteLength,
-            terminalEntryId: null,
-            digestHex: createHash("sha256").update(original).digest("hex"),
-        });
-        const interrupted = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "interrupted-writer",
-            ownerProcessKind: "test",
-            expectedGeneration: 0,
-        });
-        store.markSessionUncertain(interrupted, { reason: "writer stopped before checkpoint" });
-
-        const rewrittenText = (await readFile(transcriptPath, "utf8")).replace("safe-prefix", "evil-prefix");
-        await writeFile(transcriptPath, rewrittenText);
-        const rewritten = await readFile(transcriptPath);
-        assertThrows(
-            () =>
-                store.recoverSessionControl({
-                    runwieldSessionId: session.runwieldSessionId,
-                    projectId: project.projectId,
-                    expectedFence: interrupted.fence,
-                    expectedGeneration: 0,
-                    ownerInstanceId: "recovery",
-                    ownerProcessKind: "test",
-                    transcriptEvidence: {
-                        byteLength: rewritten.byteLength,
-                        terminalEntryId: null,
-                        digestHex: createHash("sha256").update(rewritten).digest("hex"),
-                    },
-                }),
-            Error,
-            "baseline changed",
-        );
-        store.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
 async function exists(path: string) {
     try {
         await stat(path);
@@ -1168,7 +819,7 @@ async function exists(path: string) {
 }
 
 for (const markerAvailable of [true, false]) {
-    test(`Session publication settles with a ${markerAvailable ? "writable" : "blocked"} search refresh marker`, async () => {
+    test(`Session artifact registration succeeds with a ${markerAvailable ? "writable" : "blocked"} search refresh marker`, async () => {
         const fixture = await makeFixture();
         const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
         const marker = await getWorkspaceSearchRefreshMarker(fixture.projectRoot);
@@ -1176,30 +827,23 @@ for (const markerAvailable of [true, false]) {
             if (!markerAvailable) await mkdir(marker, { recursive: true });
             const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
             const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "search-refresh");
-            const { proof: initialProof } = await store.ensureSessionCatalogRecordAndAcquire({
-                locator: {
-                    projectId: project.projectId,
-                    piSessionId: "search-refresh",
-                    transcriptPath,
-                    transcriptCwd: fixture.projectRoot,
-                    source: "created",
-                },
-                activation: { ownerInstanceId: "writer", ownerProcessKind: "test", phase: "preparing" },
+            const session = await store.ensureSessionCatalogRecord({
+                projectId: project.projectId,
+                piSessionId: "search-refresh",
+                transcriptPath,
+                transcriptCwd: fixture.projectRoot,
+                source: "created",
             });
-            const bytes = await readFile(transcriptPath);
-            const hydrated = store.changeSessionActivationPhase(initialProof, "hydrated");
-            const proof = store.changeSessionActivationPhase(hydrated, "checkpointing");
-
-            const published = store.publishGenerationAndRelease(proof, {
-                generation: 0,
-                byteLength: bytes.length,
-                terminalEntryId: null,
-                digestHex: createHash("sha256").update(bytes).digest("hex"),
+            const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
+            assert(segment);
+            const artifact = store.registerSessionArtifact(segment, {
+                kind: "report",
+                path: "report.md",
+                title: "Searchable report",
+                registeredBy: "Reviewer",
             });
-
             if (markerAvailable) assert(/^\d+\n$/.test(readFileSync(marker, "utf8")));
-            assertEquals(published.activation?.state, "idle");
-            assertEquals(published.generation?.generation, 0);
+            assertEquals(store.listSessionArtifacts(session.runwieldSessionId), [artifact]);
         } finally {
             store.close();
             await rm(marker, { recursive: true, force: true });
@@ -1208,7 +852,7 @@ for (const markerAvailable of [true, false]) {
     });
 }
 
-test("Plan Association manifest projection commits with the published generation", async () => {
+test("Plan Association metadata is durable and must identify the selected segment", async () => {
     const fixture = await makeFixture();
     try {
         const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "plan-associated");
@@ -1221,12 +865,6 @@ test("Plan Association manifest projection commits with the published generation
             transcriptCwd: fixture.projectRoot,
             source: "created",
         });
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "owner",
-            ownerProcessKind: "test",
-        });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
         assert(segment);
         const association: PlanAssociation = {
@@ -1237,64 +875,19 @@ test("Plan Association manifest projection commits with the published generation
             segmentKind: "planning",
             recordedAt: TIMESTAMP,
         };
-        assertEquals(store.stagePlanAssociation(proof, association), { ...association, committedGeneration: null });
+        assertThrows(
+            () => store.recordPlanAssociation(segment, { ...association, segmentId: "wrong" }),
+            Error,
+            "different transcript",
+        );
         assertEquals(store.listSessionPlanAssociations(session.runwieldSessionId), []);
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        const bytes = await readFile(transcriptPath);
-        store.publishGenerationAndRelease(proof, {
-            generation: 0,
-            byteLength: bytes.byteLength,
-            terminalEntryId: null,
-            digestHex: createHash("sha256").update(bytes).digest("hex"),
-        });
-        assertEquals(store.listSessionPlanAssociations(session.runwieldSessionId), [
-            { ...association, committedGeneration: 0 },
-        ]);
+        assertEquals(store.recordPlanAssociation(segment, association), association);
+        assertEquals(store.listSessionPlanAssociations(session.runwieldSessionId), [association]);
         store.close();
 
         const reopened = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        assertEquals(reopened.listSessionPlanAssociations(session.runwieldSessionId), [
-            { ...association, committedGeneration: 0 },
-        ]);
+        assertEquals(reopened.listSessionPlanAssociations(session.runwieldSessionId), [association]);
         reopened.close();
-    } finally {
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("Plan Association manifest projection drops pending entries on unchanged release", async () => {
-    const fixture = await makeFixture();
-    try {
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "plan-pending");
-        const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
-        const session = await store.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "plan-pending",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-            source: "created",
-        });
-        const proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "owner",
-            ownerProcessKind: "test",
-        });
-        const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
-        assert(segment);
-        store.stagePlanAssociation(proof, {
-            planId: "plan-1",
-            planName: "example-plan",
-            purpose: "planning",
-            segmentId: segment.segmentId,
-            segmentKind: "planning",
-            recordedAt: TIMESTAMP,
-        });
-        store.releaseUnchangedActivation(proof);
-        assertEquals(store.listSessionPlanAssociations(session.runwieldSessionId), []);
-        store.close();
     } finally {
         await rm(fixture.rootDir, { recursive: true });
     }
@@ -1312,15 +905,9 @@ test("Session archive survives reopen and restores transcript segments and Plan 
             transcriptPath,
             transcriptCwd: fixture.projectRoot,
         });
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "archive-test",
-            ownerProcessKind: "test",
-        });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
         assert(segment);
-        store.stagePlanAssociation(proof, {
+        store.recordPlanAssociation(segment, {
             planId: "archive-plan",
             planName: "archive-plan",
             purpose: "planning",
@@ -1328,18 +915,9 @@ test("Session archive survives reopen and restores transcript segments and Plan 
             segmentKind: "planning",
             recordedAt: TIMESTAMP,
         });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
         const bytes = await readFile(transcriptPath);
-        store.publishGenerationAndRelease(proof, {
-            generation: 0,
-            byteLength: bytes.length,
-            terminalEntryId: null,
-            digestHex: createHash("sha256").update(bytes).digest("hex"),
-        });
         const segments = store.listSessionTranscriptSegments(session.runwieldSessionId);
         const associations = store.listSessionPlanAssociations(session.runwieldSessionId);
-        const generation = store.inspectSessionActivation(session.runwieldSessionId).generation;
         const archived = store.archiveSession(session.runwieldSessionId, project.projectId);
         assert(archived.archivedAt);
         assertEquals(store.archiveSession(session.runwieldSessionId).archivedAt, archived.archivedAt);
@@ -1353,61 +931,9 @@ test("Session archive survives reopen and restores transcript segments and Plan 
         assertEquals((await store.listProjectSessions(project.projectId)).total, 1);
         assertEquals(store.listSessionTranscriptSegments(session.runwieldSessionId), segments);
         assertEquals(store.listSessionPlanAssociations(session.runwieldSessionId), associations);
-        assertEquals(store.inspectSessionActivation(session.runwieldSessionId).generation, generation);
         assertEquals(await readFile(transcriptPath), bytes);
     } finally {
         store.close();
-        await rm(fixture.rootDir, { recursive: true });
-    }
-});
-
-test("Session archive refuses the writer lock and keeps a newer committed generation", async () => {
-    const fixture = await makeFixture();
-    const writer = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-    const archiver = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-    try {
-        const project = writer.ensureRuntimeProject({ root: fixture.projectRoot });
-        const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "locked-archive");
-        const session = await writer.ensureSessionCatalogRecord({
-            projectId: project.projectId,
-            piSessionId: "locked-archive",
-            transcriptPath,
-            transcriptCwd: fixture.projectRoot,
-        });
-        archiver.getSessionById(session.runwieldSessionId);
-        const file = openNativeFileLock(lockPath(fixture.sessionDir, session.runwieldSessionId));
-        try {
-            assertEquals(file.tryLockSync(true), true);
-            assertThrows(() => archiver.archiveSession(session.runwieldSessionId), Error, "another RunWield surface");
-            assertEquals(archiver.getSessionById(session.runwieldSessionId)?.archivedAt, null);
-        } finally {
-            file.unlockSync();
-            file.close();
-        }
-
-        let proof = writer.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "writer",
-            ownerProcessKind: "test",
-        });
-        assertThrows(() => archiver.archiveSession(session.runwieldSessionId), Error, "another RunWield surface");
-        assertThrows(() => writer.archiveSession(session.runwieldSessionId), Error, "another RunWield surface");
-        proof = writer.changeSessionActivationPhase(proof, "hydrated");
-        proof = writer.changeSessionActivationPhase(proof, "checkpointing");
-        const bytes = await readFile(transcriptPath);
-        const published = writer.publishGenerationAndRelease(proof, {
-            generation: 0,
-            byteLength: bytes.length,
-            terminalEntryId: null,
-            digestHex: createHash("sha256").update(bytes).digest("hex"),
-        });
-        archiver.archiveSession(session.runwieldSessionId);
-        assertEquals(archiver.inspectSessionActivation(session.runwieldSessionId).generation, published.generation);
-        assertThrows(() => archiver.unarchiveSession(session.runwieldSessionId, "foreign-project"));
-    } finally {
-        writer.close();
-        archiver.close();
         await rm(fixture.rootDir, { recursive: true });
     }
 });
@@ -1471,45 +997,114 @@ test("Session archive is retained when the primary manifest is recovered from it
     }
 });
 
-for (const changed of [false, true]) {
-    test(`Session archive recovers abandoned activation with ${changed ? "changed" : "unchanged"} evidence`, async () => {
+for (const state of ["uninitialized", "idle", "active", "uncertain", "reconcile_required"]) {
+    test(`version-1 ${state} metadata preserves saved history and ignores the old writer lock`, async () => {
         const fixture = await makeFixture();
-        const writer = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
-        const archiver = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
+        const store = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
         try {
-            const project = writer.ensureRuntimeProject({ root: fixture.projectRoot });
-            const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "abandoned-archive");
-            const session = await writer.ensureSessionCatalogRecord({
+            const project = store.ensureRuntimeProject({ root: fixture.projectRoot });
+            const transcriptPath = await writeTranscript(fixture.sessionDir, fixture.projectRoot, "legacy-metadata");
+            const session = await store.ensureSessionCatalogRecord({
                 projectId: project.projectId,
-                piSessionId: "abandoned-archive",
+                piSessionId: "legacy-metadata",
                 transcriptPath,
                 transcriptCwd: fixture.projectRoot,
+                source: "created",
             });
-            writer.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "abandoned",
-                ownerProcessKind: "test",
-            });
-            if (changed) await writeFile(transcriptPath, "changed evidence\n", { flag: "a" });
-            writer.close();
-            if (changed) {
-                assertThrows(() => archiver.archiveSession(session.runwieldSessionId), Error, "requires recovery");
-                assertEquals(archiver.getSessionById(session.runwieldSessionId)?.archivedAt, null);
-                assertEquals(
-                    archiver.inspectSessionActivation(session.runwieldSessionId).activation?.state,
-                    "reconcile_required",
-                );
-            } else {
-                assert(archiver.archiveSession(session.runwieldSessionId).archivedAt);
-                assertEquals(
-                    archiver.inspectSessionActivation(session.runwieldSessionId).activation?.state,
-                    "uninitialized",
-                );
+            const { runwieldSessionId } = session;
+            const saved = store.readSessionManifest(runwieldSessionId, project.projectId);
+            assert(saved);
+            const segment = saved.segments[0];
+            const legacyAssociation = {
+                planId: "plan-legacy",
+                planName: "legacy-plan",
+                purpose: "planning" as const,
+                segmentId: segment.segmentId,
+                segmentKind: "planning",
+                recordedAt: TIMESTAMP,
+            };
+            const legacyArtifact = {
+                artifactId: "review-report",
+                kind: "report",
+                path: "docs/review.md",
+                title: "Review report",
+                registeredAt: TIMESTAMP,
+                registeredBy: "Reviewer",
+                sourceSegmentId: segment.segmentId,
+            };
+            const legacyReview = {
+                planId: "plan-legacy",
+                planName: "legacy-plan",
+                planningAgentName: "Architect",
+                requestedAt: TIMESTAMP,
+            };
+            const legacy = {
+                ...saved,
+                version: 1,
+                archivedAt: TIMESTAMP,
+                displayName: "Saved review",
+                activation: { state },
+                fence: 5,
+                generation: { generation: 4 },
+                segments: [{ ...segment, sealedAt: TIMESTAMP, sealedByteLength: 0, sealedDigestHex: "obsolete" }],
+                planAssociations: [{ ...legacyAssociation, committedGeneration: 4 }],
+                artifacts: [legacyArtifact],
+                lastPlanReview: legacyReview,
+            };
+            const path = manifestPath(fixture.sessionDir, runwieldSessionId);
+            const descriptor = recoveryDescriptorPath(transcriptPath);
+            const serialized = JSON.stringify(legacy);
+            await writeFile(path, serialized);
+            await writeFile(descriptor, serialized);
+            const bytes = await readFile(transcriptPath);
+            const lock = openNativeFileLock(lockPath(fixture.sessionDir, runwieldSessionId));
+            try {
+                assertEquals(lock.tryLockSync(true), true);
+                const reopened = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
+                try {
+                    const loaded = reopened.readSessionManifest(runwieldSessionId, project.projectId);
+                    assert(loaded);
+                    assertEquals(loaded.version, FILE_SESSION_STORE_VERSION);
+                    assertEquals(loaded.displayName, "Saved review");
+                    assertEquals(loaded.archivedAt, TIMESTAMP);
+                    assertEquals(loaded.segments, [segment]);
+                    assertEquals(loaded.planAssociations, [legacyAssociation]);
+                    assertEquals(loaded.artifacts, [legacyArtifact]);
+                    assertEquals(loaded.lastPlanReview, legacyReview);
+                    assertEquals(await readFile(path, "utf8"), serialized);
+                    assertEquals(await readFile(transcriptPath), bytes);
+
+                    await rm(path);
+                    assertEquals(
+                        reopened.getSessionById(runwieldSessionId, project.projectId)?.runwieldSessionId,
+                        runwieldSessionId,
+                    );
+                    assertEquals(reopened.readSessionManifest(runwieldSessionId, project.projectId), loaded);
+                    assertEquals(reopened.unarchiveSession(runwieldSessionId, project.projectId).archivedAt, null);
+                    const updated = JSON.parse(await readFile(path, "utf8"));
+                    assertEquals(updated.version, FILE_SESSION_STORE_VERSION);
+                    for (const key of ["activation", "fence", "generation"]) assertFalse(key in updated);
+                    assertFalse("sealedAt" in updated.segments[0]);
+                    assertFalse("committedGeneration" in updated.planAssociations[0]);
+                    assertEquals(await readFile(transcriptPath), bytes);
+                    const entry =
+                        JSON.stringify({
+                            type: "message",
+                            id: "legacy-append",
+                            timestamp: TIMESTAMP,
+                            message: { role: "user", content: "Continued the saved Session" },
+                        }) + "\n";
+                    reopened.appendSessionTranscript(segment, entry);
+                    assertEquals(store.readSessionTranscript(segment), bytes.toString("utf8") + entry);
+                } finally {
+                    reopened.close();
+                }
+            } finally {
+                lock.unlockSync();
+                lock.close();
             }
         } finally {
-            writer.close();
-            archiver.close();
+            store.close();
             await rm(fixture.rootDir, { recursive: true });
         }
     });

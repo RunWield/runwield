@@ -58,22 +58,14 @@ test("TUI artifact shortcut opens the shared-reader picker without changing the 
     await withSessionViewFixture(async ({ runtime, sessionId, store }) => {
         const managed = runtime.getSessionSnapshot(sessionId)?.managed;
         assert(managed);
-        const proof = store.acquireSessionActivation({
-            runwieldSessionId: managed.runwieldSessionId,
-            projectId: managed.projectId,
-            ownerInstanceId: "artifact-fixture",
-            ownerProcessKind: "test",
+        const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
+        assert(segment);
+        store.registerSessionArtifact(segment, {
+            kind: "prd",
+            title: "Reader requirements",
+            path: "docs/prd/reader.md",
+            registeredBy: "Ideator",
         });
-        try {
-            store.registerSessionArtifact(proof, {
-                kind: "prd",
-                title: "Reader requirements",
-                path: "docs/prd/reader.md",
-                registeredBy: "Ideator",
-            });
-        } finally {
-            store.releaseUnchangedActivation(proof);
-        }
         const terminal = new VirtualTerminal({ columns: 150, rows: 30 });
         const tui = new TuiAltScreen(terminal);
         const view = await createChatView({

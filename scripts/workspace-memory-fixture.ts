@@ -1,5 +1,6 @@
 import { gc } from "bun";
 import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
+import { getHomeDir } from "@runwield/resources/home";
 import { serveHttp } from "@runwield/resources/http-server";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
@@ -49,7 +50,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
             if (index === 0) planIds.push(plan.id);
         }
     }
-    const sessionBaseDir = join(getHomeDir()!, ".wld", "sessions");
+    const sessionBaseDir = join(getHomeDir(), ".wld", "sessions");
     const store = openOwnerCoordinationStore({
         dbPath: join(root, "owner.sqlite3"),
         sessionBaseDir,
@@ -84,7 +85,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
     const { makeManagedSessionFixture } =
         await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
     const managed = await makeManagedSessionFixture({
-        home: getHomeDir()!,
+        home: getHomeDir(),
         projectRoot: projects[0],
         dbPath: join(root, "owner.sqlite3"),
     });
@@ -263,7 +264,7 @@ async function runOperationWorkload(root: string, combined: boolean, forceGc: bo
     const { ownerSessionOperationStatusApi, ownerSessionOperationStreamApi } =
         await import("../apps/workspace/routes/owner-session-api.ts");
     const { createOwnerConnectionRegistry } = await import("../apps/workspace/server/owner-connections.ts");
-    const home = process.env["HOME"]!;
+    const home = getHomeDir();
     const projectRoot = join(root, "operation-project");
     await fsMkdir(projectRoot, { recursive: true });
     const modelBoundary = await configureModelFixture(home);
@@ -293,13 +294,9 @@ async function runOperationWorkload(root: string, combined: boolean, forceGc: bo
                     const ordinal = (batch - 1) * 10 + index;
                     const marker = `Memory saved operation ${ordinal}`;
                     modelBoundary.setResponses([() => fauxAssistantMessage(fauxText(marker))]);
-                    const generation = service.store.inspectSessionActivation(saved.session.runwieldSessionId)
-                        .generation?.generation;
-                    if (generation === undefined) throw new Error("INCOMPLETE: missing saved generation");
                     const started = await service.startContinuation({
                         projectId: saved.project.projectId,
                         runwieldSessionId: saved.session.runwieldSessionId,
-                        expectedGeneration: generation,
                         deviceId: "memory-device",
                         requestId: `memory-turn-${ordinal}`,
                         text: `Save operation ${ordinal}`,
@@ -437,7 +434,7 @@ async function main(): Promise<void> {
             );
             let modelBoundary: Awaited<ReturnType<typeof configureModelFixture>> | undefined;
             try {
-                modelBoundary = await configureModelFixture(process.env["HOME"]!);
+                modelBoundary = await configureModelFixture(getHomeDir());
                 const { fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
                 modelBoundary.setResponses(
                     Array.from(

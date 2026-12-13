@@ -175,40 +175,26 @@ test("a live Plan approval reuses its ID until the decision changes or Workspace
     );
 });
 
-test("recovery-required approval withholds success and recovers using the displayed Session generation", async () => {
+test("recovery-required approval keeps the review open and lets the next decision use a new request ID", async () => {
     await withReview(
-        async ({ container, button, confirm }) => {
-            const requests = [];
-            globalThis.fetch = (url, options) => {
-                requests.push({ url: String(url), body: JSON.parse(options.body), headers: options.headers });
+        async ({ container, button }) => {
+            const requests: OwnerPlanApprovalPost[] = [];
+            globalThis.fetch = (_url, options) => {
+                requests.push(JSON.parse(options.body));
                 return Promise.resolve(
                     Response.json(
-                        String(url) === "/recover"
-                            ? { ok: true }
-                            : { status: "recovery_required", message: "The Session owner was interrupted." },
+                        { status: "recovery_required", message: "The saved Plan source needs recovery." },
+                        { status: 409 },
                     ),
                 );
             };
             await act(() => button("Approve & Run").click());
             assertStringIncludes(container.textContent, "Recovery needed");
             assertEquals(container.textContent.includes("Approved & Run"), false);
-            await act(() => button("Recover in Workspace").click());
-            assertEquals(requests.length, 1);
-            confirm(true);
-            await act(() => button("Recover in Workspace").click());
-            assertEquals(requests[1], {
-                url: "/recover",
-                body: { expectedGeneration: 7, expectedCurrentSegmentId: "segment-7" },
-                headers: { "content-type": "application/json", "x-runwield-csrf": "csrf-fixture" },
-            });
-            assertStringIncludes(container.textContent, "Recovery finished. Refresh the review");
-            assertEquals(container.textContent.includes("Approved & Run"), false);
             await act(() => button("Approve & Run").click());
-            assertEquals(requests.length, 3);
-            const firstApproval: OwnerPlanApprovalPost = requests[0].body;
-            const laterApproval: OwnerPlanApprovalPost = requests[2].body;
-            assertEquals(firstApproval.response, laterApproval.response);
-            assertEquals(firstApproval.requestId === laterApproval.requestId, false);
+            assertEquals(requests.length, 2);
+            assertEquals(requests[1].response, requests[0].response);
+            assertEquals(requests[1].requestId === requests[0].requestId, false);
         },
         "# Plan\n\nPreserve this Plan.\n",
         {
@@ -217,10 +203,6 @@ test("recovery-required approval withholds success and recovers using the displa
             interactionAnswerUrl: "/answers/review-1/answer",
             documentRevision: "displayed-plan-revision",
             runwieldSessionId: "session-1",
-            recoveryUrl: "/recover",
-            recoveryExpectedGeneration: 7,
-            recoveryExpectedCurrentSegmentId: "segment-7",
-            csrfToken: "csrf-fixture",
         },
     );
 });

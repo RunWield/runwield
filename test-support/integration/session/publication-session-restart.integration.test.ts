@@ -43,7 +43,6 @@ test("a published Session reconnects to the primary checkout after its worktree 
                     kind: "execution",
                     transcriptCwd: executionCwd,
                     continuation: null,
-                    expectedGeneration: 0,
                 });
                 await handle.runtime.setActiveExecutionWorkflow(handle.adoptedSessionId, {
                     ...attempt.state,

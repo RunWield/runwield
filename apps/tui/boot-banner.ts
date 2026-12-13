@@ -1,4 +1,3 @@
-import { SessionTurnInProgressError } from "@runwield/session-runtime";
 /** Boot summary printed at the top of an interactive session. */
 
 import { getCwd, getHomeDir } from "@runwield/resources/home";
@@ -102,10 +101,7 @@ export async function renderBootBanner({
         uiAPI.appendSystemMessage("Snip", false, "Runtime Optimizers:", headerStyle);
     }
 
-    const agentMdFiles = await sessionRuntime.listSessionContextFiles(sessionId).catch((error: Error) => {
-        if (error instanceof SessionTurnInProgressError) return [];
-        throw error;
-    });
+    const agentMdFiles = await sessionRuntime.listSessionContextFiles(sessionId);
     if (agentMdFiles.length > 0) {
         const lines = agentMdFiles.map((file) => `- ${toUserFacingAgentMdPath(file, projectRoot)}`).join("\n");
         uiAPI.appendSystemMessage(`\n${lines}`, false, "Context:", headerStyle);

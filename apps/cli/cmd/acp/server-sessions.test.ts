@@ -264,7 +264,7 @@ test("ACP session/load replays a real persisted Session and accepts another prom
             );
             const stablePersistedSessionId = loaded.response.result!._meta!.runwield!.persistedSessionId;
             assert(typeof stablePersistedSessionId === "string" && stablePersistedSessionId.length > 0);
-            assert(stablePersistedSessionId !== created.persistedSessionId);
+            assertEquals(stablePersistedSessionId, created.persistedSessionId);
 
             await sendMessage(secondHandle, {
                 jsonrpc: "2.0",
@@ -297,19 +297,16 @@ test("ACP session/load replays a real persisted Session and accepts another prom
             assertStringIncludes(joinedAgentText(reloaded.messages), "first fixture response");
             assertStringIncludes(joinedAgentText(reloaded.messages), "continued fixture response");
 
-            for (const alias of [
-                created.persistedSessionId,
-                `acp-${created.persistedSessionId}`,
-                `acp-${stablePersistedSessionId}`,
-            ]) {
-                const duplicate = await request(secondHandle, {
-                    jsonrpc: "2.0",
-                    id: alias,
-                    method: "session/load",
-                    params: { sessionId: alias, cwd: fixture.projectRoot, mcpServers: [] },
-                });
-                assertEquals(duplicate.error?.code, -32002);
-            }
+            await sendMessage(secondHandle, {
+                jsonrpc: "2.0",
+                id: "repeat-stable",
+                method: "session/resume",
+                params: { sessionId: stablePersistedSessionId, cwd: fixture.projectRoot },
+            });
+            const repeated = (await readThroughResponse(secondHandle, "repeat-stable")).response;
+            const runtimeSessionId = reloaded.response.result?._meta?.runwield?.runtimeSessionId;
+            assert(runtimeSessionId, JSON.stringify(reloaded.response));
+            assertEquals(repeated.result?._meta?.runwield?.runtimeSessionId, runtimeSessionId);
         } finally {
             await closeTestServer(secondHandle);
             await fsRm(logPath).catch(() => {});

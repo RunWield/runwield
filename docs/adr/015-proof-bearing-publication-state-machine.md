@@ -48,14 +48,14 @@ does not manufacture publication proof.
 
 The record advances monotonically through these proven phases:
 
-| Phase                  | Required evidence                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------------------- |
-| `candidate_sealed`     | Reviewed implementation commit and target head observed at sealing                             |
-| `artifacts_committed`  | Validated code and exact optional delivery copies     |
-| `target_integrated`    | Exact target base and assembled commit with the selected code and copies |
-| `target_published`     | Exact local or remote target commit and publication mode                                       |
-| `publication_verified` | A fresh Git read proves the target contains the finalized publication commit                   |
-| `cleanup_complete`     | Execution checkout, branch, and temporary publication clone are settled                        |
+| Phase                  | Required evidence                                                            |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `candidate_sealed`     | Reviewed implementation commit and target head observed at sealing           |
+| `artifacts_committed`  | Validated code and exact optional delivery copies                            |
+| `target_integrated`    | Exact target base and assembled commit with the selected code and copies     |
+| `target_published`     | Exact local or remote target commit and publication mode                     |
+| `publication_verified` | A fresh Git read proves the target contains the finalized publication commit |
+| `cleanup_complete`     | Execution checkout, branch, and temporary publication clone are settled      |
 
 Every registry update uses a compare-and-swap revision under the existing registry lock. A stale process cannot
 overwrite newer proof. A failure annotates the current phase without moving it backward.

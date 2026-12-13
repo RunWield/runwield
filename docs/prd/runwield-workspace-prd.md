@@ -23,7 +23,7 @@ document owns the Workspace experience.
 RunWield Workspace is the primary browser environment for working the RunWield way across several registered Projects.
 
 It serves one developer on their own machine through a private network. The developer can start work in the TUI, walk
-away with a phone, continue in Workspace, and return to the TUI with the conversation updated. They move among
+away with a phone, continue in Workspace, and reopen the saved conversation in the TUI. They move among
 Projects, review and execute Plans, receive alerts, and search project knowledge. The browser keeps Core's Plan
 approval, validation, recovery, and local developer control.
 
@@ -57,8 +57,8 @@ ideate or inquire
   product.
 - **Projects are explicit trust boundaries.** Registration is the only grant of Project access, and each Project's
   data, Agent tools, and failures stay within that Project.
-- **One owner, one conversation across screens.** An open TUI or browser is a view of the Session. The owner continues
-  from any screen and sees the result on return. Browser, TUI, and ACP keep the same Session identity.
+- **One saved conversation across screens.** Browser, TUI, and ACP keep the same Session identity. The owner can read
+  saved history, start independent work, or connect to a selected live agent where supported.
 - **Familiar behavior across screens.** Session commands, Agent defaults, and override rules match the TUI. Browser
   conveniences such as dropdowns and an image picker make the same actions easier to reach. Changing Agents resets
   model and thinking choices to the selected Agent's settings.
@@ -72,8 +72,8 @@ ideate or inquire
   without Workspace.
 - **Work continues without the browser.** Running work stops only at completion, cancellation, failure, or the next
   required human decision.
-- **Continuity is ordinary.** Opening, refreshing, or changing screens keeps the conversation and unsent drafts. TUI and
-  Workspace update automatically as the other saves work. Long histories and completed Plans accept follow-ups.
+- **Continuity is ordinary.** Reopen or refresh to read saved history. Workspace keeps unsent drafts through refresh.
+  Long histories and completed Plans accept follow-ups.
 - **One design system.** Workspace, Plan Review, Code Review, and related browser surfaces use the
   [RunWield Design System](../design-system.md).
 
@@ -181,8 +181,8 @@ runtime authority remains in [Core Session continuity](runwield-core-prd.md#sess
   a second authoritative store. With provider access unavailable, browse saved work and see its actual prerequisite.
 - Given an approved Plan saved for later, open it in desktop and browser; neither action starts execution. A stale
   review decision is refused by the same Core checks on both surfaces.
-- Given an idle TUI and desktop showing the same Session, continue from either; the other observes committed history
-  without becoming a second writer or replacing newer configuration.
+- Given the same Session open in desktop and TUI, start independent work in either without waiting. Reopen to read
+  saved history, or explicitly connect to a selected running agent through the desktop client.
 - Given active work, close and reopen the desktop window and see its current progress. Explicit Quit and unexpected
   runtime exit preserve truthful saved state and never cause automatic replay of an uncertain action.
 - Install and update compatible desktop artifacts on macOS, Windows, and Linux without a development toolchain;
@@ -621,8 +621,7 @@ attempt replaces the failure message. Pending requests prevent duplicate submiss
 **Requirement: Restore archived Sessions from Project settings.** Project settings has General and Archived Sessions
 tabs. Archived Sessions lists archived names in pages, links to their conversations, and offers Unarchive. Unarchive
 returns the same Session ID, transcript, and Plan Associations to ordinary history. Opening an archived Session keeps it
-archived. Plan Session listings show archived links with their status. Archive changes require Project access and
-Session ownership. Archive semantics follow [Core Session continuity](runwield-core-prd.md#session-continuity).
+archived. Plan Session listings show archived links with their status. Archive changes require Project access and a saved Session from that Project. Archive semantics follow [Core Session continuity](runwield-core-prd.md#session-continuity).
 
 **Requirement: Navigate without repeated startup work.** Home opens the Attention Dashboard; with no enabled Project, it
 opens Projects. The logo returns directly to the last visited Session. Dashboard, Sessions, and Plan home share one
@@ -750,7 +749,7 @@ primary action. Focusing it reveals the full input and settings; moving focus be
 leaving collapses it with text, images, selections, and queued messages intact. The history position stays put during
 expansion. On phones, expanded settings show common selections without clipping, and the composer stays above the
 on-screen keyboard. While a stoppable Session runs, an empty composer's primary action is **Stop**; text or an image
-makes it **Send** or **Steer**. **Queue** is a separate action. When Core becomes busy, the end of the conversation
+makes it **Send** or **Steer**. When the selected execution becomes busy, the end of the conversation
 shows the shared dots loader and "Thinking...", which pauses for owner input and clears when Core is idle; saved history
 shows no busy indicator. The composer's accessible name identifies a saved draft.
 
@@ -771,18 +770,23 @@ defaults and override rules. Workspace offers navigation commands and leaves out
 **Requirement: Session lists are readable.** Session lists use the saved title, then the first user message; a command
 is a valid first message. Sessions with neither stay out of the lists.
 
-**Requirement: Archive conversations from history.** Each history row has Archive. Idle Sessions archive at once. A
-busy Session asks for confirmation; Confirm stops the work, waits for it to settle, then archives, and Cancel leaves it
-running. Pending actions are visible, and a failed request keeps the row with an error and retry guidance. The controls
+**Requirement: Archive conversations from history.** Each history row has Archive. Archive hides the saved Session
+without waiting for or stopping any running agents. Pending archive requests are visible. A failed request keeps the
+row with an error and retry guidance. The controls
 work with keyboard and touch. Archived Sessions are restored from
 [Project settings](#project-access-and-navigation).
 
-**Requirement: Work runs independently of the tab.** Several Sessions can run across several Projects. Closing a tab or
-losing the network leaves work running, including [Background Tasks](runwield-core-prd.md#background-tasks). Task
-results can start a turn after the user's turn ends and appear in the same conversation. On reconnection, Workspace
-shows the latest saved conversation and current work, and the owner continues when the Session is ready for input.
-Replayed task results stay history. [Pair execution](runwield-core-prd.md#frontend-engineering-and-pair-execution)
-uses the same timeline and composer; a pending checkpoint survives refresh.
+**Requirement: Choose saved history or a running agent.** A saved-history view starts independent work when the owner
+sends a message. **Start another agent** returns the composer to independent input without stopping the selected agent.
+**Connect to running agent** finds reachable agents for this Session and lets the owner choose one. Workspace does not
+automatically connect to the first agent. Live updates, questions, steering, and Stop target the selected execution. When Workspace already knows another agent is busy, it announces a warning without disabling the composer
+or asking for confirmation. Discovery is not required before sending from saved history.
+
+**Requirement: Work runs independently of the tab.** Closing a tab or losing the network leaves work running, including
+[Background Tasks](runwield-core-prd.md#background-tasks). Task results can start a later turn. Reopen to read the saved
+conversation or choose the live agent to see current work and answer pending questions. Replayed task results stay
+history. [Pair execution](runwield-core-prd.md#frontend-engineering-and-pair-execution) uses the same timeline and composer;
+a saved checkpoint survives refresh.
 
 **Requirement: Server shutdown cancels local work before waiting.** Stopping the Workspace server cancels its active
 Session turns and pending browser interactions before it waits for accepted operations to settle. The coordination
@@ -808,11 +812,12 @@ universal process-memory limit; memory use of live observation remains a targete
 - Given a Session switched from Ideator to Planner, the sidebar follows the new Plan as `plan_written` attaches it,
   without a reload, on local and attached browsers.
 - Given a finished workflow tool, its full report stays readable and its block shows the final status.
-- Given an idle Session, Archive removes its row at once; given a busy Session, Confirm stops and settles the work
-  first, and Cancel leaves it running.
-- Given a confirmed Archive while the observed turn finishes, Workspace recognizes its saved settlement and archives
-  the Session without another confirmation. Missing live access alone does not authorize archive: active, uncertain,
-  or replacement work remains protected.
+- Given two running agents for one Session, Archive removes the saved row without stopping either agent. Unarchive
+  restores the same saved ID, history, and Plan links.
+- Given an older saved view and another running agent, a send starts independent work without reload or waiting. A
+  known busy state causes a polite composer warning and no confirmation.
+- Given several live agents, Connect lets the owner select one. Messages, answers, and Stop reach only that execution.
+  If it ends, Workspace reports unavailability without starting replacement work.
 - Given a failed archive request, the row stays with an actionable error.
 - Given a Background Task started from Workspace and a closed tab, the task finishes and its result appears in the same
   conversation on reconnection, with the draft and any pending interaction unchanged.
@@ -907,37 +912,23 @@ Callout authoring is owned by [Core Plan authoring](runwield-core-prd.md#plan-au
 
 ### TUI and phone continuity
 
-**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) removes the automatic
-cross-surface refresh promise and permits independent concurrent work against one Session. The journey below remains
-the existing baseline until implementation reconciles it with that proposal.
-
 **Scope and maturity:** Current required journey. The shared authority is
 [Core Session continuity](runwield-core-prd.md#session-continuity); these are its browser and phone journeys.
 
-**Requirement: Change screens without losing input or duplicating work.**
-
-- As the owner, I start a conversation in the TUI, leave it open, and send the next message from my phone when the
-  Agent is ready for input.
-- When I return to the TUI, it shows the messages and results from my phone. The same holds from Workspace back to the
-  TUI.
-- I read the conversation while work runs. Changing screens or refreshing keeps the work running, submits each request
-  once, and keeps my draft.
-- I answer an Agent question from my phone and the same work continues. If the process that asked has stopped, the UI
-  says the question needs a retry and keeps the conversation.
-- I continue a long conversation without loading every older message. Completed work stays open for follow-up.
-- I steer the running Agent from either screen and see the message and its response in the same conversation.
-- While work runs, I see what is happening and what I can do next. Another open screen never blocks me or asks me to
-  recover the Session.
-- If a real failure interrupts the Session, I keep my input and receive a concrete next action.
+**Requirement: Choose how to continue when changing screens.** An owner can leave the TUI open, open the same Session
+on a paired phone, and start independent work from saved history. On returning to the TUI, the owner uses `/resume` to
+read saved changes. An open conversation does not refresh automatically after another agent saves. In Workspace the
+owner can instead connect to a particular running agent to follow progress, steer, or answer its pending question.
 
 **Acceptance scenarios:**
 
-- Given an idle TUI left open, when the owner continues from a paired phone, the same conversation advances and appears
-  in the TUI on return.
-- Given a long history or a completed Plan, a follow-up from either screen proceeds directly.
-- When the browser disconnects during work, work continues; reconnecting shows saved progress and keeps the draft.
-- When the process behind a live question has stopped, the owner sees that it needs a retry, with no dead control or
-  invented answer.
+- Given a TUI left open, continuing the same Session from a paired phone does not require closing the TUI. Reopening
+  reads the saved conversation, including changes from the phone.
+- Given a long history or a completed Plan, a follow-up from either screen proceeds without loading all older messages.
+- When the browser disconnects, work continues. Reopening reads saved progress and keeps the draft; connecting to a
+  reachable agent restores its current live activity.
+- When the process behind a live question has stopped, the owner sees that the question needs a retry. Workspace does
+  not invent an answer or start replacement work.
 
 ### Browser Plan review and workflow
 

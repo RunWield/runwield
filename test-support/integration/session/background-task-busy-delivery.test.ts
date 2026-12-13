@@ -38,7 +38,6 @@ test("a completed task steers the busy parent root once before its next model re
         try {
             const created = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(created.sessionId, { agentName: "engineer" });
-            const startGeneration = runtime.getSessionSnapshot(created.sessionId)?.managed?.generation ?? 0;
             assertEquals(
                 (
                     await runtime.promptUserTurn(created.sessionId, {
@@ -70,7 +69,6 @@ test("a completed task steers the busy parent root once before its next model re
                 store.close();
             }
             assertEquals(runtime.getSessionBackgroundTaskState(created.sessionId)?.pending, 0);
-            assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed?.generation, startGeneration + 1);
             assert(nextRequest.includes("Background task"));
         } finally {
             await runtime.closeAllSessionsWhenIdle();
@@ -105,7 +103,6 @@ test("a busy root receives task output rather than its foreground delegated chil
         try {
             const created = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(created.sessionId, { agentName: "engineer" });
-            const startGeneration = runtime.getSessionSnapshot(created.sessionId)?.managed?.generation ?? 0;
             assertEquals(
                 (await runtime.promptUserTurn(created.sessionId, { initialRequest: "Use both helpers." })).ok,
                 true,
@@ -113,7 +110,6 @@ test("a busy root receives task output rather than its foreground delegated chil
             assertStringIncludes(parentRequest, "root-only task result");
             assertEquals(childRequest.includes("root-only task result"), false);
             assertEquals(runtime.getSessionBackgroundTaskState(created.sessionId)?.pending, 0);
-            assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed?.generation, startGeneration + 1);
         } finally {
             await runtime.closeAllSessionsWhenIdle();
         }

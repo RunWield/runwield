@@ -116,5 +116,5 @@ export async function seedLaptopRecords(
             planningAgentName: "remote-runtime",
         }),
     });
-    await f.control.checkpoint(operation);
+    await f.control.close(operation);
 }

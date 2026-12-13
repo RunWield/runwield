@@ -18,7 +18,7 @@ import { assertEquals, assertThrows } from "../../assertions.ts";
 import { join } from "node:path";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 
-test("the latest Plan review is readable from another store before the writer settles", async () => {
+test("the latest Plan review is readable across stores and rejects the wrong Project", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     const projectRoot = join(root, "project");
     const baseDir = join(root, "sessions");
@@ -49,14 +49,7 @@ test("the latest Plan review is readable from another store before the writer se
         assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), null);
         const segment = writer.getCurrentSessionSegment(session.runwieldSessionId);
         if (!segment) throw new Error("Session segment missing");
-        const proof = writer.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "writer",
-            ownerProcessKind: "test",
-            expectedCurrentSegmentId: segment.segmentId,
-        });
-        const first = writer.recordLastPlanReview(proof, {
+        const first = writer.recordLastPlanReview(segment, {
             planId: "plan-a",
             planName: "plan-a",
             planningAgentName: "planner",
@@ -67,11 +60,10 @@ test("the latest Plan review is readable from another store before the writer se
             planningAgentName: "planner",
             requestedAt: "2026-01-02T00:00:00.000Z",
         });
-        // A second store sees the atomic manifest update while the first writer still owns the lock.
         assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), first);
         assertThrows(() =>
             writer.recordLastPlanReview(
-                { ...proof, fence: proof.fence + 1 },
+                { ...segment, projectId: "wrong-project" },
                 {
                     planId: "bad",
                     planName: "bad",
@@ -86,20 +78,35 @@ test("the latest Plan review is readable from another store before the writer se
             documentRevision: "a".repeat(64),
             decisionDigest: "b".repeat(64),
         };
-        const submitted = writer.recordLastPlanReview(proof, { ...first, submission, workspaceSubmission: true });
-        const handled = writer.recordLastPlanReview(proof, {
-            ...submitted,
-            handledOperationId: submission.operationId,
+        const submitted = writer.recordLastPlanReview(
+            segment,
+            { ...first, submission, workspaceSubmission: true },
+            first,
+        );
+        const later = writer.recordLastPlanReview(segment, {
+            planId: "other-plan",
+            planName: "other-plan",
+            planningAgentName: "other-planner",
         });
-        assertEquals(writer.recordLastPlanReview(proof, { ...first, submission }), handled);
+        assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), later);
+        assertThrows(() => writer.recordLastPlanReview(segment, { ...first, submission }, later));
+        assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), later);
+        const handled = writer.recordLastPlanReview(
+            segment,
+            {
+                ...submitted,
+                handledOperationId: submission.operationId,
+            },
+            submitted,
+        );
+        assertEquals(writer.recordLastPlanReview(segment, { ...first, submission }, handled), handled);
         assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), handled);
-        const second = writer.recordLastPlanReview(proof, {
+        const second = writer.recordLastPlanReview(segment, {
             planId: "sequence-id",
             planName: "sequence-container",
             planningAgentName: "architect",
         });
         assertEquals(reader.getLastPlanReview(session.runwieldSessionId, project.projectId), second);
-        writer.releaseUnchangedActivation(proof);
         reader.close();
         const reopened = openLocalFileSessionStore({ baseDir });
         try {
@@ -114,7 +121,7 @@ test("the latest Plan review is readable from another store before the writer se
     }
 });
 
-test("a Plan review reference survives a writer process crash before settlement", async () => {
+test("a saved Plan review reference survives an abrupt process exit", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     const projectRoot = join(root, "project");
     const baseDir = join(root, "sessions");
@@ -142,12 +149,7 @@ test("a Plan review reference survives a writer process crash before settlement"
             transcriptPath: ${JSON.stringify(transcriptPath)}, transcriptCwd: ${JSON.stringify(projectRoot)},
         });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
-        const proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId, projectId: project.projectId,
-            ownerInstanceId: "crashing-writer", ownerProcessKind: "test",
-            expectedCurrentSegmentId: segment.segmentId,
-        });
-        store.recordLastPlanReview(proof, {
+        store.recordLastPlanReview(segment, {
             planId: "crash-plan-id", planName: "crash-plan", planningAgentName: "planner",
         });
         (await import("node:fs")).writeFileSync(${JSON.stringify(readyPath + ".tmp")}, JSON.stringify({

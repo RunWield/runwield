@@ -1,8 +1,13 @@
 import { assertEquals } from "../../assertions.ts";
-import { readFile as fsReadFile } from "node:fs/promises";
+import { readFile as fsReadFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import {
+    gatedShellResponse,
+    turnMarker,
+    waitForTurnMarker,
+} from "../session-runtime/testing/overlapping-turn-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -14,8 +19,12 @@ function delay(ms: number): Promise<void> {
 test("closeSession waits for the outer managed operation before disposal", async () => {
     await withRuntimeCommandFixture(
         "close-awaits-operation-",
-        async ({ homeDir: home, projectRoot: cwd, setModelResponseFactory }) => {
-            setModelResponseFactory(() => fauxAssistantMessage(fauxText("Managed prompt completed. ".repeat(500))));
+        async ({ homeDir: home, projectRoot: cwd, setModelResponseFactories }) => {
+            const marker = (stage: string) => turnMarker(cwd, "close", stage);
+            setModelResponseFactories([
+                () => gatedShellResponse(cwd, "close"),
+                () => fauxAssistantMessage(fauxText("Managed prompt completed.")),
+            ]);
             const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
             const runtime = createSessionRuntime({
                 sessionStore: store,
@@ -31,26 +40,17 @@ test("closeSession waits for the outer managed operation before disposal", async
                 if (!managed) throw new Error("Expected managed Session metadata");
                 const cataloged = store.getSessionById(managed.runwieldSessionId);
                 if (!cataloged) throw new Error("Expected cataloged Session");
-                let operationSettled = false;
-                const closeEventSettlement: boolean[] = [];
+                let closedEvents = 0;
                 runtime.subscribeSessionEvents(created.sessionId, (event) => {
                     if (event.type === RuntimeEventTypes.SESSION_CLOSED) {
-                        closeEventSettlement.push(operationSettled);
+                        closedEvents++;
                     }
                 });
 
-                prompt = runtime
-                    .promptManagedSession(created.sessionId, {
-                        initialRequest: "hold the managed operation open",
-                        expectedGeneration: managed.generation,
-                    })
-                    .finally(() => {
-                        operationSettled = true;
-                    });
-                for (let attempt = 0; attempt < 1_000; attempt += 1) {
-                    if (runtime.getSessionSnapshot(created.sessionId)?.busy) break;
-                    await delay(10);
-                }
+                prompt = runtime.promptManagedSession(created.sessionId, {
+                    initialRequest: "hold the managed operation open",
+                });
+                await waitForTurnMarker(marker("started"));
                 assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, true);
 
                 let closeSettled = false;
@@ -62,13 +62,13 @@ test("closeSession waits for the outer managed operation before disposal", async
                 assertEquals(closeSettled, false);
                 assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, true);
 
+                await writeFile(marker("release"), "release");
                 assertEquals((await prompt).ok, true);
                 assertEquals(await close, { ok: true, closed: true });
                 assertEquals(runtime.getSessionSnapshot(created.sessionId), null);
-                assertEquals(closeEventSettlement, [true]);
-                assertEquals(store.inspectSessionActivation(managed.runwieldSessionId).activation?.state, "idle");
+                assertEquals(closedEvents, 1);
                 const transcript = await fsReadFile(cataloged.transcriptPath, "utf8");
-                assertEquals(transcript.includes("hold the managed operation open"), true);
+                assertEquals(transcript.includes("Managed prompt completed."), true);
 
                 const reopened = await runtime.resumeSession({
                     cwd,
@@ -78,6 +78,7 @@ test("closeSession waits for the outer managed operation before disposal", async
                 assertEquals(reopened.sessionManagerId, cataloged.piSessionId);
                 assertEquals(await runtime.closeSession(reopened.sessionId), { ok: true, closed: true });
             } finally {
+                await writeFile(marker("release"), "release");
                 if (prompt) await prompt.catch(() => undefined);
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();

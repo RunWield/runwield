@@ -62,7 +62,7 @@ async function withRemoteReview(changePlan, expectDecision) {
             const store = openOwnerCoordinationStore({ dbPath: ${JSON.stringify(fixture.dbPath)} });
             const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "tui" });
             const session = store.getSessionById(${JSON.stringify(fixture.session.runwieldSessionId)});
-            const adopted = runtime.adoptManagedSession({ session, generation: 0 });
+            const adopted = runtime.adoptManagedSession({ session });
             runtime.setInteractionAdapter(adopted.sessionId, {
                 supportsInteraction: () => true,
                 requestInteraction: (_request, signal) => new Promise(resolve => {
@@ -108,12 +108,17 @@ async function withRemoteReview(changePlan, expectDecision) {
         const outputPromise = collectProcessOutput(child);
         let finished = false;
         try {
-            const waitForReview = async (previousInteraction) => {
+            const waitForReview = async (previousInteraction?: string) => {
                 for (let index = 0; index < 400; index++) {
-                    const { operation } = await service.liveSession(
-                        fixture.project.projectId,
-                        fixture.session.runwieldSessionId,
-                    );
+                    const { projectId } = fixture.project;
+                    const { runwieldSessionId } = fixture.session;
+                    const { targets } = await service.discoverSessionOperations(projectId, runwieldSessionId);
+                    const target = targets[0];
+                    const operation =
+                        target &&
+                        (service.getOperation(target.operationId).status === "unknown"
+                            ? await service.attachSessionOperation(projectId, runwieldSessionId, target)
+                            : service.getOperation(target.operationId));
                     if (
                         operation?.liveInteraction?.request?.reviewUrl &&
                         operation.liveInteraction.interactionId !== previousInteraction

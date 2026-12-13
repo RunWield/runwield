@@ -4,9 +4,9 @@ import type { CatalogDiagnostic, CatalogedSession, SessionListResult } from "@ru
 import type { JsonValue } from "@runwield/parsing/jsonc";
 
 export interface SessionListRow
-    extends Pick<CatalogedSession, "runwieldSessionId">, Partial<Pick<CatalogedSession, "displayName" | "archivedAt">> {
-    state?: string;
-}
+    extends
+        Pick<CatalogedSession, "runwieldSessionId">,
+        Partial<Pick<CatalogedSession, "displayName" | "archivedAt">> {}
 
 export type SessionListDiagnostic = CatalogDiagnostic | JsonValue | undefined;
 
@@ -63,7 +63,6 @@ export function SessionList({
     const [pending, setPending] = useState<string[]>([]);
     const [removed, setRemoved] = useState<string[]>([]);
     const [actionErrors, setActionErrors] = useState<SessionActionErrors>({});
-    const knownBusy = useRef(new Set<string>());
     const [archiveOverrides, setArchiveOverrides] = useState<SessionArchiveOverrides>({});
     useEffect(() => {
         setRemoved([]);
@@ -80,17 +79,6 @@ export function SessionList({
         const id = session.runwieldSessionId;
         if (pendingIds.current.has(id)) return;
         const isArchived = Boolean(session.archivedAt);
-        const busy = session.state === "active" || session.state === "busy" || knownBusy.current.has(id);
-        if (
-            !isArchived &&
-            busy &&
-            !globalThis.confirm(
-                `Stop current work and archive “${
-                    session.displayName || "Untitled Session"
-                }”? The transcript and Plan associations will be kept.`,
-            )
-        )
-            return;
         pendingIds.current.add(id);
         setPending([...pendingIds.current]);
         setActionErrors((errors) => ({ ...errors, [id]: "" }));
@@ -109,15 +97,13 @@ export function SessionList({
                 {
                     method: "POST",
                     headers: { "content-type": "application/json", "x-runwield-csrf": decodeURIComponent(csrf) },
-                    body: JSON.stringify(isArchived ? {} : { confirmed: busy }),
+                    body: JSON.stringify({}),
                 },
             );
             const payload: SessionArchiveResponse = await response.json().catch(() => ({}));
             if (!response.ok || payload.error) {
-                if (/busy.*confirm/i.test(payload.error || "")) knownBusy.current.add(id);
                 throw new Error(payload.error || `Request failed (${response.status}).`);
             }
-            knownBusy.current.delete(id);
             if (preserveArchived) {
                 setArchiveOverrides((values) => ({
                     ...values,
@@ -241,9 +227,7 @@ export function SessionList({
                         >
                             <a className="session-list-item" href={sessionHref(projectId, session.runwieldSessionId)}>
                                 <span className="session-list-name">{session.displayName || "Untitled Session"}</span>
-                                <span className="session-list-status">
-                                    {session.archivedAt ? "Archived" : session.state || "unknown"}
-                                </span>
+                                <span className="session-list-status">{session.archivedAt ? "Archived" : "Saved"}</span>
                             </a>
                             <RunWieldButton
                                 disabled={pending.includes(session.runwieldSessionId)}

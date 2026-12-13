@@ -1,4 +1,3 @@
-import { agentRegistry } from "@runwield/agents";
 import { SessionHost } from "./host.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { RuntimeServices } from "./runtime/base.ts";
@@ -11,7 +10,6 @@ import { RuntimeLifecycleLoading } from "./runtime/lifecycle-loading.ts";
 import { RuntimeImages } from "./runtime/images.ts";
 import { RuntimeLocalShell } from "./runtime/local-shell.ts";
 import { RuntimeAgentSettings } from "./runtime/agent-settings.ts";
-import { RuntimeManagedSync } from "./runtime/managed-sync.ts";
 import { RuntimeWorkflows } from "./runtime/workflows.ts";
 import type {
     RuntimePlanningOptions,
@@ -29,7 +27,7 @@ import type {
 import type { CreatedSession, ResumedSession, SessionRuntime as SessionRuntimeContract } from "./contract.ts";
 
 // Runtime ownership is not a test capability. It routes a settled root turn
-// back to the Session that owns its managed writer and interaction adapter.
+// back to its execution and interaction adapter.
 const planReviewRuntimeOwners = new WeakMap<import("./host.ts").HostedSession, SessionRuntime>();
 
 /** Continue a Plan review using the runtime that owns the live Session. */
@@ -66,7 +64,6 @@ export class SessionRuntime implements SessionRuntimeContract {
     readonly #images: RuntimeImages;
     readonly #shell: RuntimeLocalShell;
     readonly #settings: RuntimeAgentSettings;
-    readonly #sync: RuntimeManagedSync;
     readonly #workflows: RuntimeWorkflows;
     readonly #turns: RuntimeTurns;
 
@@ -83,10 +80,9 @@ export class SessionRuntime implements SessionRuntimeContract {
         this.#images = new RuntimeImages(services);
         this.#shell = new RuntimeLocalShell(services);
         this.#settings = new RuntimeAgentSettings(services);
-        this.#sync = new RuntimeManagedSync(services);
         this.#workflows = new RuntimeWorkflows(services);
         this.#turns = new RuntimeTurns(services);
-        this.#queues.connect(this.#events, this.#images, this.#managedOperations, this.#sync, this.#turns);
+        this.#queues.connect(this.#events, this.#images, this.#managedOperations);
         this.#reads.connect(this.#events, this.#queues, this.#lifecycle);
         this.#managedOperations.connect(
             this.#events,
@@ -95,8 +91,6 @@ export class SessionRuntime implements SessionRuntimeContract {
             this.#turns,
             this.#lifecycle,
             this.#settings,
-            this.#sync,
-            this.#workflows,
         );
         this.#lifecycle.connect(
             this.#events,
@@ -104,7 +98,6 @@ export class SessionRuntime implements SessionRuntimeContract {
             this.#managedOperations,
             this.#reads,
             this.#settings,
-            this.#sync,
             this.#turns,
         );
         this.#loading.connect(
@@ -113,22 +106,18 @@ export class SessionRuntime implements SessionRuntimeContract {
             this.#reads,
             this.#lifecycle,
             this.#settings,
-            this.#sync,
             this.#workflows,
             this.#turns,
         );
         this.#images.connect(this.#managedOperations);
         this.#shell.connect(this.#events, this.#lifecycle, this.#managedOperations, this.#settings);
         this.#settings.connect(this.#events, this.#lifecycle, this.#managedOperations);
-        this.#sync.connect(this.#events);
         this.#workflows.connect(
             this.#events,
             this.#lifecycle,
             this.#managedOperations,
             this.#queues,
-            this.#reads,
             this.#settings,
-            this.#sync,
             this.#turns,
         );
         this.#turns.connect(
@@ -138,7 +127,6 @@ export class SessionRuntime implements SessionRuntimeContract {
             this.#queues,
             this.#images,
             this.#settings,
-            this.#sync,
             this.#workflows,
         );
     }
@@ -174,10 +162,6 @@ export class SessionRuntime implements SessionRuntimeContract {
     /** Check whether the managed Session is waiting for activation. */
     isManagedSessionDormant(...args: Parameters<RuntimeReads["isManagedSessionDormant"]>) {
         return this.#reads.isManagedSessionDormant(...args);
-    }
-    /** Return the reason the Session cannot accept a user turn, if any. */
-    getUserTurnSubmissionBlockMessage(...args: Parameters<RuntimeReads["getUserTurnSubmissionBlockMessage"]>) {
-        return this.#reads.getUserTurnSubmissionBlockMessage(...args);
     }
     /** Read the Session's outstanding background work. */
     getSessionBackgroundTaskState(sessionId: string) {
@@ -409,7 +393,7 @@ export class SessionRuntime implements SessionRuntimeContract {
     canArchiveSavedSessions(): boolean {
         return this.#lifecycle.canArchiveSavedSessions();
     }
-    /** Stop the saved Session's active writer and archive it by RunWield or Pi ID. Missing Sessions are already settled. */
+    /** Archive a saved Session by RunWield or Pi ID without stopping any execution. */
     archiveSavedSession(persistedId: string): Promise<void> {
         return this.#lifecycle.archiveSavedSession(persistedId);
     }
@@ -429,18 +413,19 @@ export class SessionRuntime implements SessionRuntimeContract {
     closeAllSessionsWhenIdle(...args: Parameters<RuntimeLifecycle["closeAllSessionsWhenIdle"]>) {
         return this.#lifecycle.closeAllSessionsWhenIdle(...args);
     }
+    /** Wait for owned work to finish naturally, then release all Session resources. */
+    closeAllSessionsAfterDrain(...args: Parameters<RuntimeLifecycle["closeAllSessionsAfterDrain"]>) {
+        return this.#lifecycle.closeAllSessionsAfterDrain(...args);
+    }
     /** Listen for future events until the returned unsubscribe function is called. */
     subscribeSessionEvents(...args: Parameters<RuntimeEvents["subscribeSessionEvents"]>) {
         return this.#events.subscribeSessionEvents(...args);
     }
-    /** Refresh the local Session from its managed generation. */
-    synchronizeManagedSession(...args: Parameters<RuntimeManagedSync["synchronizeManagedSession"]>) {
-        return this.#sync.synchronizeManagedSession(...args);
+    /** Read the exact operation that this execution currently exposes for attachment. */
+    getSessionLiveTarget(sessionId: string) {
+        return this.#managedOperations.getLiveTarget(sessionId);
     }
-    /** Establish or recover the first usable generation of a saved Session. */
-    ensureInitialSessionGeneration(...args: Parameters<RuntimeManagedSync["ensureInitialSessionGeneration"]>) {
-        return this.#sync.ensureInitialSessionGeneration(...args);
-    }
+
     /** Attach a saved managed Session to this runtime. */
     adoptManagedSession(...args: Parameters<RuntimeLifecycle["adoptManagedSession"]>) {
         return this.#lifecycle.adoptManagedSession(...args);
@@ -481,6 +466,10 @@ export class SessionRuntime implements SessionRuntimeContract {
     /** Install or detach the presenter for this Session's interaction requests. */
     setInteractionAdapter(...args: Parameters<RuntimeLifecycleLoading["setInteractionAdapter"]>) {
         return this.#loading.setInteractionAdapter(...args);
+    }
+    /** Present pending and future requests. The returned function removes only this presenter. */
+    attachInteractionPresenter(...args: Parameters<RuntimeLifecycleLoading["attachInteractionPresenter"]>) {
+        return this.#loading.attachInteractionPresenter(...args);
     }
     /** Deliver a response to a pending chat interaction. */
     answerInteraction(...args: Parameters<RuntimeLifecycleLoading["answerInteraction"]>) {
@@ -535,36 +524,4 @@ export function createSessionRuntime(options: CreateSessionRuntimeOptions = {}):
         ownerProcessKind: options.ownerProcessKind ?? "test",
         ownerInstanceId: options.ownerInstanceId ?? crypto.randomUUID(),
     });
-}
-interface ManagedContinuationFacts {
-    activation?: { state?: string | null } | null;
-    generation?: { generation?: number | null } | null;
-    projection?: { ok?: boolean; complete?: boolean; snapshot?: ManagedContinuationSnapshot | null } | null;
-    expectedGeneration?: number | null;
-}
-interface ManagedContinuationSnapshot {
-    activeAgent?: string | null;
-}
-/** Decide whether an idle Session can resume from the expected generation. */
-export function deriveManagedSessionContinuationDecision(facts: ManagedContinuationFacts) {
-    if (facts.activation?.state !== "idle") {
-        return { ok: false, code: "active_owner", message: "This Session is not idle." };
-    }
-    const generation = facts.generation?.generation ?? null;
-    if (generation === null || generation !== facts.expectedGeneration) {
-        return { ok: false, code: "stale_generation", message: "Refresh the Session before continuing." };
-    }
-    if (!facts.projection?.ok) {
-        return { ok: false, code: "incomplete_projection", message: "The committed timeline is not complete." };
-    }
-    const snapshot = facts.projection.snapshot || {};
-    return {
-        ok: true,
-        code: "continue",
-        agentName:
-            typeof snapshot.activeAgent === "string" && snapshot.activeAgent
-                ? snapshot.activeAgent
-                : agentRegistry.ids.primary.ROUTER,
-        message: "Ready for your next message.",
-    };
 }

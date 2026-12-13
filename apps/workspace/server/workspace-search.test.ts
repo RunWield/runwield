@@ -25,10 +25,7 @@ import { DatabaseSync } from "@runwield/resources/sqlite";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { defineCommittedGitFixture, git } from "../../../test-support/git-test-fixture.ts";
 import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
-import {
-    makeManagedSessionFixture,
-    readTranscriptEvidence,
-} from "../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { readProjectArtifact } from "./project-artifacts.ts";
 import { loadWorkspaceDetail } from "./plan-adapter.ts";
 import { createWorkspaceSearchService, WORKSPACE_SEARCH_SCAN_INTERVAL_MS } from "./workspace-search.ts";
@@ -438,7 +435,7 @@ test("a refresh request triggers an earlier scan than the interval", async () =>
     }
 });
 
-test("Workspace search verifies committed Session evidence and reads every catalog page", async () => {
+test("Workspace search reads saved Session evidence and reads every catalog page", async () => {
     const fixture = await makeManagedSessionFixture();
     const search = createWorkspaceSearchService({
         store: fixture.store,
@@ -462,17 +459,15 @@ test("Workspace search verifies committed Session evidence and reads every catal
                 })}\n`;
                 await fsWriteFile(transcriptPath, transcript);
                 return {
-                    index,
                     piSessionId,
                     timestamp,
                     transcriptPath,
-                    evidence: await readTranscriptEvidence(transcriptPath),
                 };
             }),
         );
-        for (const { index, piSessionId, timestamp, transcriptPath, evidence } of prepared) {
+        for (const { piSessionId, timestamp, transcriptPath } of prepared) {
             let id = 0;
-            const session = await fixture.store.ensureSessionCatalogRecord({
+            await fixture.store.ensureSessionCatalogRecord({
                 projectId: fixture.project.projectId,
                 piSessionId,
                 transcriptPath,
@@ -481,27 +476,6 @@ test("Workspace search verifies committed Session evidence and reads every catal
                 idFactory: () => `${piSessionId}-${++id}`,
                 now: () => timestamp,
             });
-            let proof = fixture.store.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: fixture.project.projectId,
-                ownerInstanceId: `catalog-test-${index}`,
-                ownerProcessKind: "test",
-                operationId: `catalog-test-${index}`,
-                expectedGeneration: null,
-                phase: "bootstrap",
-                now: () => timestamp,
-            });
-            proof = fixture.store.changeSessionActivationPhase(proof, "checkpointing", { now: () => timestamp });
-            fixture.store.publishGenerationAndRelease(
-                proof,
-                {
-                    generation: 0,
-                    currentSegmentId:
-                        fixture.store.getCurrentSessionSegment(session.runwieldSessionId)?.segmentId ?? null,
-                    ...evidence,
-                },
-                { now: () => timestamp },
-            );
         }
 
         await search.refresh();
@@ -519,7 +493,8 @@ test("Workspace search verifies committed Session evidence and reads every catal
         const committedBytes = await fsReadFile(fixture.transcriptPath, "utf8");
         await fsWriteFile(fixture.transcriptPath, committedBytes.replace('"content":"Hello"', '"content":"Hallo"'));
         const changed = await search.search({ query: "Managed fixture", contentType: "session" });
-        assertEquals(changed.total, 0);
+        assertEquals(changed.total, 1);
+        assertEquals(changed.results[0].snippet, "Hallo");
     } finally {
         await search.close();
         await fixture.cleanup();

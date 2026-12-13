@@ -13,7 +13,6 @@ import {
 import type { ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { SelectItem, SelectListLayoutOptions, SelectListTheme } from "@earendil-works/pi-tui";
 import { getMarkdownTheme, getSelectListTheme, imageTheme, theme } from "@runwield/terminal-theme";
-import { buildActiveConversationStatusMessage } from "@runwield/session-runtime/live/messages";
 import {
     validationProgressCheckSummary,
     validationProgressHeading,
@@ -26,7 +25,7 @@ import type {
     RuntimeValidationProgress,
 } from "@runwield/session-runtime/events";
 import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
-import type { ManagedSyncStatus, RunningTask, UiAPI } from "./api.ts";
+import type { RunningTask, UiAPI } from "./api.ts";
 
 export interface ToolDisplayImage {
     base64: string;
@@ -568,50 +567,6 @@ export class SystemMessageBlock {
 
     render(w: number) {
         return this.block.render(w);
-    }
-}
-
-export class ManagedSyncStatusBlock {
-    declare state: ManagedSyncStatus;
-
-    constructor(state: ManagedSyncStatus) {
-        this.state = { ...state };
-    }
-
-    setState(state: ManagedSyncStatus) {
-        this.state = { ...state };
-    }
-
-    invalidate() {}
-
-    render(w: number) {
-        const state = this.state;
-        if (state.status === "active_elsewhere") {
-            return [truncateToWidth(theme.fg("dim", buildActiveConversationStatusMessage(state.owningSurfaceKind)), w)];
-        }
-        const surface = state.owningSurfaceKind ? ` (${state.owningSurfaceKind} active)` : "";
-        const generations =
-            state.latestGeneration === null
-                ? "no committed generation"
-                : `gen ${state.localGeneration ?? "?"}/${state.latestGeneration}`;
-        const label =
-            state.status === "current"
-                ? "Session current"
-                : state.status === "syncing"
-                  ? "Syncing committed updates"
-                  : state.status === "blocked"
-                    ? "Managed submission blocked"
-                    : "Sync degraded — refresh required";
-        const message = state.message ? ` — ${state.message}` : "";
-        return [
-            truncateToWidth(
-                theme.fg(
-                    state.status === "degraded" ? "warning" : "dim",
-                    `${label}${surface} · ${generations}${message}`,
-                ),
-                w,
-            ),
-        ];
     }
 }
 

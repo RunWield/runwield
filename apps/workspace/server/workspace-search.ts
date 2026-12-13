@@ -208,27 +208,14 @@ async function scanSessionDocuments(store, projectId, root) {
     while (true) {
         const listed = await store.listProjectSessions(projectId, { catalog: false, page, pageSize: 100 });
         const pageDocuments = await mapBounded(listed.sessions, SEARCH_IO_CONCURRENCY, async (session) => {
-            const control = store.inspectSessionActivation(session.runwieldSessionId);
-            const generation = control.generation;
-            let firstMessage = "";
-            let committedName = session.displayName || "";
-            if (generation) {
-                const projection = await projectAggregateTranscript({
-                    runwieldSessionId: session.runwieldSessionId,
-                    cwd: root,
-                    generation,
-                    segments: store.listSessionTranscriptSegments(session.runwieldSessionId),
-                    limit: 1,
-                });
-                if (!projection.ok) return null;
-                firstMessage =
-                    typeof projection.snapshot.firstMessage === "string" ? projection.snapshot.firstMessage : "";
-                if (typeof projection.snapshot.name === "string" && projection.snapshot.name.trim()) {
-                    committedName = projection.snapshot.name.trim();
-                }
-            }
-            if (!committedName.trim() && !firstMessage.trim()) return null;
-            const title = committedName.trim() || firstMessage.trim().slice(0, 100);
+            const manifest = store.readSessionManifest(session.runwieldSessionId, projectId);
+            if (!manifest) return null;
+            const projection = await projectAggregateTranscript({ ...manifest, cwd: root, limit: 1 });
+            if (!projection.ok) return null;
+            const firstMessage = projection.snapshot.firstMessage || "";
+            const savedName = projection.snapshot.name || session.displayName || "";
+            if (!savedName.trim() && !firstMessage.trim()) return null;
+            const title = savedName.trim() || firstMessage.trim().slice(0, 100);
             const body = firstMessage.trim();
             return {
                 projectId: "",
@@ -239,8 +226,8 @@ async function scanSessionDocuments(store, projectId, root) {
                 title,
                 headings: "",
                 body,
-                revision: fingerprint(`${title}\n${body}\n${generation?.digestHex || ""}`),
-                updatedAt: generation?.committedAt || session.headerTimestamp || session.lastCatalogedAt || "",
+                revision: fingerprint(`${title}\n${body}\n${manifest.updatedAt}`),
+                updatedAt: manifest.updatedAt || session.headerTimestamp || session.lastCatalogedAt || "",
                 metadata: "{}",
             };
         });

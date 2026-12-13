@@ -5,17 +5,18 @@ import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
 import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { makeControlFixture, within } from "./session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "./session-channel-fixture.ts";
+import { within } from "./session-save-test-fixture.ts";
 import { type RemoteSessionRequest } from "@runwield/session-runtime/remote";
 import process from "node:process";
 
-export type SaveControlFixture = Awaited<ReturnType<typeof makeControlFixture>>;
+export type SaveControlFixture = Awaited<ReturnType<typeof makeSaveChannelFixture>>;
 export interface VerificationResult {
     failed?: boolean;
     allocationAttempted?: boolean;
     readStopped?: boolean;
     writeStopped?: boolean;
-    checkpointStopped?: boolean;
+    inspectStopped?: boolean;
     entries?: number;
     types?: string[];
     roles?: string[];
@@ -59,7 +60,7 @@ export function verificationClient(f: SaveControlFixture, baseUrl: string, optio
             new TextEncoder().encode(
                 JSON.stringify({
                     ...options,
-                    connection: { baseUrl, credential: f.control.credential, operation: f.owner.operation },
+                    connection: { baseUrl, credential: f.service.credential, operation: f.initialChannel.operation },
                     cwd: f.remoteProject,
                     home: f.home,
                     mount: f.mount,

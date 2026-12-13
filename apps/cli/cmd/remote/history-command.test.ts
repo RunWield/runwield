@@ -1,6 +1,6 @@
 import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
-import { writeFile as fsWriteFile } from "node:fs/promises";
+import { readFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { startRemoteControlService } from "./control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import process from "node:process";
 
-test("remote sessions opens committed laptop history offline while its writer remains owned", async () => {
+test("remote sessions opens saved laptop history offline while a channel is open", async () => {
     await withRuntimeCommandFixture("remote-offline-command-", async ({ homeDir, projectRoot }) => {
         const store = openFileSessionStore();
         const identity = { buildId: "a".repeat(64), protocol: 1 };
@@ -47,11 +47,11 @@ test("remote sessions opens committed laptop history offline while its writer re
             const id = crypto.randomUUID();
             const operation = await client.create(id, "Offline Session title");
             await post("session/request", JSON.stringify({ operation, sequence: 0, kind: "hydrate", contents: "" }));
-            const user = (id: string, text: string) =>
+            const user = (id: string, text: string, parentId: string | null = null) =>
                 JSON.stringify({
                     type: "message",
                     id,
-                    parentId: null,
+                    parentId,
                     timestamp: new Date().toISOString(),
                     message: { role: "user", content: [{ type: "text", text }], timestamp: Date.now() },
                 }) + "\n";
@@ -61,7 +61,7 @@ test("remote sessions opens committed laptop history offline while its writer re
                     operation,
                     sequence: 1,
                     kind: "append",
-                    contents: user("user", "Committed offline conversation"),
+                    contents: user("user", "Saved offline conversation"),
                 }),
             );
             await post(
@@ -80,22 +80,24 @@ test("remote sessions opens committed laptop history offline while its writer re
                         }) + "\n",
                 }),
             );
-            await client.checkpoint(operation);
-            const owned = await client.begin(id);
+            await client.close(operation);
+            const openChannel = await client.begin(id);
             await post(
                 "session/request",
-                JSON.stringify({ operation: owned, sequence: 0, kind: "hydrate", contents: "" }),
+                JSON.stringify({ operation: openChannel, sequence: 0, kind: "hydrate", contents: "" }),
             );
             await post(
                 "session/request",
                 JSON.stringify({
-                    operation: owned,
+                    operation: openChannel,
                     sequence: 1,
                     kind: "append",
-                    contents: user("tail", "UNCOMMITTED-TAIL-MUST-NOT-APPEAR"),
+                    contents: user("tail", "LAPTOP-ACKNOWLEDGED-TAIL", "name"),
                 }),
             );
-            const before = store.inspectSessionActivation(id);
+            const segment = store.getCurrentSessionSegment(id);
+            if (!segment) throw new Error("Missing saved Session segment");
+            const before = await readFile(segment.transcriptPath, "utf8");
             const script = join(homeDir, "offline-child.ts");
             const command = new URL("./index.ts", import.meta.url).href;
             const tui = new URL("../../../tui/tui.ts", import.meta.url).href;
@@ -120,7 +122,7 @@ async function waitFor(text: string) {
 await waitFor("Offline Session title");
 const list = terminal.getScreenText();
 terminal.pressEnter();
-await waitFor("Committed offline conversation");
+await waitFor("Saved offline conversation");
 const replay = terminal.getScreenText();
 terminal.input("q");
 await running;
@@ -149,12 +151,12 @@ console.log("\\n" + JSON.stringify({ list, replay }));
             const report = JSON.parse(new TextDecoder().decode(result.stdout).trim().split("\n").at(-1) || "{}");
             assertStringIncludes(report.list, "Offline Session title");
             assertStringIncludes(report.list, "offline-host:/unavailable/project");
-            assertStringIncludes(report.replay, "Committed offline conversation");
+            assertStringIncludes(report.replay, "Saved offline conversation");
             assertStringIncludes(report.replay, "then /resume.");
-            assertEquals(report.replay.includes("UNCOMMITTED-TAIL-MUST-NOT-APPEAR"), false);
-            assertEquals(store.inspectSessionActivation(id), before);
+            assertStringIncludes(report.replay, "LAPTOP-ACKNOWLEDGED-TAIL");
+            assertEquals(await readFile(segment.transcriptPath, "utf8"), before);
             assertEquals(store.path, getRunWieldSessionsBaseDir());
-            await client.markUncertain(owned);
+            await client.close(openChannel);
         } finally {
             await service.close();
             store.close();

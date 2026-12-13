@@ -126,6 +126,7 @@ export interface RuntimeFixture extends RuntimeCommandFixture {
     memoryRequests: MemoryRequest[];
     store: ReturnType<typeof openFileSessionStore>;
     control: RemoteSessionControl;
+    readonly laptopControl: RemoteSessionControl;
     controls: CapturedControl[];
     saves: RemoteSessionRequest[];
     modelRequests: RuntimeModelRequest[];
@@ -251,10 +252,9 @@ export async function withRemoteRuntimeFixture(
             await fsChmod(join(remoteBin, "git"), 0o700);
             await fsRm(join(remoteBin, "mnemoteca"));
             const remotePath = `${remoteBin}:/usr/bin:/bin`;
-            const resources =
-                options.mountedStore
-                    ? join(local.homeDir, ".wld")
-                    : join(remoteHome, "mounted-personal-resources");
+            const resources = options.mountedStore
+                ? join(local.homeDir, ".wld")
+                : join(remoteHome, "mounted-personal-resources");
             await fsMkdir(join(resources, "agents"), { recursive: true });
             await fsMkdir(join(remoteHome, ".wld"), { recursive: true });
             const mountedSettings = join(resources, "settings.json");
@@ -413,6 +413,9 @@ export async function withRemoteRuntimeFixture(
                     memoryRequests,
                     store,
                     control: new RemoteSessionControl(connection),
+                    get laptopControl() {
+                        return new RemoteSessionControl(service);
+                    },
                     controls,
                     saves,
                     modelRequests,
@@ -470,46 +473,39 @@ export async function withRemoteRuntimeFixture(
 }
 export function assertSmallControlBodies(f: RuntimeFixture) {
     for (const exchange of f.controls) {
+        const request = exchange.request;
         const allowed =
-            exchange.request.kind === "create"
+            request.kind === "create"
                 ? ["kind", "name", "sessionId", "admissionId"]
-                : exchange.request.kind === "begin"
-                  ? ["kind", "sessionId", "admissionId", "expectedGeneration"]
-                  : exchange.request.kind === "list"
-                    ? ["kind", "sessionId"]
-                    : exchange.request.kind === "markUncertain"
-                      ? ["kind", "operation", "admissionId"]
-                      : ["kind", "operation"];
+                : request.kind === "begin"
+                  ? ["kind", "sessionId", "admissionId"]
+                  : request.kind === "close"
+                    ? ["kind", "operation", "admissionId"]
+                    : ["kind", "sessionId"];
         assert(
-            Object.keys(exchange.request).every((key) => allowed.includes(key)),
+            Object.keys(request).every((key) => allowed.includes(key)),
             JSON.stringify(exchange),
         );
         const receipt: RemoteSessionControlResponse = JSON.parse(exchange.response);
         assert(
-            Object.keys(receipt).every((key) => ["operation", "sessions", "refreshRequired"].includes(key)),
+            Object.keys(receipt).every((key) =>
+                (request.kind === "list"
+                    ? ["sessions"]
+                    : request.kind === "export"
+                      ? ["exported"]
+                      : ["operation"]
+                ).includes(key),
+            ),
             exchange.response,
         );
         if (Array.isArray(receipt.sessions)) {
             for (const summary of receipt.sessions) {
+                const summaryKeys = ["id", "name", "firstMessage", "messageCount", "modified"];
+                if (request.kind === "list" && request.sessionId === summary.id) summaryKeys.push("contents");
                 assert(
-                    Object.keys(summary).every((key) =>
-                        [
-                            "id",
-                            "name",
-                            "firstMessage",
-                            "messageCount",
-                            "modified",
-                            "generation",
-                            "contents",
-                            "active",
-                        ].includes(key),
-                    ),
+                    Object.keys(summary).every((key) => summaryKeys.includes(key)),
                     exchange.response,
                 );
-                if ("active" in summary) {
-                    assert(exchange.request.kind === "list" && exchange.request.sessionId === summary.id);
-                    assertEquals(summary.active, true);
-                }
             }
         }
         assertEquals(

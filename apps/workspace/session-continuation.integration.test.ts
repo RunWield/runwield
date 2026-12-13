@@ -1,10 +1,12 @@
+import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 // @ts-nocheck: Owner-service result records have implicit types.
-import { fileURLToPath } from "node:url";
+// @ts-nocheck: Owner-service result records have implicit types.
 import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../test-support/temp-file.ts";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 import fs from "node:fs/promises";
@@ -15,16 +17,14 @@ import { agentRegistry } from "@runwield/agents";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { manifestPath } from "@runwield/session-files";
-import {
-    makeManagedSessionFixture,
-    readTranscriptEvidence,
-} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import {
     disposeOperationBrowserNotifications,
     observeOperationBrowserNotifications,
     syncOperationBrowserNotificationLifecycle,
 } from "./islands/SessionSurface.tsx";
 import { readSessionName, WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
+
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
 class BrowserNotification {
@@ -319,144 +319,142 @@ test("Workspace snapshots deliver Agent-stop browser notifications once through 
     }
 });
 
-test("Workspace continuation publishes once and a TUI observer resumes from the new cursor", async () => {
+type OperationSnapshot = ReturnType<WorkspaceSessionContinuationService["getOperation"]>;
+
+async function waitForRunningOperation(
+    service: WorkspaceSessionContinuationService,
+    operationId: string,
+    ready: (operation: OperationSnapshot) => boolean,
+) {
+    for (let attempt = 0; attempt < 400; attempt++) {
+        const operation = service.getOperation(operationId);
+        assertEquals(operation.status, "running", JSON.stringify(operation));
+        if (ready(operation)) return operation;
+        await Bun.sleep(10);
+    }
+    throw new Error(`Operation ${operationId} was not ready: ${JSON.stringify(service.getOperation(operationId))}`);
+}
+
+test("Workspace saves a retried continuation once and an independent reader resumes from its cursor", async () => {
     await withRuntimeCommandFixture(
         "workspace-continuation-",
         async ({ homeDir, projectRoot, setModelResponseFactory }) => {
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
-            const workspaceStore = fixture.openStore();
-            const service = new WorkspaceSessionContinuationService({ store: workspaceStore });
-            const tuiObserver = fixture.openStore();
+            const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
+            const observer = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
+            const identity = {
+                projectId: fixture.project.projectId,
+                runwieldSessionId: fixture.session.runwieldSessionId,
+            };
             try {
                 setModelResponseFactory(fixture.recordedModelResponse("Workspace turn."));
-                const initialActivation = workspaceStore.inspectSessionActivation(fixture.session.runwieldSessionId);
-                const initialTimeline = await service.timeline(fixture.session.runwieldSessionId, {
-                    projectId: fixture.project.projectId,
-                    limit: 20,
-                });
-                assertEquals(initialTimeline.snapshot.sessionStats, {
+                const initial = await observer.timeline(identity.runwieldSessionId, { projectId: identity.projectId });
+                assertEquals(initial.snapshot.sessionStats, {
                     userMessages: 1,
                     assistantMessages: 1,
                     toolCalls: 0,
                     compactionCount: 0,
                 });
+                assert(initial.nextCursor);
                 assertEquals(
-                    workspaceStore.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
-                    initialActivation.activation?.state,
+                    (await observer.discoverSessionOperations(identity.projectId, identity.runwieldSessionId)).targets,
+                    [],
                 );
-
-                await assertRejects(
-                    () =>
-                        service.startContinuation({
-                            runwieldSessionId: fixture.session.runwieldSessionId,
-                            projectId: fixture.project.projectId,
-                            expectedGeneration: 99,
-                            requestId: "stale-generation",
-                            deviceId: "workspace-device",
-                            text: "Stale view.",
-                        }),
-                    Error,
-                    "exact committed generation",
-                );
-                const activeProof = workspaceStore.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    ownerInstanceId: "workspace-negative-owner",
-                    ownerProcessKind: "workspace",
-                    operationId: "workspace-negative-active",
-                    expectedGeneration: 0,
-                    expectedCurrentSegmentId: initialActivation.generation?.currentSegmentId ?? null,
-                    phase: "preparing",
-                });
-                await assertRejects(
-                    () =>
-                        service.startContinuation({
-                            runwieldSessionId: fixture.session.runwieldSessionId,
-                            projectId: fixture.project.projectId,
-                            expectedGeneration: 0,
-                            requestId: "not-idle",
-                            deviceId: "workspace-device",
-                            text: "Not idle.",
-                        }),
-                    Error,
-                    "still busy",
-                );
-                workspaceStore.releaseUnchangedActivation(activeProof);
-
-                const pending = workspaceStore.createOrGetOperationReceipt({
-                    deviceId: "workspace-device",
-                    requestId: "pending-after-process-loss",
-                    requestHash: "pending-hash",
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    expectedGeneration: 0,
-                    kind: "continuation",
-                });
-                const recoveryService = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
-                try {
-                    const recoveredPending = recoveryService.getOperation(pending.operationId);
-                    assertEquals(recoveredPending.status, "unknown");
-                    assertEquals(recoveredPending.error, "operation_not_running");
-                } finally {
-                    recoveryService.close();
-                    recoveryService.store.close();
-                }
-
-                const started = await service.startContinuation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    expectedGeneration: 0,
+                const request = {
+                    ...identity,
                     requestId: "continue-once",
                     deviceId: "workspace-device",
                     text: "Continue from Workspace.",
-                });
-                const duplicate = await service.startContinuation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    expectedGeneration: 0,
-                    requestId: "continue-once",
-                    deviceId: "workspace-device",
-                    text: "Continue from Workspace.",
-                });
+                };
+                const [started, duplicate] = await Promise.all([
+                    service.startContinuation(request),
+                    service.startContinuation(request),
+                ]);
                 assertEquals(duplicate.operationId, started.operationId);
-
                 const completed = await waitForOperation(service, started.operationId);
                 assertEquals(completed.status, "completed", JSON.stringify(completed));
-                assertEquals(completed.runwieldSessionId, fixture.session.runwieldSessionId);
+                assertEquals(completed.runwieldSessionId, identity.runwieldSessionId);
                 assertEquals(fixture.modelRequests.length, 1);
 
-                const observedGeneration = tuiObserver.inspectSessionActivation(
-                    fixture.session.runwieldSessionId,
-                ).generation;
-                const resumed = await service.timeline(fixture.session.runwieldSessionId, {
-                    projectId: fixture.project.projectId,
-                    cursorEventId: initialTimeline.nextCursor,
-                    limit: 20,
+                const resumed = await observer.timeline(identity.runwieldSessionId, {
+                    projectId: identity.projectId,
+                    cursorEventId: initial.nextCursor,
                 });
-                const restartedService = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
-                try {
-                    const recovered = restartedService.getOperation(started.operationId);
-                    assertEquals(recovered.status, "completed");
-                    assertEquals(recovered.runwieldSessionId, fixture.session.runwieldSessionId);
-                } finally {
-                    restartedService.close();
-                    restartedService.store.close();
-                }
-
-                assertEquals(observedGeneration?.generation, 1);
-                assertEquals(resumed.generation, 1);
+                assert(!resumed.events.some((event) => initial.events.some((old) => old.eventId === event.eventId)));
                 assertEquals(
-                    resumed.events.some((event) => JSON.stringify(event).includes("Workspace turn.")),
-                    true,
+                    resumed.events.filter((event) => event.type === "user_message").map(({ text }) => text),
+                    [request.text],
                 );
+                assert(JSON.stringify(resumed.events).includes("Workspace turn."));
+                const recovered = await observer.startContinuation(request);
+                assertEquals(recovered.operationId, started.operationId);
+                assertEquals(recovered.status, "completed");
+                assertEquals(recovered.runwieldSessionId, identity.runwieldSessionId);
+                assertEquals(fixture.modelRequests.length, 1);
             } finally {
-                service.close();
-                workspaceStore.close();
-                tuiObserver.close();
+                await service.close();
+                await observer.close();
+                service.store.close();
+                observer.store.close();
                 await fixture.cleanup();
             }
         },
     );
+});
+
+test("Workspace replays a continuation receipt written by an older Workspace", async () => {
+    await withRuntimeCommandFixture("workspace-legacy-continuation-", async ({ homeDir, projectRoot }) => {
+        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+        const store = fixture.openStore();
+        const service = new WorkspaceSessionContinuationService({ store });
+        try {
+            const { projectId } = fixture.project;
+            const { runwieldSessionId } = fixture.session;
+            const requestId = "old-continuation";
+            const expectedGeneration = 5;
+            const text = "Continue from Workspace.";
+            const requestHash = createHash("sha256")
+                .update(
+                    JSON.stringify({
+                        kind: "continuation",
+                        session: runwieldSessionId,
+                        expectedGeneration,
+                        text,
+                        images: [],
+                    }),
+                )
+                .digest("hex");
+            const receipt = store.createOrGetOperationReceipt({
+                projectId,
+                runwieldSessionId,
+                requestId,
+                requestHash,
+                kind: "continuation",
+            });
+            store.updateOperationReceipt(receipt.operationId, { status: "completed" });
+            const submit = (agentName?: string) =>
+                ownerSessionContinuationStartApi({
+                    req: new Request("http://workspace.local", {
+                        method: "POST",
+                        body: JSON.stringify({ requestId, expectedGeneration, text, agentName }),
+                    }),
+                    params: { projectId, runwieldSessionId },
+                    state: { store, sessionContinuation: service },
+                });
+            const retry = await submit();
+            assertEquals(retry.status, 202, await retry.clone().text());
+            const result = await retry.json();
+            assertEquals(result.operationId, receipt.operationId);
+            assertEquals(result.status, "completed");
+            const changed = await submit("guide");
+            assertEquals(changed.status, 409);
+            assertEquals((await changed.json()).error, "Operation request id was reused with different input");
+        } finally {
+            await service.close();
+            store.close();
+            await fixture.cleanup();
+        }
+    });
 });
 
 test("Workspace options hide Antigravity while historical timeline model facts stay readable", async () => {
@@ -478,16 +476,6 @@ test("Workspace options hide Antigravity while historical timeline model facts s
                 );
                 assertEquals(options.thinkingLevels, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
-                const activation = workspaceStore.inspectSessionActivation(fixture.session.runwieldSessionId);
-                const proof = workspaceStore.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    ownerInstanceId: "workspace-agy-facts",
-                    ownerProcessKind: "workspace",
-                    expectedGeneration: 0,
-                    expectedCurrentSegmentId: activation.generation?.currentSegmentId ?? null,
-                    phase: "checkpointing",
-                });
                 const tail = JSON.parse((await fsReadFile(fixture.transcriptPath, "utf8")).trim().split("\n").at(-1)!);
                 await fsWriteFile(
                     fixture.transcriptPath,
@@ -525,12 +513,6 @@ test("Workspace options hide Antigravity while historical timeline model facts s
                         .join("\n") + "\n",
                     { flag: "a" },
                 );
-                workspaceStore.publishGenerationAndRelease(proof, {
-                    generation: 1,
-                    currentSegmentId: activation.generation?.currentSegmentId ?? null,
-                    ...(await readTranscriptEvidence(fixture.transcriptPath)),
-                });
-
                 const timeline = await service.timeline(fixture.session.runwieldSessionId, {
                     projectId: fixture.project.projectId,
                     limit: 20,
@@ -560,7 +542,6 @@ test("Workspace options hide Antigravity while historical timeline model facts s
                         headers: { "content-type": "application/json" },
                         body: JSON.stringify({
                             requestId: "retired-model-image-blocked",
-                            expectedGeneration: timeline.generation,
                             text: "Inspect this image without changing models.",
                             images: [{ base64: btoa("image"), mimeType: "image/png" }],
                         }),
@@ -572,7 +553,6 @@ test("Workspace options hide Antigravity while historical timeline model facts s
                 });
                 const blocked = await service.startContinuation({
                     ...identity,
-                    expectedGeneration: timeline.generation,
                     requestId: "retired-model-blocked",
                     text: "Continue without changing the model.",
                 });
@@ -582,25 +562,17 @@ test("Workspace options hide Antigravity while historical timeline model facts s
                 assertEquals(fixture.modelRequests.length, 0);
 
                 assertEquals(JSON.stringify(timeline.events).includes("Historical reply."), true);
-                const failedGeneration = service.store.inspectSessionActivation(identity.runwieldSessionId).generation
-                    .generation;
-                const reconfigured = await service.configureSession({
-                    ...identity,
-                    expectedGeneration: failedGeneration,
-                    provider: "runtime-command-fixture",
-                    model: "fixture-model",
-                });
                 const recovered = await service.startContinuation({
                     ...identity,
-                    expectedGeneration: reconfigured.generation,
+                    provider: "runtime-command-fixture",
+                    model: "fixture-model",
                     requestId: "replacement-model-continued",
                     text: "Continue on my selected model.",
                 });
                 assertEquals((await waitForOperation(service, recovered.operationId)).status, "completed");
                 assertEquals(fixture.modelRequests.length, 1);
             } finally {
-                await service.runtime.closeAllSessionsWhenIdle();
-                service.close();
+                await service.close();
                 workspaceStore.close();
                 await fixture.cleanup();
             }
@@ -654,6 +626,7 @@ test("Workspace Agent defaults follow presets and manual choices expire on an Ag
                     thinkingLevel: "medium",
                 });
                 assert(options.commands.some((command) => command.name === "agent"));
+                assert(options.commands.some((command) => command.name === "model"));
                 assert(options.commands.some((command) => command.name.startsWith("skill:")));
                 setModelResponse("Ready.");
                 const created = await service.createSession({
@@ -669,19 +642,15 @@ test("Workspace Agent defaults follow presets and manual choices expire on an Ag
                 let timeline = await readTimeline();
                 assertEquals(timeline.snapshot.model, "alternate-model");
                 assertEquals(timeline.snapshot.thinkingLevel, "high");
-                await service.configureSession({
+                const identity = {
                     projectId: fixture.project.projectId,
                     runwieldSessionId: completed.runwieldSessionId,
-                    expectedGeneration: timeline.generation,
+                };
+                const continuation = await service.startContinuation({
+                    ...identity,
                     provider: "runtime-command-fixture",
                     model: "fixture-model",
                     thinkingLevel: "low",
-                });
-                timeline = await readTimeline();
-                const continuation = await service.startContinuation({
-                    projectId: fixture.project.projectId,
-                    runwieldSessionId: completed.runwieldSessionId,
-                    expectedGeneration: timeline.generation,
                     requestId: "manual-follow-up",
                     text: "Continue here.",
                 });
@@ -689,19 +658,28 @@ test("Workspace Agent defaults follow presets and manual choices expire on an Ag
                 timeline = await readTimeline();
                 assertEquals(timeline.snapshot.model, "fixture-model");
                 assertEquals(timeline.snapshot.thinkingLevel, "low");
-                await service.configureSession({
-                    projectId: fixture.project.projectId,
-                    runwieldSessionId: completed.runwieldSessionId,
-                    expectedGeneration: timeline.generation,
-                    agentName: primaryAgentIds.GUIDE,
+                const sameAgent = await service.startContinuation({
+                    ...identity,
+                    requestId: "same-agent-follow-up",
+                    text: "Keep my choices.",
                 });
+                assertEquals((await waitForOperation(service, sameAgent.operationId)).status, "completed");
+                timeline = await readTimeline();
+                assertEquals(timeline.snapshot.model, "fixture-model");
+                assertEquals(timeline.snapshot.thinkingLevel, "low");
+                const changedAgent = await service.startContinuation({
+                    ...identity,
+                    agentName: primaryAgentIds.GUIDE,
+                    requestId: "agent-change",
+                    text: "Continue with Guide.",
+                });
+                assertEquals((await waitForOperation(service, changedAgent.operationId)).status, "completed");
                 timeline = await readTimeline();
                 assertEquals(timeline.snapshot.activeAgent, primaryAgentIds.GUIDE);
                 assertEquals(timeline.snapshot.model, "alternate-model");
                 assertEquals(timeline.snapshot.thinkingLevel, "medium");
             } finally {
-                await service.runtime.closeAllSessionsWhenIdle();
-                service.close();
+                await service.close();
                 service.store.close();
                 await fixture.cleanup();
             }
@@ -717,30 +695,38 @@ test("Workspace configuration stages Agent changes during a local active operati
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
             const workspaceStore = fixture.openStore();
             const service = new WorkspaceSessionContinuationService({ store: workspaceStore });
-            let releaseTurn = () => {};
-            const turnReleased = new Promise((resolve) => {
-                releaseTurn = resolve;
-            });
+            const releaseTurn = Promise.withResolvers<void>();
+            let modelStarted = false;
             try {
                 setModelResponseFactory(async (context) => {
-                    fixture.recordFixtureModelRequest({ messages: JSON.stringify(context.messages) });
-                    await turnReleased;
+                    modelStarted = true;
+                    await releaseTurn.promise;
                     return fixture.recordedModelResponse("Workspace turn after staged config.")(context);
                 });
-                const started = await service.startContinuation({
+                const identity = {
                     runwieldSessionId: fixture.session.runwieldSessionId,
                     projectId: fixture.project.projectId,
-                    expectedGeneration: 0,
+                };
+                const started = await service.startContinuation({
+                    ...identity,
                     requestId: "stage-agent-during-turn",
                     deviceId: "workspace-device",
                     text: "Continue while settings change.",
                 });
-                const staged = await service.configureSession({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    expectedGeneration: 0,
-                    agentName: primaryAgentIds.ROUTER,
-                });
+                const operation = await waitForRunningOperation(service, started.operationId, () => modelStarted);
+                assert(operation.selection);
+                const target = { ...identity, operationId: started.operationId, selection: operation.selection };
+                await assertRejects(
+                    () =>
+                        service.configureSession({
+                            ...target,
+                            selection: undefined,
+                            agentName: primaryAgentIds.ROUTER,
+                        }),
+                    Error,
+                    "selected running agent has changed",
+                );
+                const staged = await service.configureSession({ ...target, agentName: primaryAgentIds.ROUTER });
                 assertEquals(staged.status, "staged");
                 assertEquals(staged.pendingConfiguration?.agentName, primaryAgentIds.ROUTER);
                 assertEquals(
@@ -748,16 +734,11 @@ test("Workspace configuration stages Agent changes during a local active operati
                     primaryAgentIds.ROUTER,
                 );
 
-                const thinkingChanged = await service.configureSession({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    expectedGeneration: 0,
-                    thinkingLevel: "low",
-                });
+                const thinkingChanged = await service.configureSession({ ...target, thinkingLevel: "low" });
                 assertEquals(thinkingChanged.status, "staged");
                 assertEquals(thinkingChanged.pendingConfiguration?.agentName, primaryAgentIds.ROUTER);
 
-                releaseTurn();
+                releaseTurn.resolve();
                 const completed = await waitForOperation(service, started.operationId);
                 assertEquals(completed.status, "completed", JSON.stringify(completed));
                 assertEquals(completed.pendingConfiguration, null);
@@ -767,10 +748,9 @@ test("Workspace configuration stages Agent changes during a local active operati
                 });
                 assertEquals(timeline.snapshot.activeAgent, primaryAgentIds.ROUTER);
                 assertEquals(timeline.snapshot.thinkingLevel, "low");
-                assertEquals(timeline.generation > 1, true);
             } finally {
-                releaseTurn();
-                service.close();
+                releaseTurn.resolve();
+                await service.close();
                 workspaceStore.close();
                 await fixture.cleanup();
             }
@@ -787,19 +767,25 @@ test("Workspace answers a live question in a separate TUI process", async () => 
         const code = `
             import { openOwnerCoordinationStore } from ${JSON.stringify(storeUrl)};
             import { createInteractiveSessionRuntime as createSessionRuntime } from ${JSON.stringify(runtimeUrl)};
-            const store = openOwnerCoordinationStore({ dbPath: ${JSON.stringify(fixture.dbPath)} });
+            const store = openOwnerCoordinationStore({
+                dbPath: ${JSON.stringify(fixture.dbPath)},
+                sessionBaseDir: ${JSON.stringify(fixture.sessionBaseDir)},
+            });
             const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "tui" });
-            const session = store.getSessionById(${JSON.stringify(fixture.session.runwieldSessionId)});
-            const adopted = runtime.adoptManagedSession({ session, generation: 0 });
+            const opened = await runtime.resumeSession({
+                cwd: ${JSON.stringify(projectRoot)},
+                sessionId: ${JSON.stringify(fixture.session.runwieldSessionId)},
+            });
+            if (!opened) throw new Error("The saved Session did not open.");
             let dismissed = false;
-            runtime.setInteractionAdapter(adopted.sessionId, {
+            runtime.setInteractionAdapter(opened.sessionId, {
                 supportsInteraction: () => true,
                 requestInteraction: (_request, signal) => new Promise(resolve => {
                     signal.addEventListener("abort", () => { dismissed = true; resolve({ outcome: "canceled" }); }, { once: true });
                 }),
             });
             try {
-                const answer = await runtime.requestInteraction(adopted.sessionId, { type: "text", prompt: "What should we build?" });
+                const answer = await runtime.requestInteraction(opened.sessionId, { type: "text", prompt: "What should we build?" });
                 console.log(JSON.stringify({ answer, dismissed }));
             } finally {
                 await runtime.closeAllSessionsWhenIdle();
@@ -807,12 +793,7 @@ test("Workspace answers a live question in a separate TUI process", async () => 
             }
         `;
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "eval",
-                "--config",
-                fileURLToPath(new URL("../../deno.json", import.meta.url)),
-                code,
-            ]),
+            args: runtimeSourceArgs(["eval", code]),
             cwd: projectRoot,
             stdout: "piped",
             stderr: "piped",
@@ -821,20 +802,36 @@ test("Workspace answers a live question in a separate TUI process", async () => 
         const outputPromise = collectProcessOutput(child);
         let finished = false;
         try {
-            let live;
-            for (let index = 0; index < 400; index++) {
-                live = await service.liveSession(fixture.project.projectId, fixture.session.runwieldSessionId);
-                if (live.operation?.liveInteraction) break;
-                await new Promise((resolve) => setTimeout(resolve, 25));
-            }
-            assert(live?.operation?.liveInteraction, "The TUI question should appear in Workspace.");
-            const operation = live.operation;
-            assertEquals(operation.remote, true);
-            const answer = {
+            const identity = {
                 projectId: fixture.project.projectId,
                 runwieldSessionId: fixture.session.runwieldSessionId,
+            };
+            let selection;
+            for (let index = 0; index < 200 && !selection; index++) {
+                ({
+                    targets: [selection],
+                } = await service.discoverSessionOperations(identity.projectId, identity.runwieldSessionId));
+                if (!selection) await Bun.sleep(10);
+            }
+            assert(selection, "Workspace should discover the separate TUI execution.");
+            const operation = await service.attachSessionOperation(
+                identity.projectId,
+                identity.runwieldSessionId,
+                selection,
+            );
+            assertEquals(operation.remote, true);
+            let question = operation.liveInteraction;
+            for (let index = 0; index < 200 && !question; index++) {
+                await Bun.sleep(10);
+                question = service.getOperation(operation.operationId).liveInteraction;
+            }
+            assert(question, "The TUI question should appear in Workspace.");
+            assertEquals(question.request.prompt, "What should we build?");
+            const answer = {
+                ...identity,
+                selection,
                 operationId: operation.operationId,
-                interactionId: operation.liveInteraction.interactionId,
+                interactionId: question.interactionId,
                 requestId: "phone-answer",
                 response: { outcome: "text", value: "A simple session screen." },
             };
@@ -848,15 +845,15 @@ test("Workspace answers a live question in a separate TUI process", async () => 
                 answer: { outcome: "text", value: "A simple session screen." },
                 dismissed: true,
             });
-            assertEquals((await service.refreshOperation(operation.operationId)).status, "completed");
+            assertEquals((await waitForOperation(service, operation.operationId)).status, "completed");
             assertEquals(
-                (await service.liveSession(fixture.project.projectId, fixture.session.runwieldSessionId)).operation,
-                null,
+                (await service.discoverSessionOperations(identity.projectId, identity.runwieldSessionId)).targets,
+                [],
             );
             await assertRejects(
                 () => service.answerInteraction({ ...answer, requestId: "late-answer" }),
                 Error,
-                "not available",
+                "no longer available",
             );
         } finally {
             if (!finished) {
@@ -867,30 +864,24 @@ test("Workspace answers a live question in a separate TUI process", async () => 
                 }
                 await outputPromise;
             }
-            await service.runtime.closeAllSessionsWhenIdle();
-            service.close();
+            await service.close();
             service.store.close();
             await fixture.cleanup();
         }
     });
 });
 
-test("long Workspace history stays sendable and an open TUI continues the new conversation", async () => {
+test("long Workspace history stays sendable and the TUI sees the new conversation on reopen", async () => {
     await withRuntimeCommandFixture(
         "workspace-long-history-",
         async ({ homeDir, projectRoot, setModelResponseFactory }) => {
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
             const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
-            let tui;
+            const tuiStore = fixture.openStore();
+            const tui = createSessionRuntime({ sessionStore: tuiStore, ownerProcessKind: "tui" });
+            const openInTui = () =>
+                tui.resumeSession({ cwd: projectRoot, sessionId: fixture.session.runwieldSessionId });
             try {
-                let proof = fixture.store.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    ownerInstanceId: "history-fixture",
-                    ownerProcessKind: "test",
-                    expectedGeneration: 0,
-                    phase: "bootstrap",
-                });
                 const entries = Array.from({ length: 1700 }, (_, index) => ({
                     type: "message",
                     id: `long-${index}`,
@@ -906,14 +897,9 @@ test("long Workspace history stays sendable and an open TUI continues the new co
                     entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
                     { flag: "a" },
                 );
-                proof = fixture.store.changeSessionActivationPhase(proof, "checkpointing");
-                fixture.store.publishGenerationAndRelease(proof, {
-                    generation: 1,
-                    currentSegmentId: fixture.store.getCurrentSessionSegment(fixture.session.runwieldSessionId)
-                        .segmentId,
-                    ...(await readTranscriptEvidence(fixture.transcriptPath)),
-                });
-                tui = fixture.openRuntime("tui", "idle-tui");
+                const firstOpen = await openInTui();
+                assert(firstOpen);
+                assert(JSON.stringify(firstOpen.replayEvents).includes("History message 1699"));
                 const latest = await service.timeline(fixture.session.runwieldSessionId, {
                     projectId: fixture.project.projectId,
                     latest: true,
@@ -937,27 +923,26 @@ test("long Workspace history stays sendable and an open TUI continues the new co
                 const started = await service.startContinuation({
                     projectId: fixture.project.projectId,
                     runwieldSessionId: fixture.session.runwieldSessionId,
-                    expectedGeneration: 1,
                     requestId: "long-history-message",
                     text: "Continue from my phone.",
                 });
                 assertEquals((await waitForOperation(service, started.operationId)).status, "completed");
                 setModelResponseFactory(fixture.recordedModelResponse("Back at the terminal."));
-                const result = await tui.runtime.promptUserTurn(tui.adoptedSessionId, {
+                await tui.closeSessionWhenIdle(firstOpen.sessionId);
+                const reopened = await openInTui();
+                assert(reopened);
+                assert(JSON.stringify(reopened.replayEvents).includes("I replied from Workspace."));
+                const result = await tui.promptUserTurn(reopened.sessionId, {
                     initialRequest: "Continue here.",
                 });
                 assertEquals(result.ok, true);
                 assertEquals(fixture.modelRequests.length, 2);
                 assert(fixture.modelRequests[1].messages.includes("I replied from Workspace."));
                 assert(fixture.modelRequests[1].messages.includes("Continue from my phone."));
-                assertEquals(
-                    fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation.generation,
-                    3,
-                );
             } finally {
-                await tui?.close();
-                await service.runtime.closeAllSessionsWhenIdle();
-                service.close();
+                await tui.closeAllSessionsWhenIdle();
+                tuiStore.close();
+                await service.close();
                 service.store.close();
                 await fixture.cleanup();
             }
@@ -971,18 +956,13 @@ test("Workspace steering reaches the running Agent once and appears in the conve
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
             const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
-            let release = () => {};
-            const held = new Promise((resolve) => {
-                release = resolve;
-            });
+            const held = Promise.withResolvers<void>();
             let modelStarted = false;
             try {
                 setModelResponseFactories([
                     async (context) => {
-                        if (!modelStarted) {
-                            modelStarted = true;
-                            await held;
-                        }
+                        modelStarted = true;
+                        await held.promise;
                         return fixture.recordedModelResponse("Starting your work.")(context);
                     },
                     fixture.recordedModelResponse("Responding to your direction."),
@@ -991,16 +971,14 @@ test("Workspace steering reaches the running Agent once and appears in the conve
                     projectId: fixture.project.projectId,
                     runwieldSessionId: fixture.session.runwieldSessionId,
                     requestId: "start-steer-turn",
-                    expectedGeneration: 0,
                     text: "Start working.",
                 });
-                for (let index = 0; index < 400 && !modelStarted; index++) {
-                    await new Promise((resolve) => setTimeout(resolve, 10));
-                }
-                assert(modelStarted, JSON.stringify(service.getOperation(started.operationId)));
+                const operation = await waitForRunningOperation(service, started.operationId, () => modelStarted);
+                assert(operation.selection);
                 const request = {
                     projectId: fixture.project.projectId,
                     operationId: started.operationId,
+                    selection: operation.selection,
                     requestId: "steer-once",
                     text: "Use the existing implementation.",
                     images: [],
@@ -1010,9 +988,9 @@ test("Workspace steering reaches the running Agent once and appears in the conve
                     results.map((result) => result.queued),
                     [true, true],
                 );
-                const live = await service.liveSession(fixture.project.projectId, fixture.session.runwieldSessionId);
-                assertEquals(live.operation.queuedMessages.filter((message) => message.delivery === "steer").length, 1);
-                release();
+                const live = service.getOperation(started.operationId);
+                assertEquals(live.queuedMessages.filter((message) => message.delivery === "steer").length, 1);
+                held.resolve();
                 assertEquals((await waitForOperation(service, started.operationId)).status, "completed");
                 assertEquals(fixture.modelRequests.length, 2);
                 assert(fixture.modelRequests[1].messages.includes("Use the existing implementation."));
@@ -1025,9 +1003,8 @@ test("Workspace steering reaches the running Agent once and appears in the conve
                     1,
                 );
             } finally {
-                release();
-                await service.runtime.closeAllSessionsWhenIdle();
-                service.close();
+                held.resolve();
+                await service.close();
                 service.store.close();
                 await fixture.cleanup();
             }

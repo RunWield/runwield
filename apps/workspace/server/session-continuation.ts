@@ -1,6 +1,13 @@
-import { dirname } from "node:path";
+import type { SteerSessionResult } from "@runwield/session-runtime";
 import { listPromptTemplates, listSkills } from "@runwield/session-runtime/native-commands";
-import { liveSession } from "@runwield/session-runtime/live/host";
+import {
+    liveSession,
+    liveSessionTargetKey,
+    type LiveSessionAttachment,
+    type LiveSessionCommand,
+    type LiveSessionCommandResult,
+    type LiveSessionTarget,
+} from "@runwield/session-runtime/live/host";
 import type {
     RuntimeInteractionAdapter,
     RuntimeInteractionOption,
@@ -41,7 +48,6 @@ export interface LiveCodeReviewOptions {
 }
 /* @module ui/workspace/server/session-continuation */
 
-import { mergePlanAssociations } from "@runwield/session-runtime/events";
 import { appendLiveSessionEvent, projectLiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import { createHash } from "node:crypto";
 import { getMergedCustomSetting, isMascotEnabled, refreshNativeSettings } from "@runwield/pi-ai/settings";
@@ -59,17 +65,11 @@ import {
     normalizeBrowserNotificationPolicy,
     type NotificationSettingsRecord,
 } from "@runwield/session-runtime/notification-content";
+import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import {
-    createInteractiveSessionRuntime as createSessionRuntime,
-    deriveManagedSessionContinuationDecision,
-} from "@runwield/session-runtime/services";
-import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
-import {
-    captureTranscriptEvidence,
-    getCommittedTranscriptAuthorityFacts,
+    projectAggregateTranscript,
     summarizeProjectedEntries,
     summarizeResumableTranscript,
-    validateExpiredControlTranscriptEvidence,
 } from "@runwield/session-runtime/transcript";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import { openRegisteredWorkspaceProject } from "./plan-adapter.ts";
@@ -98,7 +98,6 @@ export type CreateSessionResult = {
     operationId: string;
     status: string;
     runwieldSessionId: string | null;
-    generation: number | null;
 };
 export type PendingCreateRequest = { requestHash: string; settled: Promise<void> };
 export type VoidResolver = (value?: void | PromiseLike<void>) => void;
@@ -114,17 +113,9 @@ function stableHash<Value>(value: Value) {
     return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function activeCatalogKey(operationId: string | null | undefined, sessionInfo?: LiveSessionInfo | null) {
-    return operationId
-        ? stableHash([operationId, Boolean(sessionInfo), sessionInfo?.activeExecutionWorkflow?.executionCwd])
-        : undefined;
-}
-
 function codeFromError<ErrorValue>(error: ErrorValue) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes("not enabled")) return "rollout_disabled";
-    if (message.includes("reconcile")) return "reconcile_required";
-    if (message.includes("activation")) return "activation_unavailable";
     return "invalid_state";
 }
 
@@ -351,7 +342,7 @@ async function readSessionListInfo(transcriptPath: string) {
                 const entry = JSON.parse(line);
                 entries.push(entry);
             } catch {
-                // Use complete records while the active writer appends its next entry.
+                // The saved Session list can still show names from complete records during an append.
             }
         }
         const name = summarizeProjectedEntries(entries).name;
@@ -395,6 +386,12 @@ export interface WorkspaceInteractionFields {
     codeReview?: ReturnType<typeof safeCodeReviewReference> & { planId?: string };
 }
 
+type LiveOperationSnapshot = Awaited<ReturnType<typeof readLiveOperation>>;
+
+function readLiveOperation(runwieldSessionId: string, operationId: string) {
+    return liveSession.read(runwieldSessionId, operationId);
+}
+
 export type WorkspaceInteractionRequest = WorkspaceInteractionFields & Record<string, unknown>;
 
 export interface WorkspaceLiveInteraction {
@@ -407,17 +404,19 @@ export interface WorkspaceOperationRecord {
     projectId: string;
     events: SessionRuntimeEvent[];
     remote?: boolean;
+    streamUnavailable?: boolean;
     sessionInfo?: LiveSessionInfo | null;
     queuedMessages?: RuntimeQueuedMessage[];
     error?: string;
-    generation?: number | null;
     runwieldSessionId?: string | null;
     runtimeSessionId?: string;
     planId?: string;
-    expectedGeneration?: number;
+    target?: LiveSessionTarget;
     pendingConfiguration?: PendingSessionConfiguration;
     liveInteraction?: WorkspaceLiveInteraction;
     planReviewVersion?: PlanReviewVersion;
+    canRecordPlanReviewSubmission?: boolean;
+    planReviewSegmentId?: string;
     browserNotificationPolicy?: BrowserNotificationPolicy;
     answer?: {
         resolve: (value: RuntimeInteractionResponse) => void | Promise<void>;
@@ -436,12 +435,12 @@ export type WorkspacePlanReviewStarted = { operationId: string; reviewUrl: strin
 export interface WorkspaceSessionArchiveRequest {
     projectId: string;
     runwieldSessionId: string;
-    confirmed?: boolean;
 }
 
 export interface WorkspaceSteeringRequest {
     projectId: string;
     operationId: string;
+    selection?: WorkspaceLiveSelection;
     requestId: string;
     text: string;
     images: ImageAttachment[];
@@ -449,8 +448,11 @@ export interface WorkspaceSteeringRequest {
 
 type OperationSnapshotListener = (snapshot: ReturnType<WorkspaceSessionContinuationService["getOperation"]>) => void;
 
+export type WorkspaceLiveSelection = Pick<LiveSessionTarget, "operationId" | "runtimeSessionId">;
+
 interface OperationOptions {
     operationId: string;
+    selection?: WorkspaceLiveSelection;
 }
 
 type BrowserTimelineProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
@@ -484,18 +486,12 @@ interface PendingSessionConfiguration {
 interface ConfigureSessionOptions {
     projectId: string;
     runwieldSessionId: string;
-    expectedGeneration: number;
+    operationId: string;
+    selection?: WorkspaceLiveSelection;
     agentName?: string;
     model?: string;
     provider?: string;
     thinkingLevel?: string;
-}
-
-interface BootstrapOptions {
-    deviceId?: string | null;
-    projectId: string;
-    runwieldSessionId: string;
-    requestId: string;
 }
 
 interface CreateSessionOptions {
@@ -510,22 +506,20 @@ interface CreateSessionOptions {
     thinkingLevel?: string;
 }
 
-interface StartPlanReviewOptions {
-    deviceId?: string | null;
-    projectId: string;
-    runwieldSessionId: string;
-    requestId: string;
-    expectedGeneration: number;
+interface LegacyGenerationRequest {
+    /** Used only to find receipts written by older Workspace versions. */
+    legacyExpectedGeneration?: number;
 }
 
-interface StartContinuationOptions {
+interface StartPlanReviewOptions extends LegacyGenerationRequest {
     deviceId?: string | null;
     projectId: string;
     runwieldSessionId: string;
     requestId: string;
-    expectedGeneration: number;
-    text: string;
-    images?: ImageAttachment[];
+}
+
+interface StartContinuationOptions extends CreateSessionOptions, LegacyGenerationRequest {
+    runwieldSessionId: string;
 }
 
 interface AnswerInteractionOptions {
@@ -537,6 +531,7 @@ interface AnswerInteractionOptions {
     requestId: string;
     response: unknown;
     requirePlanDocumentRevision?: boolean;
+    selection?: WorkspaceLiveSelection;
 }
 
 interface GetLivePlanReviewOptions {
@@ -547,20 +542,12 @@ interface GetLivePlanReviewOptions {
     planId: string;
 }
 
-interface ForceRecoverSessionControlOptions {
-    projectId: string;
-    runwieldSessionId: string;
-    expectedGeneration: number;
-    expectedCurrentSegmentId?: string | null;
-}
-
-interface StartPlanWorkflowHandoffOptions {
+interface StartPlanWorkflowHandoffOptions extends LegacyGenerationRequest {
     requestId: string;
     deviceId?: string | null;
     action?: string;
     runwieldSessionId: string;
     projectId: string;
-    expectedGeneration: number;
     planName: string;
     planContent?: string;
     triageMeta?: Pick<TriageMeta, "planId" | "status">;
@@ -586,7 +573,9 @@ export class WorkspaceSessionContinuationService {
         string,
         ReturnType<WorkspaceSessionContinuationService["runtime"]["closeSessionWhenIdle"]>
     >;
-    declare openingContinuations: Map<string, number>;
+    private readonly recoveringPlanReviews = new Set<string>();
+    private readonly attachedOperations = new Map<string, LiveSessionAttachment>();
+    private readonly knownTargets = new Map<string, Map<string, LiveSessionTarget>>();
     declare backgroundOperations: Set<Promise<void>>;
     declare closed: boolean;
     declare closing: Promise<void> | null;
@@ -609,7 +598,6 @@ export class WorkspaceSessionContinuationService {
         this.codeReviewRefreshContexts = new Map();
         this.retainedSessions = new Map();
         this.closingRetainedSessions = new Map();
-        this.openingContinuations = new Map();
         this.backgroundOperations = new Set();
         this.closed = false;
         this.closing = null;
@@ -627,6 +615,7 @@ export class WorkspaceSessionContinuationService {
                 console.error("[Workspace] Background operation failed:", error);
             },
         );
+        return operation;
     }
 
     close() {
@@ -648,7 +637,9 @@ export class WorkspaceSessionContinuationService {
             this.operations.clear();
             this.createRequests.clear();
             this.pendingCreateRequests.clear();
-            this.openingContinuations.clear();
+            for (const attached of this.attachedOperations.values()) attached.close();
+            this.attachedOperations.clear();
+            this.knownTargets.clear();
             this.codeReviewRefreshContexts.clear();
         })();
         return this.closing;
@@ -684,7 +675,6 @@ export class WorkspaceSessionContinuationService {
                 status: record.status,
                 projectId: record.projectId,
                 runwieldSessionId: record.runwieldSessionId || null,
-                generation: record.generation ?? null,
                 error: record.error,
                 events: stopped
                     ? [
@@ -702,6 +692,14 @@ export class WorkspaceSessionContinuationService {
                     previous?.browserNotificationPolicy || this.resolveBrowserNotificationPolicy(record.projectId),
             });
             this.closeRemoteNotifications(operationId);
+            this.attachedOperations.get(operationId)?.close();
+            this.attachedOperations.delete(operationId);
+            const known = record.runwieldSessionId && this.knownTargets.get(record.runwieldSessionId);
+            if (known && record.runtimeSessionId) {
+                for (const [id, target] of known) {
+                    if (target.runtimeSessionId === record.runtimeSessionId) known.delete(id);
+                }
+            }
         }
         this.notifyOperation(operationId);
     }
@@ -714,28 +712,27 @@ export class WorkspaceSessionContinuationService {
     }
 
     /** Release a task owner only when no task, result, or user submission still needs it. */
-    async releaseRetainedIfDrained(runwieldSessionId: string) {
-        const retained = this.retainedSessions.get(runwieldSessionId);
-        if (!retained || this.openingContinuations.has(runwieldSessionId)) return;
+    async releaseRetainedIfDrained(executionId: string) {
+        const retained = this.retainedSessions.get(executionId);
+        if (!retained) return;
         if (
             [...this.operations.values()].some(
-                (operation) => operation.runwieldSessionId === runwieldSessionId && operation.status === "running",
+                (operation) => operation.runtimeSessionId === retained.sessionId && operation.status === "running",
             )
         )
             return;
         const tasks = this.runtime.getSessionBackgroundTaskState(retained.sessionId);
         if (tasks && (tasks.active > 0 || tasks.pending > 0)) return;
-        // Remove ownership synchronously before awaiting disposal; a new submission
-        // waits on this promise rather than adopting a duplicate live owner.
-        this.retainedSessions.delete(runwieldSessionId);
+        // Release only this execution. Other executions of the saved Session may still have work.
+        this.retainedSessions.delete(executionId);
         retained.unsubscribe();
         const closing = this.runtime.closeSessionWhenIdle(retained.sessionId);
-        this.closingRetainedSessions.set(runwieldSessionId, closing);
+        this.closingRetainedSessions.set(executionId, closing);
         try {
             await closing;
         } finally {
-            if (this.closingRetainedSessions.get(runwieldSessionId) === closing) {
-                this.closingRetainedSessions.delete(runwieldSessionId);
+            if (this.closingRetainedSessions.get(executionId) === closing) {
+                this.closingRetainedSessions.delete(executionId);
             }
         }
     }
@@ -752,7 +749,8 @@ export class WorkspaceSessionContinuationService {
     }
 
     retainContinuationSession(runwieldSessionId: string, sessionId: string, operationId: string) {
-        const previous = this.retainedSessions.get(runwieldSessionId);
+        const executionId = sessionId;
+        const previous = this.retainedSessions.get(executionId);
         if (previous) previous.unsubscribe();
         let currentOperationId = operationId;
         let unsubscribe = () => {};
@@ -771,13 +769,13 @@ export class WorkspaceSessionContinuationService {
                     record.runwieldSessionId =
                         this.runtime.getSessionSnapshot(nextId)?.managed?.runwieldSessionId || null;
                 }
-                this.retainedSessions.set(runwieldSessionId, { sessionId: nextId, unsubscribe: () => unsubscribe() });
+                this.retainedSessions.set(executionId, { sessionId: nextId, unsubscribe: () => unsubscribe() });
                 unsubscribe = this.runtime.subscribeSessionEvents(nextId, receive);
                 void this.runtime.closeSessionWhenIdle(oldId);
                 return;
             }
             if (event.type === "user_message" && event.origin === "background_task_result") {
-                currentOperationId = `background:${runwieldSessionId}:${event.taskId}`;
+                currentOperationId = `background:${executionId}:${event.taskId}`;
                 this.setOperation(currentOperationId, {
                     status: "running",
                     projectId: this.operations.get(operationId)?.projectId || "",
@@ -800,11 +798,11 @@ export class WorkspaceSessionContinuationService {
                 event.type === "background_task_settled" ||
                 event.type === "cancellation"
             ) {
-                queueMicrotask(() => void this.releaseRetainedIfDrained(runwieldSessionId));
+                queueMicrotask(() => void this.releaseRetainedIfDrained(executionId));
             }
         };
         unsubscribe = this.runtime.subscribeSessionEvents(sessionId, receive);
-        this.retainedSessions.set(runwieldSessionId, { sessionId, unsubscribe: () => unsubscribe() });
+        this.retainedSessions.set(executionId, { sessionId, unsubscribe: () => unsubscribe() });
     }
 
     appendOperationEvent(operationId: string, event: SessionRuntimeEvent) {
@@ -1009,9 +1007,7 @@ export class WorkspaceSessionContinuationService {
             // needs only five unseen names, regardless of the Project's history size.
             if (excludedSessions.has(session.runwieldSessionId)) continue;
             if (options.planId || excludedPlans.size) {
-                const associations = this.store
-                    .listSessionPlanAssociations(session.runwieldSessionId, projectId)
-                    .filter((entry) => entry.committedGeneration !== null);
+                const associations = this.store.listSessionPlanAssociations(session.runwieldSessionId, projectId);
                 if (options.planId && !associations.some((entry) => entry.planId === options.planId)) continue;
                 if (associations.some((entry) => excludedPlans.has(entry.planId))) continue;
             }
@@ -1032,60 +1028,23 @@ export class WorkspaceSessionContinuationService {
             hasNext: start + pageSize < visible.length,
             hasPrevious: page > 0 && start < visible.length,
             diagnostics: result.diagnostics || [],
-            sessions: visible.slice(start, start + pageSize).map((session) => {
-                const inspected = this.store.inspectSessionActivation(session.runwieldSessionId);
-                return {
-                    runwieldSessionId: session.runwieldSessionId,
-                    projectId,
-                    displayName: session.displayName,
-                    archivedAt: session.archivedAt,
-                    headerTimestamp: session.headerTimestamp,
-                    lastCatalogedAt: session.lastCatalogedAt,
-                    state: inspected.activation?.state || "missing_activation",
-                    generation: inspected.generation?.generation ?? null,
-                    activeSurface:
-                        inspected.activation?.state === "active" ? inspected.activation.ownerProcessKind : null,
-                    recoveryCategory:
-                        inspected.activation?.state === "active"
-                            ? "wait_for_owner"
-                            : inspected.activation?.state || "idle",
-                    bootstrapRequired: inspected.activation?.state === "uninitialized",
-                };
-            }),
+            sessions: visible.slice(start, start + pageSize).map((session) => ({
+                runwieldSessionId: session.runwieldSessionId,
+                projectId,
+                displayName: session.displayName,
+                archivedAt: session.archivedAt,
+                headerTimestamp: session.headerTimestamp,
+                lastCatalogedAt: session.lastCatalogedAt,
+            })),
         };
     }
 
-    async adoptIdleManagedSession(runwieldSessionId: string, expectedGeneration: number) {
+    private requireSavedSession(projectId: string, runwieldSessionId: string) {
         const session = this.store.getSessionById(runwieldSessionId);
-        if (!session) throw new Error("Session not found.");
-        const inspected = this.store.inspectSessionActivation(runwieldSessionId);
-        if (inspected.activation?.state !== "idle") {
-            throw new Error("This Session is still busy. Wait for it to finish, then try again.");
+        if (!session || !sessionBelongsToOwnerProject(this.store, session, projectId)) {
+            throw new Error("Session not found.");
         }
-        if (!inspected.generation || inspected.generation.generation !== expectedGeneration) {
-            throw new Error("Configuration requires the exact committed generation.");
-        }
-        const retainedId = this.retainedSessions.get(runwieldSessionId)?.sessionId;
-        if (retainedId && this.runtime.getSessionSnapshot(retainedId)) return { sessionId: retainedId };
-        const projection = await projectAggregateTranscript({
-            cwd: session.transcriptCwd,
-            sessionDir: dirname(session.transcriptPath),
-            runwieldSessionId,
-            generation: inspected.generation,
-            segments: this.store.listSessionTranscriptSegments(runwieldSessionId),
-            limit: 500,
-        });
-        if (!projection.ok) throw new Error(projection.message);
-        const committedFacts = getCommittedTranscriptAuthorityFacts(projection);
-        return this.runtime.adoptManagedSession({
-            session,
-            generation: expectedGeneration,
-            activeAgent: committedFacts.activeAgent,
-            model: committedFacts.model,
-            provider: committedFacts.provider,
-            thinkingLevel: committedFacts.thinkingLevel,
-            workflowContext: committedFacts.workflowContext || null,
-        });
+        return session;
     }
 
     async timeline(runwieldSessionId: string, options: TimelineOptions = {}) {
@@ -1093,81 +1052,26 @@ export class WorkspaceSessionContinuationService {
         if (!session || (options.projectId && !sessionBelongsToOwnerProject(this.store, session, options.projectId))) {
             throw new Error("Session not found.");
         }
-        let inspected = this.store.inspectSessionActivation(runwieldSessionId);
-        if (
-            ["uncertain", "reconcile_required"].includes(inspected.activation?.state || "") ||
-            (!inspected.generation && inspected.activation?.state === "uninitialized")
-        ) {
-            await this.runtime.ensureInitialSessionGeneration(runwieldSessionId);
-            inspected = this.store.inspectSessionActivation(runwieldSessionId);
-        }
-        const state = inspected.activation?.state || "uninitialized";
-        const activeSurface = state === "active" ? inspected.activation?.ownerProcessKind || null : null;
-        if (!inspected.generation) {
-            return {
-                state,
-                activeSurface,
-                recoveryCategory: state,
-                bootstrapRequired: true,
-                generation: null,
-                complete: true,
-                events: [],
-                artifacts: this.store.listSessionArtifacts(runwieldSessionId),
-            };
-        }
+        const manifest = this.store.readSessionManifest(runwieldSessionId, session.projectId);
+        if (!manifest) throw new Error("Saved Session history is unavailable.");
         const projection = await projectAggregateTranscript({
             cwd: session.transcriptCwd,
-            sessionDir: dirname(session.transcriptPath),
             runwieldSessionId,
-            generation: inspected.generation,
-            segments: this.store.listSessionTranscriptSegments(runwieldSessionId),
+            currentSegmentId: manifest.currentSegmentId,
+            segments: manifest.segments,
             cursorEventId: options.cursorEventId,
             limit: options.limit,
             latest: options.latest,
             beforeEventId: options.beforeEventId,
         });
-        let commandCatalogKey: string | undefined;
         if (projection.ok) {
-            let liveInfo: LiveSessionInfo | null | undefined = projectLiveSessionInfo(
-                this.runtime
-                    .listSessions()
-                    .find((item) => item.managed?.runwieldSessionId === runwieldSessionId && !item.managed.dormant) ||
-                    null,
+            projection.snapshot.name = await readSessionDisplayName(
+                manifest.segments.map((segment) => segment.transcriptPath),
             );
-            if (!liveInfo && state === "active" && inspected.activation?.operationId) {
-                try {
-                    liveInfo = (await liveSession.read(runwieldSessionId, inspected.activation.operationId))
-                        .sessionInfo;
-                } catch {
-                    // Committed information remains available when the running surface cannot be reached.
-                }
-            }
-            if (state === "active") {
-                commandCatalogKey = activeCatalogKey(inspected.activation?.operationId, liveInfo);
-            }
-            const segments = this.store.listSessionTranscriptSegments(runwieldSessionId);
-            const paths = segments.length
-                ? [...segments].sort((a, b) => a.ordinal - b.ordinal).map((segment) => segment.transcriptPath)
-                : [session.transcriptPath].filter(Boolean);
-            if (liveInfo) {
-                const planAssociations = mergePlanAssociations(
-                    getCommittedTranscriptAuthorityFacts(projection).planAssociations,
-                    liveInfo.planAssociations,
-                );
-                const sessionStats = liveInfo.sessionStats || projection.snapshot.sessionStats;
-                Object.assign(projection.snapshot, liveInfo, { planAssociations, sessionStats });
-            }
-            projection.snapshot.name = liveInfo?.name || (await readSessionDisplayName(paths));
-            projection.snapshot.contextUsage = liveInfo?.contextUsage || null;
-            projection.snapshot.systemContextTokens = liveInfo?.systemContextTokens ?? null;
+            projection.snapshot.planAssociations = manifest.planAssociations || [];
         }
         return {
-            state: state || "idle",
-            activeSurface,
-            commandCatalogKey,
-            recoveryCategory: state || "idle",
-            bootstrapRequired: false,
-            artifacts: this.store.listSessionArtifacts(runwieldSessionId),
+            artifacts: this.store.listSessionArtifacts(runwieldSessionId, session.projectId),
             ...browserTimelineProjection(projection),
         };
     }
@@ -1190,23 +1094,6 @@ export class WorkspaceSessionContinuationService {
         if (!sessionOptions.thinkingLevels.includes(thinkingLevel)) {
             throw new Error("Selected thinking level is not supported.");
         }
-    }
-
-    findActiveWorkspaceOperation(
-        runwieldSessionId: string,
-        expectedGeneration: number,
-    ): { operationId: string; record: WorkspaceOperationRecord } | null {
-        for (const [operationId, record] of this.operations.entries()) {
-            if (
-                record.runwieldSessionId === runwieldSessionId &&
-                record.expectedGeneration === expectedGeneration &&
-                record.runtimeSessionId &&
-                (record.status === "running" || record.status === "accepted")
-            ) {
-                return { operationId, record };
-            }
-        }
-        return null;
     }
 
     async applyPendingConfiguration(runtimeSessionId: string, pendingConfiguration: PendingSessionConfiguration) {
@@ -1239,112 +1126,45 @@ export class WorkspaceSessionContinuationService {
         await this.validateAgentSelection(options.agentName, projectRoot);
         await this.validateModelSelection(options.model, options.provider);
         this.validateThinkingSelection(options.thinkingLevel, sessionOptions);
-        const activeOperation = this.findActiveWorkspaceOperation(
-            options.runwieldSessionId,
-            options.expectedGeneration,
-        );
-        if (activeOperation) {
-            const pendingConfiguration = {
-                ...(options.agentName ? {} : activeOperation.record.pendingConfiguration || {}),
-                ...(options.agentName ? { agentName: options.agentName } : {}),
-                ...(options.model ? { model: options.model, provider: options.provider || "" } : {}),
-            };
-            if (options.thinkingLevel) {
-                const runtimeSessionId = activeOperation.record.runtimeSessionId;
-                if (!runtimeSessionId) throw new Error("Active Runtime Session is not available.");
-                const thinkingLevel = options.thinkingLevel;
-                const result = await this.runtime.setSessionThinkingLevel(runtimeSessionId, thinkingLevel);
-                if (!result?.ok) throw new Error(result?.error || "Selected thinking level could not be applied.");
-            }
-            const hasPendingConfiguration = Object.keys(pendingConfiguration).length > 0;
-            this.setOperation(activeOperation.operationId, {
-                ...activeOperation.record,
-                pendingConfiguration: hasPendingConfiguration ? pendingConfiguration : undefined,
-            });
-            return {
-                ok: true,
-                status: hasPendingConfiguration ? "staged" : "applied",
-                operationId: activeOperation.operationId,
-                pendingConfiguration: hasPendingConfiguration ? pendingConfiguration : null,
-                generation: options.expectedGeneration,
-            };
+        const record = this.operations.get(options.operationId);
+        if (
+            record?.projectId !== options.projectId ||
+            record.runwieldSessionId !== options.runwieldSessionId ||
+            !record.runtimeSessionId ||
+            record.remote ||
+            record.status !== "running"
+        ) {
+            throw new Error("Settings are not available for this running agent.");
         }
-        const adopted = await this.adoptIdleManagedSession(options.runwieldSessionId, options.expectedGeneration);
-        try {
-            if (typeof options.agentName === "string" && options.agentName) {
-                const result = await applyUserAgentSelection(this.runtime, adopted.sessionId, options.agentName);
-                if (!result.ok) throw new Error(result.error || "Selected Agent could not be applied.");
-            }
-            if (typeof options.model === "string" && options.model) {
-                const result = await applyUserModelSelection(
-                    this.runtime,
-                    adopted.sessionId,
-                    options.model,
-                    options.provider || "",
-                );
-                if (!result.ok) throw new Error(result.error || "Selected model could not be applied.");
-            }
-            if (typeof options.thinkingLevel === "string" && options.thinkingLevel) {
-                const thinkingLevel = options.thinkingLevel;
-                const result = await this.runtime.setSessionThinkingLevel(adopted.sessionId, thinkingLevel);
-                if (!result?.ok) throw new Error(result?.error || "Selected thinking level could not be applied.");
-            }
-            const snapshot = this.runtime.getSessionSnapshot(adopted.sessionId);
-            return {
-                ok: true,
-                status: "applied",
-                generation: snapshot?.managed?.generation ?? options.expectedGeneration,
-            };
-        } finally {
-            if (adopted.sessionId !== this.retainedSessions.get(options.runwieldSessionId)?.sessionId) {
-                void this.runtime.closeSession(adopted.sessionId);
-            }
+        this.requireSelectedTarget(record, options.selection);
+        const pendingConfiguration = {
+            ...(options.agentName ? {} : record.pendingConfiguration || {}),
+            ...(options.agentName ? { agentName: options.agentName } : {}),
+            ...(options.model ? { model: options.model, provider: options.provider || "" } : {}),
+        };
+        if (options.thinkingLevel) {
+            const result = await this.runtime.setSessionThinkingLevel(record.runtimeSessionId, options.thinkingLevel);
+            if (!result?.ok) throw new Error(result?.error || "Selected thinking level could not be applied.");
         }
+        const staged = Object.keys(pendingConfiguration).length > 0;
+        this.setOperation(options.operationId, {
+            ...record,
+            pendingConfiguration: staged ? pendingConfiguration : undefined,
+        });
+        return {
+            ok: true,
+            status: staged ? "staged" : "applied",
+            pendingConfiguration: staged ? pendingConfiguration : null,
+        };
     }
 
-    async archiveSession(options: WorkspaceSessionArchiveRequest) {
-        requireOwnerProjectRoot(this.store, options.projectId);
-        const session = this.store.getSessionById(options.runwieldSessionId);
-        if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
-            throw new Error("Session not found.");
-        }
-        const inspected = this.store.inspectSessionActivation(options.runwieldSessionId);
-        if (inspected.activation?.state === "active") {
-            if (options.confirmed !== true) {
-                throw new Error("This Session is busy. Confirm to stop its work and archive it.");
-            }
-            try {
-                const live = await this.liveSession(options.projectId, options.runwieldSessionId);
-                if (!live.operation) throw new Error("No running turn to stop. Refresh and try again.");
-                const current = this.store.inspectSessionActivation(options.runwieldSessionId).activation;
-                if (
-                    current?.fence !== inspected.activation.fence ||
-                    current?.operationId !== inspected.activation.operationId
-                ) {
-                    throw new Error("This Session started different work. Refresh and confirm again.");
-                }
-                const canceled = await this.cancelOperation({ operationId: live.operation.operationId });
-                if (!canceled?.ok) throw new Error("Could not stop this Session. Try again.");
-            } catch (error) {
-                const current = this.store.inspectSessionActivation(options.runwieldSessionId).activation;
-                const finishing =
-                    current?.state === "active" &&
-                    current.phase === "checkpointing" &&
-                    current.operationId === inspected.activation.operationId;
-                // A disappearing live connection is not proof of settlement. Only the same writer's
-                // durable idle/checkpointing state permits continuing this confirmed archive.
-                if (current?.fence !== inspected.activation.fence || (current?.state !== "idle" && !finishing)) {
-                    throw error;
-                }
-            }
-            await liveSession.waitForSettlement(this.store, options.runwieldSessionId);
-            const settled = this.store.inspectSessionActivation(options.runwieldSessionId).activation;
-            if (settled?.state !== "idle" || settled.fence !== inspected.activation.fence) {
-                throw new Error("This Session changed before it could be archived. Refresh and try again.");
-            }
-        }
-        const archived = this.store.archiveSession(options.runwieldSessionId, options.projectId);
-        return { runwieldSessionId: archived.runwieldSessionId, archivedAt: archived.archivedAt };
+    archiveSession(options: WorkspaceSessionArchiveRequest) {
+        return Promise.try(() => {
+            requireOwnerProjectRoot(this.store, options.projectId);
+            this.requireSavedSession(options.projectId, options.runwieldSessionId);
+            const archived = this.store.archiveSession(options.runwieldSessionId, options.projectId);
+            return { runwieldSessionId: archived.runwieldSessionId, archivedAt: archived.archivedAt };
+        });
     }
 
     unarchiveSession(options: WorkspaceSessionArchiveRequest) {
@@ -1357,109 +1177,59 @@ export class WorkspaceSessionContinuationService {
         return { runwieldSessionId: restored.runwieldSessionId, archivedAt: restored.archivedAt };
     }
 
-    async cancelOperation(options: OperationOptions) {
-        const operation = this.operations.get(options.operationId);
-        if (operation?.remote && operation.runwieldSessionId) {
-            await liveSession.read(operation.runwieldSessionId, options.operationId, { action: "cancel" });
-            return { ok: true };
-        }
-        if (!operation?.runtimeSessionId) throw new Error("No running turn to stop.");
-        return this.runtime.cancelSession(operation.runtimeSessionId, "stop");
-    }
-
-    async steerOperation(options: WorkspaceSteeringRequest) {
-        const operation = this.operations.get(options.operationId);
-        if (
-            operation?.projectId !== options.projectId ||
-            operation.status !== "running" ||
-            !operation.runwieldSessionId
-        ) {
-            throw new Error("The turn has finished. Send your message as a follow-up.");
-        }
-        const activation = this.store.inspectSessionActivation(operation.runwieldSessionId).activation;
-        if (activation?.state !== "active" || !activation.operationId) return { ok: true, queued: false };
-        await this.watchRemoteNotifications(activation.operationId, operation);
-        return await liveSession.read(operation.runwieldSessionId, activation.operationId, {
-            action: "steer",
-            inputSurface: "workspace",
-            requestId: options.requestId,
-            text: options.text,
-            images: options.images,
-        });
-    }
-
-    async bootstrap(options: BootstrapOptions) {
-        const session = this.store.getSessionById(options.runwieldSessionId);
-        if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
-            throw new Error("Session not found.");
-        }
-        const receipt = requireReceipt(
-            this.store.createOrGetOperationReceipt({
-                deviceId: options.deviceId || null,
-                requestId: options.requestId,
-                requestHash: stableHash({ kind: "bootstrap", session: options.runwieldSessionId }),
-                runwieldSessionId: options.runwieldSessionId,
-                projectId: options.projectId,
-                expectedGeneration: null,
-                kind: "bootstrap",
-            }),
+    private operationTarget(operation: WorkspaceOperationRecord) {
+        return (
+            operation.target ??
+            (operation.runtimeSessionId ? this.runtime.getSessionLiveTarget(operation.runtimeSessionId) : undefined)
         );
-        const existing = this.store.inspectSessionActivation(options.runwieldSessionId);
-        if (existing.generation) {
-            return {
-                operationId: receipt.operationId,
-                generation: existing.generation.generation,
-                status: "completed",
-            };
+    }
+
+    private requireSelectedTarget(operation: WorkspaceOperationRecord, selection?: WorkspaceLiveSelection) {
+        const target = this.operationTarget(operation);
+        if (
+            target &&
+            (!selection ||
+                target.operationId !== selection.operationId ||
+                target.runtimeSessionId !== selection.runtimeSessionId)
+        ) {
+            throw new Error("The selected running agent has changed. Connect again.");
         }
-        if (["uncertain", "reconcile_required"].includes(existing.activation?.state || "")) {
-            const recovered = await this.runtime.ensureInitialSessionGeneration(options.runwieldSessionId);
-            const generation = recovered.generation?.generation ?? 0;
-            this.store.updateOperationReceipt(receipt.operationId, {
-                status: "completed",
-                resultGeneration: generation,
-            });
-            return { operationId: receipt.operationId, generation, status: "completed" };
-        }
-        const proof = this.store.acquireSessionActivation({
-            runwieldSessionId: options.runwieldSessionId,
-            projectId: options.projectId,
-            ownerInstanceId: this.ownerInstanceId,
-            ownerProcessKind: "workspace",
-            operationId: receipt.operationId,
-            expectedGeneration: null,
-            phase: "bootstrap",
+        if (!target && selection) throw new Error("The selected running agent is no longer available.");
+        return target;
+    }
+
+    cancelOperation(options: OperationOptions) {
+        return Promise.try(() => {
+            const operation = this.operations.get(options.operationId);
+            if (!operation || operation.status !== "running") throw new Error("No running turn to stop.");
+            const target = this.requireSelectedTarget(operation, options.selection);
+            if (target) return liveSession.command(target, { action: "stop" });
+            if (!operation.runtimeSessionId || operation.remote) throw new Error("No running turn to stop.");
+            return this.runtime.cancelSession(operation.runtimeSessionId);
         });
-        try {
-            const evidence = await captureTranscriptEvidence({
-                transcriptPath: session.transcriptPath,
-                transcriptCwd: session.transcriptCwd,
-            });
-            const checkpointProof = this.store.changeSessionActivationPhase(proof, "checkpointing");
-            await this.store.publishLocalSessionGeneration(checkpointProof, {
-                generation: 0,
-                byteLength: evidence.byteLength,
-                terminalEntryId: evidence.terminalEntryId,
-                digestHex: evidence.digestHex,
-            });
-            this.store.updateOperationReceipt(receipt.operationId, { status: "completed", resultGeneration: 0 });
-            return { operationId: receipt.operationId, generation: 0, status: "completed" };
-        } catch (error) {
-            const errorCode = codeFromError(error);
-            this.store.markSessionReconcileRequired(
-                {
-                    runwieldSessionId: options.runwieldSessionId,
-                    projectId: options.projectId,
-                },
-                { reason: errorCode },
-            );
-            this.store.updateOperationReceipt(receipt.operationId, {
-                status: "failed",
-                errorCode,
-                errorMessage: error instanceof Error ? error.message : String(error),
-            });
-            throw error;
-        }
+    }
+
+    steerOperation(options: WorkspaceSteeringRequest) {
+        return Promise.try<SteerSessionResult | LiveSessionCommandResult>(() => {
+            const operation = this.operations.get(options.operationId);
+            if (
+                operation?.projectId !== options.projectId ||
+                operation.status !== "running" ||
+                !operation.runtimeSessionId
+            ) {
+                throw new Error("The turn has finished. Send your message as a follow-up.");
+            }
+            const target = this.requireSelectedTarget(operation, options.selection);
+            if (target)
+                return liveSession.command(target, {
+                    action: "steer",
+                    inputSurface: "workspace",
+                    requestId: options.requestId,
+                    text: options.text,
+                    images: options.images,
+                });
+            return this.runtime.steerSession(operation.runtimeSessionId, options.text, options.images, "workspace");
+        });
     }
 
     registerInteraction(
@@ -1605,7 +1375,6 @@ export class WorkspaceSessionContinuationService {
                 operationId: existing.operationId,
                 status: operation?.status || "running",
                 runwieldSessionId: operation?.runwieldSessionId || null,
-                generation: operation?.generation ?? null,
             };
         }
         const pending = this.pendingCreateRequests.get(createKey);
@@ -1674,7 +1443,6 @@ export class WorkspaceSessionContinuationService {
                     operationId: repeated.operationId,
                     status: operation?.status || "running",
                     runwieldSessionId: operation?.runwieldSessionId || null,
-                    generation: operation?.generation ?? null,
                 };
             }
             const operationId = crypto.randomUUID();
@@ -1729,13 +1497,14 @@ export class WorkspaceSessionContinuationService {
                         agentName: launch.agentName,
                         preparedModelOverride,
                     });
-                    const snapshot = this.runtime.getSessionSnapshot(sessionId);
+                    const effectiveId = result.replacementSessionId || sessionId;
+                    const pending = this.operations.get(operationId)?.pendingConfiguration;
+                    if (result.ok && pending) await this.applyPendingConfiguration(effectiveId, pending);
+                    const snapshot = this.runtime.getSessionSnapshot(effectiveId);
                     const runwieldSessionId = snapshot?.managed?.runwieldSessionId || null;
-                    const generation = snapshot?.managed?.generation ?? (result.ok ? 1 : 0);
                     this.setOperation(operationId, {
                         ...(this.operations.get(operationId) || { projectId: options.projectId, events: [] }),
                         status: result.ok ? "completed" : "failed",
-                        generation,
                         runwieldSessionId,
                         error: result.error,
                     });
@@ -1750,7 +1519,7 @@ export class WorkspaceSessionContinuationService {
                     if (sessionId) this.preserveTaskOwnerOrClose(sessionId, operationId);
                 }
             });
-            return { operationId, status: "running", runwieldSessionId: null, generation: null };
+            return { operationId, status: "running", runwieldSessionId: null };
         } finally {
             if (this.pendingCreateRequests.get(createKey) === reservation) {
                 this.pendingCreateRequests.delete(createKey);
@@ -1763,20 +1532,30 @@ export class WorkspaceSessionContinuationService {
      * Open the saved Plan review without sending a user turn. A running review keeps its
      * existing operation and interaction; a dormant Session gets a new operation.
      */
-    async startPlanReview(options: StartPlanReviewOptions) {
+    startPlanReview(options: StartPlanReviewOptions) {
+        return Promise.try(() => this.openSavedPlanReview(options));
+    }
+
+    private openSavedPlanReview(options: StartPlanReviewOptions) {
         const session = this.store.getSessionById(options.runwieldSessionId);
         if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
             throw new Error("Session not found.");
         }
-        const requestHash = stableHash({
+        requireOwnerProjectRoot(this.store, options.projectId);
+        const identity = {
             kind: "reopen_plan_review",
             session: options.runwieldSessionId,
-            expectedGeneration: options.expectedGeneration,
-        });
+        };
+        const requestHash = stableHash(identity);
+        const legacyRequestHash =
+            options.legacyExpectedGeneration === undefined
+                ? undefined
+                : stableHash({ ...identity, expectedGeneration: options.legacyExpectedGeneration });
         const existing = this.store.findOperationReceiptByRequest({
             deviceId: options.deviceId || null,
             requestId: options.requestId,
             requestHash,
+            legacyRequestHash,
             runwieldSessionId: options.runwieldSessionId,
         });
         if (existing && existing.projectId === options.projectId) {
@@ -1787,52 +1566,20 @@ export class WorkspaceSessionContinuationService {
                 ...(existing.resultBody || {}),
             };
         }
-        const live = await this.liveSession(options.projectId, options.runwieldSessionId);
-        const running = live.operation;
-        if (running?.status === "running") {
-            const review = running.liveInteraction?.request;
-            if (review?.type === "plan_review") {
-                return {
-                    kind: review.reviewUrl ? "live" : "starting",
-                    operationId: running.operationId,
-                    url: review.reviewUrl || undefined,
-                };
-            }
-            // The runtime can see a review before the Workspace operation receives it.
-            const local = this.operations.get(running.operationId);
-            if (local?.runtimeSessionId) {
-                const result = await this.runtime.reopenPlanReview(local.runtimeSessionId);
-                if (result.kind === "live" || result.kind === "starting") {
-                    return { ...result, operationId: running.operationId };
-                }
-            }
-            return { kind: "busy", message: "This Session is busy with other work." };
+        const reference = this.store.getLastPlanReview(options.runwieldSessionId, options.projectId);
+        const review = [...this.operations.entries()].find(
+            ([, operation]) =>
+                operation.projectId === options.projectId &&
+                operation.runwieldSessionId === options.runwieldSessionId &&
+                operation.status === "running" &&
+                operation.liveInteraction?.request.type === "plan_review" &&
+                (!reference || operation.liveInteraction.request.planReview?.planId === reference.planId),
+        );
+        if (review) {
+            const url = review[1].liveInteraction?.request.reviewUrl;
+            return { kind: url ? "live" : "starting", operationId: review[0], url: url || undefined };
         }
-        if (!this.store.getLastPlanReview(options.runwieldSessionId, options.projectId)) {
-            return { kind: "no_reference", message: "This Session has no previous Plan review." };
-        }
-        let inspected = this.store.inspectSessionActivation(options.runwieldSessionId);
-        if (!inspected.generation || inspected.generation.generation !== options.expectedGeneration) {
-            throw new Error("Plan review requires the exact committed generation.");
-        }
-        if (inspected.activation?.state !== "idle") {
-            try {
-                await this.forceRecoverSessionControl({
-                    projectId: options.projectId,
-                    runwieldSessionId: options.runwieldSessionId,
-                    expectedGeneration: options.expectedGeneration,
-                });
-            } catch (error) {
-                if (error instanceof Error && error.message.includes("still open in another RunWield surface")) {
-                    return { kind: "busy", message: "This Session is busy with other work." };
-                }
-                throw error;
-            }
-            inspected = this.store.inspectSessionActivation(options.runwieldSessionId);
-            if (inspected.activation?.state !== "idle") {
-                throw new Error("This Session needs recovery before it can open a Plan review.");
-            }
-        }
+        if (!reference) return { kind: "no_reference", message: "This Session has no previous Plan review." };
         const receipt = requireReceipt(
             this.store.createOrGetOperationReceipt({
                 deviceId: options.deviceId || null,
@@ -1840,35 +1587,24 @@ export class WorkspaceSessionContinuationService {
                 requestHash,
                 runwieldSessionId: options.runwieldSessionId,
                 projectId: options.projectId,
-                expectedGeneration: options.expectedGeneration,
                 kind: "plan_action",
             }),
         );
-        if (receipt.status !== "accepted" || this.operations.has(receipt.operationId)) {
+        if (!receipt.wasCreated || receipt.status !== "accepted") {
             return { kind: "starting", operationId: receipt.operationId, status: receipt.status };
         }
-        // Recovery can commit the killed owner's transcript as a newer generation.
-        // Keep the caller's generation in the receipt, but adopt the recovered one.
-        if (!inspected.generation) throw new Error("Recovered Session generation is missing.");
-        const recoveredGeneration = inspected.generation.generation;
         this.store.updateOperationReceipt(receipt.operationId, { status: "running" });
         this.setOperation(receipt.operationId, {
             status: "running",
             projectId: options.projectId,
             events: [],
             runwieldSessionId: options.runwieldSessionId,
-            expectedGeneration: recoveredGeneration,
         });
         this.runBackgroundOperation(async () => {
             let runtimeSessionId = "";
             let unsubscribe = () => {};
             try {
-                await this.closingRetainedSessions.get(options.runwieldSessionId);
-                const retainedId = this.retainedSessions.get(options.runwieldSessionId)?.sessionId;
-                const adopted =
-                    retainedId && this.runtime.getSessionSnapshot(retainedId)
-                        ? { sessionId: retainedId }
-                        : this.runtime.adoptManagedSession({ session, generation: recoveredGeneration });
+                const adopted = this.runtime.adoptManagedSession({ session });
                 runtimeSessionId = adopted.sessionId;
                 this.setOperation(receipt.operationId, {
                     ...(this.operations.get(receipt.operationId) || {
@@ -1888,9 +1624,6 @@ export class WorkspaceSessionContinuationService {
                     this.appendOperationEvent(receipt.operationId, event);
                 });
                 const result = await this.runtime.reopenPlanReview(runtimeSessionId);
-                const generation =
-                    this.runtime.getSessionSnapshot(runtimeSessionId)?.managed?.generation ??
-                    options.expectedGeneration;
                 const status = ["busy", "unanswered", "missing_plan", "identity_mismatch", "not_reviewable"].includes(
                     result.kind,
                 )
@@ -1898,14 +1631,12 @@ export class WorkspaceSessionContinuationService {
                     : "completed";
                 this.store.updateOperationReceipt(receipt.operationId, {
                     status,
-                    resultGeneration: generation,
                     resultBody: result,
                     ...(status === "failed" && { errorMessage: result.message }),
                 });
                 this.setOperation(receipt.operationId, {
                     ...(this.operations.get(receipt.operationId) || { projectId: options.projectId, events: [] }),
                     status,
-                    generation,
                     ...(status === "failed" && { error: result.message }),
                 });
             } catch (error) {
@@ -1928,268 +1659,127 @@ export class WorkspaceSessionContinuationService {
         return { kind: "starting", operationId: receipt.operationId, status: "running" };
     }
 
-    releasePreflightSession(runwieldSessionId: string, adopted: { sessionId: string } | null) {
-        if (adopted?.sessionId && adopted.sessionId !== this.retainedSessions.get(runwieldSessionId)?.sessionId) {
-            void this.runtime.closeSession(adopted.sessionId);
-        }
-    }
-
     async startContinuation(options: StartContinuationOptions) {
-        if (!options.text?.trim() && !options.images?.length) throw new Error("A message or image is required.");
-        this.openingContinuations.set(
-            options.runwieldSessionId,
-            (this.openingContinuations.get(options.runwieldSessionId) || 0) + 1,
-        );
+        if (!options.text.trim() && !options.images?.length) throw new Error("A message or image is required.");
+        const session = this.requireSavedSession(options.projectId, options.runwieldSessionId);
+        const projectRoot = requireOwnerProjectRoot(this.store, options.projectId);
+        const { agentName, model, provider, thinkingLevel, legacyExpectedGeneration, text } = options;
+        let promptAgent = agentName;
+        const identity = { kind: "continuation", session: options.runwieldSessionId };
+        const images = options.images || [];
+        // Older continuation hashes did not include agent settings. Match only requests without new settings.
+        const legacyRequestHash =
+            legacyExpectedGeneration !== undefined && !agentName && !model && !provider && !thinkingLevel
+                ? stableHash({ ...identity, expectedGeneration: legacyExpectedGeneration, text, images })
+                : undefined;
+        const request = {
+            deviceId: options.deviceId || null,
+            requestId: options.requestId,
+            requestHash: stableHash({ ...identity, text, images, agentName, model, provider, thinkingLevel }),
+            legacyRequestHash,
+            runwieldSessionId: options.runwieldSessionId,
+        };
+        const prior = this.store.findOperationReceiptByRequest(request);
+        if (prior?.projectId === options.projectId) return this.getOperation(prior.operationId);
+        await this.validateAgentSelection(agentName, projectRoot);
+        await this.validateModelSelection(model, provider);
+        if (thinkingLevel)
+            this.validateThinkingSelection(thinkingLevel, await this.listSessionOptions(options.projectId));
+        const adopted = this.runtime.adoptManagedSession({
+            session,
+            launch: {
+                agentName,
+                model,
+                provider,
+                manualModel: Boolean(model),
+                thinkingLevel: thinkingLevel as WorkspaceThinkingLevel | undefined,
+            },
+        });
+        const sessionId = adopted.sessionId;
+        let started = false;
         try {
-            await this.closingRetainedSessions.get(options.runwieldSessionId);
-            const requestHash = stableHash({
-                kind: "continuation",
-                session: options.runwieldSessionId,
-                expectedGeneration: options.expectedGeneration,
-                text: options.text,
-                images: options.images || [],
-            });
-            const existingReceipt = this.store.findOperationReceiptByRequest({
-                deviceId: options.deviceId || null,
-                requestId: options.requestId,
-                requestHash,
-                runwieldSessionId: options.runwieldSessionId,
-            });
-            if (existingReceipt && existingReceipt.projectId === options.projectId) {
-                return {
-                    operationId: existingReceipt.operationId,
-                    status: this.operations.get(existingReceipt.operationId)?.status || existingReceipt.status,
-                    generation: existingReceipt.resultGeneration,
-                };
-            }
-            const session = this.store.getSessionById(options.runwieldSessionId);
-            if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
-                throw new Error("Session not found.");
-            }
-            const inspected = this.store.inspectSessionActivation(options.runwieldSessionId);
-            if (!inspected.generation || inspected.generation.generation !== options.expectedGeneration) {
-                throw new Error("Continuation requires the exact committed generation.");
-            }
-            if (inspected.activation?.state === "active") {
-                throw new Error(
-                    "This Session is still busy. Keep the message queued in this browser until it finishes.",
-                );
-            }
-            if (inspected.activation?.state !== "idle") {
-                throw new Error("This Session needs recovery before it can accept messages.");
-            }
-            const projection = await projectAggregateTranscript({
-                cwd: session.transcriptCwd,
-                sessionDir: dirname(session.transcriptPath),
-                runwieldSessionId: options.runwieldSessionId,
-                generation: inspected.generation,
-                segments: this.store.listSessionTranscriptSegments(options.runwieldSessionId),
-                limit: 500,
-            });
-            if (!projection.ok) throw new Error(projection.message);
-            const committedFacts = getCommittedTranscriptAuthorityFacts(projection);
-            const decision = deriveManagedSessionContinuationDecision({
-                activation: inspected.activation,
-                generation: inspected.generation,
-                projection,
-                expectedGeneration: options.expectedGeneration,
-            });
-            if (!decision.ok) throw new Error(decision.message);
-            let preflightAdopted = null;
-            let preparedModelOverride = "";
-            if ((options.images || []).length > 0) {
-                try {
-                    const retained = this.retainedSessions.get(options.runwieldSessionId)?.sessionId;
-                    preflightAdopted =
-                        retained && this.runtime.getSessionSnapshot(retained)
-                            ? { sessionId: retained }
-                            : this.runtime.adoptManagedSession({
-                                  session,
-                                  generation: options.expectedGeneration,
-                                  activeAgent: committedFacts.activeAgent,
-                                  model: committedFacts.model,
-                                  provider: committedFacts.provider,
-                                  thinkingLevel: committedFacts.thinkingLevel,
-                                  workflowContext: committedFacts.workflowContext || null,
-                              });
-                    const preflight = await this.runtime.preflightUserTurnImages(preflightAdopted.sessionId, {
-                        initialRequest: options.text,
-                        initialImages: options.images || [],
-                        agentName: decision.agentName,
-                    });
-                    if (!preflight.ok) throw new ImageSubmissionValidationError(preflight.message);
-                    preparedModelOverride =
-                        "preparedModelOverride" in preflight ? preflight.preparedModelOverride || "" : "";
-                } catch (error) {
-                    this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                    throw error;
-                }
-            }
-            const matchingReceipt = this.store.findOperationReceiptByRequest({
-                deviceId: options.deviceId || null,
-                requestId: options.requestId,
-                requestHash,
-                runwieldSessionId: options.runwieldSessionId,
-            });
-            if (matchingReceipt && matchingReceipt.projectId === options.projectId) {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                return {
-                    operationId: matchingReceipt.operationId,
-                    status: this.operations.get(matchingReceipt.operationId)?.status || matchingReceipt.status,
-                    generation: matchingReceipt.resultGeneration,
-                };
-            }
-            const currentSession = this.store.getSessionById(options.runwieldSessionId);
-            if (!currentSession || !sessionBelongsToOwnerProject(this.store, currentSession, options.projectId)) {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                throw new Error("Session not found.");
-            }
-            const currentState = this.store.inspectSessionActivation(options.runwieldSessionId);
-            if (!currentState.generation || currentState.generation.generation !== options.expectedGeneration) {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                throw new Error("Continuation requires the exact committed generation.");
-            }
-            if (currentState.activation?.state === "active") {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                throw new Error(
-                    "This Session is still busy. Keep the message queued in this browser until it finishes.",
-                );
-            }
-            if (currentState.activation?.state !== "idle") {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                throw new Error("This Session needs recovery before it can accept messages.");
-            }
-            let receipt;
-            try {
-                receipt = requireReceipt(
-                    this.store.createOrGetOperationReceipt({
-                        deviceId: options.deviceId || null,
-                        requestId: options.requestId,
-                        requestHash,
-                        runwieldSessionId: options.runwieldSessionId,
+            let preparedModelOverride: string | undefined;
+            if (options.images?.length) {
+                if (!promptAgent) {
+                    const history = await this.timeline(options.runwieldSessionId, {
                         projectId: options.projectId,
-                        expectedGeneration: options.expectedGeneration,
-                        kind: "continuation",
-                    }),
-                );
-            } catch (error) {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                throw error;
+                        limit: 1,
+                    });
+                    if (!history.ok) throw new Error(history.message);
+                    promptAgent = history.snapshot.activeAgent || undefined;
+                }
+                const preflight = await this.runtime.preflightUserTurnImages(sessionId, {
+                    initialRequest: options.text,
+                    initialImages: options.images,
+                    agentName: promptAgent,
+                    modelOverride: model ? `${provider ? `${provider}/` : ""}${model}` : undefined,
+                });
+                if (!preflight.ok) throw new ImageSubmissionValidationError(preflight.message);
+                preparedModelOverride =
+                    "preparedModelOverride" in preflight ? preflight.preparedModelOverride : undefined;
             }
-            if (this.operations.has(receipt.operationId)) {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                return {
-                    operationId: receipt.operationId,
-                    status: this.operations.get(receipt.operationId)?.status || "running",
-                };
-            }
-            if (receipt.status !== "accepted") {
-                this.releasePreflightSession(options.runwieldSessionId, preflightAdopted);
-                return {
-                    operationId: receipt.operationId,
-                    status: receipt.status,
-                    generation: receipt.resultGeneration,
-                };
-            }
-            this.store.updateOperationReceipt(receipt.operationId, { status: "running" });
-            this.setOperation(receipt.operationId, {
+            const receipt = requireReceipt(
+                this.store.createOrGetOperationReceipt({
+                    ...request,
+                    projectId: options.projectId,
+                    kind: "continuation",
+                }),
+            );
+            const { operationId } = receipt;
+            if (!receipt.wasCreated || receipt.status !== "accepted") return this.getOperation(operationId);
+            const overlap =
+                [...this.operations.values()].some(
+                    (operation) =>
+                        operation.status === "running" && operation.runwieldSessionId === options.runwieldSessionId,
+                ) || Boolean(this.knownTargets.get(options.runwieldSessionId)?.size);
+            this.store.updateOperationReceipt(operationId, { status: "running" });
+            const record: WorkspaceOperationRecord = {
                 status: "running",
                 projectId: options.projectId,
                 events: [],
                 runwieldSessionId: options.runwieldSessionId,
-                expectedGeneration: options.expectedGeneration,
-            });
-            const retainedId = this.retainedSessions.get(options.runwieldSessionId)?.sessionId;
-            const retainedSessionId = retainedId && this.runtime.getSessionSnapshot(retainedId) ? retainedId : null;
-            const adopted =
-                preflightAdopted ||
-                (retainedSessionId
-                    ? { sessionId: retainedSessionId }
-                    : this.runtime.adoptManagedSession({
-                          session,
-                          generation: options.expectedGeneration,
-                          activeAgent: committedFacts.activeAgent,
-                          model: committedFacts.model,
-                          provider: committedFacts.provider,
-                          thinkingLevel: committedFacts.thinkingLevel,
-                          workflowContext: committedFacts.workflowContext || null,
-                      }));
-            this.setOperation(receipt.operationId, {
-                ...(this.operations.get(receipt.operationId) || { projectId: options.projectId, events: [] }),
-                status: "running",
-                runtimeSessionId: adopted.sessionId,
-            });
-            this.runtime.setInteractionAdapter(
-                adopted.sessionId,
-                this.createInteractionAdapter({ operationId: receipt.operationId }),
-            );
-            this.retainContinuationSession(options.runwieldSessionId, adopted.sessionId, receipt.operationId);
+                runtimeSessionId: sessionId,
+            };
+            this.setOperation(operationId, record);
+            this.runtime.setInteractionAdapter(sessionId, this.createInteractionAdapter({ operationId }));
+            this.retainContinuationSession(options.runwieldSessionId, sessionId, operationId);
+            started = true;
             this.runBackgroundOperation(async () => {
+                let status: "completed" | "failed" = "failed";
+                let error: string | undefined;
                 try {
-                    const result = await this.runtime.promptUserTurn(adopted.sessionId, {
+                    const result = await this.runtime.promptUserTurn(sessionId, {
                         initialRequest: options.text,
                         initialImages: options.images || [],
-                        agentName: decision.agentName,
+                        agentName: promptAgent,
                         preparedModelOverride,
+                        inputSurface: "workspace",
                     });
-                    const effectiveSessionId = result.replacementSessionId || adopted.sessionId;
-                    const effectiveSnapshot = this.runtime.getSessionSnapshot(effectiveSessionId);
-                    let generation = effectiveSnapshot?.managed?.generation ?? options.expectedGeneration;
-                    let status: "completed" | "failed" = result.ok ? "completed" : "failed";
-                    let error = result.error;
-                    const pendingConfiguration = this.operations.get(receipt.operationId)?.pendingConfiguration || null;
-                    if (result.ok && pendingConfiguration && Object.keys(pendingConfiguration).length) {
-                        try {
-                            await this.applyPendingConfiguration(effectiveSessionId, pendingConfiguration);
-                            const snapshot = this.runtime.getSessionSnapshot(effectiveSessionId);
-                            generation = snapshot?.managed?.generation ?? generation;
-                        } catch (configurationError) {
-                            status = "failed";
-                            error =
-                                configurationError instanceof Error
-                                    ? configurationError.message
-                                    : String(configurationError || "Configuration change failed.");
-                        }
-                    }
-                    this.store.updateOperationReceipt(receipt.operationId, {
-                        status,
-                        resultGeneration: generation,
-                        errorCode: error || null,
-                        errorMessage: error || null,
-                    });
-                    this.setOperation(receipt.operationId, {
-                        ...(this.operations.get(receipt.operationId) || { projectId: options.projectId, events: [] }),
-                        status,
-                        generation,
-                        error,
-                        pendingConfiguration: status === "completed" ? undefined : pendingConfiguration || undefined,
-                    });
-                } catch (error) {
-                    const errorCode = codeFromError(error);
-                    this.store.updateOperationReceipt(receipt.operationId, {
-                        status: "failed",
-                        errorCode,
-                        errorMessage: error instanceof Error ? error.message : String(error),
-                    });
-                    this.setOperation(receipt.operationId, {
-                        ...(this.operations.get(receipt.operationId) || { projectId: options.projectId, events: [] }),
-                        status: "failed",
-                        error: errorCode,
-                    });
+                    error = result.error;
+                    const pending = this.operations.get(operationId)?.pendingConfiguration;
+                    if (result.ok && pending)
+                        await this.applyPendingConfiguration(result.replacementSessionId || sessionId, pending);
+                    status = result.ok ? "completed" : "failed";
+                } catch (failure) {
+                    error = failure instanceof Error ? failure.message : String(failure);
                 } finally {
-                    void this.releaseRetainedIfDrained(options.runwieldSessionId);
+                    this.store.updateOperationReceipt(operationId, { status, errorMessage: error ?? null });
+                    this.setOperation(operationId, { ...(this.operations.get(operationId) || record), status, error });
+                    void this.releaseRetainedIfDrained(sessionId);
                 }
             });
-            return { operationId: receipt.operationId, status: "running" };
+            return { operationId, status: "running", overlap };
         } finally {
-            const remaining = (this.openingContinuations.get(options.runwieldSessionId) || 1) - 1;
-            if (remaining) this.openingContinuations.set(options.runwieldSessionId, remaining);
-            else this.openingContinuations.delete(options.runwieldSessionId);
+            if (!started) void this.runtime.closeSessionWhenIdle(sessionId);
         }
     }
 
     async answerInteraction(options: AnswerInteractionOptions) {
         let operation = this.operations.get(options.operationId);
+        if (options.selection) {
+            if (!operation) throw new Error("The selected running agent is no longer available.");
+            this.requireSelectedTarget(operation, options.selection);
+        }
         const durable = this.store.getOperationReceipt(options.operationId);
         const runwieldSessionId =
             operation?.runwieldSessionId || durable?.runwieldSessionId || options.runwieldSessionId;
@@ -2233,7 +1823,7 @@ export class WorkspaceSessionContinuationService {
                 throw new Error(existing.errorMessage || "Live Workspace interaction is not available.");
             if ((!operation?.liveInteraction || operation.remote) && this.store.getSessionById(runwieldSessionId)) {
                 if (operation?.remote) await this.refreshOperation(options.operationId);
-                else await this.liveSession(options.projectId, runwieldSessionId);
+                else await this.refreshExactRemoteOperation(options.projectId, runwieldSessionId, options.operationId);
                 operation = this.operations.get(options.operationId);
             }
             if (
@@ -2252,7 +1842,6 @@ export class WorkspaceSessionContinuationService {
                     this.store.createOrGetOperationReceipt({
                         ...request,
                         projectId: options.projectId,
-                        expectedGeneration: null,
                         kind: "plan_action",
                     }),
                 );
@@ -2358,9 +1947,24 @@ export class WorkspaceSessionContinuationService {
         }
     }
 
+    private async refreshLivePlanReview(projectId: string, runwieldSessionId: string, operationId: string) {
+        const session = this.store.getSessionById(runwieldSessionId);
+        if (!session || !sessionBelongsToOwnerProject(this.store, session, projectId)) return null;
+        const prior = this.operations.get(operationId);
+        if (prior && (prior.projectId !== projectId || prior.runwieldSessionId !== runwieldSessionId)) return null;
+        if (prior && !prior.remote) return this.getOperation(operationId);
+        const live = await readLiveOperation(runwieldSessionId, operationId).catch(() => null);
+        if (live?.interaction?.type !== "plan_review") {
+            if (prior?.liveInteraction) this.clearLiveInteraction(operationId, prior.liveInteraction.interactionId);
+            return null;
+        }
+        this.registerRemoteOperation(projectId, runwieldSessionId, live);
+        return this.getOperation(operationId);
+    }
+
     async getLivePlanReview(options: GetLivePlanReviewOptions) {
-        if (!this.operations.has(options.operationId) || this.operations.get(options.operationId)?.remote) {
-            await this.liveSession(options.projectId, options.runwieldSessionId);
+        if (!(await this.refreshLivePlanReview(options.projectId, options.runwieldSessionId, options.operationId))) {
+            return null;
         }
         const operation = this.operations.get(options.operationId);
         if (!operation || operation.status !== "running" || operation.projectId !== options.projectId) return null;
@@ -2383,7 +1987,7 @@ export class WorkspaceSessionContinuationService {
 
     async liveCodeReviewRequest(options: LiveCodeReviewOptions) {
         if (!this.operations.has(options.operationId) || this.operations.get(options.operationId)?.remote) {
-            await this.liveSession(options.projectId, options.runwieldSessionId);
+            await this.refreshExactRemoteOperation(options.projectId, options.runwieldSessionId, options.operationId);
         }
         const operation = this.operations.get(options.operationId);
         if (!operation || operation.status !== "running" || operation.projectId !== options.projectId) return null;
@@ -2427,54 +2031,12 @@ export class WorkspaceSessionContinuationService {
             : displayedPatch;
     }
 
-    async forceRecoverSessionControl(options: ForceRecoverSessionControlOptions) {
-        const session = this.store.getSessionById(options.runwieldSessionId);
-        if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
-            throw new Error("Session not found.");
-        }
-        const inspected = this.store.inspectSessionActivation(options.runwieldSessionId);
-        if (!inspected.generation) {
-            return await this.runtime.ensureInitialSessionGeneration(options.runwieldSessionId);
-        }
-        const projection = await projectAggregateTranscript({
-            cwd: session.transcriptCwd,
-            sessionDir: dirname(session.transcriptPath),
-            runwieldSessionId: options.runwieldSessionId,
-            generation: inspected.generation,
-            segments: this.store.listSessionTranscriptSegments(options.runwieldSessionId),
-            limit: 1,
-        });
-        if (!projection.ok) throw new Error(projection.message);
-        const currentSegment = this.store
-            .listSessionTranscriptSegments(options.runwieldSessionId)
-            .find((segment) => segment.segmentId === inspected.generation?.currentSegmentId);
-        if (!currentSegment) throw new Error("Current transcript segment is missing.");
-        const evidence = await validateExpiredControlTranscriptEvidence({
-            transcriptPath: currentSegment.transcriptPath,
-            transcriptCwd: currentSegment.transcriptCwd,
-            committedGeneration: inspected.generation,
-        });
-        return this.store.recoverLocalSessionControl({
-            runwieldSessionId: options.runwieldSessionId,
-            projectId: options.projectId,
-            expectedFence: inspected.activation?.fence ?? 0,
-            expectedGeneration: options.expectedGeneration,
-            expectedCurrentSegmentId: options.expectedCurrentSegmentId ?? inspected.generation.currentSegmentId,
-            ownerInstanceId: this.ownerInstanceId,
-            ownerProcessKind: "workspace",
-            transcriptEvidence: { ...evidence, currentSegmentId: inspected.generation.currentSegmentId },
-        });
-    }
-
     /**
      * Open a saved Plan review without requiring the user to create an empty Session first.
      * The request receipt keeps retries attached to the same Session and review.
      */
     async startSavedPlanReview(
-        options: Omit<
-            Parameters<WorkspaceSessionContinuationService["startPlanWorkflowHandoff"]>[0],
-            "runwieldSessionId" | "expectedGeneration"
-        >,
+        options: Omit<StartPlanWorkflowHandoffOptions, "runwieldSessionId">,
     ): ReturnType<WorkspaceSessionContinuationService["startPlanWorkflowOperation"]> {
         const requestHash = stableHash({
             kind: "saved_plan_review",
@@ -2519,14 +2081,11 @@ export class WorkspaceSessionContinuationService {
                 planName: options.planName,
                 purpose: "review",
             });
-            const generation = this.store.inspectSessionActivation(managed.runwieldSessionId).generation?.generation;
-            if (generation === undefined) throw new Error("Plan review Session generation is unavailable.");
             await this.runtime.closeSessionWhenIdle(created.sessionId);
             return await this.startPlanWorkflowOperation(
                 {
                     ...options,
                     runwieldSessionId: managed.runwieldSessionId,
-                    expectedGeneration: generation,
                 },
                 true,
                 requestHash,
@@ -2542,17 +2101,22 @@ export class WorkspaceSessionContinuationService {
         if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
             throw new Error("Session not found.");
         }
-        const requestHash = stableHash({
+        const identity = {
             kind: "plan_workflow",
             action: options.action || "run",
             session: options.runwieldSessionId,
             planId: options.triageMeta?.planId,
-            generation: options.expectedGeneration,
-        });
+        };
+        const requestHash = stableHash(identity);
+        const legacyRequestHash =
+            options.legacyExpectedGeneration === undefined
+                ? undefined
+                : stableHash({ ...identity, generation: options.legacyExpectedGeneration });
         const existing = this.store.findOperationReceiptByRequest({
             deviceId: options.deviceId || null,
             requestId: options.requestId,
             requestHash,
+            legacyRequestHash,
             runwieldSessionId: options.runwieldSessionId,
         });
         if (existing?.projectId === options.projectId) {
@@ -2561,10 +2125,6 @@ export class WorkspaceSessionContinuationService {
                 return await this.waitForPlanReview(existing.operationId);
             }
             return this.getOperation(existing.operationId);
-        }
-        const inspected = this.store.inspectSessionActivation(options.runwieldSessionId);
-        if (!inspected.generation || inspected.generation.generation !== options.expectedGeneration) {
-            throw new Error("Plan execution requires the exact committed generation.");
         }
         if (!options.triageMeta) throw new Error("Plan execution handoff requires approval-time Plan action evidence.");
         const status = String(options.triageMeta.status || "");
@@ -2601,21 +2161,11 @@ export class WorkspaceSessionContinuationService {
         requestHash: string,
     ) {
         const planId = String(options.triageMeta?.planId || "");
-        const live = [...this.operations.entries()].find(
-            ([, operation]) =>
-                operation.projectId === options.projectId &&
-                operation.runwieldSessionId === options.runwieldSessionId &&
-                operation.status === "running",
-        );
-        if (live) {
-            const existingReview = live[1].liveInteraction?.request.planReview;
-            if (!review || existingReview?.planId !== planId) {
-                throw new Error("This Session is busy.");
-            }
-            return await this.waitForPlanReview(live[0]);
+        const session = this.store.getSessionById(options.runwieldSessionId);
+        if (!session || !sessionBelongsToOwnerProject(this.store, session, options.projectId)) {
+            throw new Error("Session not found.");
         }
-        const state = this.store.inspectSessionActivation(options.runwieldSessionId);
-        if (state.activation?.state !== "idle") throw new Error("This Session is busy.");
+        requireOwnerProjectRoot(this.store, options.projectId);
         const receipt = requireReceipt(
             this.store.createOrGetOperationReceipt({
                 deviceId: options.deviceId || null,
@@ -2623,21 +2173,12 @@ export class WorkspaceSessionContinuationService {
                 requestHash,
                 runwieldSessionId: options.runwieldSessionId,
                 projectId: options.projectId,
-                expectedGeneration: options.expectedGeneration,
                 kind: "continuation",
             }),
         );
         if (!receipt.wasCreated || receipt.status !== "accepted") {
             return review ? await this.waitForPlanReview(receipt.operationId) : this.getOperation(receipt.operationId);
         }
-        const session = this.store.getSessionById(options.runwieldSessionId);
-        if (!session) throw new Error("Session not found.");
-        await this.closingRetainedSessions.get(options.runwieldSessionId);
-        const retainedId = this.retainedSessions.get(options.runwieldSessionId)?.sessionId;
-        const adopted =
-            retainedId && this.runtime.getSessionSnapshot(retainedId)
-                ? { sessionId: retainedId }
-                : this.runtime.adoptManagedSession({ session, generation: options.expectedGeneration });
         const operationId = receipt.operationId;
         this.store.updateOperationReceipt(operationId, { status: "running" });
         this.setOperation(operationId, {
@@ -2646,39 +2187,41 @@ export class WorkspaceSessionContinuationService {
             planId,
             events: [],
             runwieldSessionId: options.runwieldSessionId,
-            runtimeSessionId: adopted.sessionId,
-            expectedGeneration: options.expectedGeneration,
         });
-        this.runtime.setInteractionAdapter(adopted.sessionId, this.createInteractionAdapter({ operationId }));
-        const unsubscribe = this.runtime.subscribeSessionEvents(adopted.sessionId, (event) =>
-            this.appendOperationEvent(operationId, event),
-        );
         this.runBackgroundOperation(async () => {
-            let error;
+            let sessionId: string | undefined;
+            let unsubscribe = () => {};
+            let error: string | undefined;
             try {
+                sessionId = this.runtime.adoptManagedSession({ session }).sessionId;
+                const operation = this.operations.get(operationId);
+                if (operation) this.setOperation(operationId, { ...operation, runtimeSessionId: sessionId });
+                this.runtime.setInteractionAdapter(sessionId, this.createInteractionAdapter({ operationId }));
+                unsubscribe = this.runtime.subscribeSessionEvents(sessionId, (event) =>
+                    this.appendOperationEvent(operationId, event),
+                );
                 const status = String(options.triageMeta?.status || "");
                 if (options.action === "retry_work_record") {
-                    const result = await this.runtime.retryWorkRecord(adopted.sessionId, options.planName);
+                    const result = await this.runtime.retryWorkRecord(sessionId, options.planName);
                     if (result.status === "failed") throw new Error(result.message);
                     return;
                 }
                 const { plans } = openPlanStore(openRegisteredWorkspaceProject(options.projectId, this.store.projects));
                 const triageMeta = planTriage(await plans.get(planId));
                 const result = review
-                    ? await this.runtime.reviewSavedPlan(adopted.sessionId, planId)
+                    ? await this.runtime.reviewSavedPlan(sessionId, planId)
                     : status === "ready_for_decomposition"
-                      ? await this.runtime.runSlicerAgent(adopted.sessionId, {
+                      ? await this.runtime.runSlicerAgent(sessionId, {
                             planName: options.planName,
                             triageMeta,
                         })
                       : ["in_progress", "failed"].includes(status)
-                        ? await this.resumePlanExecution(adopted.sessionId, options, triageMeta)
-                        : await this.runtime.runValidation(adopted.sessionId, {
+                        ? await this.resumePlanExecution(sessionId, options, triageMeta)
+                        : await this.runtime.runValidation(sessionId, {
                               planName: options.planName,
                               planContent: options.planContent || "",
                               triageMeta,
                               trigger: options.action === "recover" ? "repair" : "session_resume",
-                              expectedGeneration: options.expectedGeneration,
                           });
                 if (result?.error) throw new Error(result.error);
                 if (result && "kind" in result && result.kind === "failed") {
@@ -2687,12 +2230,9 @@ export class WorkspaceSessionContinuationService {
             } catch (failure) {
                 error = failure instanceof Error ? failure.message : String(failure);
             } finally {
-                const generation = this.store.inspectSessionActivation(options.runwieldSessionId).generation
-                    ?.generation;
                 const status = error ? "failed" : "completed";
                 this.store.updateOperationReceipt(operationId, {
                     status,
-                    resultGeneration: generation,
                     errorCode: error ? "plan_workflow_failed" : null,
                     errorMessage: error || null,
                 });
@@ -2701,11 +2241,10 @@ export class WorkspaceSessionContinuationService {
                     events: [],
                     ...this.operations.get(operationId),
                     status,
-                    generation,
                     error,
                 });
                 unsubscribe();
-                this.preserveTaskOwnerOrClose(adopted.sessionId, operationId);
+                if (sessionId) this.preserveTaskOwnerOrClose(sessionId, operationId);
             }
         });
         return review ? await this.waitForPlanReview(operationId) : { operationId, status: "running" };
@@ -2719,7 +2258,6 @@ export class WorkspaceSessionContinuationService {
         const result = await this.runtime.executePlan(sessionId, {
             planName: options.planName,
             triageMeta,
-            expectedGeneration: options.expectedGeneration,
         });
         if (result.error || !result.executionComplete) return result;
         return await this.runtime.runValidation(sessionId, {
@@ -2748,104 +2286,313 @@ export class WorkspaceSessionContinuationService {
         }
     }
 
-    async liveSession(projectId: string, runwieldSessionId: string) {
-        const session = this.store.getSessionById(runwieldSessionId);
-        if (!session || !sessionBelongsToOwnerProject(this.store, session, projectId)) {
-            throw new Error("Session not found.");
-        }
-        const inspected = this.store.inspectSessionActivation(runwieldSessionId);
-        const state = inspected.activation?.state || "uninitialized";
-        const generation = inspected.generation?.generation ?? null;
-        const local = [...this.operations.entries()].find(
-            ([, operation]) =>
-                !operation.remote &&
-                operation.runwieldSessionId === runwieldSessionId &&
-                operation.status === "running",
-        );
-        if (local) {
-            const operation = this.getOperation(local[0]);
-            return {
-                state,
-                generation,
-                operation,
-                commandCatalogKey: activeCatalogKey(inspected.activation?.operationId, operation.sessionInfo),
-            };
-        }
-        const operationId = inspected.activation?.operationId;
-        if (state !== "active" || !operationId) {
-            return { state, generation, operation: null };
-        }
-        let live;
+    /** Restore submissions left by an interrupted Workspace process without opening their review pages. */
+    recoverPendingWorkspacePlanReviews() {
+        return this.runBackgroundOperation(async () => {
+            for (const project of this.store.listSessionProjects()) {
+                if (this.closing) return;
+                if (this.store.projects.get(project.projectId)?.status !== "active") continue;
+                const { sessions } = await this.store.listProjectSessions(project.projectId, {
+                    all: true,
+                    catalog: false,
+                });
+                for (const session of sessions) {
+                    if (this.closing) return;
+                    const reference = this.store.getLastPlanReview(session.runwieldSessionId, project.projectId);
+                    if (reference?.workspaceSubmission)
+                        await this.recoverPendingWorkspacePlanReview(session, project.projectId).catch((error) => {
+                            console.error("[Workspace] Accepted Plan review recovery failed:", error);
+                        });
+                }
+            }
+        });
+    }
+
+    private async recoverPendingWorkspacePlanReview(
+        session: NonNullable<ReturnType<OwnerCoordinationStore["getSessionById"]>>,
+        projectId: string,
+    ) {
+        const { runwieldSessionId } = session;
+        if (this.closing) return;
+        const reference = this.store.getLastPlanReview(runwieldSessionId, projectId);
+        const submission = reference?.submission;
+        if (!reference?.workspaceSubmission || !submission || reference.handledOperationId === submission.operationId)
+            return;
+        if (this.recoveringPlanReviews.has(submission.operationId)) return;
+        this.recoveringPlanReviews.add(submission.operationId);
         try {
-            live = await liveSession.read(runwieldSessionId, operationId);
-        } catch {
-            return { state, generation, operation: null, commandCatalogKey: activeCatalogKey(operationId) };
+            const live = await liveSession.discover({ projectId: session.projectId, runwieldSessionId });
+            if (live.length) return;
+            if (this.closing) return;
+            const receipt = requireReceipt(
+                this.store.createOrGetOperationReceipt({
+                    deviceId: null,
+                    requestId: `recover-plan-review-${submission.operationId}`,
+                    requestHash: stableHash(submission),
+                    runwieldSessionId,
+                    projectId,
+                    kind: "plan_action",
+                }),
+            );
+            if (this.operations.get(receipt.operationId)?.status === "running") return;
+            const { sessionId } = this.runtime.adoptManagedSession({ session });
+            const { operationId } = receipt;
+            this.store.updateOperationReceipt(operationId, { status: "running" });
+            this.setOperation(operationId, {
+                status: "running",
+                projectId,
+                planId: submission.planId,
+                events: [],
+                runwieldSessionId,
+                runtimeSessionId: sessionId,
+            });
+            this.runtime.setInteractionAdapter(sessionId, this.createInteractionAdapter({ operationId }));
+            const unsubscribe = this.runtime.subscribeSessionEvents(sessionId, (event) =>
+                this.appendOperationEvent(operationId, event),
+            );
+            this.runBackgroundOperation(async () => {
+                let error: string | undefined;
+                try {
+                    await this.runtime.recoverAcceptedPlanReview(sessionId);
+                } catch (failure) {
+                    error = failure instanceof Error ? failure.message : String(failure);
+                } finally {
+                    const current = this.store.getLastPlanReview(runwieldSessionId, projectId);
+                    const handled = current?.handledOperationId === submission.operationId;
+                    const status = handled ? "completed" : error ? "failed" : "accepted";
+                    this.store.updateOperationReceipt(operationId, {
+                        status,
+                        errorMessage: handled ? null : error || null,
+                    });
+                    this.setOperation(operationId, {
+                        ...(this.operations.get(operationId) || { projectId, events: [] }),
+                        status,
+                        error: handled ? undefined : error,
+                    });
+                    unsubscribe();
+                    this.preserveTaskOwnerOrClose(sessionId, operationId);
+                }
+            });
+            return this.getOperation(operationId);
+        } finally {
+            this.recoveringPlanReviews.delete(submission.operationId);
         }
+    }
+
+    async discoverSessionOperations(projectId: string, runwieldSessionId: string) {
+        const session = this.requireSavedSession(projectId, runwieldSessionId);
+        const targets = await liveSession.discover({ projectId: session.projectId, runwieldSessionId });
+        this.knownTargets.set(runwieldSessionId, new Map(targets.map((target) => [target.operationId, target])));
+        return { targets: targets.map(({ operationId, runtimeSessionId }) => ({ operationId, runtimeSessionId })) };
+    }
+
+    async attachSessionOperation(projectId: string, runwieldSessionId: string, selection: WorkspaceLiveSelection) {
+        const session = this.requireSavedSession(projectId, runwieldSessionId);
+        const known = this.knownTargets.get(runwieldSessionId)?.get(selection.operationId);
+        const target =
+            known?.runtimeSessionId === selection.runtimeSessionId && known.projectId === session.projectId
+                ? known
+                : (await liveSession.discover({ projectId: session.projectId, runwieldSessionId, ...selection }))[0];
+        if (!target) throw new Error("The selected running agent is no longer available.");
+        const local = [...this.operations.entries()].find(([, record]) => {
+            const owned = !record.remote && record.status === "running" && this.operationTarget(record);
+            return owned && liveSessionTargetKey(owned) === liveSessionTargetKey(target);
+        });
+        if (local) return this.getOperation(local[0]);
+        const { operationId } = target;
+        if (this.attachedOperations.has(operationId)) return this.getOperation(operationId);
+        const attachment = await liveSession.attach(target).catch((error) => {
+            this.knownTargets.get(runwieldSessionId)?.delete(operationId);
+            throw error;
+        });
+        if (this.closed || this.attachedOperations.has(operationId)) {
+            attachment.close();
+            return this.getOperation(operationId);
+        }
+        this.attachedOperations.set(operationId, attachment);
+        const prior = this.operations.get(operationId);
+        if (prior) prior.streamUnavailable = false;
+        const { snapshot } = attachment;
+        const interaction = snapshot.interactions[0];
+        this.registerRemoteOperation(
+            projectId,
+            runwieldSessionId,
+            {
+                operationId,
+                events: snapshot.events || [],
+                sessionInfo: snapshot.sessionInfo,
+                queuedMessages: snapshot.queuedMessages,
+                interaction: interaction?.request || null,
+                canRecordPlanReviewSubmission: interaction?.canRecordPlanReviewSubmission,
+                planReviewSegmentId: interaction?.planReviewSegmentId,
+            },
+            target,
+        );
+        void this.observeAttachedOperation(operationId, attachment);
+        return this.getOperation(operationId);
+    }
+
+    private async observeAttachedOperation(operationId: string, attachment: LiveSessionAttachment) {
+        try {
+            for await (const update of attachment.updates) {
+                const operation = this.operations.get(operationId);
+                if (!operation || operation.status !== "running") break;
+                if (update.type === "terminal") {
+                    this.setOperation(operationId, { ...operation, ...update.outcome });
+                    break;
+                }
+                const { event, interaction, contextUsage } = update;
+                if (contextUsage && operation.sessionInfo)
+                    operation.sessionInfo = { ...operation.sessionInfo, contextUsage };
+                if (event.type === "queued_message_changed") {
+                    operation.queuedMessages = (operation.queuedMessages || []).filter(
+                        ({ id }) => id !== event.message.id,
+                    );
+                    if (event.status === "queued") operation.queuedMessages.push(event.message);
+                }
+                if (interaction)
+                    this.registerRemoteInteraction(
+                        operationId,
+                        interaction.request,
+                        interaction.canRecordPlanReviewSubmission,
+                        interaction.planReviewSegmentId,
+                    );
+                if (event.type === "interaction_resolved" || event.type === "interaction_canceled") {
+                    this.clearLiveInteraction(operationId, event.interactionId);
+                }
+                this.appendOperationEvent(operationId, event);
+            }
+        } catch {
+            // A dropped stream does not prove the selected operation finished.
+            const operation = this.operations.get(operationId);
+            if (operation?.status === "running") {
+                const live = await readLiveOperation(attachment.snapshot.target.runwieldSessionId, operationId).catch(
+                    () => null,
+                );
+                if (live) {
+                    operation.streamUnavailable = true;
+                    this.registerRemoteOperation(
+                        operation.projectId,
+                        attachment.snapshot.target.runwieldSessionId,
+                        live,
+                        attachment.snapshot.target,
+                    );
+                } else
+                    this.setOperation(operationId, { ...operation, status: "unknown", error: "operation_not_running" });
+            }
+        } finally {
+            if (this.attachedOperations.get(operationId) === attachment) this.attachedOperations.delete(operationId);
+            attachment.close();
+        }
+    }
+
+    private registerRemoteOperation(
+        projectId: string,
+        runwieldSessionId: string,
+        live: LiveOperationSnapshot,
+        target?: LiveSessionTarget,
+    ) {
+        const { operationId } = live;
+        const prior = this.operations.get(operationId);
         this.setOperation(operationId, {
             status: "running",
             projectId,
             runwieldSessionId,
             remote: true,
-            generation,
+            streamUnavailable: prior?.streamUnavailable,
+            target: target ?? prior?.target,
+            runtimeSessionId: target?.runtimeSessionId ?? prior?.runtimeSessionId,
             events: live.events,
             sessionInfo: live.sessionInfo,
             queuedMessages: live.queuedMessages,
         });
         if (live.interaction) {
-            const interactionId = live.interaction.id;
-            this.registerInteraction(operationId, live.interaction, {
-                resolve: async (response) => {
-                    await this.watchRemoteNotifications(operationId, this.operations.get(operationId));
-                    await liveSession.read(runwieldSessionId, operationId, {
-                        action: "answer",
-                        inputSurface: "workspace",
-                        interactionId,
-                        response,
-                    });
-                },
-                reject: () => {
-                    void liveSession
-                        .read(runwieldSessionId, operationId, {
-                            action: "answer",
-                            inputSurface: "workspace",
-                            interactionId,
-                            response: { outcome: "canceled" },
-                        })
-                        .catch(() => {});
-                },
-            });
+            this.registerRemoteInteraction(
+                operationId,
+                live.interaction,
+                live.canRecordPlanReviewSubmission,
+                live.planReviewSegmentId,
+            );
+        } else if (prior?.liveInteraction) {
+            this.clearLiveInteraction(operationId, prior.liveInteraction.interactionId);
         }
-        return {
-            state,
-            generation,
-            operation: this.getOperation(operationId),
-            commandCatalogKey: activeCatalogKey(operationId, live.sessionInfo),
-        };
+    }
+
+    private registerRemoteInteraction(
+        operationId: string,
+        request: NonNullable<LiveOperationSnapshot["interaction"]>,
+        canRecord?: boolean,
+        planReviewSegmentId?: string,
+    ) {
+        const record = this.operations.get(operationId);
+        if (!record?.runwieldSessionId) return;
+        const interactionId = request.id;
+        record.canRecordPlanReviewSubmission = canRecord;
+        record.planReviewSegmentId = planReviewSegmentId;
+        this.registerInteraction(operationId, request, {
+            resolve: async (response) => {
+                const result = await this.sendRemoteCommand(record, operationId, {
+                    action: "answer",
+                    inputSurface: "workspace",
+                    interactionId,
+                    response,
+                });
+                if (!result.ok) throw new Error(result.error || "The selected question is no longer available.");
+            },
+            reject: () => {
+                void this.sendRemoteCommand(record, operationId, {
+                    action: "answer",
+                    inputSurface: "workspace",
+                    interactionId,
+                    response: { outcome: "canceled" },
+                }).catch(() => {});
+            },
+        });
+    }
+
+    private async sendRemoteCommand(
+        record: WorkspaceOperationRecord,
+        operationId: string,
+        command: LiveSessionCommand,
+    ) {
+        if (record.target) return liveSession.command(record.target, command);
+        await this.watchRemoteNotifications(operationId, record);
+        return liveSession.read(record.runwieldSessionId!, operationId, command);
+    }
+
+    private async refreshExactRemoteOperation(projectId: string, runwieldSessionId: string, operationId: string) {
+        this.requireSavedSession(projectId, runwieldSessionId);
+        const prior = this.operations.get(operationId);
+        if (prior && (prior.projectId !== projectId || prior.runwieldSessionId !== runwieldSessionId || !prior.remote))
+            return;
+        const live = await readLiveOperation(runwieldSessionId, operationId).catch(() => null);
+        if (live) this.registerRemoteOperation(projectId, runwieldSessionId, live);
+        else if (prior) this.setOperation(operationId, { ...prior, status: "unknown", error: "operation_not_running" });
+    }
+
+    /** Read the operation selected by a Plan review link. Do not look up another operation for the Session. */
+    async refreshPlanReviewOperation(operationId: string) {
+        const operation = this.operations.get(operationId);
+        if (operation?.remote && operation.runwieldSessionId && operation.status === "running") {
+            const live = await readLiveOperation(operation.runwieldSessionId, operationId).catch(() => null);
+            if (live) {
+                this.registerRemoteOperation(operation.projectId, operation.runwieldSessionId, live);
+            } else {
+                this.setOperation(operationId, { ...operation, status: "unknown", error: "operation_not_running" });
+            }
+        }
+        return this.getOperation(operationId);
     }
 
     async refreshOperation(operationId: string) {
         const operation = this.operations.get(operationId);
-        if (operation?.remote && operation.runwieldSessionId && operation.status === "running") {
-            const live = await this.liveSession(operation.projectId, operation.runwieldSessionId);
-            if (
-                live.operation?.operationId !== operationId &&
-                (live.state !== "active" || live.operation || live.generation !== operation.generation)
-            ) {
-                this.setOperation(operationId, {
-                    ...operation,
-                    status: live.state === "idle" || live.generation !== operation.generation ? "completed" : "unknown",
-                    liveInteraction: undefined,
-                    planReviewVersion: undefined,
-                    answer: null,
-                });
-            } else if (!live.operation) {
-                this.setOperation(operationId, {
-                    ...operation,
-                    liveInteraction: undefined,
-                    planReviewVersion: undefined,
-                    answer: null,
-                });
-            }
+        if (
+            operation?.remote &&
+            operation.runwieldSessionId &&
+            operation.status === "running" &&
+            !this.attachedOperations.has(operationId)
+        ) {
+            await this.refreshExactRemoteOperation(operation.projectId, operation.runwieldSessionId, operationId);
         }
         return this.getOperation(operationId);
     }
@@ -2853,31 +2600,40 @@ export class WorkspaceSessionContinuationService {
     getOperation(operationId: string) {
         const live = this.operations.get(operationId);
         const durable = this.store.getOperationReceipt(operationId);
-        const sessionInfo = live?.runtimeSessionId
-            ? projectLiveSessionInfo(this.runtime.getSessionSnapshot(live.runtimeSessionId))
-            : live?.sessionInfo || null;
+        const sessionInfo =
+            live?.runtimeSessionId && !live.remote
+                ? projectLiveSessionInfo(this.runtime.getSessionSnapshot(live.runtimeSessionId))
+                : live?.sessionInfo || null;
+        const target = live && this.operationTarget(live);
+        const selection = target
+            ? { operationId: target.operationId, runtimeSessionId: target.runtimeSessionId }
+            : undefined;
         if (!durable) {
             if (!live) return { operationId, status: "unknown", events: [] };
             const {
                 answer: _answer,
                 runtimeSessionId: _runtimeSessionId,
+                target: _target,
                 planReviewVersion: _planReviewVersion,
+                canRecordPlanReviewSubmission: _canRecordPlanReviewSubmission,
+                planReviewSegmentId: _planReviewSegmentId,
                 ...snapshot
             } = live;
             return {
                 operationId,
                 ...snapshot,
+                selection,
                 sessionInfo,
-                queuedMessages: live.runtimeSessionId
-                    ? this.runtime.getQueuedMessages(live.runtimeSessionId)
-                    : live.queuedMessages || [],
+                queuedMessages:
+                    live.runtimeSessionId && !live.remote
+                        ? this.runtime.getQueuedMessages(live.runtimeSessionId)
+                        : live.queuedMessages || [],
             };
         }
         if (!live && (durable.status === "accepted" || durable.status === "running")) {
             return {
                 operationId,
                 status: "unknown",
-                generation: durable.resultGeneration,
                 error: "operation_not_running",
                 events: [],
             };
@@ -2886,13 +2642,16 @@ export class WorkspaceSessionContinuationService {
             operationId,
             runwieldSessionId: live?.runwieldSessionId || durable.runwieldSessionId,
             status: durable.status,
-            generation: durable.resultGeneration,
+            selection,
+            remote: live?.remote,
+            streamUnavailable: live?.streamUnavailable,
             error: durable.errorMessage || durable.errorCode,
             events: live?.events || [],
             sessionInfo,
-            queuedMessages: live?.runtimeSessionId
-                ? this.runtime.getQueuedMessages(live.runtimeSessionId)
-                : live?.queuedMessages || [],
+            queuedMessages:
+                live?.runtimeSessionId && !live.remote
+                    ? this.runtime.getQueuedMessages(live.runtimeSessionId)
+                    : live?.queuedMessages || [],
             liveInteraction: live?.liveInteraction || null,
             pendingConfiguration: live?.pendingConfiguration || null,
             browserNotificationPolicy:

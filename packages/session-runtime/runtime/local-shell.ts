@@ -36,10 +36,7 @@ interface LocalShellResult {
 
 type RuntimeEventsDependency = Pick<RuntimeEvents, "emitSessionEvent">;
 type RuntimeLifecycleDependency = Pick<RuntimeLifecycle, "hasPendingProject">;
-type RuntimeManagedOperationsDependency = Pick<
-    RuntimeManagedOperations,
-    "currentCapability" | "hasPendingCreationProof" | "runManagedOperation"
->;
+type RuntimeManagedOperationsDependency = Pick<RuntimeManagedOperations, "currentCapability" | "runManagedOperation">;
 type RuntimeAgentSettingsDependency = Pick<RuntimeAgentSettings, "activateSessionAgent">;
 
 export class RuntimeLocalShell {
@@ -69,7 +66,7 @@ export class RuntimeLocalShell {
         if (!session) return { ok: false, exitCode: 1, output: "", error: "not_found" };
         const command = String(options?.command || "").trim();
         if (!command) return { ok: false, exitCode: 1, output: "", error: "empty_command" };
-        if (this.managedOperations.hasPendingCreationProof(sessionId) || this.lifecycle.hasPendingProject(sessionId)) {
+        if (this.lifecycle.hasPendingProject(sessionId)) {
             await this.settings.activateSessionAgent(session, { agentName: agentRegistry.ids.primary.ROUTER });
             return await this.runLocalShellCommand(sessionId, options);
         }
@@ -78,19 +75,15 @@ export class RuntimeLocalShell {
         if (managed && activeCapability) {
             return await this.runLocalShellCommandInSession(session, options, activeCapability);
         }
-        if (managed && !session.getRootSessionManager?.()) {
+        if (managed) {
             return await this.managedOperations.runManagedOperation(
                 sessionId,
                 {
                     name: "local_shell",
-                    options: { expectedGeneration: managed.generation ?? undefined },
                     activateAgent: false,
                 },
                 async ({ capability }) => await this.runLocalShellCommandInSession(session, options, capability),
             );
-        }
-        if (managed) {
-            return { ok: false, exitCode: 1, output: "", error: "managed_operation_in_progress" };
         }
         return await this.runLocalShellCommandInSession(session, options, null);
     }
@@ -103,7 +96,7 @@ export class RuntimeLocalShell {
         const sessionId = session.id;
         const command = String(options?.command || "").trim();
         let cwd = session.cwd;
-        if (session.getManagedMetadata() && !this.services.remotePersistence) {
+        if (session.getManagedMetadata()) {
             try {
                 cwd = await hostedCommandDirectory(this.services, session);
             } catch {

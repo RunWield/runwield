@@ -300,8 +300,8 @@ test("two Runtime Sessions own and close their MCP integrations independently", 
     });
 });
 
-test("managed Runtime dehydration retains MCP ownership until disposal without closing its sibling", async () => {
-    await withRuntimeCommandFixture("mcp-dehydration-", async (fixture) => {
+test("a settled managed turn retains MCP ownership until close without closing its sibling", async () => {
+    await withRuntimeCommandFixture("mcp-settled-turn-", async (fixture) => {
         const host = new SessionHost();
         const store = openFileSessionStore();
         const runtime = new SessionRuntime({
@@ -329,13 +329,9 @@ test("managed Runtime dehydration retains MCP ownership until disposal without c
             await secondSession.setMcpIntegration(second.integration);
             fixture.setModelMessages([fauxAssistantMessage(fauxText("Settled managed turn."))]);
             assertEquals((await runtime.promptSession(firstId, { initialRequest: "Finish this turn." })).ok, true);
-            assertEquals(
-                firstSession.getRootSessionManager(),
-                null,
-                "settled managed turn releases its hydrated manager",
-            );
-            assertEquals((await callFixtureTool(firstSession.getMcpRootTools()[0], "dehydrated-owner")).content, [
-                { type: "text", text: "fixture-result:dehydrated-owner" },
+            assert(firstSession.getRootSessionManager(), "A settled managed turn keeps its Session manager");
+            assertEquals((await callFixtureTool(firstSession.getMcpRootTools()[0], "settled-owner")).content, [
+                { type: "text", text: "fixture-result:settled-owner" },
             ]);
             await runtime.closeSession(firstId);
             assertStringIncludes((await readLog(first.logPath)).join("\n"), '"event":"shutdown"');

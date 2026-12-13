@@ -213,22 +213,14 @@ test(
                 const managed = runtime.getSessionSnapshot(sessionId)?.managed;
                 assert(managed);
                 await writeFile(join(projectRoot, "reader.md"), "# Remote reader evidence\n");
-                const proof = store.acquireSessionActivation({
-                    runwieldSessionId: managed.runwieldSessionId,
-                    projectId: managed.projectId,
-                    ownerInstanceId: "remote-artifact-reader-fixture",
-                    ownerProcessKind: "test",
+                const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
+                assert(segment);
+                store.registerSessionArtifact(segment, {
+                    kind: "prd",
+                    title: "Remote reader",
+                    path: "reader.md",
+                    registeredBy: "Ideator",
                 });
-                try {
-                    store.registerSessionArtifact(proof, {
-                        kind: "prd",
-                        title: "Remote reader",
-                        path: "reader.md",
-                        registeredBy: "Ideator",
-                    });
-                } finally {
-                    store.releaseUnchangedActivation(proof);
-                }
                 const view = await createChatView({
                     browser,
                     tui,

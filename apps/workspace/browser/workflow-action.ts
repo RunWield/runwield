@@ -3,8 +3,6 @@ type WorkflowActionRequest = {
     requestId: string;
     planId: string;
     action: string;
-    expectedGeneration?: number | null;
-    expectedCurrentSegmentId?: string | null;
     expectedRevision?: string | null;
     acceptResumeWarnings?: boolean;
 };
@@ -24,14 +22,19 @@ export async function submitWorkflowAction(
     url: string,
     request: WorkflowActionRequest,
 ): Promise<WorkflowActionResponse> {
-    const csrf = document.cookie.split("; ").find((value) => value.startsWith("rw_owner_csrf="))
-        ?.split("=").slice(1).join("=") || "";
+    const csrf =
+        document.cookie
+            .split("; ")
+            .find((value) => value.startsWith("rw_owner_csrf="))
+            ?.split("=")
+            .slice(1)
+            .join("=") || "";
     const response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json", "x-runwield-csrf": decodeURIComponent(csrf) },
         body: JSON.stringify(request),
     });
-    const payload = await response.json() as WorkflowActionResponse;
+    const payload = (await response.json()) as WorkflowActionResponse;
     if (payload.requiresConfirmation && !request.acceptResumeWarnings) {
         if (!globalThis.confirm(`${payload.resumeCheck?.warnings.join("\n") || payload.error}\n\nResume from hold?`)) {
             return { canceled: true };

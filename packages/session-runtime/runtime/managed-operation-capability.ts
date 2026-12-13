@@ -1,107 +1,84 @@
-import type { FileActivationProof, LocalFileSessionStore } from "@runwield/session-runtime/persistence";
+import type { LocalFileSessionStore, PlanReviewImages, RegisterSessionArtifactOptions } from "../persistence.ts";
+import type { HostedSession } from "../hosted-session.ts";
+import type { ManagedOperationCapability as Operation } from "../managed-operation.ts";
 import type { PlanAssociation } from "../plan-association.ts";
 
-interface ManagedOperationCapabilityOptions {
-    runtimeSessionId: string;
-    runwieldSessionId: string;
-    operationId: string;
-    proof: FileActivationProof;
-    sessionStore: LocalFileSessionStore;
-}
-
-export class ManagedOperationCapability {
+/** An operation can cancel its own work and save against its execution's selected transcript. */
+export class ManagedOperationCapability implements Operation {
     readonly runtimeSessionId: string;
     readonly runwieldSessionId: string;
-    readonly operationId: string;
-
-    constructor(options: ManagedOperationCapabilityOptions) {
-        this.runtimeSessionId = options.runtimeSessionId;
-        this.runwieldSessionId = options.runwieldSessionId;
-        this.operationId = options.operationId;
-        this.#proof = options.proof;
-        this.#sessionStore = options.sessionStore;
-    }
-
-    #proof: FileActivationProof;
-    readonly #sessionStore: LocalFileSessionStore;
+    readonly #abort = new AbortController();
     #settled = false;
-    readonly #abortController = new AbortController();
 
-    get proof() {
-        return this.#proof;
+    constructor(
+        private readonly execution: HostedSession,
+        private readonly store: LocalFileSessionStore,
+        readonly operationId: string,
+    ) {
+        this.runtimeSessionId = execution.id;
+        const session = execution.getManagedMetadata();
+        if (!session) throw new Error("Saved Session metadata is unavailable");
+        this.runwieldSessionId = session.runwieldSessionId;
     }
 
+    get signal() {
+        return this.#abort.signal;
+    }
     get settled() {
         return this.#settled;
     }
 
-    get signal() {
-        return this.#abortController.signal;
-    }
-
     cancel() {
-        this.assertLive();
-        this.#abortController.abort();
+        this.#abort.abort();
+    }
+    settle() {
+        this.#settled = true;
+    }
+    assertLive() {
+        if (this.#settled) throw new Error("The operation has finished");
     }
 
-    registerArtifact(options: import("@runwield/session-runtime/persistence").RegisterSessionArtifactOptions) {
+    #selectedTranscript() {
         this.assertLive();
-        return this.#sessionStore.registerSessionArtifact(this.#proof, options);
+        const managed = this.execution.getManagedMetadata();
+        const segment = this.store
+            .listSessionTranscriptSegments(this.runwieldSessionId)
+            .find((item) => item.segmentId === managed?.currentSegmentId && item.projectId === managed.projectId);
+        if (!segment) throw new Error("Selected Session transcript is unavailable");
+        return segment;
     }
 
-    recordLastPlanReview(
-        review: Pick<
-            import("@runwield/session-runtime/persistence").LastPlanReviewReference,
-            | "planId"
-            | "planName"
-            | "planningAgentName"
-            | "submission"
-            | "handledOperationId"
-            | "workspaceSubmission"
-            | "approvalImages"
-        >,
-    ) {
-        this.assertLive();
-        return this.#sessionStore.recordLastPlanReview(this.#proof, review);
+    registerArtifact(options: RegisterSessionArtifactOptions) {
+        return this.store.registerSessionArtifact(this.#selectedTranscript(), options);
+    }
+
+    recordLastPlanReview(review: Parameters<NonNullable<Operation["recordLastPlanReview"]>>[0]) {
+        const result = this.store.recordLastPlanReview(
+            this.#selectedTranscript(),
+            review,
+            this.execution.lastSavedPlanReview ?? undefined,
+        );
+        this.execution.lastSavedPlanReview = result;
+        return result;
     }
 
     getLastPlanReview() {
-        this.assertLive();
-        return this.#sessionStore.getLastPlanReview(this.runwieldSessionId, this.#proof.projectId);
+        return this.execution.lastSavedPlanReview;
     }
 
-    async readPlanReviewImages(source: import("@runwield/session-runtime/persistence").PlanReviewImages) {
-        this.assertLive();
+    async readPlanReviewImages(source: PlanReviewImages) {
         const { sessionImageAttachments } = await import("../image-attachments.ts");
         return sessionImageAttachments.readPlanReview(source, {
             runwieldSessionId: this.runwieldSessionId,
-            store: this.#sessionStore,
+            store: this.store,
         });
     }
 
     stagePlanAssociation(entry: PlanAssociation) {
-        this.assertLive();
-        return this.#sessionStore.stagePlanAssociation(this.#proof, entry);
+        return this.store.recordPlanAssociation(this.#selectedTranscript(), entry);
     }
 
     getCurrentSegmentKind() {
-        this.assertLive();
-        return this.#sessionStore.getCurrentSessionSegment(this.runwieldSessionId)?.kind || "session";
-    }
-
-    updateProof(proof: FileActivationProof) {
-        this.assertLive();
-        if (proof.runwieldSessionId !== this.runwieldSessionId || proof.operationId !== this.operationId) {
-            throw new Error("Managed operation proof does not match capability");
-        }
-        this.#proof = proof;
-    }
-
-    assertLive() {
-        if (this.#settled) throw new Error("Managed operation capability is settled");
-    }
-
-    settle() {
-        this.#settled = true;
+        return this.#selectedTranscript().kind;
     }
 }

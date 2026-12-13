@@ -310,15 +310,6 @@ export function attachTuiRuntimeAdapter({
             case RuntimeEventTypes.USAGE:
                 uiAPI.requestRender();
                 break;
-            case RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED:
-                uiAPI.setManagedSyncStatus?.({
-                    status: event.status,
-                    localGeneration: event.localGeneration,
-                    latestGeneration: event.latestGeneration,
-                    owningSurfaceKind: event.owningSurfaceKind,
-                    message: event.message,
-                });
-                break;
             case RuntimeEventTypes.SESSION_RENAMED:
                 setTerminalTitleForName(event.name);
                 uiAPI.requestRender();

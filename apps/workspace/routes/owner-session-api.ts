@@ -1,4 +1,3 @@
-import { SessionTurnInProgressError } from "@runwield/session-runtime";
 /** @module ui/workspace/routes/owner-session-api */
 
 import { ownerPlanContinuationApi } from "./owner-plan-continuation.ts";
@@ -100,7 +99,9 @@ interface SessionRequestBody {
     action?: JsonValue;
     agentName?: JsonValue;
     confirmed?: JsonValue;
-    expectedCurrentSegmentId?: JsonValue;
+    operationId?: JsonValue;
+    runtimeSessionId?: JsonValue;
+    selection?: JsonValue;
     expectedGeneration?: JsonValue;
     images?: JsonValue;
     model?: JsonValue;
@@ -134,10 +135,24 @@ function requireBoundedString(value: JsonValue | undefined, field: string, max: 
     return value;
 }
 
-function requireExpectedGeneration(value: JsonValue | undefined) {
-    const generation = Number(value);
-    if (!Number.isInteger(generation) || generation < 0) throw new Error("expectedGeneration is invalid.");
-    return generation;
+function readLegacyExpectedGeneration(value: JsonValue | undefined) {
+    // Older routes hashed the number after coercion. Ignore fields those routes would have rejected.
+    try {
+        const generation = Number(value);
+        return Number.isInteger(generation) && generation >= 0 ? generation : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function readLiveSelection(value: JsonValue | undefined) {
+    if (value === undefined) return undefined;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        throw new Error("Running agent selection is invalid.");
+    return {
+        operationId: requireBoundedString(value.operationId, "operationId", 128),
+        runtimeSessionId: requireBoundedString(value.runtimeSessionId, "runtimeSessionId", 128),
+    };
 }
 
 function readPageValue(value: string | null, field: string, fallback: number, max: number) {
@@ -199,16 +214,13 @@ export async function ownerSessionOptionsApi(ctx: SessionListContext) {
         const result = await ctx.state.sessionContinuation.listSessionOptions(ctx.params.projectId, sessionId);
         return ownerJson(result);
     } catch (error) {
-        return ownerErrorJson(error, error instanceof SessionTurnInProgressError ? 409 : 400);
+        return ownerErrorJson(error, 400);
     }
 }
 
 function committedPlanIdsForSession(session: OwnerSessionSummary, store: OwnerStoreState["store"], projectId: string) {
     const associations = store.listSessionPlanAssociations?.(session.runwieldSessionId, projectId) || [];
-    return associations
-        .filter((association) => association.committedGeneration !== null)
-        .map((association) => String(association.planId || ""))
-        .filter(Boolean);
+    return associations.map((association) => String(association.planId || "")).filter(Boolean);
 }
 
 async function listAllSessionsForFilter(
@@ -306,16 +318,7 @@ export async function ownerProjectSessionsApi(ctx: SessionListContext) {
 export async function ownerSessionArchiveApi(ctx: OwnerRouteContext<OwnerSessionState, SessionParams>) {
     try {
         requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
-        const body = await readJson(ctx.req);
-        if (body.confirmed !== undefined && typeof body.confirmed !== "boolean") {
-            throw new Error("confirmed must be a boolean.");
-        }
-        return ownerJson(
-            await ctx.state.sessionContinuation.archiveSession({
-                ...ctx.params,
-                confirmed: body.confirmed === true,
-            }),
-        );
+        return ownerJson(await ctx.state.sessionContinuation.archiveSession(ctx.params));
     } catch (error) {
         return ownerErrorJson(error, 409);
     }
@@ -348,43 +351,40 @@ export async function ownerSessionTimelineApi(ctx: SessionTimelineContext) {
         });
         return ownerJson({ ...safeTimelineResult(result), events: (result.events || []).map(safeEvent) });
     } catch (error) {
-        const message = sanitizeOwnerError(error);
-        return ownerJson({ error: message }, /reconcile|uncertain|disabled/.test(message) ? 503 : 409);
+        return ownerErrorJson(error, 409);
     }
 }
 
 export async function ownerSessionLiveApi(ctx: OwnerParamsContext<OwnerSessionState, SessionParams>) {
     try {
         requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
-        const result = await ctx.state.sessionContinuation.liveSession(
-            ctx.params.projectId,
-            ctx.params.runwieldSessionId,
+        return ownerJson(
+            await ctx.state.sessionContinuation.discoverSessionOperations(
+                ctx.params.projectId,
+                ctx.params.runwieldSessionId,
+            ),
         );
-        return ownerJson({
-            ...result,
-            operation: result.operation
-                ? { ...result.operation, events: result.operation.events.map(safeEvent) }
-                : null,
-        });
     } catch (error) {
         return ownerErrorJson(error, 404);
     }
 }
 
-export async function ownerSessionBootstrapApi(ctx: OwnerRouteContext<OwnerSessionState, SessionParams>) {
+export async function ownerSessionAttachApi(ctx: OwnerRouteContext<OwnerSessionState, SessionParams>) {
     try {
-        const body = await readJson(ctx.req);
         requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
-        const result = await ctx.state.sessionContinuation.bootstrap({
-            deviceId: ctx.state.ownerDevice?.deviceId || null,
-            projectId: ctx.params.projectId,
-            runwieldSessionId: ctx.params.runwieldSessionId,
-            requestId: requireBoundedString(body.requestId, "requestId", 128),
-        });
-        return ownerJson(result, 202);
+        const body = await readJson(ctx.req);
+        const selection = {
+            operationId: requireBoundedString(body.operationId, "operationId", 128),
+            runtimeSessionId: requireBoundedString(body.runtimeSessionId, "runtimeSessionId", 128),
+        };
+        const result = await ctx.state.sessionContinuation.attachSessionOperation(
+            ctx.params.projectId,
+            ctx.params.runwieldSessionId,
+            selection,
+        );
+        return ownerJson({ ...result, events: result.events.map(safeEvent) });
     } catch (error) {
-        const message = sanitizeOwnerError(error);
-        return ownerJson({ error: message }, /not enabled|epoch|uncertain|reconcile/.test(message) ? 503 : 409);
+        return ownerErrorJson(error, 404);
     }
 }
 
@@ -416,12 +416,7 @@ export async function ownerSessionCreateApi(ctx: OwnerRouteContext<OwnerSessionS
         return ownerJson(result, 202);
     } catch (error) {
         const message = sanitizeOwnerError(error);
-        const status =
-            error instanceof ImageSubmissionValidationError
-                ? 422
-                : /not enabled|epoch|uncertain|reconcile/.test(message)
-                  ? 503
-                  : 409;
+        const status = error instanceof ImageSubmissionValidationError ? 422 : 409;
         return ownerJson({ error: message }, status);
     }
 }
@@ -435,22 +430,21 @@ export async function ownerSessionContinuationStartApi(ctx: OwnerRouteContext<Ow
             projectId: ctx.params.projectId,
             runwieldSessionId: ctx.params.runwieldSessionId,
             requestId: requireBoundedString(body.requestId, "requestId", 128),
-            expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
+            legacyExpectedGeneration: readLegacyExpectedGeneration(body.expectedGeneration),
+            agentName: readOptionalBoundedString(body, "agentName", 128),
+            model: readOptionalBoundedString(body, "model", 300),
+            provider: readOptionalBoundedString(body, "provider", 128),
+            thinkingLevel: readOptionalBoundedString(body, "thinkingLevel", 32),
             text:
                 typeof body.text === "string" && body.text.length === 0
                     ? " "
                     : requireBoundedString(body.text, "text", 32_000),
             images: readSubmittedImages(body.images),
         });
-        return ownerJson(result, 202);
+        return ownerJson({ ...result, ...("events" in result && { events: result.events.map(safeEvent) }) }, 202);
     } catch (error) {
         const message = sanitizeOwnerError(error);
-        const status =
-            error instanceof ImageSubmissionValidationError
-                ? 422
-                : /not enabled|epoch|uncertain|reconcile/.test(message)
-                  ? 503
-                  : 409;
+        const status = error instanceof ImageSubmissionValidationError ? 422 : 409;
         return ownerJson({ error: message }, status);
     }
 }
@@ -464,12 +458,12 @@ export async function ownerSessionPlanReviewApi(ctx: OwnerRouteContext<OwnerSess
             projectId: ctx.params.projectId,
             runwieldSessionId: ctx.params.runwieldSessionId,
             requestId: requireBoundedString(body.requestId, "requestId", 128),
-            expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
+            legacyExpectedGeneration: readLegacyExpectedGeneration(body.expectedGeneration),
         });
         return ownerJson(result, result.kind === "starting" ? 202 : 200);
     } catch (error) {
         const message = sanitizeOwnerError(error);
-        return ownerJson({ error: message }, /not enabled|epoch|uncertain|reconcile/.test(message) ? 503 : 409);
+        return ownerJson({ error: message }, 409);
     }
 }
 
@@ -494,7 +488,7 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
             action: readOptionalBoundedString(body, "action", 32) || "run",
             projectId: ctx.params.projectId,
             runwieldSessionId: ctx.params.runwieldSessionId,
-            expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
+            legacyExpectedGeneration: readLegacyExpectedGeneration(body.expectedGeneration),
             planName: plan.planName,
             planContent: plan.body,
             triageMeta: { planId: plan.planId, status: plan.status },
@@ -503,7 +497,7 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
         return ownerJson(result, 202);
     } catch (error) {
         const message = sanitizeOwnerError(error);
-        return ownerJson({ error: message }, /busy|generation|not found|requires/.test(message) ? 409 : 503);
+        return ownerJson({ error: message }, /not found|requires|refresh/i.test(message) ? 409 : 503);
     }
 }
 
@@ -514,7 +508,8 @@ export async function ownerSessionConfigureApi(ctx: OwnerRouteContext<OwnerSessi
         const result = await ctx.state.sessionContinuation.configureSession({
             projectId: ctx.params.projectId,
             runwieldSessionId: ctx.params.runwieldSessionId,
-            expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
+            operationId: requireBoundedString(body.operationId, "operationId", 128),
+            selection: readLiveSelection(body.selection),
             agentName: readOptionalBoundedString(body, "agentName", 128),
             model: readOptionalBoundedString(body, "model", 300),
             provider: readOptionalBoundedString(body, "provider", 128),
@@ -523,27 +518,7 @@ export async function ownerSessionConfigureApi(ctx: OwnerRouteContext<OwnerSessi
         return ownerJson(result, 202);
     } catch (error) {
         const message = sanitizeOwnerError(error);
-        return ownerJson({ error: message }, /busy|generation|not available|not supported/.test(message) ? 409 : 503);
-    }
-}
-
-export async function ownerSessionForceRecoverApi(ctx: OwnerRouteContext<OwnerSessionState, SessionParams>) {
-    try {
-        const body = await readJson(ctx.req);
-        requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
-        const result = await ctx.state.sessionContinuation.forceRecoverSessionControl({
-            projectId: ctx.params.projectId,
-            runwieldSessionId: ctx.params.runwieldSessionId,
-            expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
-            expectedCurrentSegmentId:
-                typeof body.expectedCurrentSegmentId === "string"
-                    ? requireBoundedString(body.expectedCurrentSegmentId, "expectedCurrentSegmentId", 128)
-                    : null,
-        });
-        return ownerJson({ status: "recovered", generation: result.generation?.generation ?? null });
-    } catch (error) {
-        const message = sanitizeOwnerError(error);
-        return ownerJson({ error: message }, /still renewing|not available/.test(message) ? 409 : 503);
+        return ownerJson({ error: message }, 409);
     }
 }
 
@@ -563,6 +538,7 @@ export async function ownerSessionInteractionAnswerApi(ctx: OwnerRouteContext<Ow
             requestId: requireBoundedString(body.requestId, "requestId", 128),
             response: body.response,
             requirePlanDocumentRevision: true,
+            selection: readLiveSelection(body.selection),
         });
         return ownerJson(
             result,
@@ -580,6 +556,7 @@ export async function ownerSessionSteerApi(ctx: OwnerRouteContext<OwnerSessionSt
         const result = await ctx.state.sessionContinuation.steerOperation({
             projectId: ctx.params.projectId,
             operationId: ctx.params.operationId,
+            selection: readLiveSelection(body.selection),
             requestId: requireBoundedString(body.requestId, "requestId", 128),
             text: body.text ? requireBoundedString(body.text, "text", 32_000) : "",
             images: readSubmittedImages(body.images),
@@ -590,17 +567,25 @@ export async function ownerSessionSteerApi(ctx: OwnerRouteContext<OwnerSessionSt
     }
 }
 
-export async function ownerSessionOperationCancelApi(ctx: OwnerParamsContext<SessionServiceState, OperationParams>) {
+export async function ownerSessionOperationCancelApi(ctx: OwnerRouteContext<SessionServiceState, OperationParams>) {
     try {
-        const result = await ctx.state.sessionContinuation.cancelOperation({ operationId: ctx.params.operationId });
+        const body = await readJson(ctx.req);
+        const result = await ctx.state.sessionContinuation.cancelOperation({
+            operationId: ctx.params.operationId,
+            selection: readLiveSelection(body.selection),
+        });
         return ownerJson(result, 202);
     } catch (error) {
         return ownerErrorJson(error, 409);
     }
 }
 
-export async function ownerSessionOperationStatusApi(ctx: OwnerParamsContext<SessionServiceState, OperationParams>) {
-    const result = await ctx.state.sessionContinuation.refreshOperation(ctx.params.operationId);
+export async function ownerSessionOperationStatusApi(ctx: OwnerRouteContext<SessionServiceState, OperationParams>) {
+    const service = ctx.state.sessionContinuation;
+    const result =
+        new URL(ctx.req.url).searchParams.get("view") === "plan-review"
+            ? await service.refreshPlanReviewOperation(ctx.params.operationId)
+            : await service.refreshOperation(ctx.params.operationId);
     return ownerJson({ ...result, events: (result.events || []).map(safeEvent) });
 }
 
@@ -663,7 +648,7 @@ export function ownerSessionOperationStreamApi(ctx: OwnerRouteContext<SessionStr
             const stop = service.subscribeOperationChanges(operationId, (status) => {
                 if (closed) return;
                 dirty = true;
-                if (["completed", "failed", "unknown"].includes(status)) {
+                if (["completed", "canceled", "failed", "unknown"].includes(status)) {
                     terminal = true;
                     finalResult = service.getOperation(operationId);
                     unsubscribe();

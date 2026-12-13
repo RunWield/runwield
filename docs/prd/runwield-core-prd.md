@@ -130,7 +130,7 @@ Disabled or unknown commands fail visibly. A fully typed `/load-plan <plan>` ope
 Completion suggests partial names from the active Session's Project. The Agent receives Background Task results as
 information, preserving the unsent draft and the active specialist. These results never run as commands.
 
-**Requirement: Restore complete saved conversation history.** Resuming a Session renders its committed history in
+**Requirement: Restore complete saved conversation history.** Resuming a Session renders its saved history in
 order through the final saved message, once per event, across any number of replay pages. Replay shows the transcript
 without running saved requests or tools. Each Session's replay delivers only its own history.
 
@@ -1922,11 +1922,10 @@ RunWield includes the bundled package without a separate public Skills installat
 instructions when invoked and reach the active model with the current Agent's instructions and tools. The saved
 expansion stays available through follow-ups, compaction, and resume. Prompt Templates display rendered content; Skills
 display their compact invocation. Built-in command names take precedence on every surface.
-TUI, ACP, desktop, and Workspace use the same discovery and selection. For a saved Session, Core checks the
-current execution checkout against its Project and uses the same checkout for listing and invocation. A named
-turn uses the generation admitted by the Session writer. Managed SSH also verifies the personal resource roots.
-A second surface uses the active writer's catalog when available. If it cannot reach the writer, it asks the user to
-retry and preserves their draft until the writer settles. Workspace checks current options on each slash submission.
+TUI, ACP, and Workspace use the same discovery and selection. The proposed desktop client will use the same contract.
+Core checks the execution's selected checkout against its Project and uses that checkout for listing and invocation.
+An existing execution keeps its own command context when another execution saves or rolls over. Explicit reopen reads
+saved context. Managed SSH also verifies the personal resource roots.
 After verified publication releases the execution checkout, named invocations use the admitted primary checkout
 while the original attempt's delivery remains verified on its target.
 
@@ -2028,19 +2027,12 @@ server-supported absolute arguments for deliberate laptop-checkout access.
 - Given a project `.agents` Skill, the catalog selects it before home skills; a project `.wld` Skill can replace a
   bundled one.
 - Given a Skill or Prompt Template invocation, its full expansion reaches the model and survives follow-up and resume.
-- Given different definitions of the same command in the primary and execution checkouts, a saved Session lists and
-  runs the execution checkout's definition. While a writer is active, its selected checkout governs the catalog.
-  A second Workspace surface asks the active writer for command names and descriptions. If the writer cannot
-  respond, the surface reports the Session is busy and refreshes after settlement. If the selected path now belongs
-  to another Project, Core refuses its commands on native and SSH surfaces. If another Git worktree takes the
-  original path and branch, the local writer and dormant Session refuse the replacement's commands.
-- Given another surface changes or clears the committed execution workflow without replacing the Session segment,
-  a dormant surface lists and runs commands from the newly selected checkout. An open terminal refreshes its
-  command suggestions and checks a submitted command against the current checkout.
-- Given another writer changes the saved Session after command expansion and before the laptop admits the turn,
-  Core preserves the submitted draft and saves no turn. Retrying uses the newly committed checkout and command.
-- Given a new committed Session segment without saved execution ownership, the previous segment's execution
-  checkout does not supply commands for the new segment.
+- Given different definitions of the same command in the primary and execution checkouts, each execution lists and runs
+  the definition from its selected checkout. Another execution's saves or rollover do not change that selection.
+- Given a selected checkout that now belongs to another Project, or a replacement worktree at the same path and branch,
+  Core refuses its commands. An older conversation view alone does not block submission.
+- Given a new segment without saved execution ownership, the previous segment's execution checkout does not supply its
+  commands.
 - Given verified publication removed the execution checkout, the same Session lists and runs commands from the
   admitted primary checkout. This applies when the execution has its own transcript segment and when the planning
   segment recorded the execution checkout. An older Session that only recorded the worktree attempt can still use
@@ -2478,17 +2470,12 @@ Open product questions:
 
 ### Session continuity
 
-**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) replaces exclusive Session
-writer admission and automatic cross-surface synchronization with warning-only concurrency. It also requires ACP
-work to survive client disconnects. The requirements below describe the existing baseline until implementation
-reconciles them with that proposal.
-
 **Scope and maturity:** Current shared Session baseline; reliable end-to-end continuation remains required wherever gaps
 exist. Remote history, images, workflow context, segment rollover, and connected resume use laptop authority. Offline
 history is separate from local-client continuation. [Remote connection](#remote-connection) owns the tested matrix and
 browser transport; that transport does not change Session continuity or review decisions.
 
-Runtime boundaries are in [ADR-010](../adr/010-session-runtime-sibling-adapters-and-acp.md); storage and synchronization are in [ADR-014](../adr/014-file-authoritative-session-bundles.md).
+Runtime boundaries are in [ADR-010](../adr/010-session-runtime-sibling-adapters-and-acp.md); file storage is in [ADR-014](../adr/014-file-authoritative-session-bundles.md).
 
 **Session continuity after a move.** After copying a saved Project and opening its matching folder,
 users can find their saved conversations, including standalone Sessions, transcripts, attachments, and Sessions
@@ -2497,11 +2484,35 @@ even when a running Agent or an unfinished Git operation cannot resume. Register
 controls browser visibility. Local Sessions stay available independently. See
 [moving a saved Project to another machine](#moving-a-saved-project-to-another-machine).
 
-**Requirement: Continue the same saved work across clients.** Users work with several independent Sessions through
-the TUI, ACP, and Workspace. Each Session keeps its project, conversation, selected Agent and model, and workflow
-context. Starting, loading, sending, canceling, and reviewing history behave the same on every client. The same
-developer can leave an idle TUI open, continue from a phone, and return to the new conversation; an open screen is a
-view of the Session.
+**Requirement: Reopen saved Sessions and choose which agent to use.** TUI, ACP, and Workspace can reopen the same
+saved conversation, with its Project, history, Agent and model selection, and workflow context. Reopening or explicitly
+reloading reads saved history. An open view does not automatically follow changes saved by another agent.
+
+**Requirement: Allow independent work with a warning when busy state is known.** Two or more agents can use the same
+saved Session ID at the same time. Each keeps its own conversation context, selected transcript segment, working
+directory, and pending questions. Another agent's saves or rollover do not invalidate that context. A start uses the same
+Session ID even if its view is older. When RunWield already knows another agent is busy, it warns and proceeds without
+confirmation. Unknown busy state does not require discovery before starting. Session concurrency alone does not cause
+refusal, waiting, forced reload, a new saved Session, redirection to an existing agent, or a recovery step.
+
+Concurrent agents can make conflicting file changes or overwrite a concurrent transcript rewrite or metadata save.
+RunWield does not merge their contexts, reconcile their saves, or promise a total order. Actual storage failures still
+report an error. Project access, Plan revisions and approvals, and publication checks continue to apply. Older saved
+Sessions keep their IDs, transcripts, artifacts, associations, reviews, and archive state. Older versions of RunWield
+may not read or write metadata after conversion.
+
+**Requirement: Target live actions explicitly.** Supported clients can choose a reachable agent to receive current
+activity, answer its pending question, steer, or stop it. More than one client can connect. Starting independent work
+never connects to another agent automatically. Live connection details are in
+[Workspace Browser Sessions](runwield-workspace-prd.md#browser-sessions) and [ACP Session access](runwield-acp-protocol-prd.md#acp-session-access).
+
+**Concurrency acceptance scenarios:**
+
+- While one agent works, a second agent starts work against the same saved ID before the first finishes. Known busy
+  state causes an advisory warning. An older open agent can continue without refreshing, including after the other
+  agent rolls over to a successor segment.
+- Opening saved history needs no running agent. Choosing a live agent reaches only that execution. If the execution
+  ends, the client reports unavailability and does not start replacement work.
 
 Required outcomes:
 
@@ -2509,7 +2520,7 @@ Required outcomes:
 - the planning Session chooser labels each Session with its title, or its first meaningful user message, and lists
   Sessions that have one of them; selecting a label continues that Session even when two labels match;
 - the owner reopens and continues saved Sessions directly, with local use independent of Workspace registration;
-- open surfaces update when another surface saves work, and unsent drafts stay;
+- explicit reopen reads current saved history, and unsent Workspace drafts survive refresh;
 - a long conversation or a completed Plan accepts the next user message;
 - a retried submission after a connection failure runs once;
 - automatic workflow and repair handoffs keep the original request as context, without repeating it as a new user
@@ -2527,12 +2538,12 @@ Required outcomes:
 Session history as opening its folder directly. When a nested folder is a Project in its own right, its Sessions
 remain separate from those of the parent Project.
 
-**Requirement: Export or share the complete Session.** `/export` writes every committed Session Transcript Segment in
+**Requirement: Export or share the complete Session.** `/export` writes every saved Session Transcript Segment in
 order, with Session identity, name, project path, timestamps, artifacts, and Plan Associations. HTML is a self-contained
 RunWield page with segment headings, Markdown messages, expandable tools, and collapsed thinking. JSON preserves each
 segment's raw entries in a versioned `runwield.session-export` document. `.jsonl` export is retired; the command points
-to `.json` instead. Reads verify all segment evidence and do not change the Session. During a turn, they include only
-committed history. A new empty Session can export without creating a saved Session.
+to `.json` instead. Reads do not change the Session. During a turn, they include saved entries and omit unsaved
+live output. A new empty Session can export without creating a saved Session.
 
 HTML escapes transcript HTML and does not load transcript resources automatically. Markdown images become links;
 links allow only HTTP, HTTPS, and mailto destinations without ASCII controls or spaces. Given an assistant message
@@ -2555,7 +2566,7 @@ in another root's Session directory remains rejected.
 Remote history stays laptop-owned but is not offered in local TUI `/resume`, ACP Session lists, Workspace project scans,
 or `/load-plan`. A connected remote `/resume` requires the exact authenticated host identity. A Git Project directory
 can move when trusted inspection matches its previously retained Project, repository, checkout, execution-account
-home and laptop personal-owner identity. This preserves the Session namespace and native writer lock while using the
+home and laptop personal-owner identity. This preserves the Session namespace while using the
 current remote cwd. Retain that identity while the original root is authorized, including Guide conversations without
 a laptop Plan owner. Never infer missing historical identity after the original path disappears. Legacy and non-Git
 Sessions without retained identity require the exact [remote project locator](#project-context-and-initialization).
@@ -2565,17 +2576,14 @@ starting validation, repair, or publication before the user chooses. It never re
 
 `wld remote <target>` connects without choosing a saved Session. `wld remote sessions` is a laptop-only read-only
 history command. It lists saved remote Sessions by target, title, and last update without SSH. Selection replays
-committed history in the normal TUI transcript renderer with no composer and no Session Writer Lock. One footer names
+saved history in the normal TUI transcript renderer with no composer. One footer names
 the target and says to connect with `wld remote <target>`, then use `/resume`. Reading remains possible with the host
-offline. Opening the remote TUI alone creates no bundle, catalog record, transcript, writer lock, or writer owner; the
+offline. Opening the remote TUI alone creates no bundle, catalog record, or transcript; the
 first message creates laptop-owned history and is saved before the model request starts.
 
-**Requirement: Use current saved settings across remote connections.**
-
-Each new managed operation reads fresh laptop evidence under writer authority. An idle terminal must not replace newer
-saved Agent, model, or thinking settings with its older snapshot. An explicit new selection for the current operation
-applies after hydration and retains the same Session ID. A lost admission reply is cancelled by its request identity,
-not retried as a second creation or turn; uncertainty must not leave an idle writer held.
+**Requirement: Read saved settings on explicit open.** A remote execution hydrates from laptop data when it opens or
+resumes a Session. The execution then keeps its own Agent, model, thinking settings, and selected segment across turns.
+Another connection does not force a reload or change the running execution's context.
 
 **Requirement: Paste laptop clipboard images with stable Session references.**
 
@@ -2590,63 +2598,46 @@ remote project.
 - Given an empty remote composer, connection and exit without a message leave no saved Session. The first message
   creates history on the laptop before the provider request.
 - Given a saved remote conversation with the host offline, `wld remote sessions` renders the saved transcript without a
-  composer, SSH, or a writer lock, and its footer gives the target and reconnect instructions.
+  composer or SSH, and its footer gives the target and reconnect instructions.
 - Given a reconnected target, `/resume` offers only its matching Sessions. Continuing appends to the same Session with
   saved Agent and model context, without a laptop clone or repetition of earlier model requests, tools, or remote edits.
 - Given a saved managed Git conversation with retained identity, renaming its remote Project and reconnecting offers
-  the same Session. A competing writer cannot acquire that Session until its current operation settles. A different
-  host, personal owner, Project, repository or checkout cannot list or continue it.
+  the same Session. A different host, personal owner, Project, repository or checkout cannot list or continue it.
 - Given a legacy conversation with no retained identity, moving its remote directory does not authorize history at the
   new path. The transcript remains available offline; reconnecting to its original authorized path remains supported.
 - Given a saved remote Session, local TUI, ACP, Workspace, and `/load-plan` lists omit it and do not inspect its root as
   a laptop directory.
 - Given an image in the macOS laptop clipboard, Ctrl+V in the remote TUI reads that current image. Submission sends its
   bytes to the laptop provider and saves stable attachment references for history and resume.
-- Given an idle remote terminal and newer Agent, model, or thinking settings saved by another connection, the next
-  operation uses the fresh saved settings unless the user explicitly selects a new value for that operation.
-- Given a lost create/begin reply, cancellation of that admission releases any acquired writer without repeating the
-  turn or creating a second Session.
+- Given two remote executions for one saved Session, both can work before either settles. Explicit `/resume` loads saved
+  settings and context; no save from another connection replaces an already-open context.
 
 #### Laptop-owned remote Session saves
 
-**Scope and maturity:** The registered-bundle save contract serves remote conversation and delivery workflows, including
-artifact registration, Plan Associations, review references, saved-record reads, and segment rollover. A successor starts
-under a fresh operation without releasing the laptop’s native writer lock; stale predecessor requests are refused.
-[Remote connection](#remote-connection) owns matrix qualification; the
-[qualification record](https://github.com/RunWield/runwield/blob/45b2519efcd0b3f96f299a6c3efb572fc835fbff/docs/plans/remote-ssh-development/manual-qa.md) separates automated save faults from live journeys.
+**Scope and maturity:** Current remote transcript and metadata saves, including artifacts, Plan Associations, review
+references, and segment rollover. [Remote connection](#remote-connection) owns matrix qualification.
 
-**Requirement: A remote append returns only after its exact bytes are saved on the laptop.**
+**Requirement: A remote append returns only after its exact bytes are saved on the laptop.** Pi uses an in-memory
+manager on the execution host and does not create a remote transcript file. An authenticated laptop save channel binds
+one execution to its selected transcript. The laptop writes and synchronizes each accepted append before acknowledging
+it. The acknowledgement describes that request's bytes; it makes no claim about the whole file after a concurrent save.
+The personal mount is separate from this save path. Session attachments stay on the laptop; vision reads receive bytes
+and stable references without a connection-specific path.
 
-The save bridge operates on registered laptop-owned Session bundles. Remote Pi hydrates validated laptop evidence into
-an in-memory manager and creates no transcript file. Each entry waits for authenticated write-and-sync acknowledgement
-under the laptop's native Session Writer Lock. Neither a mounted personal directory nor a mounted lock grants writer
-access. Model, tool, workflow, and generation-publication work cannot use an unsaved record as authorization. Session
-attachments stay on the laptop; vision reads receive bytes and stable references without a connection-specific path.
-
-**Requirement: Recover save uncertainty without repeating external work.**
-
-A save fault remains sticky for the operation, including swallowed recorder errors. A late reply cannot restore health.
-Identical request retries do not duplicate entries; conflicting or stale requests are refused. Recovery discards remote
-memory and reconciles laptop evidence under the existing lock. It retains complete saved entries, handles an interrupted
-final append or migration from exact evidence, and never replays a model request, tool call, or external effect.
-Rollover retains laptop ownership while committing predecessor evidence and successor lineage. The writer must authorize
-the rollover before it can change the transcript or settle the lock.
+**Requirement: Report save failure without repeating work.** A save fault stops dependent progress, even if a recorder
+catches the error. A late reply does not clear the fault. Identical retries on the same channel use the request receipt;
+conflicting requests are refused. A fresh open reads the saved laptop evidence without repeating model requests, tool
+calls, or external effects. RunWield does not fall back to a transcript on the execution host.
 
 **Acceptance scenarios:**
 
-- Given an acknowledgement held after disk synchronization, the append and dependent model, tool, or workflow action
-  remain blocked until that acknowledgement arrives.
-- Given a caught metadata-save error or a timed-out save, later reads, writes, model calls, tools, and publication
-  remain stopped for that manager. A fresh operation hydrates only laptop evidence, without repeating the earlier
-  effect or overwriting newer saved history on reconnect.
-- Given a duplicate request, the saved bytes do not change; conflicting content or an old operation cannot alter a
-  successor. A rejected writer proof cannot release the current writer. A second OS process cannot acquire its held lock.
-- Given a saved attachment and a fresh remote manager, vision reads use laptop bytes without a remote Session path;
-  project-relative image reads still use the remote project.
-- Given a remote Plan review, its artifact, Plan Association, and last-review reference are saved on the laptop. A fresh
-  runtime reads those records, including records saved by another laptop operation.
-- Given an execution or semantic-repair rollover, the successor is saved in the remote project's laptop Session
-  directory with identity, continuation, and lineage. Resume selects that successor; history includes sealed segments.
+- Given a held save acknowledgement, dependent work waits for that acknowledgement. Given a save error or timeout,
+  dependent work stops and the client reports the error.
+- Given the same save request twice on one channel, the laptop does not append the same bytes twice.
+- Given a saved attachment or review image, a fresh authorized remote runtime reads the original bytes from the laptop.
+  Project-relative image reads still use the remote Project.
+- Given one execution rolls over, its next writes go to its successor. A concurrent execution can still save to its
+  predecessor. A later open selects the manifest's default segment, and history reads the saved segments in order.
 
 **Qualification records:** The [Remote SSH manual QA record](https://github.com/RunWield/runwield/blob/45b2519efcd0b3f96f299a6c3efb572fc835fbff/docs/plans/remote-ssh-development/manual-qa.md) retains
 conversation, image, save-bridge, workflow, and recovery evidence with original build IDs and provider limits. These
@@ -2655,7 +2646,7 @@ records do not extend the [qualified matrix](#remote-connection) or claim power-
 
 **Acceptance scenario: Choose a planning Session by its title.**
 
-When a Plan has multiple resumable planning Sessions, `/load-plan` shows their titles from committed history. An unnamed
+When a Plan has multiple resumable planning Sessions, `/load-plan` shows their titles from saved history. An unnamed
 Session shows its first meaningful user message instead. A Session with neither is omitted. Selecting a label continues
 the corresponding Session, even when two labels are the same.
 
@@ -2665,7 +2656,8 @@ Archive is a current, reversible Session state shared by ACP and Workspace. It h
 and TUI resume lists, not from its associated Plans. Archive and Unarchive preserve the stable Session ID, every Session
 Transcript Segment, Plan Associations, and Plan and workflow state. Older Sessions without archive metadata remain
 active. Direct links and explicit loading remain usable; opening or continuing an archived Session does not silently
-unarchive it. Workspace Project settings provides the recovery surface through
+unarchive it. Archive and Unarchive do not cancel or wait for agents, and do not change their live connections. Use
+explicit Stop to stop a selected agent. Workspace Project settings offers
 [Archived Sessions](runwield-workspace-prd.md#project-access-and-navigation).
 
 **Requirement: Explain OS resource failures.** Each CLI command runs under a supervisor. When the working runtime
@@ -3247,7 +3239,7 @@ not raw local IDs. Only model usage, finished executions, finished tool calls, v
 rounds, confirmed publication, and abandoned-workflow observations are exported. Legacy rows, context, command, tool
 exposure, latency samples, paths, names, prompts, and free text are excluded. Each call runs in a Worker, stopped at 30
 seconds. Throws, malformed results, hangs, and worker exits become Unconfirmed. Shutdown terminates calls and waits at
-most about two seconds without holding a Session writer lock. This is failure isolation, not a security sandbox.
+most about two seconds. This is failure isolation, not a security sandbox.
 
 **Acceptance scenarios:**
 
@@ -3298,7 +3290,7 @@ collaboration and broader code-intelligence improvements are separate follow-up 
 - [Portable Project storage](../adr/019-home-project-state-and-launch-mode-ownership.md) and
   [execution state](../adr/016-project-runtime-state-under-wld-internal.md)
 - [ACP compatibility](runwield-acp-protocol-prd.md) and [implementation details](../acp-implementation-details.md)
-- [Workspace requirements](runwield-workspace-prd.md) and
+- [Workspace continuity requirements](runwield-workspace-prd.md#tui-and-phone-continuity) and the archived
   [continuation readiness Plan](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/archived/workspace-session-continuation-readiness.md)
 
 ## Success Metrics
