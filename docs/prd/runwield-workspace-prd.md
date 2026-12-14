@@ -540,109 +540,40 @@ report never changes history.
 
 **Scope and maturity:** Current.
 
-**Requirement: Confirm home and system Project roots.**
+**Requirement: Manage which Projects appear in Workspace.** Users can add, relink, disable, reactivate, or
+remove Projects. New Projects start active. Project settings remain available even if the folder is missing
+or the Project is inactive.
 
-Add and relink inspect the submitted root on the server using Core's
-[exact directory policy](runwield-core-prd.md#project-context-and-initialization). A classified root requires explicit
-Continue/Quit consent before the registration transaction writes Project records or root evidence. The server returns
-HTTP 409 `directory_confirmation_required` with warning text and an opaque acknowledgement bound to the submitted and
-canonical root. Retry rechecks that binding. Responses do not disclose the server home or resolved absolute paths.
+For each enabled Project, users can browse Plans, Sessions, and documents, search Project knowledge, and
+check Project health. Workspace lists only registered Projects.
+Disabling or removing a Project stops Workspace access to its content and removes it from search. Files,
+branches, worktrees, Plans, Work Records, and Session history stay intact.
 
-Both forms use the same accessible modal, initially focused on Quit, with keyboard containment, Escape dismissal, and
-focus return. Quit keeps the entered form values and makes no registration change. Pending requests prevent duplicate
-submission. Ordinary roots retain their existing one-request success contract. Existing Projects are not revoked.
+**Requirement: Confirm sensitive folders.** Before adding or relinking a Project to a home folder, filesystem
+root, or system folder covered by [Core’s directory policy](runwield-core-prd.md#project-context-and-initialization),
+Workspace asks for explicit confirmation without revealing private server paths. Consent applies only to the
+selected folder. Canceling leaves the Project unchanged and keeps the user’s entries.
 
-**Acceptance scenarios:**
+**Requirement: Explain failed changes.** If a Project action fails, Workspace explains what went wrong, keeps
+the user’s entries, and lets them try again.
 
-- Given an exact server home or a symlink to a listed root, add or relink returns confirmation-required with no writes.
-  Continue registers or relinks once; Quit or Escape keeps the form and existing Project unchanged.
-- Given a changed submitted root or retargeted symlink, an earlier acknowledgement cannot authorize the new target.
-  Existing authentication, request-forgery protection, deduplication, and retarget conflicts still apply.
-- Given an ordinary descendant of a listed root, add and relink need no folder acknowledgement.
+**Requirement: Browse and restore archived Sessions.** Session owners with Project access can read archived
+conversations in Project settings without restoring them. Restoring a Session returns it to history with its
+conversation and Plan links intact. See [Core Session continuity](runwield-core-prd.md#session-continuity).
 
-**Requirement: Workspace reaches registered Projects.** For each registered Project, Workspace shows:
-
-- registration and RunWield initialization health;
-- active, held, failed, implemented, verified, and closed Plans;
-- standalone and Plan-associated Sessions;
-- PRDs, ADRs, Work Records, and related research;
-- knowledge search;
-- workflow, Git, validation, and recovery health.
-
-Registering, disabling, and removing a Project change Workspace access and indexing; repository data, Plans, Work
-Records, Session history, branches, and RunWield worktrees stay as they are.
-
-**Requirement: Manage a Project from its settings.** Project settings opens from the registration alone, so the owner
-can relink, change the status, or remove a Project whose root is missing or inactive. A new registration returns
-the canonical Project ID and starts active. Its status is either active or inactive, independently of directory
-health. Owners can reactivate an inactive Project. Removal deletes the Workspace registration and returns to
-Projects. Adding the same admitted checkout again recovers its Project ID, Sessions and artifacts. Workspace
-opens repository content when the Project is active and its root is available.
-Project settings requests preserve caller-supplied HTTP headers in every standard browser header format, together with the
-default JSON content type and owner CSRF token unless explicitly overridden by the caller.
-
-**Requirement: Recover from failed Project requests.** Linking, relinking, and maintenance actions show pending and
-failure feedback beside their controls. A rejected network request clears pending feedback, preserves entered paths,
-and restores the controls for an explicit retry. Failures never navigate or claim completion, and a later successful
-attempt replaces the failure message. Pending requests prevent duplicate submission of the same action.
-
-**Requirement: Restore archived Sessions from Project settings.** Project settings has General and Archived Sessions
-tabs. Archived Sessions lists archived names in pages, links to their conversations, and offers Unarchive. Unarchive
-returns the same Session ID, transcript, and Plan Associations to ordinary history. Opening an archived Session keeps it
-archived. Plan Session listings show archived links with their status. Archive changes require Project access and
-Session ownership. Archive semantics follow [Core Session continuity](runwield-core-prd.md#session-continuity).
-
-**Requirement: Navigate without repeated startup work.** Home opens the Attention Dashboard; with no enabled Project, it
-opens Projects. The logo returns directly to the last visited Session. Dashboard, Sessions, and Plan home share one
-mounted navigation sidebar that keeps expanded Projects and scroll position. The sidebar is usable at once: registered
-Projects load first, and each Project's recent Sessions load independently of Plans, other Projects, and the
-Dashboard. Pending and failed reads keep New Session and existing navigation available and are labeled as pending or
-failed. **Show more** loads the next five recent Sessions that are not already nested under a visible Plan; a failed
-request can be retried without duplicate rows. A Project's Plan Board item stays active across its Plan Board, Closed,
-and On Hold views. In browser tabs and installed apps, the navigation sidebar has no visible scrollbars. Long titles
-stay within its width, and vertical scrolling and keyboard navigation keep all items reachable. An individual Plan
-parse error keeps healthy Plans and Sessions available. The affected document has a compact named row linking to the
-Project Plan Board, without a guessed lifecycle status or identity. Its independent warning button shows the explanation
-on hover, focus, or touch; Escape dismisses it. Project-wide failures remain separate from document warnings.
-
-**Requirement: Consistent headers and menus.** The hamburger menu left of the Workspace logo holds browser notification
-permission with its current state and a link to the public documentation. The Workspace brand, main title, and Session
-context tabs share one top-aligned header row. Session, Plan Review, and Code Review use the same header alignment,
-borderless compact buttons, and menu styling at every width. Projects and Devices share Workspace-level header tabs.
-Project rows open a child settings page with Back to Projects, root controls, and maintenance actions. Devices applies
-across Workspace, and the current browser has a compact badge. On mobile, sidebar controls stay in the visible header
-while the owner scrolls a Session or review and while the viewport resizes. Segmented selectors keep a steady footprint
-and slide the highlight; sidebars open and close with subtle motion. Reduced-motion preferences apply immediately.
+**Requirement: Navigate across Projects and Sessions.** Home opens the Attention Dashboard or, if no Project
+is enabled, the Projects list. On desktop and mobile, users can quickly find recent Sessions, return to the
+last Session, and move between Projects, Plans, and Sessions without losing their place. Users can navigate
+and start Sessions while other Projects load. Workspace provides access to device settings, notification
+preferences, and documentation.
 
 **Acceptance scenarios:**
 
-- Given two registered roots and one unregistered directory, Workspace offers only the registered roots.
-- When a Project is disabled or removed, Workspace access and indexing stop and its files, Sessions, branches, and
-  worktrees remain. A removed Project leaves Projects, the sidebar, and the Dashboard, and its old settings URL stops
-  resolving; adding its directory again rediscovers its Sessions.
-- Given a missing Project root, its settings page opens and offers relink, disable, and remove.
-- Given custom request headers as a `Headers` instance, tuple list, or record, Project settings requests
-  retain those headers and the default owner CSRF token without changing the caller's request options.
-- When a link, relink, enable, disable, remove, or rescan request loses its connection, the page shows a visible
-  failure, retains entered values, and permits retry without automatic resubmission or navigation. HTTP errors retain
-  the server explanation; successful retries navigate or show rescan diagnostics as usual.
-- Given an archived Session, Archived Sessions lists it with paging and opens its conversation; Unarchive returns the
-  same Session to ordinary history.
-- Given a foreign Session or an unauthorized Project, an Archive or Unarchive request fails and the Session stays as
-  it was.
-- From a Session or its review, the logo returns to the last Session with the sidebar intact.
-- With many saved Sessions, the sidebar shows its recent names promptly and Show more stays available.
-- Given a malformed active Plan, healthy Plan and Session links still work. Its warning button shows the parser reason
-  and location without following the Board link. Long names and multiline text stay within the sidebar and viewport;
-  HTML-like text remains text. Even when every Plan is malformed, named warnings replace an empty-Project claim.
-- Given a corrected or deleted document, a normal sidebar refresh updates or removes its warning without duplicate rows
-  or detached tooltips. A Project-wide load failure instead shows the Project diagnostic and keeps Session navigation.
-- In a browser tab or installed app, a long nested Session title does not cause horizontal sidebar overflow. A list
-  taller than the window scrolls with wheel, touch, and keyboard input without visible sidebar scrollbars.
-- In the installed mobile app, Dashboard and Session headers expose the navigation opener on initial render; opening
-  it shows the Workspace menu, logo, and navigation while Project data is still loading. Packaged browser dependencies
-  must work without access to the source checkout.
-- Documentation in the hamburger menu opens `docs.runwield.dev` and leaves the active Session as it is.
+- A user removes a Project and later adds the same folder. Their existing Plans and Sessions are available again.
+- A user changes the destination while relinking a Project. Confirmation for the first folder cannot authorize
+  a different sensitive folder.
+- Workspace identifies an unreadable Plan and explains the problem. Users can still open other Plans and Sessions
+  with a keyboard or by touch.
 
 ### Installable app and alerts
 
