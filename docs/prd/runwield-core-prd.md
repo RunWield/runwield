@@ -300,46 +300,38 @@ conversation history, global settings, memory, and external sources are separate
 
 **Scope and maturity:** Current baseline.
 
-**Requirement: Apply the user's review decision to the saved Plan.** Planner or Architect presents a saved Plan for
-review. Users can approve and run, approve for later, discuss the Plan, or cancel. Epics offer Approve & Slice.
-Approval leads to a readiness check. A Plan that needs repair explains what blocks it. Formatting-only edits can
-preserve existing approval. A live browser review checks the revision the tab displayed on submit. Refresh loads the
-current version at the same review. Changes to Plan meaning, code, execution policy, or workflow evidence require
-review of the current Plan. Approve & Run authorizes the Plan revision that passed readiness. For a Sequence it
-authorizes the selected child while the reviewed family keeps its approved meaning and workflow authority. A real
-change during confirmation or before recovered execution keeps the original approval in history and prevents that
-run from starting. RunWield refreshes bookkeeping internally and preserves a pending approval when its owner is
-temporarily unavailable.
+**Requirement: Review a saved Plan in one conversation.** Users can open and annotate a draft, approved, or ready
+Plan. They discuss Plans with Planner and Epics with Architect. Asking a question leaves the text and status
+unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
+Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
-**Requirement: Package review proves the complete input.** Local, Attached and managed SSH reviews check the
-required documents and parent context before accepting a decision. Changes to resource membership,
-validation content or execution policy require current review. Formatting-only review captures the new exact bytes.
-A bookkeeping-only write, including a new controller timestamp or storage generation, keeps the displayed review
-valid on every host. Unrelated sibling edits also leave it valid. Reply-only review keeps status unchanged. Single-Plan and Sequence decisions recheck the complete input after saving reviewed edits and before
-acceptance. A refused stale review preserves editor bytes and permits a fresh review after restart without manual
-journal repair. The managed owner verifies the reviewed input against the admitted Project.
+**Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
 
-If a retained checkout stops halfway through writing a Sequence decision, reopening it restores the whole family
-to its verified state before the decision. If a concurrent edit or an incomplete older record prevents that repair,
-RunWield preserves the files and reports the conflict. Once the whole decision is accepted, retrying a lost reply
-returns the original decision and first-child handoff and preserves any subsequent edits.
+- **Approve & Run** starts the approved work once it is ready.
+- **Approve for Later** leaves the work waiting for the user to start it.
+- **Approve & Slice** starts planning the Epic’s children with Slicer. Each child runs separately.
 
-**Requirement: Reply or revise in Plan review.** Planner or Architect replies in chat to explain, clarify, or ask back.
-It revises the Plan and calls `plan_written` when the answer changes scope, behavior, a decision, or verification; when
-in doubt, it revises. A reply-only turn writes nothing to the Plan file. RunWield keeps the same review and conversation
-open at the same URL after the turn without requiring another tool call. A reply-only turn does not refresh reviewed
-content; a Plan change publishes a revision at that URL. A long turn has no review timeout. These rules apply to
-initial, direct saved-Plan, `/plan-review`, Epic, and Sequence reviews.
+For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child.
+The next Agent receives any review input still queued at approval. See
+[Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
 
-Opening review or discussing a Plan preserves its status. A meaningful revision by the Agent or a saved owner edit
-returns an `approved`, `ready_for_work`, or `ready_for_decomposition` Plan to `draft`. Formatting-only changes preserve
-its status. An Agent error or canceled turn appears in chat and RunWield restores the review. Explicit review
-cancellation, including Escape while the Agent works, ends the review without reopening it.
+**Requirement: Keep approval tied to the work reviewed.** Meaningful changes to the work, its verification,
+or how it will run require a fresh decision. Such changes return an approved or ready Plan to draft.
+Formatting alone preserves approval.
 
-**Requirement: Keep approval context.** Review input still queued at approval goes to the execution Agent or Slicer.
-The browser queue and approval warning follow
-[Workspace Browser Plan review](runwield-workspace-prd.md#browser-plan-review-and-workflow). Send Annotations is not a
-review action when chat is available. A standalone surface without chat retains that feedback action.
+**Acceptance:** While a user reviews a Sequence, someone changes a child’s validation requirements. RunWield
+keeps the user’s edits and asks them to review the updated Sequence before starting the selected child.
+
+**Requirement: Return work to planning.** Users can send a ready Plan back to Planner or a ready Epic outside
+a Sequence back to Architect. The Plan or Epic becomes a draft and needs fresh approval. Existing child Plans,
+their progress, and completed work stay intact. Users can also resume planning a draft Epic with Architect.
+
+**Acceptance:** A user sends a ready Epic back to Architect, then leaves before receiving a reply. When they
+return, they can continue editing the draft Epic without restarting any child’s work.
+
+**Requirement: Return to a review.** Users can leave a review open and return later in the same Session.
+`/plan-review` returns to the open review. In an idle Session, it reopens the most recently presented Plan
+for a new decision or explains why the Plan is unavailable.
 
 **Requirement: Settle embedded Plan Questions on approval.** Browser approval replaces each valid `wld-question`
 block in the reviewed Plan with its question and answer in place. An owner answer is marked “answered in review”. An
@@ -348,91 +340,6 @@ records “Not answered. Engineer decides.” This happens before the approved P
 Feedback leaves question blocks available for the planning conversation. Invalid blocks stay unchanged. The bundled
 Agents do not write these blocks; local Planner instructions can opt in. Sequence approval applies the same settlement
 rules to each reviewed document, including child Plans.
-
-**Requirement: Discuss an Epic with Architect during review.** While an Epic is open for review, the user can chat with
-Architect on the review page across rounds in the same live Session. Architect can reply without editing or revise
-the Epic on the same page. Only approval or cancellation ends the conversational review. A model turn starts when the
-user sends a message.
-
-**Requirement: Open saved Plans directly for review.** Loading a draft, approved, or ready-for-work Plan with
-a valid execution policy offers direct Plan Review. Users inspect and annotate the saved Plan, and the decision follows
-the normal review flow. Non-Sequence Epics label this action **Open Epic review**. Draft Epics also offer
-**Resume planning with Architect**, which starts a planning turn before review. Approved Epics do not show this second,
-duplicate action. Sequence review actions stay unchanged.
-
-**Requirement: Send a ready Plan back for re-review.** The load-plan menu offers **Send back to Planner for re-review**
-for a ready-for-work Planned Change. A non-Sequence Epic at `ready_for_decomposition` or `ready_for_work` offers
-**Send back to Architect for re-review**, with or without children. This explicit action returns the authoritative
-Plan document to `draft` before starting its planning Agent. It opens no review page first and requires no submitted
-feedback. A reply, error, or interrupted Agent turn leaves a resumable draft; new approval is required. Child documents,
-statuses, IDs, order, dependencies, worktree records, and existing Epic branch history stay intact. Approve for Later
-returns an Epic to `ready_for_decomposition`, even when children exist. Approve & Slice starts Slicer. Neither action
-executes the Epic. Viewing or canceling the menu does not send the Plan back or reset approval.
-
-**Requirement: Return to the most recent Plan review.** `/plan-review` returns the link to the Session's live review.
-When the Session is idle, it opens the Session's most recently presented Plan for a new decision after checking its
-identity and review eligibility. A Session with no earlier review, a busy Session, or a changed Plan receives an
-explanation.
-
-[Session Plan review and continuation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-plan-review-conversations.md)
-describes the shared Session behavior behind `load-plan` and `/plan-review`.
-
-**Requirement: Keep long review waits responsive.** Plan Review can stay open for a long time. The waiting Session
-stays light, terminal animations pause during human input, and the decision continues the same Session.
-
-**Acceptance scenarios:**
-
-- Given an individual Plan or Sequence open in two tabs, when the only intervening write updates bookkeeping, the original tab can still submit its decision. If required validation instructions or workflow evidence also changed, the owner rejects the old decision and preserves the draft.
-- Given a saved review answer whose reply was interrupted, retrying the same answer returns the original decision once
-  its saved evidence can be verified. Missing or mismatched result evidence keeps the decision pending.
-- Given an approved Sequence, when its current approval, receipt, or saved decision is unavailable, or their
-  identities disagree, RunWield keeps the saved answer pending. A fresh Session that submits or resumes that Sequence by name waits for current
-  authority too. The same child can start when that authority becomes available again. A new Sequence can open for
-  review while a different Sequence’s receipt or result is temporarily unavailable.
-- Given an approved Sequence, when only bookkeeping or ordinary prose wrapping changes before execution starts, the
-  selected child starts from the current storage revision and the attempt retains the exact current input. A changed
-  requirement, protected code, hard line break, or an unsupported execution policy in any member prevents the old Run.
-- Given an approved Sequence, when a member has independently reserved execution, a new start from the group approval
-  stays blocked even before that member has a worktree. The authorized child can resume its own saved attempt.
-- Given a saved Sequence approval, checking its status does not write frozen execution inputs.
-- Given an Epic open for review, the user exchanges two messages with Architect and both replies stay on the review
-  page; the review stays open until an explicit review action.
-- Given a draft, approved, or ready Plan in review, when the owner asks a question and the Agent only replies, the
-  Plan file and status stay unchanged, and approval remains available on the same page.
-- Given an approved, ready-for-work, or ready-for-decomposition Plan, a meaningful Agent revision or saved owner edit
-  returns it to draft. Formatting-only changes preserve the status.
-- Given a conversation turn that finishes without `plan_written`, including an Agent error or canceled turn, RunWield
-  restores the review with the same conversation and shows any error. Explicitly canceling the review does not restore it.
-- Given a direct saved-Plan, Epic, or Sequence review, reply-only turns keep review available and approval keeps its
-  existing readiness, group decision, and Agent handoff behavior.
-- Given conversation and Plan revision rounds before approval, the same review URL stays active. A reply alone does not
-  refresh the reviewed content; a Plan change publishes a revision.
-- Given queued review input at approval, the next Agent receives that context.
-- Given two valid Plan Questions, one answered and one open with a default, browser approval saves the owner answer and
-  the recommended answer with their labels, with no raw question fences. Approval still rejects a changed Plan and
-  applies a repeated decision only once.
-- Given a Plan Question without an owner answer or default, approval records that Engineer decides. Feedback instead
-  keeps the block in the saved Plan.
-- When the user approves for later, the Plan waits; when they approve and run, readiness is checked first.
-- Given an open review, when a commit hook reformats the Plan, the decision still applies; a change to instructions,
-  code, links, or execution policy requires a new decision. This review comparison uses rendered document meaning;
-  once execution reserves an approved input, its immutable documents retain exact bytes, including whitespace.
-- Given a ready-for-work Plan, when the user loads it and chooses **Review plan**, the saved Plan opens for review
-  directly.
-- Given a draft Epic, the menu offers **Open Epic review** and **Resume planning with Architect** as separate actions.
-  An approved or ready-for-work Epic offers **Open Epic review** without the duplicate planning action.
-- Given a `ready_for_decomposition` Epic with no children, selecting **Send back to Architect for re-review** starts
-  Architect with the saved parent already draft, before any review page opens. A reply-only turn keeps Architect active
-  and the parent draft.
-- Given a `ready_for_work` Epic with started and unfinished children, sending it back starts Architect on the draft
-  parent and preserves child documents, statuses, IDs, order, dependencies, worktrees, and Epic branch history.
-- Given a sent-back Epic, Architect submits it with `plan_written`. Approve for Later returns it to
-  `ready_for_decomposition` and leaves Slicer available without starting it; Approve & Slice starts Slicer. Existing
-  children remain visible after reapproval. Neither choice executes the parent.
-- Given a ready Epic menu, viewing or canceling leaves approval intact. Sequences do not offer Architect send-back.
-- Given an earlier review and an idle Session, `/plan-review` opens the current saved Plan for a new decision.
-- Given a Sequence saved in its planning worktree, reopening its review checks the group against that worktree.
-- Given Plan Review open in a browser for a long time, returning to submit a decision continues the same Session.
 
 ### Plan authoring and external adoption
 
