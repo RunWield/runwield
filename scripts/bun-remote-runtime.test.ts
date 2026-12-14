@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { buildWorkspaceRuntime } from "./build-workspace-runtime.ts";
 import { buildPlanServerRuntime } from "./build-plan-server-runtime.ts";
 import { captureScriptProcess } from "./script-process.ts";

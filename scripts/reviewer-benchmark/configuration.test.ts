@@ -4,10 +4,10 @@ import { createHash } from "node:crypto";
 import { cp, readFile, writeFile, mkdir, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { captureCheckoutIdentity, captureConfiguration, fixtureHash } from "./configuration.ts";
-import { defineGitFixture } from "../../src/shared/git-test-fixture.ts";
-import { setExactProjectCustomSetting, __resetSettingsForTests } from "../../src/shared/settings.js";
+import { defineGitFixture } from "../../test-support/git-test-fixture.ts";
+import { setExactProjectCustomSetting, __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { rawGit, withFixtureCopy } from "./test-fixtures.ts";
 
 test("configuration records this checkout and the exact production prompt bytes without a model call", async () => {
@@ -26,9 +26,9 @@ test("configuration records this checkout and the exact production prompt bytes 
         );
         const expected: Record<string, string> = {};
         for (const path of [
-            "src/agent-definitions/subagent-definitions/reviewer-prompt.md",
-            "src/agent-definitions/subagent-definitions/reviewer-verify-prompt.md",
-            "src/agent-definitions/shared-practice/review-practice.md",
+            "packages/agents/definitions/subagent-definitions/reviewer-prompt.md",
+            "packages/agents/definitions/subagent-definitions/reviewer-verify-prompt.md",
+            "packages/agents/definitions/shared-practice/review-practice.md",
         ])
             expected[path] = createHash("sha256")
                 .update(await readFile(join(root, path)))
@@ -36,7 +36,7 @@ test("configuration records this checkout and the exact production prompt bytes 
         assert.deepEqual(configuration.promptHashes, expected);
         assert.equal(configuration.model, "fixture-model");
         assert.equal(configuration.provider, "runtime-command-fixture");
-        assert.equal(configuration.bunVersion, "1.4.3");
+        assert.equal(configuration.bunVersion, Bun.version);
         setExactProjectCustomSetting("defaultThinkingLevel", "high", runtime.projectRoot);
         assert.equal((await captureConfiguration({ configurationRoot: runtime.projectRoot })).thinkingLevel, "high");
         setExactProjectCustomSetting("defaultThinkingLevel", "low", runtime.projectRoot);

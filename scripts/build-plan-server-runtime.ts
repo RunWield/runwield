@@ -17,9 +17,9 @@ import {
  */
 
 import { basename, dirname, join } from "node:path";
-import { readWorkspaceStyles } from "../src/ui/workspace/workspace-styles.ts";
+import { readWorkspaceStyles } from "@runwield/browser-review/workspace-styles";
 
-const DEFAULT_REMOTE_ENTRY = "src/ui/workspace/remote-server.ts";
+const DEFAULT_REMOTE_ENTRY = "apps/plan-server/remote-server.ts";
 const DEFAULT_WORKSPACE_RUNTIME_DIR = "dist/workspace-runtime";
 const DEFAULT_PLAN_SERVER_RUNTIME_DIR = "dist/plan-server";
 const DEFAULT_BUNDLE_PATH = "remote-server.js";
@@ -45,20 +45,26 @@ export interface PlanServerRuntimeBuildPort {
 
 export const DEFAULT_PLAN_SERVER_RUNTIME_ASSETS: RuntimeAssetCopy[] = [
     { source: "brand/logo.svg", destination: "brand/logo.svg" },
-    { source: "src/agent-definitions/architect.md", destination: "src/agent-definitions/architect.md" },
-    { source: "src/agent-definitions/engineer.md", destination: "src/agent-definitions/engineer.md" },
-    { source: "src/agent-definitions/guide.md", destination: "src/agent-definitions/guide.md" },
-    { source: "src/agent-definitions/ideator.md", destination: "src/agent-definitions/ideator.md" },
-    { source: "src/agent-definitions/operator.md", destination: "src/agent-definitions/operator.md" },
-    { source: "src/agent-definitions/planner.md", destination: "src/agent-definitions/planner.md" },
-    { source: "src/agent-definitions/recorder.md", destination: "src/agent-definitions/recorder.md" },
-    { source: "src/agent-definitions/router.md", destination: "src/agent-definitions/router.md" },
-    { source: "src/agent-definitions/tester.md", destination: "src/agent-definitions/tester.md" },
-    { source: "src/ui/workspace/static/styles.css", destination: "src/ui/workspace/static/styles.css" },
-    { source: "src/ui/workspace/static/workspace.css", destination: "src/ui/workspace/static/workspace.css" },
-    { source: "src/ui/design-system/tokens.css", destination: "src/ui/design-system/tokens.css" },
-    { source: "src/ui/design-system/components.css", destination: "src/ui/design-system/components.css" },
-    { source: "src/ui/theme/catppuccin-mocha.json", destination: "src/ui/theme/catppuccin-mocha.json" },
+    { source: "packages/agents/definitions/architect.md", destination: "packages/agents/definitions/architect.md" },
+    { source: "packages/agents/definitions/engineer.md", destination: "packages/agents/definitions/engineer.md" },
+    { source: "packages/agents/definitions/guide.md", destination: "packages/agents/definitions/guide.md" },
+    { source: "packages/agents/definitions/ideator.md", destination: "packages/agents/definitions/ideator.md" },
+    { source: "packages/agents/definitions/operator.md", destination: "packages/agents/definitions/operator.md" },
+    { source: "packages/agents/definitions/planner.md", destination: "packages/agents/definitions/planner.md" },
+    { source: "packages/agents/definitions/recorder.md", destination: "packages/agents/definitions/recorder.md" },
+    { source: "packages/agents/definitions/router.md", destination: "packages/agents/definitions/router.md" },
+    { source: "packages/agents/definitions/tester.md", destination: "packages/agents/definitions/tester.md" },
+    { source: "packages/browser-review/static/styles.css", destination: "packages/browser-review/static/styles.css" },
+    {
+        source: "packages/browser-review/static/workspace.css",
+        destination: "packages/browser-review/static/workspace.css",
+    },
+    { source: "packages/design-system/tokens.css", destination: "packages/design-system/tokens.css" },
+    { source: "packages/design-system/components.css", destination: "packages/design-system/components.css" },
+    {
+        source: "packages/terminal-theme/catppuccin-mocha.json",
+        destination: "packages/terminal-theme/catppuccin-mocha.json",
+    },
 ];
 
 async function assertFile(path: string): Promise<void> {
@@ -145,6 +151,7 @@ export function findProhibitedRuntimeFiles(files: string[]): string[] {
             file.endsWith(".jsx") ||
             file.endsWith(".ts") ||
             file.endsWith(".tsx") ||
+            file.startsWith("apps/") ||
             file.startsWith("docs/plans/") ||
             file.startsWith(".wld/") ||
             file.startsWith(".git/") ||
@@ -184,7 +191,7 @@ export async function buildPlanServerRuntime(
     for (const asset of assetCopies) {
         const destination = join(runtimeDir, asset.destination);
         await fsMkdir(dirname(destination), { recursive: true });
-        if (asset.destination === "src/ui/workspace/static/workspace.css") {
+        if (asset.destination === "packages/browser-review/static/workspace.css") {
             await fsWriteFile(destination, await readWorkspaceStyles(asset.source));
         } else {
             await fsCopyFile(asset.source, destination);

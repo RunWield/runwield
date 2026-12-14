@@ -20,8 +20,8 @@ Run `/reload` after editing anything here so the current Session picks it up.
 
 ## Agents
 
-An Agent is a Markdown file with YAML front matter. The front matter sets its name, tools, and behavior; the body is its
-prompt. Put a file in `.wld/agents/` or `~/.wld/agents/` to change a bundled Agent or to add a new one.
+An Agent definition is a Markdown file. Its YAML front matter sets its name, tools, and behavior. The body is its prompt.
+Put a file in `.wld/agents/` or `~/.wld/agents/` to change a bundled Agent or to add a new one.
 
 The file name is the Agent's ID: `.wld/agents/reviewer.md` defines the `reviewer` Agent, which you start with
 `/agent reviewer` or `wld agent reviewer`. IDs use lowercase letters, numbers, and hyphens. A file with the same name as a
@@ -43,8 +43,8 @@ the bundled default up to your project, and merges them:
 | `sharedPractice`      | Replaces the whole list from the layer below.                                                            |
 | `bashAllowedCommands` | A non-empty list adds to the list below. See [Limiting shell commands](#limiting-shell-commands).        |
 
-So a file that contains only a body adds instructions to the bundled Agent and keeps everything else. Front matter is
-still required, even if it's empty (`---` on two lines).
+To add instructions to an existing Agent, write plain Markdown in the override file. RunWield appends the instructions
+and inherits the Agent's metadata. The first definition for a new Agent requires YAML front matter.
 
 `promptOverride` applies only to the layers below the file that sets it. If `~/.wld/agents/guide.md` sets it and
 `.wld/agents/guide.md` doesn't, the project body is added after your personal one, and the bundled body is dropped.
@@ -67,7 +67,7 @@ Model, thinking level, and temperature in an Agent file are defaults. [`agents`]
 Bundled Agents running through Pi include `codemode` alongside their ordinary tools in TUI, Workspace, and ACP.
 A custom Agent opts in with `tools: [codemode, ...]`. A higher-layer tool list that omits `codemode` disables it;
 it is not protected. Delegated and isolated Agents keep their explicit tool ceilings and do not inherit root MCP
-connections. Claude and Antigravity CLI backends retain direct tools without advertising codemode. Connect keeps
+connections. The Claude CLI backend retains direct tools without advertising codemode. Connect keeps
 its external host's tool loop.
 
 Codemode runs JavaScript in Pi 1.5.0's QuickJS sandbox. It has no filesystem, network, Node APIs, or timers of its own.
@@ -156,7 +156,7 @@ investigation and `[read, write]` gets both. The Agent only sees the kinds it's 
 A helper never gets more tools than the Agent that started it.
 
 For the full list of tools, open any bundled Agent in
-[`src/agent-definitions/`](https://github.com/gandazgul/runwield/tree/main/src/agent-definitions) and look at its
+[`packages/agents/definitions/`](https://github.com/gandazgul/runwield/tree/main/packages/agents/definitions) and look at its
 `tools` list.
 
 ### Examples
@@ -273,7 +273,7 @@ it. A teammate's `~/.wld/agents/reviewer.md` still merges underneath it: their b
 
 A shared practice is a prompt fragment several Agents reuse. `sharedPractice` names fragments to add after the Agent's
 prompt, so the prompt reads Agent, then practices. The bundled ones are in
-[`src/agent-definitions/shared-practice/`](https://github.com/gandazgul/runwield/tree/main/src/agent-definitions/shared-practice),
+[`packages/agents/definitions/shared-practice/`](https://github.com/gandazgul/runwield/tree/main/packages/agents/definitions/shared-practice),
 for example `user-authority`, `working-tree-safety`, and `plain-language-dialogue`.
 
 To add your own, create `.wld/agents/shared-practice/<name>.md` or `~/.wld/agents/shared-practice/<name>.md` with front
@@ -312,8 +312,8 @@ bashAllowedCommands:
   `bashAllowedCommands: [td]` in `~/.wld/agents/guide.md` keeps Guide's built-in commands and adds `td`.
 - The list only limits the shell. It doesn't give an Agent shell access it doesn't already have.
 
-This is a convenience filter, **not a sandbox**: an allowed command can still have side effects. Claude CLI and
-Antigravity CLI use their own shell permissions, which this list doesn't change.
+This is a convenience filter, **not a sandbox**: an allowed command can still have side effects. Claude CLI uses its own
+shell permissions, which this list doesn't change.
 
 ## Prompt templates
 

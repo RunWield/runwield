@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { main } from "../run-reviewer-benchmark.ts";
 import { materializeFixture } from "./materialize.ts";
 import { readRun } from "./records.ts";

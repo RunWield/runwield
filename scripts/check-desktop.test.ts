@@ -17,7 +17,7 @@ async function fixture(target: DesktopEntry["target"], source: string, barrel: s
             JSON.stringify({
                 compilerOptions: {
                     paths: {
-                        "@fixture/workspace-server": [join(desktopRoot, "src/ui/workspace/server/owner-projects.ts")],
+                        "@fixture/workspace-server": [join(desktopRoot, "apps/workspace/server/owner-projects.ts")],
                     },
                 },
             }),
@@ -28,7 +28,7 @@ async function fixture(target: DesktopEntry["target"], source: string, barrel: s
     }
 }
 
-const core = JSON.stringify(join(desktopRoot, "src/shared/session/root-session.js"));
+const core = JSON.stringify(join(desktopRoot, "packages/session-runtime/persistence/local-root-session.ts"));
 
 test("real desktop runtime graphs and emitted local fonts/styles pass without production artifacts", async () => {
     await checkDesktop();
@@ -111,10 +111,10 @@ test("sandbox preload refuses Node builtins even though main can use them", asyn
 });
 
 for (const [name, source] of [
-    ["direct", `export * from ${JSON.stringify(join(desktopRoot, "src/ui/workspace/server/owner-projects.ts"))};`],
+    ["direct", `export * from ${JSON.stringify(join(desktopRoot, "apps/workspace/server/owner-projects.ts"))};`],
     [
         "dynamic",
-        `export const load = () => import(${JSON.stringify(join(desktopRoot, "src/ui/workspace/server/owner-projects.ts"))});`,
+        `export const load = () => import(${JSON.stringify(join(desktopRoot, "apps/workspace/server/owner-projects.ts"))});`,
     ],
     ["barrel", 'export * from "./innocent.ts";'],
 ]) {
@@ -123,14 +123,14 @@ for (const [name, source] of [
             fixture(
                 "core",
                 source,
-                `export * from ${JSON.stringify(join(desktopRoot, "src/ui/workspace/server/owner-projects.ts"))};`,
+                `export * from ${JSON.stringify(join(desktopRoot, "apps/workspace/server/owner-projects.ts"))};`,
             ),
             /Desktop core runtime dependency refused:/,
         );
     });
 }
 
-for (const dependency of ["src/ui/workspace/server.js", "src/ui/workspace/routes/api/review-handlers.ts"]) {
+for (const dependency of ["apps/workspace/server.ts", "apps/workspace/routes/owner-session-api.ts"]) {
     for (const [name, barrel] of [
         [
             "import",
@@ -160,14 +160,14 @@ for (const source of [
     });
 }
 
-const numericContract = JSON.stringify(join(desktopRoot, "src/shared/session/session-input-contract.ts"));
+const numericContract = JSON.stringify(join(desktopRoot, "packages/session-runtime/session-input-contract.ts"));
 test("only the exact browser-safe numeric contract is admitted, not its execution sibling", async () => {
     for (const target of ["renderer", "main", "preload"] as const) {
         await fixture(target, `export * from ${numericContract};`, "");
         await assert.rejects(
             fixture(
                 target,
-                `export * from ${JSON.stringify(join(desktopRoot, "src/shared/session/session-history.ts"))};`,
+                `export * from ${JSON.stringify(join(desktopRoot, "packages/owner-coordination/session-continuation.ts"))};`,
                 "",
             ),
             /runtime dependency refused:/,

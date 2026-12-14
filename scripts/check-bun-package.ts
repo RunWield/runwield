@@ -1,16 +1,23 @@
 /** Qualify a relocated development executable without touching the user's home. */
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { cp, mkdir, mkdtemp, readFile, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { argv, env, platform } from "node:process";
+import { argv, env, execPath, platform } from "node:process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { installPackageHelperFixtures } from "./package-helper-fixtures.ts";
 import { verifyBuildArtifact } from "./build-metadata.ts";
-import { removeExecutableFixtureDirectory } from "../src/testing/runtime-executable-fixture.ts";
+import { captureScriptProcess } from "./script-process.ts";
+import { removeExecutableFixtureDirectory } from "../test-support/runtime-executable-fixture.ts";
+import {
+    SIDEBAR_MOTION_SOURCE,
+    SIDEBAR_MOTION_URL,
+    transpileSidebarMotionScript,
+} from "@runwield/browser-review/server/public-workspace-assets";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -29,7 +36,7 @@ async function unusedPort(): Promise<number> {
 export async function checkBunPackage(
     path: string,
     assetsDirectory = join(ROOT, "dist/workspace-bun/client"),
-    helperFixturePath = join(ROOT, "src/testing/workflow-binary-fixture.sh"),
+    helperFixturePath = join(ROOT, "test-support/workflow-binary-fixture.sh"),
 ): Promise<void> {
     const executable = resolve(path);
     const metadata = await verifyBuildArtifact(executable);
@@ -58,16 +65,17 @@ export async function checkBunPackage(
             PATH: env.PATH || "/usr/bin:/bin",
             WLD_INTERNAL_PACKAGE_CHECK: "1",
         };
-        const start = (args: string[]) => {
+        const start = (args: string[], cwd = home) => {
             // Deny the complete checkout to the executable, including dependencies,
             // while this verifier can still read expected bytes for comparison.
             const sandbox = `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(ROOT)}))`;
             const command = platform === "darwin" ? "/usr/bin/sandbox-exec" : relocated;
             // Qualification deliberately runs from its disposable home, not a user project.
-            const acknowledgedArgs = ["--allow-system-directory", ...args];
+            // Preflight dispatches before directory admission and accepts only its single flag.
+            const acknowledgedArgs = args[0] === "--remote-preflight" ? args : ["--allow-system-directory", ...args];
             const commandArgs =
                 platform === "darwin" ? ["-p", sandbox, relocated, ...acknowledgedArgs] : acknowledgedArgs;
-            const child = spawn(command, commandArgs, { cwd: home, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
+            const child = spawn(command, commandArgs, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
             let output = "";
             child.stdout.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
             child.stderr.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
@@ -80,9 +88,13 @@ export async function checkBunPackage(
         for (const args of [
             ["--help"],
             ["--version"],
+            ["--remote-preflight"],
             ["plans"],
+            ["theme", "--list"],
             ["package-smoke", "image-resize"],
             ["package-smoke", "codemode"],
+            ["package-smoke", "metrics-export"],
+            ["package-smoke", "skills"],
         ]) {
             const running = start(args);
             const timeout = setTimeout(() => running.child.kill("SIGKILL"), 30_000);
@@ -90,12 +102,143 @@ export async function checkBunPackage(
                 equal(await running.finished, 0, running.output());
                 if (args[0] === "--help") match(running.output(), /RunWield.*Plan-by-Default/s);
                 else if (args[0] === "--version") ok(running.output().includes(metadata.version));
-                else if (args[0] === "plans") match(running.output(), /No saved plans found/);
+                else if (args[0] === "--remote-preflight") {
+                    const identity = JSON.parse(running.output());
+                    equal(identity.version, metadata.version);
+                    equal(identity.buildId, metadata.buildId);
+                    equal(identity.protocol, metadata.protocol);
+                } else if (args[0] === "plans") match(running.output(), /No saved plans found/);
+                else if (args[0] === "theme") match(running.output(), /catppuccin-mocha/);
                 else if (args[1] === "codemode") match(running.output(), /Packaged codemode passed/);
+                else if (args[1] === "metrics-export") match(running.output(), /Packaged metrics export passed/);
+                else if (args[1] === "skills") match(running.output(), /Packaged skills passed/);
                 else match(running.output(), /Packaged image resize passed/);
             } finally {
                 clearTimeout(timeout);
             }
+        }
+        const project = join(home, "agent-project");
+        const preferences = join(home, ".wld");
+        await mkdir(preferences, { recursive: true });
+        const settingsPath = join(preferences, "settings.json");
+        const settings = JSON.stringify({ activeModelPreset: "codex" });
+        await writeFile(settingsPath, settings);
+        const presetCheck = start(["package-smoke", "model-presets"], home);
+        const presetTimeout = setTimeout(() => presetCheck.child.kill("SIGKILL"), 30_000);
+        try {
+            equal(await presetCheck.finished, 0, presetCheck.output());
+            match(presetCheck.output(), /Packaged model presets passed/);
+            const extracted = await readFile(join(preferences, "bundled-model-presets", "codex.json"), "utf8");
+            deepEqual(
+                JSON.parse(extracted),
+                JSON.parse(await readFile(join(ROOT, "packages/bundled-assets/model-presets/codex.json"), "utf8")),
+            );
+            equal(await readFile(settingsPath, "utf8"), settings);
+        } finally {
+            clearTimeout(presetTimeout);
+            await unlink(settingsPath);
+        }
+        const personalDefinitions = join(home, ".wld", "agents");
+        const projectDefinitions = join(project, ".wld", "agents");
+        const personalPrompt = `Personal Router instructions ${randomUUID()}.`;
+        const projectPrompt = `Project Router instructions ${randomUUID()}.`;
+        await mkdir(personalDefinitions, { recursive: true });
+        await mkdir(projectDefinitions, { recursive: true });
+        await writeFile(join(personalDefinitions, "router.md"), personalPrompt);
+        await writeFile(join(projectDefinitions, "router.md"), projectPrompt);
+        const agentCheck = start(["package-smoke", "agents"], project);
+        const agentTimeout = setTimeout(() => agentCheck.child.kill("SIGKILL"), 30_000);
+        try {
+            equal(await agentCheck.finished, 0, agentCheck.output());
+        } finally {
+            clearTimeout(agentTimeout);
+        }
+        const source = await captureScriptProcess(execPath, {
+            args: [
+                "--no-env-file",
+                "--no-install",
+                join(ROOT, "apps/cli/cli.ts"),
+                "--allow-system-directory",
+                "package-smoke",
+                "agents",
+            ],
+            cwd: project,
+            env: childEnv,
+            clearEnv: true,
+            signal: AbortSignal.timeout(30_000),
+        });
+        const decoder = new TextDecoder();
+        const sourceOutput = decoder.decode(source.stdout);
+        equal(source.code, 0, sourceOutput + decoder.decode(source.stderr));
+        const [personalHash, projectHash] = [personalPrompt, projectPrompt].map((prompt) =>
+            createHash("sha256").update(prompt).digest("hex"),
+        );
+        for (const [runtime, output] of [
+            ["Source", sourceOutput],
+            ["Relocated package", agentCheck.output()],
+        ]) {
+            const paragraphs = output.match(/^Router prompt paragraphs ([a-f0-9,]+)$/m)?.[1]?.split(",");
+            ok(
+                paragraphs?.some((hash, index) => hash === personalHash && paragraphs[index + 1] === projectHash),
+                `${runtime} must append the personal Router instructions before the project instructions.`,
+            );
+        }
+        const digestPattern = /^Agent definitions ([a-f0-9]{64})$/m;
+        const expected = sourceOutput.match(digestPattern)?.[1];
+        ok(expected, sourceOutput);
+        equal(agentCheck.output().match(digestPattern)?.[1], expected, agentCheck.output());
+        for (const file of ["SKILL.md", "LICENSE"]) {
+            deepEqual(
+                await readFile(join(home, ".wld/bundled-skills/write-tests", file)),
+                await readFile(join(ROOT, "packages/bundled-assets/skills/write-tests", file)),
+                `Packaged write-tests/${file} must match the runtime source bytes`,
+            );
+        }
+        // Qualify project moves with the actual shipped executable, not source imports.
+        for (const keepAlias of [false, true]) {
+            const original = join(home, `project-before-${keepAlias}`);
+            const moved = join(home, `project-after-${keepAlias}`);
+            await mkdir(original);
+            const git = async (cwd: string, args: string[]) => {
+                const result = await captureScriptProcess("git", { args, cwd, env: childEnv, clearEnv: true });
+                ok(result.success, decoder.decode(result.stderr));
+                return decoder.decode(result.stdout).trim();
+            };
+            await git(original, ["init", "-b", "main"]);
+            const run = async (args: string[], cwd: string) => {
+                const running = start(args, cwd);
+                const timeout = setTimeout(() => running.child.kill("SIGKILL"), 30_000);
+                try {
+                    equal(await running.finished, 0, running.output());
+                    return running.output();
+                } finally {
+                    clearTimeout(timeout);
+                }
+            };
+            const planId = randomUUID();
+            const planFile = join(original, "relocation.md");
+            const summary = `Saved Plan ${planId} survives the checkout move.`;
+            await writeFile(
+                planFile,
+                `---\nplanId: ${planId}\nstatus: draft\nsummary: ${summary}\n---\n# Relocation check\n`,
+            );
+            await run(["plans", "import", "relocation.md"], original);
+            await unlink(planFile);
+            const projectIdArgs = ["config", "--local", "--get", "runwield.projectid"];
+            const projectId = await git(original, projectIdArgs);
+            ok(projectId, "Import must bind the checkout to a project");
+            const checkSavedPlan = async (cwd: string) => {
+                ok((await run(["plans"], cwd)).includes(summary), "The packaged CLI must list the saved Plan");
+                match(await run(["plans", "history", planId], cwd), /No milestones recorded/);
+                equal(await git(cwd, projectIdArgs), projectId, "Moving the checkout must preserve its project ID");
+            };
+            await checkSavedPlan(original);
+            await rename(original, moved);
+            if (keepAlias) await symlink(moved, original, "junction");
+            await checkSavedPlan(moved);
+            if (keepAlias) await checkSavedPlan(original);
+            await run(["plans", "doctor"], moved);
+            await checkSavedPlan(moved);
         }
         const bin = join(home, "bin");
         await installPackageHelperFixtures(bin, helperFixturePath);
@@ -165,11 +308,13 @@ export async function checkBunPackage(
                 const response = await fetch(assetUrl);
                 equal(response.status, 200, assetUrl.pathname);
                 match(response.headers.get("content-type") || "", /(?:text|application)\/javascript/i);
-                deepEqual(
-                    new Uint8Array(await response.arrayBuffer()),
-                    new Uint8Array(await readFile(join(ROOT, "src/ui", assetUrl.pathname))),
-                    assetUrl.pathname,
-                );
+                const sidebarMotion = assetUrl.pathname === SIDEBAR_MOTION_URL;
+                const sourcePath = sidebarMotion ? SIDEBAR_MOTION_SOURCE : `packages${assetUrl.pathname}`;
+                const source = await readFile(join(ROOT, sourcePath));
+                const expected = sidebarMotion
+                    ? new TextEncoder().encode(transpileSidebarMotionScript(source.toString("utf8")))
+                    : new Uint8Array(source);
+                deepEqual(new Uint8Array(await response.arrayBuffer()), expected, assetUrl.pathname);
             }
             equal(page.headers.get("x-frame-options"), "DENY");
             const assets = [...html.matchAll(/(?:src|href)="(\/_astro\/[^"?]+\.(?:js|css))"/g)].map((item) => item[1]);
@@ -190,9 +335,9 @@ export async function checkBunPackage(
             const denied = await fetch(`${base}/api/owner/projects`);
             equal(denied.status, 401);
             await denied.text();
-            const invalid = await fetch(`${base}/projects/%/plans`);
-            equal(invalid.status, 500);
-            equal(await invalid.text(), "Internal Server Error");
+            const unpairedProject = await fetch(`${base}/projects/%/plans`, { redirect: "manual" });
+            equal(unpairedProject.status, 302);
+            equal(unpairedProject.headers.get("location"), "/pair");
             ok(running.child.kill("SIGTERM"), "Workspace process accepts termination");
             const exit = await running.finished;
             // Windows TerminateProcess has no POSIX SIGTERM handler; interactive /quit
@@ -213,7 +358,7 @@ export async function checkBunPackage(
             await running.finished;
         }
         console.log(
-            `Relocated Bun package passed: CLI onboarding/cancel and Plan entry, worker/WASM, image conversion, Workspace assets/auth, shutdown (${metadata.target}).`,
+            `Relocated Bun package passed: CLI onboarding/cancel, relocated Project reads and entry, worker/WASM, image conversion, bundled Agents and skills, Workspace assets/auth, shutdown (${metadata.target}).`,
         );
     } finally {
         await removeExecutableFixtureDirectory(home);

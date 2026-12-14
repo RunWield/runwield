@@ -1,5 +1,7 @@
-import { serveHttp } from "../src/shared/http-server.ts";
+import { BUILD_VERSION_PATH } from "./build-metadata.ts";
+import { serveHttp } from "@runwield/resources/http-server";
 import { tmpdir } from "node:os";
+import { versions } from "node:process";
 import { test } from "node:test";
 import {
     chmod as fsChmod,
@@ -9,7 +11,7 @@ import {
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import {
     assertExtractedBundledAgentReferenceFiles,
@@ -18,10 +20,10 @@ import {
     smokeTestBundledAgentReferenceExtraction,
     smokeTestBinaryPlansUiSurface,
     smokeTestBinaryReviewSurface,
-} from "./release-check.js";
+} from "./release-check.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 
 type VersionProjectCheck = (root: string) => Promise<void>;
 const realSmokeChecks = {
@@ -32,9 +34,9 @@ const realSmokeChecks = {
 async function withTemporaryVersionProject(fn: VersionProjectCheck) {
     const root = await fsMkdtemp(join(tmpdir(), "wld-release-check-project-"));
     try {
-        await fsMkdir(join(root, "src", "shared"), { recursive: true });
-        await fsWriteFile(join(root, "src", "shared", "version.js"), 'export const VERSION = "original";\n');
-        await fsWriteFile(join(root, ".bun-version"), "1.4.3\n");
+        await fsMkdir(join(root, "packages", "resources"), { recursive: true });
+        await fsWriteFile(join(root, BUILD_VERSION_PATH), 'export const VERSION = "original";\n');
+        await fsWriteFile(join(root, ".bun-version"), `${versions.bun}\n`);
         await fn(root);
     } finally {
         await fsRm(root, { recursive: true });
@@ -56,10 +58,7 @@ test("runReleaseCheck short-circuits after compile failure and restores generate
                         remove: () => Promise.resolve(),
                         async run(command) {
                             stages.push(command === "bun" ? "compile" : "version");
-                            await fsWriteFile(
-                                join(root, "src", "shared", "version.js"),
-                                'export const VERSION = "failed";\n',
-                            );
+                            await fsWriteFile(join(root, BUILD_VERSION_PATH), 'export const VERSION = "failed";\n');
                             return { success: false, code: 1, stdout: "", stderr: "compile failed" };
                         },
                         ...realSmokeChecks,
@@ -70,10 +69,7 @@ test("runReleaseCheck short-circuits after compile failure and restores generate
         );
 
         assertEquals(stages, ["compile"]);
-        assertEquals(
-            await fsReadFile(join(root, "src", "shared", "version.js"), "utf8"),
-            'export const VERSION = "original";\n',
-        );
+        assertEquals(await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"), 'export const VERSION = "original";\n');
     });
 });
 
@@ -92,7 +88,7 @@ test("release check rejects worker errors even when image fallback exits success
                                 code: 0,
                                 stdout:
                                     args[0] === "--remote-preflight"
-                                        ? JSON.stringify({ runtime: "bun", runtimeVersion: "1.4.3" })
+                                        ? JSON.stringify({ runtime: "bun", runtimeVersion: versions.bun })
                                         : "",
                                 stderr:
                                     args[0] === "package-smoke"
@@ -126,7 +122,7 @@ test("runReleaseCheck restores generated version after binary version mismatch",
                             if (command === "bun" && args.includes("compile")) {
                                 stages.push("compile");
                                 await fsWriteFile(
-                                    join(root, "src", "shared", "version.js"),
+                                    join(root, BUILD_VERSION_PATH),
                                     'export const VERSION = "compiled";\n',
                                 );
                                 return { success: true, code: 0, stdout: "", stderr: "" };
@@ -146,10 +142,7 @@ test("runReleaseCheck restores generated version after binary version mismatch",
         );
 
         assertEquals(stages, ["compile", "workspace-review-routes", "version"]);
-        assertEquals(
-            await fsReadFile(join(root, "src", "shared", "version.js"), "utf8"),
-            'export const VERSION = "original";\n',
-        );
+        assertEquals(await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"), 'export const VERSION = "original";\n');
     });
 });
 
@@ -163,8 +156,8 @@ function shellQuote(value: string): string {
 async function qualifySourceCli(root: string, includeGolden: boolean, brokenWorkspaceUrl?: string) {
     const temp = join(root, "qualification");
     const commands: string[] = [];
-    const sourceCli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-    const version = (await import("../src/shared/version.js")).VERSION;
+    const sourceCli = fileURLToPath(new URL("../apps/cli/cli.ts", import.meta.url));
+    const version = (await import("@runwield/resources/version")).VERSION;
     const options = parseReleaseCheckOptions([
         "--runtime",
         "bun",
@@ -196,10 +189,7 @@ async function qualifySourceCli(root: string, includeGolden: boolean, brokenWork
                             "#!/bin/sh\n" + brokenUi + "exec " + invocation.map(shellQuote).join(" ") + ' "$@"\n',
                         );
                         await fsChmod(output, 0o755);
-                        await fsWriteFile(
-                            join(root, "src", "shared", "version.js"),
-                            'export const VERSION = "compiled";\n',
-                        );
+                        await fsWriteFile(join(root, BUILD_VERSION_PATH), 'export const VERSION = "compiled";\n');
                     }
                     return { success: true, code: 0, stdout: "", stderr: "" };
                 }
@@ -224,7 +214,7 @@ for (const includeGolden of [true, false]) {
                 includeGolden,
             );
             assertEquals(
-                await fsReadFile(join(root, "src", "shared", "version.js"), "utf8"),
+                await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"),
                 'export const VERSION = "original";\n',
             );
             const home = join(temp, "reference-home");
@@ -275,7 +265,7 @@ for (const identity of [
                         },
                     ),
                 Error,
-                "Release binary must execute Bun 1.4.3.",
+                `Release binary must execute Bun ${versions.bun}.`,
             );
         });
     });
@@ -305,7 +295,7 @@ for (const broken of ["fallback page", "missing nested chunk"]) {
                     broken === "fallback page" ? "Workspace build-unavailable" : "Review UI asset failed to load (404)",
                 );
                 assertEquals(
-                    await fsReadFile(join(root, "src", "shared", "version.js"), "utf8"),
+                    await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"),
                     'export const VERSION = "original";\n',
                 );
             });

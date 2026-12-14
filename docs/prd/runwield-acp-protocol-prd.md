@@ -91,6 +91,10 @@ Stage labels below are delivery scope, not new lifecycle states or claims of shi
 
 ### ACP Session access
 
+**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) requires disconnect survival,
+permissive reattachment, and independent concurrent work against the same Session, with advisory busy warnings only.
+These are target behaviors, not a claim that current ACP disconnect handling already preserves running work.
+
 **Scope and maturity:** Working Session access through JetBrains AI Chat, the Air plugin, and OpenAB. Other
 ACP-compatible clients are expected to work through the same advertised protocol.
 
@@ -157,7 +161,8 @@ defining another lifecycle.
 - Given a saved Session, `session/close` releases its live resources without changing archive state. Explicitly loading
   an archived Session restores its saved conversation without unarchiving it.
 - Given a Session created through ACP, when the process exits and a compatible client loads the returned Session
-  identifier, it reaches the same saved conversation.
+  identifier, it reaches the same saved conversation. A later `session/load` using the stable RunWield Session ID
+  returned in the load response restores the same conversation from the same Project without a transcript path.
 - Given the same Session open in an idle TUI, when an ACP client continues it, the open screen does not reserve it or
   create another conversation.
 - When a client receives Plan links without RunWield-specific presentation metadata, the ordinary text links remain
@@ -287,6 +292,8 @@ requirement.
 - Given a menu with no option matching `cancel`, replying `cancel` settles it as canceled without selecting a default.
   A matching Cancel option instead keeps that option's meaning. Text and interview questions treat `cancel` as an
   ordinary answer. With workflow metrics enabled, a canceled command records `canceled` when it settles.
+- Given `/model` with no argument and workflow metrics enabled, opening the selector records `opened`. A successful
+  selection records `dispatched` before the successful finish, updates client model options, and changes the next turn's model.
 - Given a waiting command menu, `session/cancel` settles the command before another prompt can start. The next ordinary
   prompt is accepted, and enabled workflow metrics record the command outcome as `canceled`.
 - Given a no-form approval with no supplied options, the menu shows Yes and No; replies `1` and `2` map to accept and
@@ -399,9 +406,9 @@ Workspace account and of remote-host trust. Local ACP use does not require hoste
 transport, authentication, and disconnect semantics are separately specified before claiming remote support.
 Current desktop model work reads existing Core credentials and global/Project/linked-worktree defaults in place.
 Missing setup directs users to external `wld login`, then restart; no credentials enter renderer views or storage.
-In-app setup belongs to [child 10](../plans/local-workspace-desktop/configure-model-providers-in-desktop-settings.md).
+In-app setup belongs to child 10.
 Provider-independent history and Archived Sessions are implemented in source by
-[child 3](../plans/local-workspace-desktop/continue-saved-sessions-in-desktop.md), not a model-dependent load workaround.
+child 3, not a model-dependent load workaround.
 History and negotiated load remain passive even for archived Sessions; model work checks its actual prerequisite.
 
 **Acceptance scenarios:**
@@ -466,6 +473,26 @@ History and negotiated load remain passive even for archived Sessions; model wor
 <a id="62-required-user-journey"></a>
 
 ### Chat workflow access
+
+**Local canonical access:** Ordinary local/manual-SSH entry uses Core’s personal Project store, including an empty
+store. New authoring submits Markdown prose and typed definition facts; hosts do not write protected metadata or rely
+on checkout Plan copies. Read and review operations revalidate their own Project/action/revision authority. Restricted
+hosts continue through authorized Plan and Work Record operations without requiring arbitrary home-directory access.
+Managed-remote ownership activation remains deferred; its current admitted contract is preserved.
+
+**Acceptance:** A Plan imported or authored through one local surface is the same ID and current revision when read
+from another. Unimported checkout documents remain invisible and stale action evidence cannot authorize a save.
+
+**Internally admitted package path:** The existing ACP Session workflow reads the same Core home Plan as Workspace and
+the terminal workflow. Protocol `session/new` and `session/prompt` with `/load-plan` expose the current document after a
+Core edit. ACP keeps reasoning and canonical reads inside Core; it does not require the client to read home Plan files.
+Connect MCP document tools are a separate carrier, not new ACP methods. Existing capability negotiation and client
+permission contracts remain unchanged. No client-root grant is inferred from package presence. Ordinary local and manual-SSH requests admit the personal Project store without changing client permission grants.
+
+**Acceptance:** Load an admitted Plan through the ACP protocol and view its details after another Core surface edits
+it with client filesystem capabilities disabled; the displayed text must be current without a client filesystem or
+permission request. An invalid Session request returns no Plan content and leaves canonical bytes unchanged. No
+repository Plan mirror may become authoritative.
 
 **Scope and maturity:** Working end-to-end personal workflows through OpenAB with Discord and its other supported chat
 platforms, confirmed by the owner on 2026-10-06. The Telegram journey below is a representative channel scenario, not a
@@ -587,7 +614,7 @@ be evaluated on user value. Compliance does not require advertising unsupported 
 
 RunWield currently advertises `sessionCapabilities.delete: {}` and includes `session/delete` in its implemented-method
 metadata. This capability is reversible archive as defined in [ACP Session access](#acp-session-access), not hard
-deletion. ACP `session/list` remains unsupported and unadvertised.
+deletion. RunWield also advertises `sessionCapabilities.list: {}` for Session discovery.
 
 RunWield currently advertises ACP image prompts. ACP image blocks use the shared Session image path: vision-capable
 models receive the image directly, while text-only models can inspect the persisted attachment through `see_image` when
@@ -596,7 +623,7 @@ models receive the image directly, while text-only models can inspect the persis
 **Acceptance scenarios:**
 
 - When a client initializes, delete is advertised and `session/delete` accepts the standard request and returns an empty
-  result on success. Listing is not advertised; archive support does not imply `session/list` support.
+  result on success. `session/list` returns active Sessions by default and accepts its own paging cursor.
 - When RunWield advertises a capability, its required protocol behavior passes interoperability checks with more than
   one client before full compliance is claimed.
 - When `session/new` or `session/load` receives a non-array MCP configuration, a stdio definition missing its required

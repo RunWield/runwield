@@ -3,7 +3,7 @@ import { deepStrictEqual, equal } from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { withProcessGlobalTestLock } from "../src/testing/process-global-lock.ts";
+import { withProcessGlobalTestLock } from "../test-support/process-global-lock.ts";
 import { createQualificationWorkspace, retainQualificationEvidence } from "./check-remote-ssh-package.ts";
 
 test("server workspace remains traversable when the runner's temporary directory is private", async () => {

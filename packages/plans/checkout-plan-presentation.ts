@@ -1,0 +1,44 @@
+import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { PlanNotFoundError } from "@runwield/plans/store";
+import { plans } from "@runwield/plans";
+import { hashPlanBody } from "@runwield/plans/format";
+import { readProjectPlanDisplayCatalog } from "@runwield/plans/project-plan-catalog";
+import { savePlanBodyById } from "./checkout-plan-mutations.ts";
+import { hasRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
+
+interface CheckoutPlanBodyEdit {
+    body: string;
+    expectedBodyHash: string;
+    expectedRevision: string;
+}
+
+function usesRetainedCheckout(cwd: string): boolean {
+    return hasRetainedCheckoutSource(cwd);
+}
+
+/** Browse the selected Plan source without admitting a new Project. */
+export async function readCheckoutPlanDisplayCatalog(cwd: string) {
+    if (usesRetainedCheckout(cwd)) return await readProjectPlanDisplayCatalog(cwd);
+    const store = checkoutPlanStore.open(cwd);
+    return store ? await store.list() : { resources: [], diagnostics: [] };
+}
+
+/** Edit using the revision and body hash observed together by the checkout client. */
+export async function editCheckoutPlanBody(cwd: string, planId: string, edit: CheckoutPlanBodyEdit) {
+    const { body, expectedBodyHash, expectedRevision } = edit;
+    if (!expectedRevision) throw new Error("Plan body save requires expectedRevision.");
+    if (usesRetainedCheckout(cwd)) {
+        const resource = await savePlanBodyById(cwd, planId, body, expectedBodyHash, { expectedRevision });
+        return { resource, resources: await checkoutPlanDocuments.open(cwd).resources() };
+    }
+    const store = checkoutPlanStore.open(cwd);
+    if (!store) throw new PlanNotFoundError(planId);
+    if (!plans.identity.isValid(planId)) throw new Error("Plan body save requires a durable Plan ID.");
+    const saved = await store.editBodyWithHash(planId, { body, expectedRevision }, expectedBodyHash);
+    const { resources } = await store.list();
+    return {
+        resource: { ...saved, markdown: saved.body, bodyHash: await hashPlanBody(saved.body) },
+        resources,
+    };
+}

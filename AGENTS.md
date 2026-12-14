@@ -1,99 +1,72 @@
-“Vigorous writing is concise. A sentence should contain no unnecessary words, a
-paragraph no unnecessary sentences, for the same reason that a drawing should
-have no unnecessary lines and a machine no unnecessary parts. This requires not
-that the writer make all his sentences short, or that he avoid all detail and
-treat his subjects only in outline, but that every word tell.” — Strunk, The
-Elements of Style (1918).
+## Write in plain language
+
+Apply to responses, documentation, plans, PRDs, ADRs, and code comments. The
+general rules live in the `plain-language-dialogue` and `show-the-work` shared
+practices under `packages/agents/definitions/shared-practice/`. This repo adds:
+
+- Lead with the answer, outcome, or decision. Omit how you got there unless it
+  explains a choice.
+- Replace jargon and vague abstractions with concrete meaning: who does what,
+  what changes, and why it matters.
+- Avoid nonce terms, and avoid cataphors with unclear precedents or referents.
+- Don't say "it", "that", and similar words unless the referent is obvious. Prefer precision.
+- Avoid rhetorical contrasts such as “X, not Y.” Keep a contrast when it explains
+  a real trade-off, constraint, or likely mistake.
+- Cut words, not detail. Preserve facts, conditions, warnings, and exact names,
+  numbers, commands, paths, URLs, identifiers, and error messages. When editing
+  prose, leave code unchanged.
+- Keep the original language when editing unless asked to translate.
+
+### Orwell's rules for writing
+
+1. Never use a metaphor, simile, or other figure of speech that you are used to seeing in print.
+2. Never use a long word where a short one will do.
+3. If it is possible to cut a word out, always cut it out.
+4. Use active voice.
+5. Skip jargon and foreign terms. Never use a foreign phrase, a scientific word, or a jargon word if you can think of an everyday English equivalent. Instead use concrete meaning: who does what,
+   what changes, and why it matters.
+6. Prioritize clarity over rigid rules. Break any of these rules sooner than say anything outright barbarous.
 
 ## Local Type Style
 
-JSDoc: prefer `@typedef` for object shapes over inline annotations or `@type`
-casts. Define the type once and reference it. Type function parameters in the
-`@param` block, not with `@type` declarations in the function body.
-
-TypeScript: do not use `any`, `unknown`, or `object`. Define a type with named
-properties, or let TypeScript infer the type. Do not define complex inline
-types.
+In TypeScript do not use `any`, `unknown`, or `object`. Define named types with specific properties, or let
+TypeScript infer the type. Export reusable types from the module that owns them
+and import them through its public surface. Avoid complex inline types and
+standalone shared-type modules. Use real source extensions in imports.
 
 ## Running Tests
 
-Use `bun run test` or `bun scripts/run-tests.js <test paths or runner options>`.
+Use `bun run test` or `bun scripts/run-tests.ts <test paths or runner options>`.
 Never run `bun test` directly. The isolated runner and preload guard give every
 test file its own process, disposable HOME, temporary directory, and
 `MNEMOTECA_DB_PATH`. `bun run ci` includes the full source and Golden portfolio;
 `bun run test:bun` runs the explicit inventory in `scripts/bun-test-files.json`.
 
-Use Bun `^1.4.0` and run `bun run install:locked` before checks. CI and release
-builds use the exact version in `.bun-version`. The install command uses separate
-frozen locks for the root and docs dependencies and disables lifecycle scripts.
-Do not install Deno's dependency graph in this checkout. Legacy release lock
-interoperability belongs to its separate qualification lane. The Bun formatting
-entrypoint is `bun run fmt --write <files>` (pinned Prettier, four-space
-indentation, 120 columns); `bun run fmt:check <files>` checks those files. Pass
-explicit paths to avoid an unrelated repository-wide style rewrite.
+Read `.bun-version` at the Git root of **the worktree you are running in**. It is the single
+source for selecting Bun. Run `./scripts/with-bun.sh run install:locked` before checks and use
+the same launcher for tests, builds, and scripts. It selects the checkout's version even if
+another Bun is on PATH. To upgrade Bun, edit the root `.bun-version`. Refer to that file in
+agent instructions and plans so a saved version number cannot override the checkout.
+Installation uses separate frozen locks for the root and docs dependency graphs and disables lifecycle scripts.
 
 Two rules keep tests safe:
 
-- Resolve home and cwd through `getHomeDir()` and `getCwd()` in
-  `src/constants.js`. Never read `Deno.env.get("HOME")` or `Deno.cwd()` directly
-  in `src/`, and never cache either in a module-level `const`.
+- Resolve home and cwd through `getHomeDir()` and `getCwd()` from
+  `@runwield/resources/home`. Always resolve the current home and cwd through these accessors.
 - Wrap any test that mutates `HOME` or the working directory in
-  `withProcessGlobalTestLock` (`src/testing/process-global-lock.ts`).
-
-## Test Seams and Dependency Injection
-
-RunWield has a zero-seam baseline. `bun run seams:check` enforces it and runs in
-`bun run ci`.
-
-An injection seam is a public claim that something is **not ours**. Treat it as
-an architectural decision, not a testing convenience:
-
-- Do not add a seam for RunWield-owned machinery such as Plan writes, lifecycle
-  transitions, registry writes, or locks.
-- Do not write a conditional seam such as `__deps ? fake : real`.
-- Fake the environment instead. Use `defineGitFixture`
-  (`src/shared/git-test-fixture.ts`) for a real Git repository and
-  `makeValidationProjectRoot` for a real Plan project.
-- Use seams only for genuine boundaries: subprocesses, network, agent turns, CI
-  runs, clocks, or other slow and nondeterministic external capabilities.
-
-If `seams:check` fails, fix the code. Do not adopt or re-baseline a new seam.
+  `withProcessGlobalTestLock` (`test-support/process-global-lock.ts`).
 
 ## Product and Architecture Documents
 
-PRDs describe user needs, product outcomes, scope, and acceptance journeys. ADRs
-explain architectural choices, user constraints, alternatives considered or
-excluded, rationale, and implications. Plans track implementation steps, bugs,
-and remaining work. Existing restrictions and tests describe implementation;
-they do not override the owner's product intent.
+The five living PRDs in `docs/prd/`:
 
-The five living central PRDs are `docs/prd/runwield.md`, `runwield-core-prd.md`,
-`runwield-connect-prd.md`, `runwield-workspace-prd.md`, and
-`runwield-acp-protocol-prd.md` in that directory. They hold guiding principles
-and lasting product requirements. Other PRDs are transient: after
-implementation, fold lasting requirements into the appropriate central PRD,
-update references, and remove the completed PRD. Git history preserves earlier
-proposals; Work Records preserve delivery evidence. See
-`src/agent-definitions/document-formats/PRD-FORMAT.md`.
+- `runwield.md` — product-family promises and guiding principles.
+- `runwield-core-prd.md` — shared local behavior: planning, execution,
+  validation, and recovery.
+- `runwield-workspace-prd.md` — the personal browser and shared Plan review.
+- `runwield-connect-prd.md` — use from external hosts.
+- `runwield-acp-protocol-prd.md` — compatibility with external ACP clients.
 
-Organize requirements inside these five PRDs by capability, with stable links,
-named observable requirements, and acceptance scenarios. Each capability has one
-owning PRD; link shared requirements instead of duplicating them. In the same
-change that alters behavior, update the owning capability, scenarios, and
-affected references. Planning labels proposed additions, changes, and removals;
-it does not claim they shipped. Keep current, target, and deferred behavior
-distinct. The root PRD owns product-family promises, Core shared local behavior,
-Workspace personal browser and shared Plan review journeys, Connect
-external-host use, and ACP external-client compatibility. This five-document
-ownership is specific to this repo; bundled agent guidance must work with any
-user's PRD structure.
-
-Delivery workflows conclude only after confirmed publication or deliberate user
-abandonment. Failures, retry limits, and internal inconsistencies are
-recoverable intermediate conditions. RunWield repairs its own locks, settings,
-storage, metadata, and synchronization automatically, without making the user
-operate its machinery. Keep the owning requirements and scenarios in
-`docs/prd/runwield-core-prd.md#execution-validation-and-recovery` authoritative.
-
-Follow the shared ADR authoring and maintenance policy in
-`src/agent-definitions/document-formats/ADR-FORMAT.md`.
+Other PRDs are transient. After implementation, fold their lasting requirements
+into the owning living PRD and delete them. This ownership is specific to this
+repo; bundled agent guidance must work with any user's PRD structure.

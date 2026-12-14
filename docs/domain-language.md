@@ -68,9 +68,12 @@ RunWield's registry and baseline evidence; it does not own a second worktree lif
 report to the coordinating conversation, which submits Core's `task_completed` contract. With remembered non-Git
 consent, the directory is the current checkout rather than a worktree. _Avoid_: worker session, host worktree
 
-**Attached Role Instructions**: The effective layered agent instructions Core returns with a pending host action. They
-are resolved for each response from project, home, and bundled definitions and are not saved in the Attached Workflow
-Record. _Avoid_: generated Skill, role contract copy
+**Attached Role Instructions**: The effective layered Agent instructions Core returns either for a pending workflow
+action through `get_instructions` or for explicit stateless Ideator/Guide entry through `get_role_instructions`. Each
+response resolves current project, home, and bundled definitions, shared practices, and applicable Skills. Conversation
+instructions use `runwield.attached.conversation/1` without a workflow; the host owns replies and resume. A Router
+`role_handoff` closes only its routing record, not the discussion or delivery. Instructions are not saved in the
+Attached Workflow Record; handoff receipts also omit conversation dispatch settings. _Avoid_: generated Skill, role contract copy, conversation store
 
 **Headless Mode**: The non-interactive RunWield execution surface that emits machine-readable Agent Session events for
 external hosts. _Avoid_: TUI mode, batch wrapper, remote UI
@@ -260,11 +263,11 @@ agents root and installed package roots, not arbitrary personal roots. The
 [Core qualified matrix](prd/runwield-core-prd.md#remote-connection) bounds support; this term is not a proof record.
 _Avoid_: Resource sync, copied profile, confined mount
 
-**Project Runtime State**: Machine-owned RunWield state inside a Project checkout. The current reserved root is
-`.wld/internal/`. User-derived `.wld/settings.json`, `.wld/agents/`, `.wld/skills/`, and `.wld/prompts/` are not Project
-Runtime State. Remote location discovery alone does not enter or create Project Runtime State. Remote project-owned
-state stays with the remote checkout, not with laptop personal history. Delivery workflows use that remote state;
-artifacts, Plan Associations, review references, and Session segments are saved by the laptop owner.
+**Project Runtime State**: Machine-owned RunWield state owned by a Project, repository, or checkout. Ordinary local
+and manual SSH execution stores it under the executing account's `~/.wld/projects/<projectId>/`. Explicit
+managed-remote execution stores Git-effect runtime in the remote account home and personal controllers, secrets and
+record state with the initiating laptop owner. User settings,
+Agents, Skills, and prompts are configuration, not runtime. Remote discovery alone creates no runtime state.
 _Avoid_: project settings, project config, all of `.wld/`
 
 **Project Runtime Entry**: Action-owned admission before Project Runtime State mutation locks or writes. It can adopt
@@ -278,15 +281,16 @@ ready, pending, and blocked evidence without writes, writer-lock probes, migrati
 no runtime storage; adopted authority stays readable when legacy recovery input returns. Inspection reuse ends with
 its bounded operation and never satisfies Project Runtime Entry. _Avoid_: entry, adoption, initialization, lock test
 
-**Project Internal Root**: The `.wld/internal/` directory in the checkout that owns a Project Runtime State item. It is
-a path contract only; it does not mean migration or writer cutover is complete. _Avoid_: `.wld`, runtime directory when
-the selected or primary checkout matters
+**Project Internal Root**: The shared layout's home directory for repository-owned legacy runtime, migration receipts,
+and recovery. Ordinary execution leaves no `.wld/internal/` in a checkout. Resolving this path does not establish
+admission or completed migration. Managed-remote version admission retains its separate layout.
+_Avoid_: `.wld`, runtime directory when the resource owner matters
 
-**Primary-Checkout Runtime State**: Project Runtime State shared through the primary checkout. It includes controller
-Plan records, the worktree registry and its lock, registry migration reports, publication staging, the project
-collaboration secret store at `.wld/internal/collaboration-secrets.json`, and the no-home fallback worktrees root. The
-home-directory collaboration secret store stays under `~/.wld/` and is not Project Runtime State. _Avoid_: global
-runtime state, selected-checkout locks
+**Primary-Checkout Runtime State**: Runtime logically shared by linked checkouts of one repository. Its home paths
+include legacy controllers, the registry and lock, staging, delivery evidence, and relocated fallback worktrees.
+Project secrets and indexes belong to the personal Project owner. Explicitly linked clones retain separate registries
+and attempts. Normal external execution worktrees keep their paths; unavailable home access never creates a fallback.
+_Avoid_: global runtime state, selected-checkout locks
 
 **Selected-Checkout Runtime State**: Project Runtime State owned by the selected checkout. It includes Plan locks, the
 Plan catalog lock, transition journals, and Work Record supersession locks. _Avoid_: primary runtime state, shared
@@ -310,8 +314,7 @@ likely blast radius without reproducing, instrumenting, or fixing the issue. _Av
 mini-debugger
 
 **Routing Intent**: The Triage field selecting the workflow and Agent: `INQUIRY`, `IDEATION`, `OPERATION`, `QUICK_FIX`,
-`PLANNED_CHANGE`, or `PROJECT`; legacy `FEATURE` normalizes to `PLANNED_CHANGE`. _Avoid_: Classification, route type,
-request kind, category
+`PLANNED_CHANGE`, or `PROJECT`. _Avoid_: Classification, route type, request kind, category
 
 **INQUIRY**: The fallback Routing Intent for non-materializing understanding work such as questions about repository
 state, architecture, Plans, history, trade-offs, or casual discussion. _Avoid_: Question, investigation, research task
@@ -338,8 +341,8 @@ substantial documentation updates. Use only after `PLANNED_CHANGE` routing has b
 remain `INQUIRY`, direct repository/doc operations remain `OPERATION`, and bounded typo-level documentation edits can
 remain `QUICK_FIX`. _Avoid_: INQUIRY, OPERATION, QUICK_FIX, Routing Intent
 
-**Legacy FEATURE Classification**: The old Routing Intent and Plan Classification value that means PLANNED_CHANGE rather
-than necessarily new functionality. _Avoid_: Enhancement, new feature
+**Legacy FEATURE Classification**: A value in older Plan files that the Plan store reads as `PLANNED_CHANGE`. The
+Plan's Work Kind, when present, describes the requested change. _Avoid_: Enhancement, new feature
 
 **PROJECT**: The Routing Intent for architectural planning, and the non-executable container Plan Classification.
 `type: epic` (the default when absent) uses Architect and Slicer; `type: sequence` contains complete Planner-authored
@@ -404,20 +407,23 @@ Request. _Avoid_: Semantic Review, duplicate review
 execution, Workflow Validation, and delivery as their real events occur. It is not Init, a separate Plan lifecycle, a
 sample project, or a substitute for validation. _Avoid_: Onboarding workflow, training Plan, Workspace tutorial
 
-**Plan**: A markdown file in `docs/plans/` describing the implementation strategy for a user request. Its YAML front
-matter records classification, complexity, status, timestamps, and origin when present. Plain Markdown without identity
-or metadata is a valid local draft; browsing does not adopt it. _Avoid_: Blueprint, spec, design doc
+**Plan**: A canonical package in the personal home Project store for local and manual-SSH work. Editable Markdown
+context, validation and optional evidence documents sit beside Core-owned Plan Metadata. Checkout Markdown is an
+explicit import source or optional delivery copy. _Avoid_: Blueprint, spec, design doc
 
-**External Plan Adoption**: Deliberate preparation of an external Markdown Plan through selected load or an owning
-write. It persists identity and applicable defaults while preserving the body, original age, and existing decisions.
-It is distinct from project runtime-layout adoption. _Avoid_: discovery, listing, indexing, pending read
+**Plan Metadata**: Core-owned identity, definition, relationships and workflow facts in `plan.wld.json`. Agent prose
+cannot assign lifecycle state or identity. _Avoid_: editable front matter, agent-authored controller state
+
+**External Plan Adoption**: Explicit file/folder import into the personal Plan store, including loading an external
+Markdown path. It preserves source bytes and applicable identity/continuation evidence. Name lookup and passive browsing
+never adopt documents. Runtime-layout adoption is separate. _Avoid_: automatic discovery, indexing, pending read
 
 **Plan Read Availability**: Read-result metadata (`ready` or `pending`) carried separately from Plan Front Matter.
 Pending means required workflow authority or preparation is unavailable, not that the Plan has changed lifecycle state,
 failed, or been adopted. Safe local documents can remain browseable by name; pending facts cannot authorize actions or
 stand in for current search evidence. _Avoid_: pending Plan status, migration complete, adoption status, approval
 
-**Work Record**: A small repo-local markdown retrospective planning-memory artifact that distills what completed planned
+**Work Record**: A small canonical personal-Project Markdown retrospective planning-memory artifact that distills what completed planned
 work actually produced. It holds only facts that stay true after later changes: the delivered outcome, recorded Plan
 Deviations, out-of-scope facts, and durable lessons. _Avoid_: Review log, chat transcript, implementation diary, duplicate
 Plan, known issues list, validation receipt
@@ -445,13 +451,17 @@ after the original Plan was lost. _Avoid_: Draft record, ad hoc note, memory
 **Work Record Provenance**: Source evidence for a Work Record, including source Plans when available and stable
 file-level code evidence when constructed from existing code. _Avoid_: Line references, raw diff log, chat evidence
 
-**Plan Classification**: The Plan front matter workflow shape, limited to `PLANNED_CHANGE` and `PROJECT`; legacy
-`FEATURE` means `PLANNED_CHANGE`. _Avoid_: Routing intent, request type, work kind
+**Plan Classification**: The Plan front matter workflow shape, limited to `PLANNED_CHANGE` and `PROJECT`. _Avoid_:
+Routing intent, request type, work kind
 
 **Plan Status**: The lifecycle state of a Plan: `draft`, `approved`, `ready_for_decomposition`,
 `ready_for_work`, `in_progress`, `failed`, `implemented`, `reviewed`, `verified`, `user_verified`,
 `closed_without_verification`, or `on_hold`.
 _Avoid_: Phase, stage, read availability
+
+**Plan History**: The frozen Markdown versions of a Plan kept at approval, delivery, closure and archive. Versions
+belong to the stable Plan ID. Restoring one writes its documents as a new edit while preserving current identity and
+workflow evidence. Private attempt inputs remain independently retained. _Avoid_: backups, Plan revisions
 
 **Plan Lifecycle**: The state machine that decides how Plan Events change Plan Status and recovery metadata; see
 `docs/plan-lifecycle.md`. _Avoid_: Status helper, plan status logic
@@ -489,17 +499,17 @@ planning worktree for an Epic child does not make the Plan In Progress. _Avoid_:
 **On-Hold Plan**: A deferred non-verified Plan that preserves its prior Plan Status and staleness baseline for a future
 Resume Check. _Avoid_: Archived plan, canceled plan, completed plan
 
-**Archived Plan**: A terminal or force-archived Plan moved under `docs/plans/archived/` as short-lived staging before
-Archive Prune removes it after a Work Record exists and retention policy allows removal. _Avoid_: Current spec,
-permanent knowledge source, Work Record
+**Archived Plan**: A Plan retained by its personal owner after it leaves the active catalog. Its documents and milestone
+history remain available until the user restores it or confirms eligible pruning.
 
-**Plan Archive Retention**: The repository-owned policy in `.wld/settings.json` that controls when archived Plans become
-eligible for Archive Prune and how many recent eligible Plans stay spared. _Avoid_: User preference, global setting,
-automatic deletion
+**Plan Archive Retention**: Project settings that keep recent archived Plan families. A family needs Work Record
+coverage before it can be pruned. Unfinished publication and recording protect required evidence.
 
-**Archive Prune**: The explicit `wld plans prune` action that deletes eligible Archived Plans from the working tree for
-reviewable commit. It never deletes a Plan without Work Record coverage. _Avoid_: Auto-cleanup, Work Record pruning,
-archiving
+**Archive Prune**: The confirmed removal of eligible archived Plan families and their milestone history from the personal
+store. Recorded repository copies can be removed from the bound working tree for the user to commit.
+
+**Work Record Retention**: Independent Project settings that keep the newest Work Records and those inside the recent
+window. Records covering retained archived Plans or needed for unfinished recording or publication remain available.
 
 **Resume Check**: The pre-resume inspection for an On-Hold Plan that checks staleness and worktree risk before restoring
 the held Plan Status. _Avoid_: Workflow Validation, plan validation, verify-and-resume
@@ -578,6 +588,11 @@ generates a Guided Review for a human code review. _Avoid_: Diff size setting, g
 **Guided Review Widget**: A sandboxed interactive visual aid used when prose, diagrams, and live diffs cannot adequately
 explain a Guided Review. _Avoid_: Default review block, arbitrary app extension, generated production UI
 
+**Proposed home-store wording (activation pending):** Plan Board browses Core Plan resources; Plan Editor changes
+writable document content with revision checks; the shared reader presents the current Plan and its separate evidence
+documents. These terms describe the internally admitted package path. The definitions below retain the public legacy
+baseline until default activation.
+
 **Plan Board**: A browser surface for inspecting and editing Plans while repository Plan files remain canonical.
 _Avoid_: Remote plan database, hosted board, task board
 
@@ -585,8 +600,34 @@ _Avoid_: Remote plan database, hosted board, task board
 Projects while repository artifacts remain canonical. _Avoid_: Project root, browser IDE, database-only knowledge base,
 replacement for Plans
 
-**Project**: A trusted repository or directory registered in Workspace as a boundary for Sessions, artifacts, code, and
-workflows, distinct from the uppercase `PROJECT` Routing Intent. _Avoid_: Workspace, workspace root, project space
+**Project**: A repository or directory used as a boundary for Sessions, artifacts, code, and workflows. Core admits
+Projects independently of optional Workspace registration. Distinct from the uppercase `PROJECT` Routing Intent.
+_Avoid_: Workspace, workspace root, project space
+
+**Project Identity**: An opaque Core Project ID, stable across folder moves and linked worktrees. A matching clone
+shares it only after an explicit linking choice. Git's common configuration or a non-Git marker supplies local identity;
+paths and remote URLs do not. Workspace registration IDs are separate identifiers associated with existing Core identity.
+Verified personal locator bindings connect legacy Session IDs and Attached Workflow directories to this identity across
+moves and accepted clone links. They do not own transcript generations, workflow revisions, or execution attempts.
+Physical bundles and native locks retain their paths; Plan/runtime relocation remains separate.
+
+**Repository binding**: One local repository instance associated with a Project ID. Linked worktrees share a repository
+binding; explicitly linked clones share Project identity while keeping separate repository bindings.
+
+**Checkout binding**: One execution checkout within a repository binding, distinct from its current cwd. Each linked
+worktree has its own binding. A non-Git folder preserves both bindings when it adopts Git.
+
+**Personal Project owner**: The explicit account whose personal Project state is authoritative. Ordinary execution,
+including manual SSH, uses its execution account. Managed remote activation names the laptop owner separately from the
+execution account home; a mount path is not ownership evidence.
+
+**Home-only Project admission**: Trusted registration of a personal Project and repository in the current account's
+home identity record, without a source checkout. Managed startup registers it from trusted remote identity; each
+connection revalidates the owner binding. HTTP paths, mounts and serialized access handles cannot grant it.
+
+**Store operation receipt**: Retained owner evidence binding one operation ID to its exact request and outcome.
+Reconnection preserves the ID. Missing evidence does not authorize a replacement mutation; pending effects reconcile
+under the native store locks.
 
 **Attention Dashboard**: The Workspace surface aggregating work needing user judgment and active or recent workflow
 state across Projects. It has Needs You, Ready to Continue, In Progress, and Recently Finished groups. _Avoid_: Project
@@ -642,11 +683,14 @@ orchestrator, classifier, triager
 
 **Architect**: The planning Agent for PROJECT Epics. _Avoid_: Designer, lead
 
-**Guide**: The read-mostly Agent for `INQUIRY` work that answers directly without materializing artifacts or running a
-Socratic interview. _Avoid_: Explainer, investigator, researcher
+**Guide**: The read-mostly Agent for `INQUIRY` work that answers directly from project evidence without a Socratic
+interview. It can preserve an explanation as ordinary Markdown only when asked, or create a requested image when a
+suitable capability is available. It does not author workflow artifacts or implement changes. Guide is not Guided
+Review. _Avoid_: Explainer, investigator, researcher, Guided Review
 
 **Ideator**: The strategic product and research Agent that conducts Socratic interviews to sharpen vague ideas before
-planning or implementation. _Avoid_: General helper, explainer, guide
+planning or implementation, with requested PRD synthesis. In Connect, saving a PRD does not start planning.
+_Avoid_: General helper, explainer, guide, Guided Review
 
 **Slicer**: The Agent that helps decompose an approved PROJECT Epic into child PLANNED_CHANGE Plans and can materialize
 those plans under `docs/plans/<epic-name>/`. _Avoid_: Task planner, splitter
@@ -828,12 +872,11 @@ cleared when validation ends, review reopens, or the implementation attempt is r
 state
 
 **Session-Independent Validation Engine**: Workflow Validation sequencing, convergence policy, and gate predicates run
-on the shared engine (`src/shared/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
-command runner also work without a Session. Core's `validation.ts` builds `ValidationSessionPort` over HostedSession;
-`validation-host-turn.ts` uses the same supervisor and engine but returns typed reviewer, repair, and decision requests
-instead of in-process waits. Request-bound outcomes resume from the Validation Checkpoint through the existing gates.
-Host-turn validation stops at `reviewed`, before delivery. _Avoid_: Second validation implementation, session-coupled
-engine
+on the shared engine (`packages/workflow/validation-engine.ts` and its phase modules). Its supervisor and local CI
+command runner also work without a Session. Core binds the live HostedSession. Workflow composes the host that runs
+without a Session and returns typed reviewer, repair, decision, and Recorder requests. Matching reports and answers
+resume from the Validation Checkpoint through the delivery gates. _Avoid_: Second validation implementation,
+session-coupled engine
 
 **Mechanical Validation**: RunWield's automated command validation loop. In no-plan QUICK_FIX work it runs local CI only
 without semantic review or Plan status transitions; inside Workflow Validation for executable Plans it runs the
@@ -996,7 +1039,7 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
 
 - A **Remote SSH connection** uses Core for ordinary remote project execution, delivery workflows, and review. The
   connection alone is not a saved **Session**. A **Remote personal mount** gives direct access to laptop personal files
-  while project `.wld` and **Project Runtime State** stay remote. The laptop is the authoritative Session writer under
+  while project `.wld` and Git-effect **Project Runtime State** stay remote, with runtime under the remote account home. The laptop is the authoritative Session writer under
   its native **Session Writer Lock**; the mount is not writer authority. Saved context and lineage continue after
   reconnect without automatic replay of uncertain effects.
 - **Project Runtime Inspection** reads checked existing authority; **Project Runtime Entry** admits deliberate

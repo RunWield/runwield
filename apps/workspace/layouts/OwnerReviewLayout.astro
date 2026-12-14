@@ -1,0 +1,16 @@
+---
+import ReviewLayout from "@runwield/browser-review/layouts/ReviewLayout.astro";
+import WorkspacePwaHead from "../components/WorkspacePwaHead.astro";
+import WorkspaceConnection from "../components/WorkspaceConnection.astro";
+
+interface Props {
+    title: string;
+}
+
+const { title } = Astro.props;
+---
+<ReviewLayout title={title}>
+    <WorkspacePwaHead slot="head" />
+    <slot />
+    <WorkspaceConnection slot="after-content" />
+</ReviewLayout>

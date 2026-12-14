@@ -1,0 +1,7 @@
+---
+import { RunWieldThinkingDots } from "@runwield/design-system/components/react/RunWieldPrimitives";
+const { label = "Loading" } = Astro.props;
+---
+<div class="rw-loading-surface" aria-busy="true">
+    <RunWieldThinkingDots label={label} />
+</div>

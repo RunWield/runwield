@@ -149,8 +149,7 @@ Sessions can run in parallel within or across Projects. Selecting one view never
 The single-instance supervisor keeps work alive without a window and restores persisted drafts and navigation after
 view or process loss. It is not an installed or released application.
 Full-workbench parity and free local installation on Windows, macOS, and Linux remain targets. See accepted
-[ADR-020](../adr/020-electron-workspace-acp-client.md), the
-[local desktop Epic](../plans/local-workspace-desktop.md), and the
+[ADR-020](../adr/020-electron-workspace-acp-client.md) and the
 [capability inventory and scoped evidence](../desktop-workbench-contract.md). Native mobile applications are deferred.
 
 Shared UI serves desktop now and future hosted SaaS. The existing local browser workbench remains supported in this
@@ -165,10 +164,10 @@ own costs. A missing provider does not prevent browsing saved local work or conf
 Current scope keeps Project listing/settings, Session discovery, committed history/configuration, and Archived Sessions
 available without provider configuration. Model work requires external
 `wld login` and a desktop restart; credentials and layered defaults stay in Core's existing store. This temporary
-[child 2 journey](../plans/local-workspace-desktop/open-projects-and-configure-providers.md) does not narrow the
-clean-install target. [Child 3](../plans/local-workspace-desktop/continue-saved-sessions-in-desktop.md) supplies
+child 2 journey does not narrow the
+clean-install target. Child 3 supplies
 provider-independent saved-history reading and Archived Sessions settings, paging, open, and Unarchive in source.
-[Child 10](../plans/local-workspace-desktop/configure-model-providers-in-desktop-settings.md) owns in-app provider
+Child 10 owns in-app provider
 authentication, default selection, and fresh readiness after setup. In-app provider setup remains a target, not a placeholder control.
 
 **Requirement: The installed app owns the workbench.** Desktop supplies the Workspace application and native desktop
@@ -361,12 +360,27 @@ components, without restyling each surface. See the [RunWield Design System](../
 
 ### Local Plan management
 
+**Local package authority:** A registered Project can display Core-owned home Plans and separate context,
+validation, manual-QA and integration-report documents. Document saves compare the complete Core revision, preserve
+controller metadata, and retain rejected local drafts. The built owner server and ordinary Core browser review use the
+same admitted authority across requests; healthy packages remain visible beside catalog diagnostics. Search and Work
+Record browsing read the canonical personal record, including when repository delivery copies are stale or absent.
+Passive views do not import Plans. Ordinary local requests reconstruct Project authority independently of a selected Plan. An empty personal store remains empty even when checkout copies exist; managed-remote activation remains deferred.
+
+**Acceptance:** Edit a document from a second surface, reject the first revision's save or review decision, refresh,
+and review the current input. Restoring the rejected draft retains its original revision and cannot overwrite the newer
+content. Nested Plan links, evidence-document fragments and repository-relative links resolve from the displayed
+Plan; repository reads retain containment checks. Package document selection retains Sequence child tabs and grouped
+decisions; evidence links use the same authorized document context as the review. A different registered Project must not inherit the first Project's package authority.
+
 **Scope and maturity:** Current local browser baseline.
 
 **Requirement: Edit and navigate Plans safely.** `wld plans ui` opens a local browser board for the current checkout.
 It shows Plans by stage, separates active, held, and finished work, and presents Epics as top-level cards with child
 progress. Opening a Plan is read-first; editing has a clear action and saves explicitly. Refresh recovers an unsaved
 draft. Body edits keep Markdown usable from the CLI and keep lifecycle fields as they were.
+An unfinished imported Plan opens the original execution document for editing when Core verifies its live checkout.
+A Plan opened from a Git snapshot remains readable with editing disabled. See [Core execution and recovery](runwield-core-prd.md#execution-validation-and-recovery).
 
 Manual board moves record the owner's choices without claiming automated review or verification. Users can reflect
 externally started or completed work, close without verification, or hold work. Failure and hold offer recovery or
@@ -396,6 +410,8 @@ and an empty column shows one consistent empty message. Drag-and-drop feedback a
   parse explanation. Correcting or deleting a document clears its warning on refresh without repairing files during a read.
 - Given a Plan opened from the board, when the owner edits its body and saves, the Markdown stays usable from the CLI
   and lifecycle fields are unchanged.
+- Given an unfinished imported Plan opened from its original checkout, the browser saves the body there. If the
+  displayed revision becomes stale before save, the browser reports the conflict and keeps the draft.
 - When the owner moves or manually closes work, the board records that choice without claiming verification; failure
   and hold offer recovery or resume.
 - When a Plan or Epic is renamed, its existing links resolve and child progress stays visible.
@@ -409,11 +425,26 @@ and an empty column shows one consistent empty message. Drag-and-drop feedback a
 
 ### Shared Plan collaboration
 
+**Local package authority:** Existing share, pull and push transport keeps remote revision authority and
+capability-owned secrets. The local home package remains read-only while shared, and synchronization preserves local
+controller metadata. A stale remote revision refuses push without changing local content or metadata. This internal
+adaptation does not activate home-store admission for public entrypoints.
+
+**Acceptance:** Share a home Plan, reject an independent local document edit, push and pull an authorized maintainer
+revision, then reject push after another remote revision while retaining local controller evidence.
+
 **Scope and maturity:** Current self-hosted collaboration protocol. The container definitions are for testing; runtime
 isolation for production hosting is deferred.
 
-**Requirement: Share review revisions with explicit access.** Workspace supports encrypted Plan sharing through
-self-hosted Shared Spaces:
+**Requirement: One share operation across clients.** The CLI and Desktop share through the selected Project’s Plan
+owner. The owner uses its configured default Plan Server for the first share unless the caller supplies an override.
+A retry continues on the original server with the original credentials, and an existing share keeps its saved
+server. Today, signed-out users share encrypted Plans through reviewer and maintainer links. The target for a
+signed-in user is encryption using their account key and association of the share with their profile. Account
+sign-in and hosted profiles are future work.
+
+**Requirement: Share review revisions with explicit access.** The self-hosted Plan Server supports encrypted Shared
+Spaces:
 
 - `wld plans share`, `pull`, `push`, and `unshare` run the review and publishing cycle;
 - reviewer and maintainer links are distinct, and Plan documents hold no secrets;
@@ -439,12 +470,29 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
 
 **Acceptance scenarios:**
 
+- When a client tries to share a new Plan on an older server, it reports that an upgrade is required and creates
+  zero spaces. After upgrade, retrying a lost reply recovers the same space and links.
+- When a share is deleted or expires, a delayed create with its original request ID leaves it deleted. Only the
+  random ID remains on the server. A user can deliberately start another share with a fresh ID.
+- Given a Plan with a pending or completed share, changing the default server leaves its original server and Shared
+  Space in use. A client that supplies a different server to the Project sharing interface gets a refusal.
 - Given a shared Plan, a reviewer following their link can comment and switch Revisions within that access, without
   receiving maintainer secrets.
 - When the maintainer publishes a new review version or unshares, participants see that outcome, and repository
   documents stay free of sharing secrets.
+- Given a shared Plan in the selected Project, pulling it by ID or name uses its saved server and returns its latest
+  Revision and that Revision’s comments, even after the default server changes. Opening its maintainer link again
+  refreshes the same local Plan. Opening the link in a Project without a matching Plan imports it and lets the
+  maintainer choose its local name.
+- Given a shared Plan edited in the selected Project, publishing by Plan ID sends the edit to its saved Shared Space
+  and returns the previous and accepted Revisions. If the remote is ahead or the body is unchanged, the push creates
+  zero Revisions. If the managed owner accepted the push but its reply was lost, retrying returns that same Revision.
 - Given comments on an earlier Revision, publishing a new one keeps the same review link and leaves each comment with
   its original Revision.
+- When a client asks to unshare, the owner supplies the saved Plan and Shared Space details for confirmation.
+  Declining leaves the local and remote copies intact. Approval applies to the displayed server, space, revision
+  and status. Another publication or a different binding requires fresh approval. If the space is already gone,
+  the maintainer can confirm cleanup of the matching local binding and credentials. The local Plan keeps its content.
 - Given optional expiry, the maintainer sees the expiry time; restoring a Shared Space from backup restores access to
   its Revisions and comments.
 
@@ -525,7 +573,8 @@ abandoned delivery, with Project, model, and backend breakdowns.
 **Requirement: Report only authorized Project histories.** Each request resolves registered, enabled, available
 Projects, then uses one Core query over their roots. Disabled, removed, unavailable, and unregistered Projects cannot
 contribute totals or be queried by a crafted ID. Excluded registrations are named. Worktree aliases share one history
-and one set of totals, with both registration labels visible. Filtering either alias reads the same history.
+and one set of totals, with both registration labels visible. Filtering either alias reads the same history under its
+canonical Project ID. A verified checkout move retains that history.
 
 **Requirement: Make data completeness visible beside measurements.** Period presets cover 7, 30, and 90 local days; a
 custom range has an inclusive start and exclusive end. The server supplies the host time zone and recorded-through
@@ -536,7 +585,7 @@ stays separate from estimated cost, and neither claims to be a billing total. Pe
 spend; ongoing delivery is labeled as of the latest observation.
 
 **Requirement: Link measurements only to verified destinations.** Project rows link to existing authorized Session and
-Plan surfaces using Workspace registration IDs and durable Session/Plan IDs. Repeated event links share one readable
+Plan surfaces using canonical Project IDs and durable Session/Plan IDs. Repeated event links share one readable
 destination. Missing or deleted targets leave totals readable without fabricated links. The page does not show a raw
 event list or raw event download.
 
@@ -656,9 +705,11 @@ Registering, disabling, and removing a Project change Workspace access and index
 Records, Session history, branches, and RunWield worktrees stay as they are.
 
 **Requirement: Manage a Project from its settings.** Project settings opens from the registration alone, so the owner
-can relink, disable, or remove a Project whose root is missing or disabled. Disabling is reversible. Remove deletes the
-registration completely and returns to Projects; adding the directory again creates a new registration and rediscovers
-its Sessions and artifacts. Repository content becomes available when the Project is enabled and its root exists.
+can relink, change the status, or remove a Project whose root is missing or inactive. A new registration returns
+the canonical Project ID and starts active. Its status is either active or inactive, independently of directory
+health. Owners can reactivate an inactive Project. Removal deletes the Workspace registration and returns to
+Projects. Adding the same admitted checkout again recovers its Project ID, Sessions and artifacts. Workspace
+opens repository content when the Project is active and its root is available.
 Project settings requests preserve caller-supplied HTTP headers in every standard browser header format, together with the
 default JSON content type and owner CSRF token unless explicitly overridden by the caller.
 
@@ -670,7 +721,7 @@ attempt replaces the failure message. Pending requests prevent duplicate submiss
 The source desktop now implements the Project/Session part of navigation and headers below: one mounted sidebar,
 independent recent lists, New Session, Project settings, collapse/resize preferences, and narrow overlay behavior.
 The logo returns to the last Session or Projects when none exists. Dashboard, Plan grouping/navigation, and attention
-additions remain the [dashboard child](../plans/local-workspace-desktop/find-and-act-on-work-that-needs-attention.md).
+additions remain the dashboard child.
 Desktop Archived Sessions uses General / Archived Sessions tabs and bounded paging. Parallel bindings continue while
 the selected Project/Session changes; navigation never changes another binding's execution context. Native lifetime,
 preferences, menus, and their evidence limits follow [Desktop Workspace](#desktop-workspace).
@@ -965,11 +1016,17 @@ Callout authoring is owned by [Core Plan authoring](runwield-core-prd.md#plan-au
   document.
 - An Ideator PRD review, a Session artifact, and a `wld plans read` command show the same reader with different return
   actions.
+- Given a Session reference to a Plan or Epic artifact, the reader opens the owning Project's saved document even if
+  there is an older delivery copy in the checkout. If the saved document is missing, the reader reports it unavailable.
 - From Search, the reader returns to Search with its query and filters.
 - Given WARNING, NOTE, and TIP callouts, each shows its icon, label, title, and text on desktop, phone, and paper.
 - Given an annotation on callout text, it keeps its selection through View, Edit, and feedback.
 
 ### TUI and phone continuity
+
+**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) removes the automatic
+cross-surface refresh promise and permits independent concurrent work against one Session. The journey below remains
+the existing baseline until implementation reconciles it with that proposal.
 
 **Scope and maturity:** Current required journey. The shared authority is
 [Core Session continuity](runwield-core-prd.md#session-continuity); these are its browser and phone journeys.
@@ -1001,6 +1058,8 @@ Callout authoring is owned by [Core Plan authoring](runwield-core-prd.md#plan-au
 
 ### Browser Plan review and workflow
 
+**Home-store acceptance:** Ordinary local review reads and edits the same canonical documents as CLI and Connect. Each request revalidates ownership and revision; body saves preserve Core metadata and stale saves retain the user’s draft. An unrelated Project cannot inherit a previous request’s authority.
+
 **Scope and maturity:** Current. Shared rules come from [Core Plan review](runwield-core-prd.md#plan-review),
 [Plan lifecycle](runwield-core-prd.md#plan-lifecycle), and
 [execution, validation, and recovery](runwield-core-prd.md#execution-validation-and-recovery).
@@ -1013,10 +1072,14 @@ feedback, approves for later, or approves and runs the current Plan:
 - **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
 
 Only Approve & Run authorizes execution, and only for the current Session; approval gives no other Session permission
-to run the Plan. If the Plan changed after the owner opened it, Workspace shows the
-changed content before it accepts approval. A decision on a review that the TUI or an ACP client opened uses the
-originally reviewed document. A repeated delivery of the same click runs the action once. If a review request supplies
-an approval value, it must be a boolean; malformed approval values leave the Plan and live review unchanged. Feedback
+to run the Plan. Refreshing a live Plan review loads the current saved text from the checkout or store that owns the
+review. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
+original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
+the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
+for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its
+decision can be accepted. When the reply to a live Plan decision is interrupted, retrying the same decision from the
+open tab reuses the request ID. A changed decision or displayed revision starts a new request. A review request that
+supplies an approval value must use a boolean. Malformed values leave the Plan and live review unchanged. Feedback
 and review chat may omit approval.
 
 **Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
@@ -1044,8 +1107,11 @@ keeps the full Markdown, including editable front matter, regardless of the card
 actions sit above the title, not beside its first lines.
 
 **Requirement: Plan-relative links.** Plan Review resolves relative document links from the reviewed Plan's directory,
-including nested child Plans and each Sequence tab. Project-root source references remain project-root references.
-Linked-file reads stay inside the reviewed Project.
+including nested child Plans and each Sequence tab. In a live Sequence review, a tab's context link reopens the
+Markdown shown in that tab, and links to its saved companion documents use the same Plan and revision. If the
+saved Plan changed, the owner can refresh the review and reopen its companions. This applies in Workspace and
+standalone Plan Review. Project-root source references remain project-root references, and linked-file reads stay
+inside the reviewed Project.
 
 **Requirement: Contained working-file reads.** Code Review validates the OS-resolved path of the opened file before
 reading response bytes from that same file object. A concurrent directory replacement cannot redirect the read outside
@@ -1135,7 +1201,8 @@ Actions follow the current workflow and Session state:
 - a held Plan offers **Resume from hold**, runs the worktree and staleness checks, rejects a stale Plan revision, and
   restores its previous stage after the owner confirms any warnings;
 - an approved Plan without a working Session, or an idle Plan approved for later, offers **Review Plan**, which opens
-  the saved Plan in the shared review with no Agent turn and reuses its review Session on repeated requests;
+  the saved Plan in the shared review with no Agent turn and reuses its review Session on repeated requests.
+  When an idle Sequence already has a saved Run, Review Plan opens the current Sequence for a new decision;
 - running and completed work offers navigation.
 
 Each action is an observable operation with its questions, review links, cancellation, progress, and errors shown beside
@@ -1151,6 +1218,13 @@ open in the shared reader, and unavailable history is labeled as unavailable. Ru
 receipts. A failed Work Record keeps the delivery confirmation and offers **Retry Work Record**, with an explanation
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
+
+**Requirement: Recover a submitted Plan review.** Workspace acknowledges the individual or Sequence decision after
+the Plan owner records it. An answer belongs to the original Project, Session, Plan, displayed version, and review
+operation. After reconnecting, Workspace can recover the accepted answer even if the Session died before replying.
+The original Session resumes the workflow from that decision. If the attempt already started, it continues the same
+attempt. Approve for Later leaves the Plan ready for a separate Run action. When the owner cannot verify acceptance,
+Workspace preserves the draft and shows the current review.
 
 **Acceptance scenarios:**
 
@@ -1189,6 +1263,21 @@ every action stays available.
 - Given a Workspace Plan review, chat replies and revisions stay on the page. Approval returns to its Session in the
   same tab. Code Review chat stays on the page; approval or no-chat feedback returns to its Session. A failed decision
   stays in review.
+- Given standalone Plan Review tabs open for different Projects, each tab loads and reloads its own Plan. Approving
+  either Plan leaves the other Plan's status unchanged and its review available.
+- Given two Sequence tabs with a `context.md` and `validation.md` of their own, each link opens the selected Plan's
+  document. If the selected Plan changes while the review is open, its context link still shows the displayed
+  Markdown and its validation link asks for a refresh. After refresh, reopening the link shows that Plan's saved
+  validation.
+- Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
+  offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
+  recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.
+- Given the managed owner saved a review decision before the connection dropped and the live interaction has ended,
+  repeating the same answer returns the original acknowledgement, even if the Plan has since advanced.
+- Given the reviewed revision or any answer content differs, or the saved operation lacks evidence of the exact committed
+  answer, Workspace asks the user to reopen review and leaves the Plans as saved.
+- Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
+  the current diff. An earlier tab cannot approve the changed diff.
 - Given a child Plan in `docs/plans/external-plan-store/` with a `../external-plan-store.md` link, Plan Review opens
   `docs/plans/external-plan-store.md` in standalone and Workspace review without changing the pending review.
 - Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.
@@ -1214,6 +1303,8 @@ every action stays available.
 - Given an idle Plan approved for later, Review Plan opens a live review; Approve & Run starts execution in that
   Session.
 - Given an approved Plan with no Session, Review Plan creates one review Session; repeated requests reuse it.
+- Given an idle Sequence with a pending Run, Review Plan displays its current family in the shared review.
+  Choosing Later or sending final feedback leaves the previously authorized child unstarted.
 - Given interrupted execution resumed from Workspace, file tools write in the saved worktree and completion continues
   into validation.
 - Given a Session reused for a second Plan, opening the first Plan shows only its own questions and reviews.

@@ -1,7 +1,7 @@
-import { getCwd } from "../src/constants.js";
-import { captureForegroundProcess } from "../src/shared/captured-process.ts";
+import { getCwd } from "@runwield/resources/home";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { runCi } from "./run-ci.ts";
 
 import process from "node:process";

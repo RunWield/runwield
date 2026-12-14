@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { getCwd } from "../src/constants.js";
-import { spawnNativeProcess } from "../src/shared/foreground-process.ts";
+import { getCwd } from "@runwield/resources/home";
+import { spawnNativeProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { runWithSnip, writeSnipCommandResult } from "./run-with-snip.ts";
 
@@ -14,8 +14,7 @@ export const PRE_TEST_TASKS = [
     "desktop:check",
     "desktop:build",
     "lint",
-    "language-policy:check",
-    "seams:check",
+    "plan-store:check",
     "doc-links:check",
     "docs:check",
     "skills:sync:check",

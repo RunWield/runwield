@@ -7,46 +7,37 @@ status: accepted
 ## Context and Constraints
 
 The owner selected Electron for a desktop Workspace on Windows, macOS, and Linux. Hosted Workspace must remain a web
-application, making reuse of the existing React components and design system a primary constraint. `wld` remains the
-TUI and runtime. Desktop owns its application and UI; starting `wld workspace serve` and displaying its URL is only a
+application, making reuse of the existing React components and design system a primary constraint. The owner rejects
+maintaining a separate local browser workbench: Electron replaces it, while hosted SaaS remains future scope. `wld`
+remains the TUI and runtime. Desktop owns its application and UI; starting `wld workspace serve` and displaying its URL is only a
 prototype, not the intended product architecture.
 
 The first delivery is free local desktop work without a Workspace account. Later, the same application should connect
 to a `wld` process on another network machine and optionally sign in to hosted Workspace for identity and cloud
-features. Mobile applications are deferred. Approval of the
-[first Session Plan](../plans/local-workspace-desktop/run-a-real-session-in-electron.md) accepts the separate-process
-and semantic-client architecture below. The
-[Project-entry Plan](../plans/local-workspace-desktop/open-projects-and-configure-providers.md) adds the explicit
-Project-context boundary on the same connection. Acceptance records the decision, not delivery. Packaging tooling, remote
-transport and trust, an always-on service, and hosted identity remain unresolved or separately planned.
+features. Mobile applications are deferred. The accepted architecture uses a separate process and a semantic client. Project entry uses the same ACP connection
+with explicit Project context. Packaging, remote transport and trust, an always-on service, and hosted identity stay
+outside this decision.
 
-The browser workbench combines presentation and HTTP adapters with Core/store access. Shared Session history and
-continuation orchestration now live in Core; HTTP retains browser-specific behavior.
-Changing only the window shell would preserve that coupling. The requested ACP boundary must cover the workbench's
-reads and actions as well as chat, while preserving existing Core authority and external-client compatibility.
-
-Product outcomes belong to [Workspace desktop requirements](../prd/runwield-workspace-prd.md#desktop-workspace) and
-[first-party ACP access](../prd/runwield-acp-protocol-prd.md#workspace-client-access). Delivery belongs to the
-[local desktop Epic](../plans/local-workspace-desktop.md).
+Product outcomes belong to the [Workspace desktop requirements](../prd/runwield-workspace-prd.md#desktop-workspace)
+and [first-party ACP access](../prd/runwield-acp-protocol-prd.md#workspace-client-access). The
+[Desktop Workbench Contract](../desktop-workbench-contract.md) records the protocol and verification scenarios.
 
 ## Decision and Rationale
 
 ### Shared application, separate runtime
 
-Reuse Workspace's React surfaces and semantic design tokens through a typed semantic client interface. Shared UI serves
-desktop now and future hosted SaaS. Electron supplies the interface through a narrow preload bridge and a persistent
-ACP client. The interface represents a real process boundary, not a fake introduced for tests. Hosted SaaS transport,
-authentication, and deployment are not selected here.
-
-Do not migrate the old local browser workbench to ACP. It remains operational during this child; its retirement belongs
-to the later cutover. Standalone question, review, and document hosts and the Plan share server survive that cutover.
-This decision does not change Workspace's current public browser glossary.
+Reuse Workspace's React surfaces, browser model, and semantic design tokens. Give them a typed client interface for
+workbench queries, actions, subscriptions, and interactions. Electron supplies that interface through a narrow preload
+bridge. Future hosted SaaS reuses the shared UI and client models; its service and transport design belongs to later
+work. Do not build an ACP adapter for the old local browser workbench merely to keep it alive. The interface represents
+a real process/network boundary, not a fake implementation introduced for tests.
 
 ```mermaid
-flowchart LR
-    UI[Shared Workspace React surfaces] --> Client[Workspace client interface]
+flowchart TD
+    Future[Future hosted SaaS] -.-> UI[Shared Workspace React surfaces]
+    UI --> Client[Workspace client interface]
     Client --> Desktop[Electron preload and main]
-    Desktop --> ACP[Shared ACP client]
+    Desktop --> ACP[ACP client]
     ACP -->|Local stdio first| WLD[wld ACP server]
     WLD --> Core[Core runtime and domain services]
     TUI[wld TUI] --> Core
@@ -64,11 +55,21 @@ client-side. Client caches are projections. Storage format and Session authority
 [ADR-016](016-project-runtime-state-under-wld-internal.md). This client change must use the current Plan-store boundary
 rather than freeze its storage location while separate Plan-store work proceeds.
 
-Keep reusable interactive composition separate from server-only pages. Do not fork a second desktop component library
-or force a hosted-site framework migration. Future hosted SaaS reuses this UI; that does not require an ACP adapter
-for the old browser workbench.
+Move reusable interactive composition and data access out of server-only pages so a locally packaged React renderer
+can display the workbench. Remove the standalone local workbench host at desktop cutover; preserve canonical work.
+Do not fork a second desktop component library or build the future hosted service to ship the local application.
+The owner requires standalone browser Plan review, Code Review, and artifact viewers to remain for TUI, Connect, and
+external ACP clients without Electron. Desktop integrates these experiences into its own navigation and actions,
+reusing components and Core rules rather than launching or embedding the standalone browser pages. Retained hosts and
+their assets remain separate from the retired workbench. The Plan share server and Shared Plan links are unchanged and
+outside this Epic.
 
 ### ACP and workbench access
+
+The `wld acp` service implements the Workspace extension for any client that negotiates it, including Desktop and
+future Factory clients. Clients that do not negotiate the extension keep standard ACP behavior. The shared Session
+continuation service owns saved history, receipt recovery, and operation settlement; the Electron renderer and preload
+in `apps/desktop` do not open Session storage.
 
 Use supported standard ACP messages for initialization, Sessions, prompts, cancellation, configuration, and streamed
 updates. Implement standard Session discovery where the negotiated baseline supports it instead of inventing a
@@ -83,12 +84,12 @@ and `dev.runwield/workspace` capability metadata. Implemented
 to their implementation planning. Do not publish
 unimplemented methods or reinterpret a standard method to carry incompatible semantics.
 
-Map extensions to existing Core owners. Move reusable domain orchestration out of `src/ui/workspace/server/` when the
+Map extensions to existing Core owners. Move reusable domain orchestration out of `apps/workspace/server/` when the
 ACP server needs it; never introduce a dependency from Core or ACP back into the Workspace UI. Preserve request
 receipts, expected generations/revisions, access checks, and cancellation settlement at the authoritative owner.
 Transport request IDs alone do not provide durable mutation deduplication.
 
-The development Session client uses the persistent SDK 1.4.0 root client and ACP v1 over stdio. It implements
+The development Session client uses the persistent SDK 2.12.0 client and ACP v1 over stdio. It implements
 standard list/new/load/prompt/cancel/close/delete/configuration, steering, form elicitation, and negotiated version 1
 Project and Session groups. Saved reads are provider-independent; negotiated load binds history without model
 activation. Full-workbench parity remains separately planned. The
@@ -101,11 +102,12 @@ Workspace negotiation fixes Project admission for the connection. Core issues a 
 registration/root agreement and saved-Session membership before effects. Session bindings survive UI navigation;
 missing metadata cannot bypass Workspace admission. Stop/close can settle owned work after access withdrawal.
 Ordinary ACP clients keep their cwd-based behavior. Management by registration ID keeps missing-root settings usable.
-Shared Project policy belongs to Core; retained standalone browser hosting belongs to `src/shared/browser-host/`, not
+Shared Project policy belongs to Core; retained standalone browser hosting belongs to `packages/browser-review/server/`, not
 an executable path from ACP back through Workspace server modules.
 
-Shared history naming, paging, and committed projection belong to `src/shared/session/session-history.ts`.
-`session-continuation-service.ts` owns reusable Runtime construction, admission/receipt rules, configuration staging,
+Core projects committed transcripts through `packages/session-runtime/transcript.ts`. ACP pages these reads through
+`packages/acp/workspace-sessions.ts`.
+`packages/owner-coordination/session-continuation.ts` owns reusable Runtime construction, admission/receipt rules, configuration staging,
 retained Sessions, operation listeners, background work, and cross-process routing. ACP and HTTP adapt those same
 owners through the public Runtime interface in [ADR-010](010-session-runtime-sibling-adapters-and-acp.md).
 HTTP keeps authorization, CSRF, URLs, notifications, and review presentation/launch behavior; it does not migrate to ACP.
@@ -119,12 +121,13 @@ reconnect transport.
 
 Review content and decisions are structured data rendered with the shared review components. Large files and images
 use bounded transfers/resource references tied to the selected runtime, not renderer-side arbitrary filesystem access.
-Existing external ACP review links remain valid; desktop must not depend on a remote machine's loopback URL being
-reachable from the user's browser. No general-purpose shell or filesystem RPC is added to solve UI gaps.
+Existing external ACP browser review links remain supported. Desktop instead consumes structured review and artifact
+payloads through its client boundary; it does not depend on a runtime's loopback browser URL. No general-purpose shell
+or filesystem RPC is added to solve UI gaps.
 
 ### Local process and distribution
 
-The current source-development launcher passes its explicit Bun executable and checkout `src/cli.ts acp` to main.
+The current source-development launcher passes its explicit Bun executable and checkout `apps/cli/cli.ts acp` to main.
 Main launches one subprocess without requiring a Project argument; no global CLI is selected. Native selection and
 the optional development Project argument supply candidates, never admission authority. Builds use Vite for the renderer
 and separate Node-target bundles for main and sandbox-compatible preload. This is not an installer or release.
@@ -184,7 +187,7 @@ These are separate dimensions:
 | Workspace identity    | No account required                       | Optional hosted Workspace account and cloud entitlements |
 
 The clean-install target includes in-app provider configuration without a separately installed CLI. The
-[provider Settings child](../plans/local-workspace-desktop/configure-model-providers-in-desktop-settings.md) owns
+provider Settings child owns
 that journey. The Project-entry source slice temporarily reuses external `wld login` setup and permits a restart;
 it introduces no second credential store or authentication authority. This does not replace the distribution target.
 
@@ -223,7 +226,9 @@ their own subsequent Plan. The first local app has no nonfunctional cloud contro
 
 The main investment is separating Workspace's client and runtime responsibilities while preserving full workbench
 behavior. Electron supplies distribution and integration, not new lifecycle authority. Desktop and future hosted SaaS
-share UI improvements; protocol compatibility and process recovery become explicit obligations.
+share product UI, without a third local web workbench to maintain. Protocol compatibility and process recovery become
+explicit obligations. Removing local browser access also removes its paired-device workbench journey; it does not
+claim that hosted SaaS is available as a replacement.
 
 Chromium adds baseline memory and release-maintenance costs. Keep observation retention bounded, avoid a browser engine
 per Session, and measure representative release builds with long conversations and diffs. Window, keyboard, clipboard,

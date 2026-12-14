@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import {
     buildRouterGoldenReport,
     createBenchmarkBashNudgeTool,
@@ -12,7 +12,7 @@ import {
     runRouterForGoldenRequest,
     runRouterGoldenSet,
     runRouterGoldenSetWithSelection,
-} from "./run-router-golden-set.js";
+} from "./run-router-golden-set.ts";
 
 type GoldenRows = Awaited<ReturnType<typeof runRouterGoldenSet>>;
 type BenchmarkToolContext = Parameters<ReturnType<typeof createBenchmarkBashNudgeTool>["execute"]>[4];
@@ -25,7 +25,7 @@ test("benchmark resume preserves completed rows while normalizing legacy labels 
                     {
                         requestText: "fix it",
                         routerDecision: "QUICK_FIX",
-                        humanJudgement: "FEATURE",
+                        humanJudgement: "PLANNED_CHANGE",
                     },
                 ],
                 {
@@ -200,7 +200,7 @@ test("runRouterGoldenSet clears stale decisions only when rerunning rows", async
         ],
         {
             resume: false,
-            runAgentSession: () => new Promise<GoldenRows>(() => {}),
+            runAgentSession: () => new Promise<never>(() => {}),
             rowTimeoutMs: 1,
             onRowComplete: (checkpointRows) => {
                 checkpoints.push(checkpointRows.map((row) => ({ ...row })));
@@ -301,7 +301,7 @@ test("buildRouterGoldenReport scores router decisions", () => {
     assertEquals(
         buildRouterGoldenReport([
             { humanJudgement: "INQUIRY", routerDecision: "INQUIRY" },
-            { humanJudgement: "FEATURE", routerDecision: "QUICK_FIX" },
+            { humanJudgement: "PLANNED_CHANGE", routerDecision: "QUICK_FIX" },
             { humanJudgement: "", routerDecision: "PROJECT" },
         ]),
         {

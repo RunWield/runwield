@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { desktopRoot } from "./desktop-paths.ts";
-import { renderRunWieldThemeCss } from "../src/ui/design-system/theme-bridge.ts";
+import { renderRunWieldThemeCss } from "../packages/design-system/theme-bridge.ts";
 
 type DesktopTarget = "renderer" | "main" | "preload" | "core";
 export interface DesktopEntry {
@@ -14,12 +14,13 @@ export interface DesktopEntry {
 }
 
 const pureShared = new Set([
-    "src/acp/workspace-contract.ts",
-    "src/shared/session/session-input-contract.ts",
-    "src/tools/registry.ts",
-    "src/shared/session/interaction-values.ts",
-    "src/shared/session/session-artifact-types.ts",
-    "src/shared/workflow/delivery-report-view.ts",
+    "packages/acp/workspace-contract.ts",
+    "packages/session-runtime/session-input-contract.ts",
+    "packages/tools/registry.ts",
+    "packages/session-runtime/interactions.ts",
+    "packages/session-runtime/persistence/session-artifact-types.ts",
+    "packages/workflow/delivery-report-view.ts",
+    "packages/workflow-presentation/workflow-tools.ts",
 ]);
 
 function refuse(target: DesktopTarget, dependency: string): never {
@@ -28,27 +29,27 @@ function refuse(target: DesktopTarget, dependency: string): never {
 
 function inspectPath(target: DesktopTarget, path: string): void {
     const name = relative(desktopRoot, path).replaceAll("\\", "/");
-    if (!name.startsWith("src/")) return; // Packages and explicit external fixture entrypoints still get full graph checks.
+    if (!name.startsWith("apps/") && !name.startsWith("packages/")) return;
     if (target === "core") {
         if (
-            name === "src/ui/workspace/server.js" ||
-            name.startsWith("src/ui/workspace/server/") ||
-            name.startsWith("src/ui/workspace/routes/")
+            name === "apps/workspace/server.ts" ||
+            name.startsWith("apps/workspace/server/") ||
+            name.startsWith("apps/workspace/routes/")
         )
             refuse(target, name);
         return;
     }
-    const contract = name.startsWith("src/ui/workspace/client/");
-    const design = name.startsWith("src/ui/design-system/");
+    const contract = name.startsWith("apps/workspace/client/");
+    const design = name.startsWith("packages/design-system/");
     if (target === "preload") {
         if (
             contract ||
-            name === "src/shared/session/session-input-contract.ts" ||
+            name === "packages/session-runtime/session-input-contract.ts" ||
             [
-                "src/ui/desktop/preload.ts",
-                "src/ui/desktop/bridge.ts",
-                "src/ui/desktop/saved-session-bridge.ts",
-                "src/ui/desktop/draft-bridge.ts",
+                "apps/desktop/preload.ts",
+                "apps/desktop/bridge.ts",
+                "apps/desktop/saved-session-bridge.ts",
+                "apps/desktop/draft-bridge.ts",
             ].includes(name)
         )
             return;
@@ -56,12 +57,12 @@ function inspectPath(target: DesktopTarget, path: string): void {
         pureShared.has(name) ||
         contract ||
         design ||
-        (target === "main" && (name.startsWith("src/acp/client/") || name.startsWith("src/ui/desktop/"))) ||
+        (target === "main" && (name.startsWith("apps/desktop/acp/") || name.startsWith("apps/desktop/"))) ||
         (target === "renderer" &&
-            (name.startsWith("src/ui/desktop/renderer/") ||
-                name.startsWith("src/ui/workspace/components/") ||
-                name.startsWith("src/ui/workspace/react/") ||
-                name.startsWith("src/ui/workspace/static/workspace-styles/")))
+            (name.startsWith("apps/desktop/renderer/") ||
+                name.startsWith("apps/workspace/components/") ||
+                name.startsWith("apps/workspace/react/") ||
+                name.startsWith("packages/browser-review/static/workspace-styles/")))
     ) {
         return;
     }
@@ -184,16 +185,17 @@ export async function checkDesktop(entries?: readonly DesktopEntry[]): Promise<v
     const defaults = !entries;
     // Include retained standalone browser hosts in the complete ACP/Core dependency boundary.
     const selected: readonly DesktopEntry[] = entries ?? [
-        { target: "core", entry: join(desktopRoot, "src/acp/server.js") },
-        { target: "core", entry: join(desktopRoot, "src/shared/browser-host/standalone.ts") },
-        { target: "core", entry: join(desktopRoot, "src/shared/remote/entry.ts") },
-        { target: "core", entry: join(desktopRoot, "src/acp/workspace-projects.ts") },
-        { target: "core", entry: join(desktopRoot, "src/shared/owner-coordination/index.ts") },
-        { target: "core", entry: join(desktopRoot, "src/shared/owner-coordination/owner-projects.ts") },
-        { target: "main", entry: join(desktopRoot, "src/ui/desktop/main.ts") },
-        { target: "preload", entry: join(desktopRoot, "src/ui/desktop/preload.ts") },
-        { target: "renderer", entry: join(desktopRoot, "src/ui/desktop/renderer/index.tsx") },
-        { target: "renderer", entry: join(desktopRoot, "src/ui/workspace/client/session-client.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/acp/server.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/browser-review/server/review-server.ts") },
+        { target: "core", entry: join(desktopRoot, "apps/cli/cmd/remote/entry.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/owner-coordination/session-continuation.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/acp/workspace-projects.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/owner-coordination/index.ts") },
+        { target: "core", entry: join(desktopRoot, "packages/owner-coordination/owner-projects.ts") },
+        { target: "main", entry: join(desktopRoot, "apps/desktop/main.ts") },
+        { target: "preload", entry: join(desktopRoot, "apps/desktop/preload.ts") },
+        { target: "renderer", entry: join(desktopRoot, "apps/desktop/renderer/index.tsx") },
+        { target: "renderer", entry: join(desktopRoot, "apps/workspace/client/session-client.ts") },
     ];
     const directory = await mkdtemp(join(tmpdir(), "runwield-desktop-check-"));
     try {
@@ -205,6 +207,7 @@ export async function checkDesktop(entries?: readonly DesktopEntry[]): Promise<v
                 outdir: join(directory, String(index)),
                 bundle: true,
                 ...(target === "core" ? { packages: "external" as const } : {}),
+
                 treeShaking: false, // A forbidden barrel export must not disappear before inspection.
                 platform: target === "renderer" ? "browser" : "node",
                 target: target === "renderer" ? "chrome156" : "node24",

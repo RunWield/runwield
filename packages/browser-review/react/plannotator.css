@@ -1,0 +1,2012 @@
+@import "tailwindcss";
+@import "@plannotator/ui/theme.css";
+@import "../../design-system/print.css";
+
+@source "./";
+@source "../components";
+@source "../../../third_party/plannotator/packages/ui";
+@source "../../../third_party/plannotator/packages/review-editor";
+@source "../../../third_party/plannotator/packages/guide-viewer";
+
+:root,
+html[class*="theme-"] {
+    --plannotator-bg: var(--rw-page-bg);
+    --plannotator-surface: var(--rw-surface);
+    --plannotator-text: var(--rw-text);
+    --plannotator-accent: var(--rw-accent);
+    --success: var(--rw-success);
+    --success-foreground: var(--rw-on-success);
+}
+
+.rw-plannotator-host {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100vh - 9rem);
+    border: 1px solid var(--rw-border);
+    border-radius: 1rem;
+    background: var(--plannotator-bg);
+    color: var(--plannotator-text);
+    overflow: hidden;
+}
+
+.rw-plan-review,
+.rw-code-review {
+    height: 100vh;
+    min-height: 100vh;
+}
+
+.rw-plan-review.rw-review-embedded,
+.rw-code-review.rw-review-embedded {
+    height: 100%;
+    min-height: 0;
+    border-top: 1px solid var(--rw-border);
+}
+
+.rw-plannotator-host.rw-plan-review,
+.rw-plannotator-host.rw-code-review {
+    border: 0;
+    border-radius: 0;
+}
+
+.fixed.inset-0.z-50.bg-black\/50.backdrop-blur-\[2px\] {
+    z-index: 1090 !important;
+}
+
+[data-popout="true"] {
+    z-index: 1100 !important;
+}
+
+[data-popout="true"] diffs-container {
+    display: block;
+    min-height: 0;
+}
+
+/* The imported reader sets its host and code grid to height: 100%. Give it a
+ * content-sized grid track so short files do not stretch their lines to fill
+ * the dialog. The surrounding pane owns vertical scrolling for long files. */
+[data-popout="true"] :has(> diffs-container) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+}
+
+.review-toolbar .review-toolbar-btn.primary,
+body:has(.rw-code-review) button.review-toolbar-btn.primary,
+.rw-code-review button.review-toolbar-btn.primary,
+.fixed.inset-0[class*="z-"] button.review-toolbar-btn.primary,
+[data-radix-popper-content-wrapper] button.review-toolbar-btn.primary {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0.375rem !important;
+    flex: none !important;
+    min-height: 2.25rem !important;
+    border: 1px solid color-mix(in srgb, var(--primary, var(--rw-accent)) 56%, transparent) !important;
+    border-radius: var(--rw-radius-control) !important;
+    padding: 0.5rem 0.9rem !important;
+    background: color-mix(
+        in srgb,
+        var(--primary, var(--rw-accent)) 84%,
+        var(--rw-surface-raised, transparent)
+    ) !important;
+    color: var(--primary-foreground, var(--rw-on-accent)) !important;
+    box-shadow: none !important;
+    font-size: 0.78rem !important;
+    font-weight: 650 !important;
+    line-height: 1.2 !important;
+    transition:
+        border-color 150ms ease,
+        background-color 150ms ease,
+        color 150ms ease,
+        opacity 150ms ease !important;
+}
+
+.review-toolbar .review-toolbar-btn.primary:hover:not(:disabled),
+.review-toolbar .review-toolbar-btn.primary:focus-visible:not(:disabled),
+body:has(.rw-code-review) button.review-toolbar-btn.primary:hover:not(:disabled),
+body:has(.rw-code-review) button.review-toolbar-btn.primary:focus-visible:not(:disabled),
+.rw-code-review button.review-toolbar-btn.primary:hover:not(:disabled),
+.rw-code-review button.review-toolbar-btn.primary:focus-visible:not(:disabled),
+.fixed.inset-0[class*="z-"] button.review-toolbar-btn.primary:hover:not(:disabled),
+.fixed.inset-0[class*="z-"] button.review-toolbar-btn.primary:focus-visible:not(:disabled),
+[data-radix-popper-content-wrapper] button.review-toolbar-btn.primary:hover:not(:disabled),
+[data-radix-popper-content-wrapper] button.review-toolbar-btn.primary:focus-visible:not(:disabled) {
+    border-color: color-mix(in srgb, var(--primary, var(--rw-accent)) 76%, transparent) !important;
+    background: color-mix(
+        in srgb,
+        var(--primary, var(--rw-accent)) 92%,
+        var(--rw-surface-raised, transparent)
+    ) !important;
+}
+
+.review-toolbar .review-toolbar-btn.primary:focus-visible,
+body:has(.rw-code-review) button.review-toolbar-btn.primary:focus-visible,
+.rw-code-review button.review-toolbar-btn.primary:focus-visible,
+.fixed.inset-0[class*="z-"] button.review-toolbar-btn.primary:focus-visible,
+[data-radix-popper-content-wrapper] button.review-toolbar-btn.primary:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--primary, var(--rw-accent)) 70%, transparent) !important;
+    outline-offset: 2px !important;
+}
+
+.review-toolbar .review-toolbar-btn.primary:disabled,
+body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
+.rw-code-review button.review-toolbar-btn.primary:disabled,
+.fixed.inset-0[class*="z-"] button.review-toolbar-btn.primary:disabled,
+[data-radix-popper-content-wrapper] button.review-toolbar-btn.primary:disabled {
+    cursor: not-allowed !important;
+    opacity: 0.5 !important;
+}
+
+.review-toolbar textarea.suggested-code-input {
+    width: 100% !important;
+    min-height: 4.5rem !important;
+    max-height: calc(var(--pn-viewport-height, 100vh) - 16rem) !important;
+    border: 0 !important;
+    border-radius: 0.5rem !important;
+    padding: 0.5rem 0.75rem !important;
+    background: var(--muted, var(--rw-surface-raised)) !important;
+    color: var(--foreground, var(--rw-text)) !important;
+    font-size: 0.75rem !important;
+    line-height: 1.5rem !important;
+    resize: vertical !important;
+}
+
+.review-toolbar textarea.suggested-code-input:focus {
+    outline: none !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary, var(--rw-accent)) 50%, transparent) !important;
+}
+
+.fixed.inset-0.z-\[2000\] textarea.suggested-code-input {
+    width: 100% !important;
+    min-height: 4.875rem !important;
+    max-height: calc(var(--pn-viewport-height, 100vh) - 16rem) !important;
+    border: 1px solid color-mix(in srgb, var(--primary, var(--rw-accent)) 82%, transparent) !important;
+    border-radius: 0 !important;
+    padding: 0.5rem 0.5rem !important;
+    background: var(--background, var(--rw-page-bg)) !important;
+    color: var(--foreground, var(--rw-text)) !important;
+    font-size: 0.875rem !important;
+    line-height: 1.5rem !important;
+    resize: vertical !important;
+}
+
+.fixed.inset-0.z-\[2000\] textarea.suggested-code-input:focus {
+    outline: none !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary, var(--rw-accent)) 72%, transparent) !important;
+}
+
+.fixed.inset-0.z-\[2000\] > .relative:has(.suggestion-modal-original):has(.suggested-code-input) {
+    width: min(72rem, 96vw) !important;
+    height: min(52rem, calc(100vh - 3rem)) !important;
+    max-height: calc(100vh - 3rem) !important;
+    overflow: hidden !important;
+}
+
+.fixed.inset-0.z-\[2000\]
+    > .relative:has(.suggestion-modal-original):has(.suggested-code-input)
+    > .flex.flex-1.min-h-0 {
+    min-height: 0 !important;
+    overflow: hidden !important;
+}
+
+.fixed.inset-0.z-\[2000\]
+    > .relative:has(.suggestion-modal-original):has(.suggested-code-input)
+    > .flex.flex-1.min-h-0.flex-col
+    > .flex-1 {
+    min-height: 0 !important;
+    overflow: hidden !important;
+}
+
+.fixed.inset-0.z-\[2000\]
+    > .relative:has(.suggestion-modal-original):has(.suggested-code-input)
+    .suggestion-modal-original,
+.fixed.inset-0.z-\[2000\]
+    > .relative:has(.suggestion-modal-original):has(.suggested-code-input)
+    .suggested-code-input.flex-1 {
+    min-height: 0 !important;
+    overflow: auto !important;
+}
+
+.rw-code-review .review-comment,
+.rw-code-review .review-comment-markdown {
+    max-width: 100%;
+    min-width: 0;
+    font-family: var(--font-sans, var(--rw-font-sans)) !important;
+}
+
+.rw-code-review .review-comment-header {
+    display: flex !important;
+    align-items: center !important;
+    gap: 0.5rem !important;
+    min-width: 0 !important;
+    margin-bottom: 0.25rem !important;
+    font-size: 0.6875rem !important;
+    line-height: 1rem !important;
+    color: var(--muted-foreground, var(--rw-text-muted)) !important;
+    white-space: nowrap !important;
+}
+
+.rw-code-review .review-comment-header > * {
+    min-width: 0 !important;
+}
+
+.rw-code-review .review-comment-body,
+.rw-code-review .review-comment-markdown {
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+}
+
+.rw-code-review .review-comment-body {
+    font-size: 0.8125rem !important;
+    line-height: 1.5 !important;
+}
+
+.rw-code-review .suggestion-block {
+    max-width: 100% !important;
+    overflow: hidden !important;
+}
+
+.rw-code-review .suggestion-block-header {
+    display: flex !important;
+    align-items: center !important;
+    gap: 0.375rem !important;
+    min-width: 0 !important;
+    padding: 0.375rem 0.625rem !important;
+    font-size: 0.6875rem !important;
+    line-height: 1rem !important;
+    white-space: nowrap !important;
+}
+
+.rw-code-review .suggestion-block-code,
+.rw-code-review .suggestion-diff {
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    font-size: 0.6875rem !important;
+    line-height: 1.5 !important;
+}
+
+.rw-code-review .suggestion-block-code code,
+.rw-code-review .suggestion-diff,
+.rw-code-review .suggestion-diff * {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;
+    font-size: 0.6875rem !important;
+}
+
+.rw-code-review .suggestion-diff-inner {
+    width: fit-content !important;
+    min-width: 100% !important;
+}
+
+.rw-code-review .suggestion-diff-content {
+    white-space: pre !important;
+}
+
+.rw-plannotator-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: var(--rw-shell-header-height);
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--rw-border);
+    background: var(--plannotator-surface);
+}
+
+.rw-plannotator-toolbar h1,
+.rw-plannotator-toolbar p {
+    margin: 0;
+}
+
+.rw-plan-review-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+}
+
+.rw-plan-review-heading img {
+    width: 1.75rem;
+    height: 1.75rem;
+    flex: none;
+}
+
+.rw-plan-review-heading h1 {
+    font-size: 1rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.rw-code-review .rw-plan-review-heading {
+    flex: 1 1 auto;
+    overflow: hidden;
+}
+
+.rw-code-review .rw-plan-review-heading h1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rw-code-review .rw-plannotator-actions {
+    flex: none;
+}
+
+.rw-plan-review-dev-notice {
+    color: var(--destructive, #f87171);
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.rw-plannotator-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.rw-plan-review-context {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--rw-border);
+    background: color-mix(in srgb, var(--rw-surface-raised) 82%, var(--rw-page-bg));
+    color: var(--rw-text-muted);
+    font-size: 0.82rem;
+}
+
+.rw-plan-review-context nav,
+.rw-plan-review-context div {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.rw-plan-review-context a {
+    color: var(--rw-accent-text);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.rw-plan-review-context span:last-child,
+.rw-plan-review-context div span {
+    border: 1px solid var(--rw-border);
+    border-radius: 999px;
+    padding: 0.15rem 0.45rem;
+    background: var(--rw-surface-muted);
+    color: var(--rw-text);
+}
+
+.rw-plan-review-notice {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0.75rem 1rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--rw-border);
+    background: var(--rw-surface-raised);
+    color: var(--rw-text);
+}
+
+.rw-plan-review-notice p {
+    margin: 0;
+    color: var(--rw-text-muted);
+}
+
+.rw-plan-review-notice a {
+    color: var(--rw-accent-text);
+    font-weight: 800;
+}
+
+.rw-plan-review-notice.state-stale {
+    border-color: color-mix(in srgb, var(--rw-warning) 62%, var(--rw-border));
+}
+
+.rw-plan-review-notice.state-recovery,
+.rw-plan-review-notice.state-expired {
+    border-color: color-mix(in srgb, var(--rw-error) 62%, var(--rw-border));
+}
+
+.rw-plan-review-draft-notice {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-color: color-mix(in srgb, var(--rw-accent) 55%, var(--rw-border));
+}
+
+.rw-plan-review-draft-notice > div:first-child {
+    display: grid;
+    gap: 0.2rem;
+}
+
+.rw-plan-review-draft-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+@media (max-width: 680px) {
+    .rw-plan-review-draft-notice {
+        grid-template-columns: 1fr;
+    }
+
+    .rw-plan-review-draft-actions {
+        justify-content: flex-start;
+    }
+}
+
+.rw-review-error {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--rw-error) 62%, var(--rw-border));
+    color: var(--rw-error);
+}
+
+.rw-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.rw-plan-review-execution-policy {
+    display: flex;
+    align-items: end;
+    gap: 0.45rem;
+    padding-inline: 0.35rem;
+}
+
+.rw-plan-review-segmented-policy {
+    display: grid;
+    gap: 0.14rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.rw-approval-primary:focus-visible,
+.rw-approval-caret:focus-visible {
+    outline: 2px solid var(--rw-accent);
+    outline-offset: 2px;
+}
+
+.rw-approval-split-menu {
+    flex: none;
+}
+
+.rw-approval-split-button {
+    display: inline-flex;
+    align-items: stretch;
+    filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.16));
+}
+
+.rw-approval-split-button .rw-approval-primary,
+.rw-approval-split-button .rw-approval-caret {
+    min-height: 1.75rem;
+    background: var(--rw-success, var(--success));
+    color: var(--success-foreground, var(--rw-page-bg));
+    transition:
+        background-color 150ms ease,
+        box-shadow 150ms ease,
+        color 150ms ease,
+        transform 150ms ease;
+}
+
+.rw-approval-split-button .rw-approval-primary {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.rw-approval-split-button .rw-approval-caret {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+    padding-inline: 0.45rem;
+}
+
+.rw-approval-split-button .rw-approval-primary:hover:not(:disabled),
+.rw-approval-split-button .rw-approval-caret:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--rw-success, var(--success)) 70%, var(--rw-page-bg));
+    color: var(--rw-text-strong);
+    /* box-shadow: 0 0 0 2px color-mix(in srgb, var(--rw-success, var(--success)) 58%, transparent),
+        0 0.4rem 1rem color-mix(in srgb, var(--rw-success, var(--success)) 22%, transparent);
+    transform: translateY(-1px); */
+}
+
+.rw-approval-action-menu button {
+    color: var(--rw-text, hsl(var(--foreground)));
+}
+
+.rw-approval-action-menu button:hover,
+.rw-approval-action-menu button:focus-visible {
+    background: color-mix(in srgb, var(--rw-accent) 16%, var(--rw-surface-muted));
+    color: var(--rw-text-strong, hsl(var(--foreground)));
+}
+
+.rw-plan-review-annotation-sidebar {
+    display: flex;
+    width: 20rem;
+    min-height: 0;
+    flex-direction: column;
+    border-left: 1px solid color-mix(in srgb, var(--rw-border) 50%, transparent);
+    background: var(--rw-surface);
+}
+
+.rw-plan-review-annotation-sidebar > aside[data-annotation-panel="true"] {
+    position: relative;
+    width: 100% !important;
+    height: auto;
+    min-height: 0;
+    flex: 1;
+    border-left: 0;
+}
+
+.rw-plan-review-annotation-heading,
+.rw-review-annotation-heading {
+    display: flex;
+    box-sizing: border-box;
+    height: var(--rw-review-toolbar-h, 4rem);
+    min-height: var(--rw-review-toolbar-h, 4rem);
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid color-mix(in srgb, var(--rw-border) 50%, transparent);
+    background: color-mix(in oklab, var(--plannotator-surface) 92%, transparent);
+}
+
+.rw-plan-review-annotation-heading > div,
+.rw-review-annotation-heading > div {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.rw-plan-review-annotation-heading h2,
+.rw-review-annotation-heading h2 {
+    margin: 0;
+    color: var(--rw-text);
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+.rw-plan-review-annotation-heading > div > svg,
+.rw-review-annotation-heading > div > svg {
+    width: 0.875rem;
+    height: 0.875rem;
+    flex: none;
+    color: var(--rw-text-muted);
+}
+
+.rw-review-annotation-count {
+    display: inline-flex;
+    min-width: 1.125rem;
+    height: 1.125rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    padding: 0 0.25rem;
+    background: color-mix(in srgb, var(--rw-accent) 10%, transparent);
+    color: var(--rw-accent);
+    font-family: var(--font-mono);
+    font-size: 0.625rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+}
+
+.rw-plan-review-sidebar-collapse {
+    position: absolute;
+    top: calc((var(--rw-review-toolbar-h, 4rem) - 1.75rem) / 2);
+    left: calc(17.5rem - 2.25rem);
+    z-index: 65;
+}
+
+.rw-review-feedback-action {
+    display: grid;
+    gap: 0.5rem;
+    /*padding: 0.65rem 0.75rem;*/
+    /*border-bottom: 1px solid color-mix(in srgb, var(--rw-border) 72%, transparent);*/
+    /*background: color-mix(in srgb, var(--rw-accent) 5%, var(--rw-surface));*/
+}
+
+.rw-review-sidebar-tabs {
+    --rw-tab-font-size: 0.72rem;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 0;
+}
+
+.rw-plan-review-annotation-heading:has(.rw-review-sidebar-tabs),
+.rw-review-annotation-heading:has(.rw-review-sidebar-tabs) {
+    gap: 0.5rem;
+    padding-block: 0;
+    border-bottom: 0;
+}
+
+.rw-plan-review-annotation-heading > .rw-review-sidebar-tabs,
+.rw-review-annotation-heading > .rw-review-sidebar-tabs {
+    display: grid;
+    align-items: stretch;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    gap: 0;
+}
+
+.rw-plan-review-annotation-heading > .rw-icon-button,
+.rw-review-annotation-heading > .rw-icon-button {
+    flex: none;
+}
+
+.rw-review-sidebar-tabs button {
+    width: 100%;
+}
+
+.rw-review-sidebar-tabs button > span:not(.rw-review-annotation-count) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rw-review-sidebar-tabs button > svg,
+.rw-review-sidebar-tabs .rw-review-annotation-count {
+    flex: none;
+}
+
+.rw-review-context-to-chat {
+    display: inline-flex;
+    min-height: 2rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    width: 100%;
+    border: 1px solid color-mix(in srgb, var(--rw-accent) 42%, var(--rw-border));
+    border-radius: var(--rw-radius-control);
+    padding: 0.4rem 0.7rem;
+    background: color-mix(in srgb, var(--rw-accent) 7%, var(--rw-surface-raised));
+    color: var(--rw-accent-text);
+    font-size: 0.72rem;
+    font-weight: 650;
+}
+
+.rw-review-context-to-chat:hover:not(:disabled),
+.rw-review-context-to-chat:focus-visible:not(:disabled) {
+    border-color: var(--rw-accent);
+    background: color-mix(in srgb, var(--rw-accent) 13%, var(--rw-surface-raised));
+}
+
+.rw-review-context-to-chat:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.rw-code-review-annotation-sidebar {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    border-left: 1px solid color-mix(in srgb, var(--rw-border) 50%, transparent);
+    background: var(--card);
+}
+
+.rw-code-review-annotation-sidebar > aside {
+    width: 100% !important;
+    min-height: 0;
+    flex: 1;
+    border-left: 0;
+    background: var(--card) !important;
+}
+
+.rw-code-review-annotation-sidebar > aside > div:first-child {
+    display: none;
+}
+
+.rw-plannotator-plan-layout,
+.rw-plannotator-code-layout {
+    position: relative;
+    display: grid;
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+}
+
+.rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]) {
+    position: relative;
+    top: auto;
+    height: 100%;
+}
+
+.rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]) > div:first-child {
+    box-sizing: border-box;
+    height: var(--rw-review-toolbar-h, 4rem);
+    min-height: var(--rw-review-toolbar-h, 4rem);
+    align-items: center;
+    padding: var(--rw-review-toolbar-padding, 0.75rem);
+    background: color-mix(in oklab, var(--plannotator-surface) 92%, transparent);
+}
+
+.rw-plan-review
+    .rw-plannotator-plan-layout:has(> .rw-plan-sidebar-tab-toggle)
+    > aside:not([data-annotation-panel])
+    > div:first-child
+    > button {
+    display: none;
+}
+
+.rw-plan-sidebar-tab-toggle {
+    position: absolute;
+    top: 0;
+    left: 0.75rem;
+    right: calc(100% - 17.5rem + 2.75rem);
+    height: var(--rw-review-toolbar-h, 4rem);
+    z-index: 70;
+}
+
+.rw-plan-sidebar-tab-toggle > button:only-child {
+    grid-column: 1 / -1;
+}
+
+.rw-plannotator-plan-layout {
+    grid-template-columns: 17.5rem minmax(0, 1fr) 20rem;
+}
+
+.rw-plannotator-plan-layout[data-sidebar-open="false"] {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+}
+
+.rw-plannotator-plan-layout[data-annotations-open="false"] {
+    grid-template-columns: 17.5rem minmax(0, 1fr);
+}
+
+.rw-plannotator-plan-layout[data-sidebar-open="false"][data-annotations-open="false"] {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.rw-artifact-read-layout,
+.rw-artifact-read-layout[data-sidebar-open="true"] {
+    grid-template-columns: minmax(14rem, 17.5rem) minmax(0, 1fr);
+}
+
+.rw-artifact-read .rw-artifact-read-layout {
+    min-height: 0;
+}
+
+.rw-artifact-read .rw-plan-document-canvas {
+    justify-content: stretch;
+    padding: 0;
+}
+
+.rw-artifact-read .rw-plan-document-canvas > .relative {
+    min-width: 0;
+    max-width: none !important;
+    flex: 1;
+}
+
+.rw-artifact-read article[data-print-region="article"] {
+    min-height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.rw-artifact-document-toolbar {
+    display: flex;
+    align-items: center;
+    flex: none;
+    min-height: var(--rw-review-toolbar-h, 4rem);
+    border-bottom: 1px solid var(--rw-border);
+}
+
+.rw-artifact-contents-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.5rem 0.75rem;
+}
+
+.rw-artifact-document-toolbar[data-sidebar-open="true"] .rw-artifact-contents-heading {
+    width: 17.5rem;
+    align-self: stretch;
+    border-right: 1px solid var(--rw-border);
+    background: var(--rw-surface);
+}
+
+.rw-artifact-contents {
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--rw-surface);
+}
+
+.rw-artifact-contents > aside {
+    display: flex;
+    position: relative;
+    top: auto;
+    width: 100% !important;
+    height: 100%;
+}
+
+/* Contents already has a shared header and collapse control above the pane. */
+.rw-artifact-contents > aside > div:first-child {
+    display: none;
+}
+
+.rw-review-embedded .rw-plan-content-area {
+    padding-bottom: 0;
+}
+
+.rw-artifact-read-title-block {
+    display: grid;
+    min-width: 0;
+    gap: 0.15rem;
+}
+
+.rw-artifact-kicker,
+.rw-artifact-path {
+    overflow: hidden;
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rw-artifact-kicker {
+    color: var(--rw-accent-text, var(--primary));
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+
+.rw-artifact-read-heading h1 {
+    max-width: min(58vw, 52rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rw-artifact-close-button {
+    width: auto;
+    flex: none;
+}
+
+.rw-artifact-notices,
+.rw-artifact-close-notice {
+    margin: 0.75rem 1rem 0;
+    border: 1px solid color-mix(in oklab, var(--rw-warning) 45%, var(--rw-border));
+    border-radius: 0.85rem;
+    background: color-mix(in oklab, var(--rw-warning) 12%, var(--rw-surface));
+    color: var(--rw-text, var(--foreground));
+    font-size: 0.8rem;
+}
+
+.rw-artifact-notices {
+    padding: 0.65rem 0.85rem;
+}
+
+.rw-artifact-notices p,
+.rw-artifact-close-notice span,
+.rw-artifact-close-notice strong {
+    margin: 0;
+}
+
+.rw-artifact-notices p + p {
+    margin-top: 0.35rem;
+}
+
+.rw-artifact-close-notice {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.75rem 1rem;
+}
+
+.rw-plannotator-code-layout {
+    grid-template-columns: minmax(13rem, var(--rw-code-review-files-width, 18rem)) minmax(0, 1fr) minmax(16rem, 22rem);
+    min-height: 0;
+}
+
+.rw-plannotator-code-layout[data-file-tree-open="false"] {
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+}
+
+.rw-plannotator-code-layout[data-annotations-open="false"] {
+    grid-template-columns: minmax(13rem, var(--rw-code-review-files-width, 18rem)) minmax(0, 1fr);
+}
+
+.rw-plannotator-code-layout[data-file-tree-open="false"][data-annotations-open="false"] {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.rw-plannotator-main-pane,
+.rw-review-all-files-host {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.rw-plannotator-main-pane {
+    display: flex;
+    flex-direction: column;
+}
+
+.rw-plan-content-area {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.rw-collapsed-sidebar-tabs {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 60;
+}
+
+.rw-review-all-files-host {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--card);
+}
+
+.rw-review-toolbar {
+    display: grid;
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem 1rem;
+    flex: none;
+    min-height: var(--rw-review-toolbar-h, 4rem);
+    padding: var(--rw-review-toolbar-padding, 0.75rem);
+    border-bottom: 1px solid var(--rw-review-toolbar-border, color-mix(in oklab, var(--rw-border) 70%, transparent));
+    background: color-mix(in oklab, var(--plannotator-surface) 92%, transparent);
+}
+
+.rw-review-toolbar-edge,
+.rw-review-toolbar-center,
+.rw-code-diff-sidebar-restore {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.rw-review-toolbar-edge-left,
+.rw-code-diff-sidebar-restore-left {
+    grid-column: 1;
+    justify-self: start;
+}
+
+.rw-review-toolbar-edge-right,
+.rw-code-diff-sidebar-restore-right {
+    grid-column: 3;
+    justify-self: end;
+}
+
+.rw-review-toolbar-center {
+    grid-column: 2;
+    justify-self: center;
+}
+
+.rw-code-diff-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.7rem;
+    font-weight: 600;
+}
+
+.rw-code-diff-left-controls {
+    flex: 1 1 24rem;
+    flex-wrap: wrap;
+    align-items: flex-start;
+}
+
+.rw-code-diff-toolbar[data-ai-review] .rw-code-diff-left-controls {
+    flex-basis: 100%;
+}
+
+.rw-code-diff-sidebar-restore {
+    flex-shrink: 0;
+}
+
+.rw-code-diff-layout-controls {
+    flex-wrap: wrap;
+    margin-left: auto;
+}
+
+.rw-code-diff-layout-controls > span {
+    white-space: nowrap;
+}
+
+.rw-code-diff-stage {
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    background: var(--card);
+}
+
+.rw-code-review diffs-container {
+    background: var(--card);
+}
+
+.rw-review-all-files-host .overflow-y-auto > div {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+.rw-review-all-files-host .overflow-y-auto > div > div[style*="flex-direction: column"] {
+    gap: 1rem !important;
+}
+
+.rw-review-all-files-host .flex-shrink-0[style*="--panel-header-h"] {
+    box-sizing: border-box !important;
+    padding-block: 0.25rem !important;
+}
+
+/* CodeView centers its sticky render window when the complete accordion is
+   shorter than the viewport. In that state virtualization is unnecessary, and
+   the centering creates empty space above the first file. Keep the override
+   scoped to measured short content so long diffs retain CodeView's scroll model. */
+.rw-review-all-files-host[data-content-fits="true"] .overflow-y-auto > div > div[style*="position: sticky"] {
+    position: relative !important;
+    top: 0 !important;
+    bottom: auto !important;
+}
+
+.rw-review-file-tree {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border-right: 1px solid var(--rw-border);
+    background: var(--card);
+}
+
+.rw-code-file-resize-handle {
+    position: absolute;
+    top: 0;
+    right: -0.25rem;
+    z-index: 20;
+    width: 0.5rem;
+    height: 100%;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: col-resize;
+}
+
+.rw-code-file-resize-handle::after {
+    position: absolute;
+    top: 0;
+    right: 0.1875rem;
+    width: 1px;
+    height: 100%;
+    background: transparent;
+    content: "";
+    transition: background-color 120ms ease;
+}
+
+.rw-code-file-resize-handle:hover::after,
+.rw-code-file-resize-handle:focus-visible::after,
+.rw-plannotator-code-layout[data-resizing-file-panel="true"] .rw-code-file-resize-handle::after {
+    background: var(--rw-accent, var(--primary));
+}
+
+.rw-code-file-resize-handle:focus-visible {
+    outline: 2px solid var(--rw-accent, var(--primary));
+    outline-offset: -2px;
+}
+
+.rw-plannotator-code-layout[data-resizing-file-panel="true"] {
+    cursor: col-resize;
+    user-select: none;
+}
+
+.rw-code-file-tabs {
+    display: flex;
+    box-sizing: border-box;
+    height: var(--rw-review-toolbar-h, 4rem);
+    min-height: var(--rw-review-toolbar-h, 4rem);
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex: none;
+    padding: 0 var(--rw-review-toolbar-padding, 0.75rem);
+    background: color-mix(in oklab, var(--plannotator-surface) 92%, transparent);
+}
+
+.rw-code-file-tabs > .rw-review-sidebar-tabs {
+    min-width: 0;
+    flex: 1;
+    height: 100%;
+}
+
+.rw-code-file-sidebar-close {
+    flex: none;
+}
+
+.rw-code-file-panel {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.rw-code-file-panel > aside {
+    width: 100% !important;
+    height: 100%;
+    border-right: 0;
+}
+
+/* Changes / Files is the RunWield-level switch. Plannotator's internal
+   Git status / Tree header describes a broader app state that this focused
+   review surface does not expose, so keep only the file list below it. */
+.rw-code-file-panel > aside > div:first-child {
+    display: none;
+}
+
+.rw-plannotator-code-layout > aside:last-child {
+    width: 100% !important;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+.rw-plannotator-code-layout > aside:last-child > div:first-child {
+    min-height: var(--rw-review-toolbar-h, 4rem);
+    height: var(--rw-review-toolbar-h, 4rem) !important;
+    padding: var(--rw-review-toolbar-padding, 0.75rem);
+    background: var(--plannotator-surface);
+}
+
+.rw-plannotator-code-layout > aside:last-child > div:first-child h2 {
+    color: var(--foreground);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.rw-plan-review-controls {
+    --rw-review-toolbar-border: var(--rw-border);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.rw-plan-review-sidebar-restore,
+.rw-plan-review-mode-actions {
+    gap: 0.55rem;
+}
+
+.rw-plan-review-mode-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    justify-self: start;
+}
+
+.rw-affected-files-count {
+    display: inline-flex;
+    min-width: 1.15rem;
+    height: 1.15rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    padding-inline: 0.25rem;
+    background: color-mix(in oklab, var(--rw-accent) 18%, transparent);
+    color: var(--rw-accent-strong);
+    font-size: 0.66rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.rw-affected-files-menu-heading {
+    padding: 0.4rem 0.75rem 0.3rem;
+    color: var(--rw-text-muted);
+    font-size: 0.65rem;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.rw-editor-save-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.rw-plan-diff-context {
+    color: var(--rw-text-muted);
+    font-size: 0.72rem;
+}
+
+.rw-editor-save-controls {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+}
+
+.rw-plannotator-scroll-area {
+    min-width: 0;
+    flex: 1;
+    min-height: 0;
+}
+
+.rw-markdown-editor-pane {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.rw-plan-document-canvas {
+    min-width: 0;
+    display: flex;
+    width: 100%;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 1rem 0;
+}
+
+.rw-plan-diff-canvas {
+    align-items: flex-start;
+    padding-inline: 1rem;
+}
+
+.rw-plan-review[data-plan-width="wide"] .rw-plan-document-canvas,
+.rw-plan-review[data-plan-width="wide"] .rw-markdown-editor-pane {
+    justify-content: stretch;
+    padding: 0;
+}
+
+.rw-plan-review[data-plan-width="wide"] .rw-plan-document-canvas > .relative,
+.rw-plan-review[data-plan-width="wide"] .rw-markdown-editor-pane > .relative {
+    min-width: 0;
+    max-width: none !important;
+    flex: 1;
+}
+
+.rw-plan-review[data-plan-width="wide"] article[data-print-region="article"] {
+    min-height: 100%;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+}
+
+.review-toolbar {
+    z-index: 1000;
+    border: 1px solid var(--border, var(--rw-border));
+    border-radius: 0.75rem;
+    background: var(--popover, var(--plannotator-surface, #111827));
+    color: var(--foreground, var(--plannotator-text, #f8fafc));
+    box-shadow:
+        0 18px 45px rgb(0 0 0 / 0.45),
+        0 0 0 1px rgb(148 163 184 / 0.12);
+    padding: 0.5rem;
+}
+
+.rw-plain-action {
+    border: 1px solid var(--rw-border);
+    border-radius: 999px;
+    padding: 0.45rem 0.75rem;
+    background: var(--rw-surface);
+    color: inherit;
+}
+
+@media (max-width: 980px) {
+    .rw-plan-review,
+    .rw-code-review {
+        height: 100dvh;
+        min-height: 100dvh;
+        overflow-x: hidden;
+    }
+
+    .rw-plan-review-context,
+    .rw-plannotator-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .rw-plan-review-heading {
+        flex-wrap: wrap;
+    }
+
+    .rw-plannotator-actions {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 80;
+        justify-content: space-between;
+        padding: 0.6rem;
+        padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
+        border-top: 1px solid var(--rw-border);
+        background: color-mix(in srgb, var(--plannotator-surface) 96%, transparent);
+        box-shadow: 0 -12px 30px rgb(0 0 0 / 0.32);
+    }
+
+    .rw-plan-review-execution-policy {
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+        overflow-x: auto;
+        padding: 0 0 0.2rem;
+    }
+
+    .workspace-main-header-actions .rw-plan-review-execution-policy {
+        flex-wrap: wrap;
+        overflow-x: visible;
+    }
+
+    .rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]),
+    .rw-plannotator-plan-layout [data-annotation-panel] {
+        position: fixed;
+        inset: auto 0 0 0;
+        z-index: 75;
+        max-height: min(70dvh, 34rem);
+        width: auto !important;
+        border: 1px solid var(--rw-border);
+        border-radius: 1rem 1rem 0 0;
+        background: var(--plannotator-surface);
+        box-shadow: 0 -18px 45px rgb(0 0 0 / 0.42);
+    }
+
+    .rw-plannotator-plan-layout [data-annotation-panel] {
+        bottom: calc(4.25rem + env(safe-area-inset-bottom));
+    }
+
+    .rw-plan-review-annotation-sidebar > aside[data-annotation-panel="true"] {
+        position: relative;
+        inset: auto;
+        width: 100% !important;
+        max-height: none;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+    }
+
+    .rw-plan-review-annotation-close {
+        display: inline-flex;
+    }
+
+    .rw-plan-content-area {
+        padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    }
+
+    /* Override every desktop panel-state combination, not just the base grid. */
+    .rw-plannotator-plan-layout[data-sidebar-open][data-annotations-open],
+    .rw-plannotator-code-layout[data-file-tree-open][data-annotations-open] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rw-plan-review-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    .rw-plan-review-controls .rw-review-toolbar-edge:empty {
+        display: none;
+    }
+
+    .rw-plan-review-controls .rw-review-toolbar-edge-right {
+        margin-left: auto;
+    }
+
+    .rw-plan-review-mode-actions {
+        order: 1;
+        flex: 1 0 100%;
+        width: 100%;
+    }
+
+    .rw-plannotator-annotation-toolstrip {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .rw-plan-document-canvas > .relative {
+        min-width: 0;
+    }
+
+    .rw-plan-document-canvas article {
+        overflow-wrap: anywhere;
+    }
+
+    .rw-review-embedded .rw-plannotator-plan-layout > [data-annotation-panel] {
+        bottom: 0;
+    }
+
+    .rw-code-file-resize-handle {
+        display: none;
+    }
+
+    /* Keep the diff as the workbench; compact sidebars temporarily overlay it. */
+    .rw-plannotator-code-layout {
+        position: relative;
+        grid-template-rows: minmax(0, 1fr);
+    }
+
+    .rw-plannotator-code-layout > .rw-review-file-tree,
+    .rw-plannotator-code-layout > .rw-code-review-annotation-sidebar {
+        position: absolute;
+        inset: 0;
+        z-index: 70;
+        width: 100%;
+        height: 100%;
+        max-height: 100%;
+        background: var(--rw-surface);
+    }
+
+    .rw-plannotator-code-layout .rw-review-all-files-host {
+        height: 100%;
+    }
+
+    .rw-artifact-contents {
+        position: absolute;
+        inset: 0;
+        z-index: 70;
+    }
+
+    .rw-artifact-document-toolbar[data-sidebar-open="true"] .rw-artifact-contents-heading {
+        width: 100%;
+        border-right: 0;
+    }
+
+    .rw-artifact-read-heading h1 {
+        max-width: 100%;
+    }
+}
+
+.review-shell {
+    min-height: 100vh;
+    padding: 0;
+    background: var(--plannotator-bg);
+}
+
+.rw-hidden-feedback {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+.rw-guide-actions {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.rw-code-diff-toolbar .rw-guide-actions {
+    flex: 1 1 16rem;
+    align-items: flex-start;
+}
+
+.rw-code-diff-toolbar .rw-guide-actions > button {
+    flex-shrink: 0;
+}
+
+.rw-guide-cost-note {
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+}
+
+.rw-code-diff-toolbar .rw-guide-cost-note {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+}
+
+.rw-dev-fixture-switcher {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    background: var(--rw-surface);
+    border-bottom: 1px solid var(--rw-border);
+}
+
+.rw-dev-fixture-switcher button {
+    border: 1px solid var(--rw-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--rw-text);
+    padding: 0.35rem 0.75rem;
+}
+
+.rw-dev-fixture-switcher button.active {
+    border-color: var(--rw-accent);
+    background: color-mix(in srgb, var(--rw-accent) 18%, transparent);
+}
+
+.rw-remote-plannotator-review {
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+}
+
+.rw-remote-plannotator-grid {
+    align-items: start;
+}
+
+.rw-remote-plannotator-plan-card {
+    display: flex;
+    justify-content: center;
+}
+
+.rw-remote-plannotator-plan-card > .relative,
+.rw-remote-plannotator-plan-card article[data-print-region="article"] {
+    width: 100%;
+}
+
+.rw-remote-toolstrip .inline-flex:nth-of-type(2) button:not(:nth-child(2)) {
+    display: none;
+}
+
+.rw-remote-annotation-panel aside[data-annotation-panel="true"] {
+    width: 100% !important;
+    border-left: 0;
+    min-height: 18rem;
+}
+
+.rw-remote-annotation-panel [title="Delete annotation"] {
+    display: none !important;
+}
+
+.rw-remote-plannotator-review[data-closed="true"] .rw-remote-toolstrip,
+.rw-remote-plannotator-review[data-closed="true"]
+    article[data-print-region="article"]
+    > div[data-sticky-actions]
+    button[title="Add global comment"] {
+    display: none;
+}
+
+.rw-remote-plannotator-review[data-closed="true"] article[data-print-region="article"] {
+    pointer-events: none;
+}
+
+.rw-remote-review-closed .annotation-toolbar,
+.rw-remote-review-closed [data-comment-popover="true"] {
+    display: none !important;
+}
+
+@media (min-width: 760px) and (max-width: 980px) {
+    .rw-code-review .rw-plannotator-toolbar {
+        align-items: center;
+        flex-direction: row;
+    }
+
+    .rw-code-review .rw-plan-review-heading {
+        flex-wrap: nowrap;
+    }
+
+    .rw-code-review .rw-plannotator-actions {
+        position: static;
+        right: auto;
+        bottom: auto;
+        left: auto;
+        z-index: auto;
+        justify-content: flex-end;
+        padding: 0;
+        border-top: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+}
+
+/* Sequence tabs retain document state while one shared review header stays active. */
+.rw-sequence-review,
+.rw-sequence-review > .rw-react-tabs {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+}
+.rw-sequence-review > .rw-react-tabs > .tabs {
+    display: flex;
+    flex: 0 0 auto;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--rw-border);
+}
+.rw-sequence-review .rw-react-tabs-trigger {
+    flex-shrink: 0;
+}
+.rw-sequence-review > .rw-react-tabs > .rw-react-tabs-content {
+    flex: 1;
+    min-height: 0;
+}
+.rw-sequence-review > .rw-react-tabs > .rw-react-tabs-content[hidden] {
+    display: none;
+}
+.rw-sequence-review-scope {
+    color: var(--rw-text-muted);
+    white-space: nowrap;
+}
+
+.rw-sequence-review {
+    height: 100dvh;
+    overflow: hidden;
+}
+.rw-sequence-review.rw-sequence-review-embedded {
+    height: 100%;
+}
+.rw-sequence-review > .rw-react-tabs {
+    gap: 0;
+}
+.rw-sequence-review .rw-react-tabs-content > .rw-plan-review {
+    height: 100%;
+    min-height: 0;
+}
+.rw-sequence-review > .rw-react-tabs > .tabs {
+    margin: 0;
+    border-radius: 0;
+}
+
+.rw-sequence-review > .rw-react-tabs > .tabs {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-width: 100%;
+}
+.rw-sequence-review .rw-react-tabs-trigger {
+    max-width: min(24rem, 80vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+@media (max-width: 759px) {
+    .rw-plannotator-actions.rw-sequence-review-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        width: 100%;
+        min-width: 0;
+    }
+    .rw-sequence-review-actions .rw-sequence-review-scope {
+        grid-row: 1;
+        grid-column: 1;
+    }
+    .rw-sequence-review-actions .rw-approval-split-menu {
+        grid-row: 1;
+        grid-column: 2;
+    }
+    .rw-sequence-review-actions .rw-plan-review-execution-policy {
+        grid-row: 2;
+        grid-column: 1 / -1;
+        min-width: 0;
+        width: 100%;
+    }
+}
+.workspace-main-shell:has(.rw-sequence-review) {
+    grid-template-columns: minmax(0, 1fr);
+}
+.workspace-main-shell:has(.rw-sequence-review) > main {
+    min-width: 0;
+}
+.rw-sequence-review > .rw-react-tabs > .rw-react-tabs-content {
+    margin-top: 0;
+}
+@media (max-width: 980px) {
+    .rw-sequence-review .rw-plan-review .rw-plannotator-plan-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Compact review follows Plannotator's document-first layout: one toolbar and
+   one transient panel, with secondary tools available from a shared menu. */
+.rw-compact-review-tools {
+    display: flex;
+    flex-direction: column;
+    gap: var(--rw-space-panel);
+    padding: 0.5rem;
+    max-width: calc(100vw - 2rem);
+}
+
+.rw-compact-review-tools .rw-plan-review-execution-policy {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+@media (max-width: 980px) {
+    .rw-plan-review {
+        --rw-review-toolbar-h: 3.25rem;
+        --rw-review-toolbar-padding: 0.25rem;
+    }
+
+    .rw-plan-review .rw-plannotator-toolbar {
+        min-height: 3.25rem;
+        padding: 0.25rem 0.5rem;
+        flex-direction: row;
+        align-items: center;
+    }
+
+    .rw-plan-review .rw-plan-review-heading {
+        flex: 1;
+        flex-wrap: nowrap;
+        min-width: 0;
+    }
+
+    .rw-plan-review-heading h1 {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .rw-plan-review .rw-plan-review-dev-notice {
+        font-size: 0;
+        flex: none;
+    }
+
+    .rw-plan-review .rw-plan-review-dev-notice::after {
+        content: "DEV";
+        font-size: 0.625rem;
+    }
+
+    .rw-plan-review-header-actions.rw-plannotator-actions {
+        position: static;
+        inset: auto;
+        width: auto;
+        flex-wrap: nowrap;
+        gap: 0.25rem;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .rw-plan-review-controls {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0.25rem;
+    }
+
+    .rw-plan-review-controls .rw-plan-review-mode-actions {
+        order: 0;
+        flex-wrap: nowrap;
+        width: auto;
+        justify-self: center;
+        gap: 0.25rem;
+    }
+
+    .rw-plan-review-controls .rw-icon-button > span,
+    .rw-plan-review-controls .rw-review-toolbar-trigger > span {
+        display: none;
+    }
+
+    .rw-plan-review .rw-icon-button,
+    .rw-plan-review .rw-review-toolbar-trigger {
+        min-width: 2.75rem;
+        width: 2.75rem;
+        min-height: 2.75rem;
+        height: 2.75rem;
+        flex: none;
+    }
+
+    .rw-plan-review-controls .rw-document-mode-toggle button {
+        width: auto !important;
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        padding-inline: 0.5rem;
+    }
+
+    .rw-plan-review-controls .rw-document-mode-toggle button span {
+        max-width: none;
+        opacity: 1;
+    }
+
+    .rw-plan-review-controls .rw-document-mode-toggle button svg {
+        display: none;
+    }
+
+    .rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]),
+    .rw-plan-review .rw-plannotator-plan-layout > .rw-plan-review-annotation-sidebar {
+        display: flex;
+        position: absolute;
+        inset: 0;
+        z-index: 75;
+        width: 100% !important;
+        height: 100%;
+        max-height: none;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .rw-plan-review .rw-plannotator-plan-layout[data-sidebar-open="true"] > main,
+    .rw-plan-review .rw-plannotator-plan-layout[data-annotations-open="true"] > main {
+        visibility: hidden;
+    }
+
+    .rw-plan-review .rw-plan-sidebar-tab-toggle {
+        top: 0;
+        left: 0.5rem;
+        width: calc(100% - 4rem);
+        z-index: 76;
+    }
+
+    .rw-plan-review .rw-plannotator-plan-layout > aside:not([data-annotation-panel]) button,
+    .rw-plan-review .rw-review-sidebar-tabs button,
+    .rw-plan-review .rw-plan-sidebar-tab-toggle button {
+        min-height: 2.75rem;
+    }
+
+    .rw-plan-review .rw-plan-review-sidebar-collapse {
+        top: 0.25rem;
+        left: auto;
+        right: 0.25rem;
+        z-index: 76;
+    }
+
+    .rw-plan-review .rw-plan-content-area {
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .rw-plan-review .rw-editor-save-controls > span {
+        display: none;
+    }
+}
+
+@media (max-width: 380px) {
+    .rw-plan-review-controls .rw-document-mode-toggle button svg {
+        display: block;
+    }
+    .rw-plan-review-controls .rw-document-mode-toggle button span {
+        display: none;
+    }
+    .rw-plan-review-controls .rw-document-mode-toggle button {
+        padding-inline: 0.25rem;
+    }
+}
+
+@media (max-width: 980px) {
+    .rw-plan-review[data-plan-width] .rw-plan-document-canvas,
+    .rw-artifact-read .rw-plan-document-canvas {
+        padding: 0;
+    }
+    .rw-artifact-read .rw-plan-document-canvas > .relative {
+        min-width: 0;
+        max-width: 100% !important;
+    }
+    .rw-plan-review[data-plan-width] article[data-print-region="article"],
+    .rw-artifact-read article[data-print-region="article"] {
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        padding: 1rem;
+    }
+    .rw-plan-review article[data-print-region="article"] > [data-sticky-actions] {
+        float: none;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0 0 1rem auto;
+        flex-wrap: wrap;
+    }
+    .rw-artifact-read article[data-print-region="article"] {
+        background: transparent;
+        overflow-wrap: anywhere;
+    }
+    .rw-artifact-read article[data-print-region="article"] > .mt-4.mb-6.p-4 {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        margin: 0 0 1.5rem;
+        padding: 0;
+    }
+    .rw-artifact-read article[data-print-region="article"] > .mt-4.mb-6.p-4 .flex > .text-foreground {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+/* The shared reader owns Plan workflow panes and their aligned header controls. */
+.rw-artifact-read .rw-artifact-document-toolbar {
+    min-height: var(--rw-shell-header-height);
+}
+
+.rw-artifact-workflow-heading {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    align-self: stretch;
+    flex-shrink: 0;
+}
+
+.rw-artifact-workflow-heading[data-open="true"] {
+    width: 20rem;
+    border-left: 1px solid var(--rw-border);
+    background: var(--rw-surface);
+}
+
+.rw-artifact-read[data-workflow-open="true"] .rw-artifact-read-layout {
+    grid-template-columns: 17.5rem minmax(0, 1fr) 20rem;
+}
+
+.rw-artifact-read[data-workflow-open="true"] .rw-artifact-read-layout[data-sidebar-open="false"] {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+}
+
+.rw-artifact-workflow {
+    min-height: 0;
+    overflow: auto;
+    padding: var(--rw-space-card);
+    border-left: 1px solid var(--rw-border);
+    background: var(--rw-surface);
+}
+
+@media (max-width: 980px) {
+    .rw-artifact-read[data-workflow-open="true"] .rw-artifact-read-layout[data-sidebar-open] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rw-artifact-workflow {
+        position: absolute;
+        inset: 0;
+        z-index: 70;
+        border: 0;
+    }
+
+    .rw-artifact-workflow-heading[data-open="true"],
+    .rw-artifact-read .rw-artifact-document-toolbar[data-sidebar-open="true"] .rw-artifact-contents-heading {
+        width: auto;
+        border: 0;
+    }
+}
+
+.rw-plan-review.rw-artifact-embedded {
+    height: 100%;
+    min-height: 0;
+}
+
+/* Keep review view state mounted while switching between guide and diff. */
+.rw-code-review-retained-view {
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+}
+
+/* Package documents retain the shared reader and existing body editor. */
+.rw-plan-documents {
+    width: 100%;
+    min-width: 0;
+    padding: var(--rw-space-panel);
+}
+.rw-plan-document-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--rw-space-control-x);
+    padding: var(--rw-space-control-y) var(--rw-space-panel);
+}
+.rw-plan-document-controls select,
+.rw-plan-document-controls button {
+    min-height: var(--rw-control-height);
+    padding: var(--rw-space-control-y) var(--rw-space-control-x);
+    background: var(--rw-surface);
+    color: var(--rw-text);
+    border: 1px solid var(--rw-border);
+    border-radius: var(--rw-radius-control);
+}
+.rw-plan-documents .plan-body-editor {
+    width: 100%;
+}

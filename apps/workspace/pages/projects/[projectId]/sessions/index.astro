@@ -1,0 +1,23 @@
+---
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import WorkspaceLayout from "../../../../layouts/WorkspaceLayout.astro";
+import SessionSurface from "../../../../islands/SessionSurface.tsx";
+
+const projectId = Astro.params.projectId ?? "";
+const planId = Astro.url.searchParams.get("plan") || "";
+---
+<WorkspaceLayout title="Project Sessions" selectedTab="projects" url={Astro.url.href}>
+    <section class="page-header">
+        <a class="rw-toolbar-button" href="/projects" aria-label="Back to Projects">
+            <svg class="rw-session-toolbar-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                <path d="M12.8 4.2 7 10l5.8 5.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Projects</span>
+        </a>
+        <h1>Project Sessions</h1>
+        <p>Create a Session, inspect its committed timeline, and continue it from a phone when Session control allows.</p>
+    </section>
+    <SessionSurface projectId={projectId} mode="list" planId={planId} client:only="react">
+        <LoadingSurface slot="fallback" label="Loading Session" />
+    </SessionSurface>
+</WorkspaceLayout>

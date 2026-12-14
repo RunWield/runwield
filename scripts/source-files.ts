@@ -10,17 +10,16 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { listCiFiles } from "./ci-files.ts";
 
 const REPO_ROOT = dirname(dirname(fromFileUrl(import.meta.url)));
-const SOURCE_ROOTS = ["src", "scripts", "packages"];
+const SOURCE_ROOTS = ["apps", "scripts", "packages", "test-support"];
 
 /**
  * Directories that are not ours to check: vendored code, build output, and caches.
  *
- * `src/ui/workspace` is excluded because it is an Astro project with its own
- * `bun run workspace:check`, which understands `.astro` files and its own tsconfig.
+ * Workspace and the shared browser UI use Astro's type checker and tsconfig.
  */
 const SKIP_DIRS = new Set([".astro", ".vite", "_fresh", "coverage", "dist", "node_modules"]);
 
-const SKIP_PATHS = new Set(["src/ui/workspace"]);
+const SKIP_PATHS = new Set(["apps/workspace", "apps/plan-server/react", "packages/browser-review/react"]);
 
 const SOURCE_FILE_PATTERN = /\.(?:jsx?|tsx?|mjs|mts)$/;
 

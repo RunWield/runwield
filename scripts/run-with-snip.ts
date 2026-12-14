@@ -3,7 +3,7 @@ import { captureScriptProcess, type ScriptProcessOutput } from "./script-process
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 
-import { makeTempFile } from "../src/testing/temp-file.ts";
+import { makeTempFile } from "../test-support/temp-file.ts";
 import { basename } from "node:path";
 
 export interface SnipCommandOptions {

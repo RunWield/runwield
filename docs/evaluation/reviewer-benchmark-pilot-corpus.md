@@ -134,7 +134,7 @@ RunWield rules and regressions, including:
   [Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption);
 - validation completion and recovery in [Validation authority](../validation-authority.md);
 - worktree isolation in
-  [Concurrent worktrees execution isolation](../plans/archived/concurrent-worktrees-execution-isolation.md);
+  [Concurrent worktrees execution isolation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/archived/concurrent-worktrees-execution-isolation.md);
 - cancellation settlement in
   [Validation and process-tree cancellation](../work-records/2026-08-24-objective-failing-checks-removed.md);
 - destructive retention boundaries in

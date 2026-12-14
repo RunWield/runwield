@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { AGENT_MASCOT_ALIASES, animations, HEIGHT, svgPath, terminalLines, WIDTH } from "./sprites.ts";
-import { renderRunWieldThemeCss } from "../../../src/ui/design-system/theme-bridge.ts";
+import { renderRunWieldThemeCss } from "../../../packages/design-system/theme-bridge.ts";
 function encodeBase64(bytes: Uint8Array): string {
     let binary = "";
     for (let index = 0; index < bytes.length; index += 8192) {

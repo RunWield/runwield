@@ -24,6 +24,23 @@ For entity relationships, durable identities, transient workflow objects, adapte
 see the companion [RunWield Entity Model](entity-model.md). This architecture map stays focused on control flow,
 dependency direction, runtime boundaries, and source guides.
 
+The CLI launches ordinary `wld` over SSH and mounts the personal Plan Store on the execution host. Plan
+reads, lifecycle transitions and Work Record writes use the same store and storage driver as local sessions.
+The CLI owns the SFTP connection and SSHFS mount lifetime. Callers open the store by stable Project ID.
+[Project Plan Store](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture.md#project-bound-plan-store)
+
+A file edit keeps its Plan requests on the connection selected at entry. For a mixed `multi_file_edit`, the tool
+retains the source edits and their file identities before the laptop Plan write. A validated success reply lets the
+tool finish those source edits locally after disconnect. An uncertain reply leaves the source files untouched. A
+deliberate retry in the same Project replays the retained Plan operation before settling the source files. Source-only
+edits can run without a live Plan connection or personal mount. Before writing a source file, the tool records its
+intent in the journal. It records a fingerprint of the verified bytes and the file generation after a short write and
+before truncation. A retry starts from the original bytes when there is no checkpoint. To resume a partial write, it
+checks the recorded offset, fingerprint, and file generation against the file. A missing or invalid checkpoint leaves
+partial bytes in place and stops the remaining edits with a conflict. If the same file already contains the full
+replacement, a retry can sync it and record completion without rewriting it. A retry checks that files with recorded
+completion still contain their replacement bytes.
+
 ## System at a glance
 
 ```mermaid
@@ -91,22 +108,33 @@ flowchart TB
 ```
 
 The session runtime is the application boundary for interactive conversations. Plan persistence and lifecycle form a
-second core boundary used both by session workflows and by the Workspace. The workflow layer joins the two: it consumes
-structured agent outcomes, calls Plan and execution services, and decides which agent owns the next step.
+second core boundary used by Session workflows and Workspace. Workflow binds a Plan attempt, accepts structured reports, and uses recorded evidence to decide the next action. Project Runtime prepares checkout storage and uses Workflow's saved publication format during inspection and migration. [Workflow interface](../packages/workflow/index.ts) · [Validation execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/workflow-validation.md#validation-execution) · [Publication ownership](adr/015-proof-bearing-publication-state-machine.md)
+
+Project Runtime supplies the Git subprocess port for branch reachability, tree snapshots and
+diffs. Workflow uses that evidence in validation and publication. [Git port](../packages/project-runtime/git-port.ts)
+
+Plans owns managed execution recovery evidence and checks the host's transition journals against the pinned Project
+and Plan. Project Runtime inspects the worktree registry and Git attachment. The SSH host authenticates requests
+and dispatches observations through the same native Plans entry used by local recreation.
+[Managed execution recovery evidence](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/managed-execution-recovery-evidence.md)
+
+Workflow owns worktree setup and checks its saved settings, Plan, and Git evidence before execution can retry.
+Session Runtime presents optional command confirmation and status and registers setup with the Session's Stop action.
+[Worktree setup](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture.md#worktree-setup)
 
 ## Core boundary
 
-| Area                        | Responsibilities                                                                                                     | Primary implementation                                                                                                                                   |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Session application runtime | Create/load/close sessions, serialize turns, switch agents, cancel work, emit semantic events, broker interactions   | `src/shared/session/session-runtime.ts`                                                                                                                  |
-| Per-session ownership       | Project root, root and sub-agent sessions, active agent/model/thinking state, workflow state, active interactions    | `src/shared/session/hosted-session.js`                                                                                                                   |
-| Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                       | `src/shared/session/session-host.ts`                                                                                                                     |
-| Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots | `src/shared/session/session.js`                                                                                                                          |
-| Workflow application logic  | Interpret tool outcomes, route requests, choose post-planning and post-execution actions                             | `src/shared/session/agent-handler.js`, `src/shared/workflow/orchestrator.js`, `src/shared/workflow/decisions.ts`                                         |
-| Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, collaboration write lock             | `src/plan-store.js`, `src/shared/workflow/plan-lifecycle.js`                                                                                             |
-| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata              | `src/shared/workflow/workflow.ts`, `src/shared/workflow/validation.ts`, `src/shared/worktree.js`                                                         |
-| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                    | `src/shared/session/agents.js`, `src/shared/settings.js`, `src/shared/models/`, `src/tools/registry.ts`                                                  |
-| Local platform services     | Git probing, worktree registry, metrics, collaboration crypto/protocol/secrets, binary preflight                     | `src/shared/git.ts`, `src/shared/worktree-registry.js`, `src/shared/workflow/metrics.js`, `src/shared/collaboration/`, `src/shared/runtime-preflight.js` |
+| Area                        | Responsibilities                                                                                                        | Primary implementation                                                                                                                                                                                                                                                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session application runtime | Create/load/close sessions, serialize turns, switch agents, cancel work, emit semantic events, broker interactions      | `packages/session-runtime/index.ts`                                                                                                                                                                                                                                                                                    |
+| Per-session ownership       | Project root, root and sub-agent sessions, active agent/model/thinking state, active workflow reference, interactions   | `packages/session-runtime/hosted-session.ts`                                                                                                                                                                                                                                                                           |
+| Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                          | `packages/session-runtime/host.ts`                                                                                                                                                                                                                                                                                     |
+| Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots    | `packages/session-runtime/native-session.ts`                                                                                                                                                                                                                                                                           |
+| Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                                                                                                                                                                            |
+| Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `@runwield/plans/store`, `@runwield/plans/project-lifecycle`, `@runwield/plans/plan-server`                                                                                                                                                                                                                            |
+| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata                 | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/project-runtime/worktrees.ts`                                                                                                                                                                      |
+| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                       | `packages/agents/registry.ts`, `packages/plans/collaboration/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                                                                                                          |
+| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, runtime installation and helper checks | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
 rendering are outside this boundary. They may call core services, subscribe to core events, or implement interaction
@@ -154,7 +182,7 @@ flowchart LR
 
 Forbidden edges are as important as the shown edges:
 
-- Core must not import `src/ui/` or `src/acp/`.
+- Core exposes its operations to the UI and ACP adapters. Package imports point from those adapters to Core.
 - TUI, ACP, and commands must not import session host, hosted session, root-session, agent-handler, agent-switching, or
   the Pi session implementation.
 - TUI and ACP must not publish events or obtain an internal session object.
@@ -163,8 +191,7 @@ Forbidden edges are as important as the shown edges:
 
 ## Public Runtime boundary
 
-The public boundary lives in `src/shared/session/session-runtime.ts`, `src/shared/session/session-runtime-events.js`,
-and `src/shared/session/session-runtime-interactions.ts`.
+The root of `@runwield/session-runtime` defines the shared session operations. Interactive hosts also use its services and transcript entries. The events and interactions entries describe what an adapter can observe or answer.
 
 | Surface                 | Consumer-visible contract                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------------- |
@@ -178,6 +205,8 @@ and `src/shared/session/session-runtime-interactions.ts`.
 | Local tools             | `runLocalShellCommand()` owns execution, transcript persistence, cancellation, and tool events |
 | Output                  | `subscribeSessionEvents(sessionId, listener)`                                                  |
 | Input requested by Core | `setInteractionAdapter()` and `requestInteraction()`                                           |
+
+Native Runtime and Workspace hosts use [live transport and Session availability](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-live-transport.md). Workspace's browser uses the projection contract. TUI and ACP continue to use the Runtime for saved Sessions and work already running on another surface.
 
 Snapshot field names keep two different workflow concepts explicit: `workflowContext` is the persisted
 routing/complexity/declared-Plan context intended for consumers, while `activeExecutionWorkflow` is the live execution
@@ -234,31 +263,37 @@ sequenceDiagram
     Runtime-->>Consumer: one normalized SessionRuntimeEvent
 ```
 
-The Pi subscriber bridge is `attachSessionEventSubscribers()` in `src/shared/session/session.js`. It translates Pi
-events into the shared vocabulary. `SessionRuntime` installs the hosted-session sink and privately adds identity,
-timestamp, and turn context before fanout. No core producer receives a consumer presentation object.
+Session Runtime's [native Pi subscription](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
+translates Pi events into the shared vocabulary for root and isolated Agents. The subscription correlates each
+message and tool call with its Pi turn. `SessionRuntime` installs the hosted-session sink and adds Session
+identity and timestamps before delivering events to consumers.
+
+[Native Claude CLI execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-claude-cli-execution.md) reads the Session
+branch, launches Claude, and delivers text, thinking, steering, and terminal status through the native Session.
+The [native Session MCP turn](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-mcp-turn.md) serves eligible RunWield
+tools, records their calls and results in the same Session, and accepts terminating workflow results.
 
 ### Flow map, one path at a time
 
-| Workflow                            | Inbound path                                                                 | Core path                                                                                                                                            | Outbound event or result                                                                                                                       | Consumer action                                                                            |
-| ----------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| User message                        | `promptSession(id, { initialRequest, initialImages })`                       | Runtime owns turn gate and handler dispatch                                                                                                          | `user_message`, `turn_start`, `busy_changed`                                                                                                   | TUI appends user content; ACP sends chunks/state                                           |
-| Direct model/workflow operation     | Runtime action such as `runSlicerAgent()` or `compactSession()`              | Runtime reference-counts nested busy operations                                                                                                      | one outer `busy_changed(true)` and one final `busy_changed(false)`                                                                             | TUI animates while busy; other consumers receive the same aggregate state                  |
-| Assistant message stream            | Pi message update                                                            | `attachSessionEventSubscribers()`                                                                                                                    | `assistant_text_delta` keyed by message ID                                                                                                     | TUI appends to one message block; ACP sends `agent_message_chunk`                          |
-| Thinking stream                     | Pi thinking update/end                                                       | same subscriber bridge                                                                                                                               | `assistant_thinking_delta`, `assistant_thinking_end`                                                                                           | TUI owns thinking block; ACP sends `agent_thought_chunk`                                   |
-| Agent tool                          | Pi tool start/update/end                                                     | same subscriber bridge                                                                                                                               | `tool_start`, `tool_update`, `tool_end` keyed by tool-call ID                                                                                  | TUI owns one tool block; ACP sends one protocol tool lifecycle                             |
-| Local `!` shell tool                | `runLocalShellCommand(id, options)`                                          | Runtime spawns, tracks cancellation, optionally records transcript                                                                                   | one `tool_start`/updates/`tool_end`; optional `user_message`                                                                                   | Same listeners as every other tool; TUI does not publish events                            |
-| Protected workflow tools            | Pi invokes RunWield tool                                                     | tool returns structured details and may emit semantic status/message                                                                                 | tool lifecycle plus structured message-stream result                                                                                           | Consumers render/map only the events                                                       |
-| Synthetic completion/review message | workflow calls helpers in `workflow-messages.ts`                             | Core emits a complete assistant delta with metadata                                                                                                  | `assistant_text_delta`                                                                                                                         | TUI may style review result; ACP sends normal agent message                                |
-| System status                       | Core calls `emitSystemStatus()`                                              | hosted event sink                                                                                                                                    | `system_status` with level and metadata                                                                                                        | TUI shows status; ACP sends a status message chunk                                         |
-| Runtime or model error              | subscriber or Runtime catch                                                  | error normalized inside Core                                                                                                                         | `terminal_error`; Runtime still closes turn with `turn_end` and `busy_changed(false)`                                                          | TUI shows error; ACP reports protocol message/update                                       |
-| Cancellation                        | `cancelSession(id)`                                                          | abort root, sub-agents, compaction, queued input, interactions, and local processes                                                                  | one `cancellation` event with semantic scope/message; affected tools/interactions also terminate                                               | Consumers render/map the event and clear local presentation state                          |
-| Steering                            | `steerSession(id, text, images)` or `queueNextTurnMessage(id, text, images)` | Runtime targets a locally streaming root, or the sending surface keeps input in its small in-memory queue while another surface owns Session Control | `queued_message_changed` transitions                                                                                                           | Workspace and TUI anchor queued input above their composers; ACP acknowledges queued input |
-| Replay/resume                       | `loadSession()` then `replaySession()`                                       | Runtime translates persisted entries without exposing manager                                                                                        | the same normalized message, thinking, tool, usage, and status events used live                                                                | Consumer runs the same event handlers used for live output                                 |
-| Agent/model/thinking change         | Runtime setter/switch method                                                 | Core rebuilds or updates owned root state                                                                                                            | `agent_changed`, `model_changed`, `thinking_level_changed`                                                                                     | Consumers update labels/protocol metadata                                                  |
-| Workflow footer context             | `triage_report`, `plan_written`, or execution start                          | Hosted session persists the normalized complete context; segment swaps copy it forward when needed                                                   | `workflow_context_changed`; `workflowContext` is also present in the Runtime snapshot and may fall back read-only to active execution metadata | TUI rerenders its footer; other consumers receive the same ready-to-use context            |
-| Session rename                      | `renameSession()` or workflow auto-name                                      | Runtime/persisted manager                                                                                                                            | `session_renamed`                                                                                                                              | TUI changes terminal title; ACP maps if supported                                          |
-| Plan/code review                    | Core requests `plan_review` or `code_review` interaction                     | interaction broker tracks request and cancellation                                                                                                   | interaction lifecycle events plus normalized response                                                                                          | TUI opens UI review adapter; ACP maps to protocol elicitation                              |
+| Workflow                            | Inbound path                                                                                                                                                                                                  | Core path                                                                                                                                            | Outbound event or result                                                                                                                       | Consumer action                                                                            |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| User message                        | `promptSession(id, { initialRequest, initialImages })`                                                                                                                                                        | Runtime owns turn gate and handler dispatch                                                                                                          | `user_message`, `turn_start`, `busy_changed`                                                                                                   | TUI appends user content; ACP sends chunks/state                                           |
+| Direct model/workflow operation     | Runtime action such as `runSlicerAgent()` or `compactSession()`                                                                                                                                               | Runtime reference-counts nested busy operations                                                                                                      | one outer `busy_changed(true)` and one final `busy_changed(false)`                                                                             | TUI animates while busy; other consumers receive the same aggregate state                  |
+| Assistant message stream            | Pi message update                                                                                                                                                                                             | Native Pi Session subscription                                                                                                                       | `assistant_text_delta` keyed by message ID                                                                                                     | TUI appends to one message block; ACP sends `agent_message_chunk`                          |
+| Thinking stream                     | Pi thinking update/end                                                                                                                                                                                        | same subscriber bridge                                                                                                                               | `assistant_thinking_delta`, `assistant_thinking_end`                                                                                           | TUI owns thinking block; ACP sends `agent_thought_chunk`                                   |
+| Agent tool                          | Pi tool start/update/end                                                                                                                                                                                      | same subscriber bridge                                                                                                                               | `tool_start`, `tool_update`, `tool_end` keyed by tool-call ID                                                                                  | TUI owns one tool block; ACP sends one protocol tool lifecycle                             |
+| Local `!` shell tool                | `runLocalShellCommand(id, options)`                                                                                                                                                                           | Runtime spawns, tracks cancellation, optionally records transcript                                                                                   | one `tool_start`/updates/`tool_end`; optional `user_message`                                                                                   | Same listeners as every other tool; TUI does not publish events                            |
+| Protected workflow tools            | Pi invokes RunWield tool                                                                                                                                                                                      | tool returns structured details and may emit semantic status/message                                                                                 | tool lifecycle plus structured message-stream result                                                                                           | Consumers render/map only the events                                                       |
+| Synthetic completion/review message | workflow calls [Session Runtime feedback helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-validation-feedback.md) | Core emits a complete assistant delta with metadata                                                                                                  | `assistant_text_delta`                                                                                                                         | TUI may style review result; ACP sends normal agent message                                |
+| System status                       | Core calls `emitSystemStatus()`                                                                                                                                                                               | hosted event sink                                                                                                                                    | `system_status` with level and metadata                                                                                                        | TUI shows status; ACP sends a status message chunk                                         |
+| Runtime or model error              | subscriber or Runtime catch                                                                                                                                                                                   | error normalized inside Core                                                                                                                         | `terminal_error`; Runtime still closes turn with `turn_end` and `busy_changed(false)`                                                          | TUI shows error; ACP reports protocol message/update                                       |
+| Cancellation                        | `cancelSession(id)`                                                                                                                                                                                           | abort root, sub-agents, compaction, queued input, interactions, and local processes                                                                  | one `cancellation` event with semantic scope/message; affected tools/interactions also terminate                                               | Consumers render/map the event and clear local presentation state                          |
+| Steering                            | `steerSession(id, text, images)` or `queueNextTurnMessage(id, text, images)`                                                                                                                                  | Runtime targets a locally streaming root, or the sending surface keeps input in its small in-memory queue while another surface owns Session Control | `queued_message_changed` transitions                                                                                                           | Workspace and TUI anchor queued input above their composers; ACP acknowledges queued input |
+| Replay/resume                       | `resumeSession()` returns the initial replay                                                                                                                                                                  | Runtime translates persisted entries without exposing manager                                                                                        | the same normalized message, thinking, tool, usage, and status events used live                                                                | Consumer runs the same event handlers used for live output                                 |
+| Agent/model/thinking change         | Runtime setter/switch method                                                                                                                                                                                  | Core rebuilds or updates owned root state                                                                                                            | `agent_changed`, `model_changed`, `thinking_level_changed`                                                                                     | Consumers update labels/protocol metadata                                                  |
+| Workflow footer context             | `triage_report`, `plan_written`, or execution start                                                                                                                                                           | Hosted session persists the normalized complete context; segment swaps copy it forward when needed                                                   | `workflow_context_changed`; `workflowContext` is also present in the Runtime snapshot and may fall back read-only to active execution metadata | TUI rerenders its footer; other consumers receive the same ready-to-use context            |
+| Session rename                      | `renameSession()` or workflow auto-name                                                                                                                                                                       | Runtime/persisted manager                                                                                                                            | `session_renamed`                                                                                                                              | TUI changes terminal title; ACP maps if supported                                          |
+| Plan/code review                    | Core requests `plan_review` or `code_review` interaction                                                                                                                                                      | interaction broker tracks request and cancellation                                                                                                   | interaction lifecycle events plus normalized response                                                                                          | TUI opens UI review adapter; ACP maps to protocol elicitation                              |
 
 ### TUI input translation
 
@@ -311,13 +346,13 @@ flowchart LR
     Broker --> Core
 
     Adapter --> TuiPrompts["TUI prompts"]
-    Adapter --> Review["src/ui/review browser surfaces"]
+    Adapter --> Review["packages/browser-review browser surfaces"]
     Adapter --> AcpElicit["ACP elicitation"]
 ```
 
 Core review logic lives in workflow modules and knows only the semantic request and response. Browser-aware plan/code
-review implementations live under `src/ui/review/`. The TUI maps interactions in
-`src/ui/tui/runtime-interaction-adapter.ts`; ACP maps them in `src/acp/interaction-mapper.js`.
+review implementations live under `packages/browser-review/`. The TUI maps interactions in
+`apps/tui/runtime-interaction-adapter.ts`; ACP maps them in `packages/acp/interaction-mapper.ts`.
 
 ## Root cause of the duplicated TUI blocks
 
@@ -337,7 +372,7 @@ flowchart LR
     Adapter --> Second["TUI render #2"]
 ```
 
-The former `attachUiSubscribers()` implementation in `src/shared/session/session.js` subscribed directly to Pi and
+The former `attachUiSubscribers()` implementation subscribed directly to Pi and
 called presentation methods such as `appendThinkingStart()`, `appendAgentMessageStart()`, and `startToolExecution()`. At
 the same time it emitted semantic Runtime events. The TUI had also attached `runtime-adapter.ts`, so that adapter
 rendered the same semantic update again.
@@ -422,7 +457,8 @@ Consumers never infer identities or receive the host, hosted session, session ma
 | State                                             | Owner                                    | Persistence                                                                                                                         |
 | ------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Messages, model/thinking changes, session name    | Pi `SessionManager`                      | Append-only session stream                                                                                                          |
-| Active RunWield agent                             | Custom `runwield.active_agent` entry     | Session stream                                                                                                                      |
+| Active RunWield Agent                             | Session Runtime                          | Custom `runwield.active_agent` entry                                                                                                |
+| Explicit model choice                             | Session Runtime                          | Custom `runwield.manual_model` entry scoped to one root Agent activation                                                            |
 | Routing/complexity/Plan footer context            | Custom `runwield.workflow_context` entry | Session stream; execution start seeds it, and root segment swaps preserve/re-persist existing markers when the new stream lacks one |
 | Root `AgentSession` and subscribers               | `HostedSession`                          | Live memory only; rebuilt from persisted context                                                                                    |
 | Active execution workflow                         | `HostedSession`                          | Live memory and snapshot-only footer fallback; recovery evidence is separately stored in Plan front matter and worktree registry    |
@@ -432,6 +468,36 @@ Consumers never infer identities or receive the host, hosted session, session ma
 Session loading is guarded by both id and project root. A supplied file path must remain inside the encoded session
 directory for that project, and the opened `SessionManager` must report the requested cwd. Replay converts the current
 persisted branch into semantic runtime events before the adapter takes over live streaming.
+
+### Persisted Agent and model selection
+
+Session Runtime owns four operations for native Session selection at `@runwield/session-runtime/transcript`.
+Readers accept a transcript reader with `getBranch` or `getEntries`. They use the selected branch, including an empty
+one, and use all entries when a branch reader is unavailable. Writers accept the native Pi Session manager and skip
+writes when it is absent.
+
+- `readPersistedActiveAgentName(reader)` returns the latest nonblank `agentName` string from a
+  `runwield.active_agent` entry, with whitespace trimmed, or `null` when there is no such entry. It reads the saved
+  identity without a definition lookup.
+- `readPersistedManualModelState(reader, agentName?)` returns the explicit model choice for the current activation
+  as `{ provider, model }`, or `null` when no choice applies, including when the supplied Agent differs from the
+  recorded active Agent. Both fields are trimmed strings. An unspecified provider is the empty string. A choice
+  recorded before the first Agent marker carries into that initial activation. Changing Agent clears the choice, even
+  when the Session later returns to the original Agent. This reader normalizes recorded identities and may reject an
+  invalid Agent name during hydration.
+- `recordRootAgentSelection(manager, agentName, displayName?, model?)` returns no value. It records the canonical
+  `agentName` and optional nonblank `displayName` in `runwield.active_agent`. When supplied, its model contains a
+  provider ID and model ID as `{ provider, model }`. A changed provider or model appends Pi's native `model_change`.
+  Rebuilding with the same Agent and model skips duplicate entries.
+- `recordManualModelSelection(manager, provider, model)` returns no value. It appends the explicit choice to
+  `runwield.manual_model` as `{ provider, model }`, trimming both strings and skipping blank model IDs. A separate
+  marker keeps the override scoped to its Agent activation while native `model_change` records the effective model.
+
+Resume Agent lookup scans backward past markers with no usable Agent name and names the Agent registry cannot resolve.
+The registry resolves canonical identities and project definitions. Session Runtime recognizes workflow-only Slicer so
+it can rebuild the Epic-scoped session, and uses Router when no recorded Agent can resume. Replay and snapshot projection
+share the Agent marker decoder with hydration. Hydration reads the transcript directly because projection and live
+display state can lag behind a committed activation.
 
 ### Turn execution
 
@@ -497,7 +563,7 @@ and root-affecting configuration remain active.
 
 `SessionRuntime.cancelSession()` is the sole cancellation authority: TUI Escape, ACP, and every other consumer call it
 and never hold process handles themselves. Process-tree ownership lives one layer down, in
-`src/shared/foreground-process.ts`. Every RunWield-owned foreground shell — local `!`/`!!` commands and configured local
+`packages/resources/foreground-process.ts`. Every RunWield-owned foreground shell — local `!`/`!!` commands and configured local
 CI — is spawned through that module as an independently terminable process tree (detached process group plus
 negative-pid group signal on Unix-like systems, `taskkill /F /T` on Windows), bound to a Session active-interaction
 `AbortSignal` and an optional timeout. Cancellation therefore terminates the whole descendant tree, not just the wrapper
@@ -505,7 +571,7 @@ shell, and the spawn/abort race is closed inside the module rather than re-imple
 
 ### Runtime events and interactions
 
-`session-runtime-events.js` defines the adapter-neutral event vocabulary. It covers:
+`@runwield/session-runtime/events` defines the adapter-neutral event vocabulary. It covers:
 
 - session creation, loading, closing, replay, and renaming;
 - user messages, assistant text/thinking deltas, and usage;
@@ -662,8 +728,8 @@ The six routing intents have distinct ceremony:
 - `INQUIRY` and `IDEATION` switch to a specialist and preserve that specialist as the root agent.
 - `OPERATION` is direct non-code work. It observes `task_completed` but performs no mechanical validation.
 - `QUICK_FIX` is direct code work with no Plan or worktree. `task_completed` gates Mechanical Validation.
-- `PLANNED_CHANGE` creates and reviews a Plan, then executes only after readiness. `FEATURE` remains a Work Kind and a
-  legacy classification value that normalizes to `PLANNED_CHANGE`.
+- `PLANNED_CHANGE` creates and reviews a Plan, then executes only after readiness. `FEATURE` is a Work Kind. The Plan
+  store reads or imports older Plan files with `classification: FEATURE` as `PLANNED_CHANGE`.
 - `PROJECT` creates an Epic container. It is decomposed into child PLANNED_CHANGE Plans and is never executed directly.
 
 `workflow-results.ts` extracts structured outcomes. `decisions.ts` converts them into semantic actions such as
@@ -744,7 +810,7 @@ stateDiagram-v2
 ```
 
 This diagram shows primary and recovery paths. The complete allowed-from matrix lives in
-`src/shared/workflow/plan-lifecycle.js`, including constrained manual board movement and manual closure without
+`packages/plans/lifecycle.ts`, including constrained manual board movement and manual closure without
 verification.
 
 The lifecycle module is the authority for status transitions. Callers emit a named Plan Event; the state machine checks
@@ -819,12 +885,11 @@ flowchart TD
 
 ### Worktree ownership
 
-`startActiveExecutionWorkflow()` creates or reuses a worktree, captures its baseline tree, records the target branch,
-stores the live workflow on the hosted session, updates `.wld/internal/worktrees.json`, and records `execution_started`
-in the Plan.
+Workflow prepares or reopens the execution checkout, verifies the baseline and target, and coordinates Plan
+lifecycle and registry updates through Plans and Project Runtime. Session Runtime presents progress and approvals,
+records the Session association, and stores the resulting active workflow. [Checkout execution preparation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture.md#checkout-execution-preparation)
 
-`worktree.js` owns branch resolution, worktree creation, dirty-path risk checks, committing execution changes, and
-cleanup. `isolated-publication.ts` assembles and publishes the target in a separate clone. `publication-machine.ts` owns
+Project Runtime owns branch resolution, worktree creation, dirty-path risk checks, commits, and cleanup. `isolated-publication.ts` assembles and publishes the target in a separate clone. `publication-machine.ts` owns
 the monotonic publication record and reconciles it with Git after restart. The worktree registry lock and
 compare-and-swap revision serialize its writes. Plan Front Matter does not own publication progress or merge-repair
 location.
@@ -835,8 +900,9 @@ Mechanical Validation is the narrow QUICK_FIX path: configured local CI plus up 
 Engineer repair attempts. It has no Plan lifecycle, semantic review, review UI, worktree merge, or registry mutation.
 
 Workflow Validation is the Plan path: local CI, implementation-diff checks, semantic review, repair loops, optional
-human code review, and merge-back. Browser code review is an adapter at one point in this larger core workflow; the
-validation loop owns whether the result is sufficient to continue.
+Code Review, and merge-back. Workflow runs the same saved phases with a live Session or a worker that returns typed
+requests. The host presents decisions and runs the requested Agent turns. The validation loop checks the recorded
+evidence before continuing. [Validation execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/workflow-validation.md#validation-execution)
 
 ## Configuration and extension services
 
@@ -876,12 +942,13 @@ after the rebuild succeeds.
 
 ### Metrics and fail-open services
 
-Workflow metrics are opt-in JSONL under `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`. The
-basename is sanitized and limited to 40 characters; the key is the full SHA-256 of the primary checkout's real path.
-Linked execution worktrees share that Project identity. Core adopts legacy journals under their guard, separating
+Workflow records opt-in metrics as JSONL under `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl`. Linked execution
+worktrees share the primary checkout's Project identity. Workflow adopts legacy journals under their guard, separating
 attributable rows and fencing copied rows from existing export grants when legacy paths collide. The Workspace Usage
-report reads these journals; clear removes selected histories. Optional export requires separate package approval and
-destination consent. Records exclude prompts, output, secrets, and paths, and fail open so metrics cannot stop a workflow.
+report reads these journals, and the Workflow journal clears selected histories. Workflow owns export positions, delivery
+fences, and private credentials under `~/.wld/metrics-export/`. The host requires package approval and destination
+consent before sending. Records exclude prompts, output, secrets, and paths, and fail open so metrics cannot stop a
+workflow. [Workflow metrics interface](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/langfuse-exporter.md#workflow-metrics)
 Session footer-context markers, event listeners, extension warnings, and selected cleanup paths are also fail-open. In contrast, missing Mnemoteca or Cymbal is a hard
 agent-construction failure, and invalid lifecycle/worktree gates are hard workflow failures.
 
@@ -901,7 +968,7 @@ map for Core persistence.
 | Archived Plans                            | `<project>/docs/plans/archived/`                                                                    | Plan store archive/restore operations                |
 | Worktree registry                         | `<primary-project>/.wld/internal/worktrees.json`                                                    | Worktree registry under a local lock file            |
 | Execution worktrees                       | `~/.wld/worktrees/<encoded-worktree-root>/` by default                                              | Git worktree service                                 |
-| Workflow metrics                          | `~/.wld/workflow-metrics/<project-basename>-<sha256-root>/metrics.jsonl`                            | Optional, sanitized, fail-open append                |
+| Workflow metrics                          | `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl`                                                 | Optional, sanitized, fail-open append                |
 | Collaboration secrets                     | `~/.wld/collaboration-secrets.json` or `<primary-project>/.wld/internal/collaboration-secrets.json` | Atomic temp-file/rename with restrictive permissions |
 
 ## Adapters over Core
@@ -981,11 +1048,20 @@ validation and mapping only; it does not own agent, workflow, or persistence sta
 
 ### Workspace and review adapters
 
+The Workspace build produces one Astro renderer for personal Workspace pages, standalone reviews, and Plan Server Share
+pages. Source runs load `dist/workspace-bun`. The portable Plan Server bundle loads the same renderer from
+`dist/workspace-runtime`.
+
+The Workspace and Plan Server HTTP servers share the public manifest, connection fallback, service worker, browser
+connection script, and icons. Personal Workspace owner pages register the worker and subscribe to the authenticated
+`/api/owner/notifications/stream` for Session alerts. Plan Server Share pages leave the public assets available and
+render without registering the worker or subscribing to owner notifications.
+
 The Workspace is not currently a `SessionRuntime` client. Its server-only Plan adapter calls the Plan store, lifecycle,
 and worktree inspection services directly, then projects domain records into board/detail HTTP shapes. Lifecycle writes
 still pass through `recordPlanEvent()`, and body saves use Plan body hashes.
 
-Plan and code review browser servers are launched by the consumer interaction implementation under `src/ui/review/`. The
+Plan and code review browser servers are launched by the consumer interaction implementation under `packages/browser-review/`. The
 launcher returns a URL, a decision promise, and a stop function. Core workflow code owns the semantic request and what
 the normalized decision means; the browser surface owns rendering and human input.
 
@@ -1019,40 +1095,41 @@ session objects. Folder names express intent; the import graph and public API en
 
 The current layout is:
 
-| Folder                               | Role                                                        | Allowed dependency direction                                  |
-| ------------------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------- |
-| `src/shared/session/`                | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
-| `src/shared/workflow/`, `src/tools/` | Consumer-neutral workflow and tool engine                   | May emit through internal session sink; never render          |
-| `src/ui/tui/`                        | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
-| `src/acp/`                           | ACP event/interaction consumer                              | Runtime public modules and ACP protocol code only             |
-| `src/ui/review/`                     | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
-| `src/cmd/`                           | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
+| Folder                                  | Role                                                        | Allowed dependency direction                                  |
+| --------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------- |
+| `src/shared/session/`                   | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
+| `packages/workflow/`, `packages/tools/` | Consumer-neutral workflow and tool engine                   | Public package contracts only                                 |
+| `packages/workflow-presentation/`       | Shared workflow summaries and labels for TUI and Workspace  | Reads workflow facts and returns display data                 |
+| `apps/tui/`                             | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
+| `packages/acp/`                         | ACP event/interaction consumer                              | Runtime public modules and ACP protocol code only             |
+| `packages/browser-review/`              | Browser review interaction implementation                   | UI/review infrastructure; Core does not import it             |
+| `apps/cli/cmd/`                         | CLI/TUI command consumers                                   | Runtime public surface; no hosted/root/handler internals      |
 
-`src/shared/session/architecture-boundary.test.ts` makes these rules executable in CI. It scans production files and
+`scripts/check-package-boundaries.test.ts` makes these rules executable in CI. It scans production files and
 fails on consumer vocabulary/imports in Core, internal session imports in consumers, host/object escape hatches,
 consumer event publication, and removed compatibility files returning.
 
-A future physical split into `src/core/` and `src/adapters/` could make the layout even more obvious, but it must be a
-real move with no compatibility re-exports. It is not the enforcement mechanism. The private Runtime surface and the CI
-dependency guard are what prevent this seam from silently returning.
+The SSH launcher, laptop control service, and installation helpers live in `apps/cli/cmd/remote/`. They
+use the ordinary mounted Plan store and Session Runtime persistence contracts. ACP process handlers live in
+`apps/cli/cmd/acp/`, with wire adapters in `packages/acp/`.
 
 ## Verification map
 
-| Invariant                                              | Principal coverage                                                                  |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| Core knows no consumers; consumers use only Runtime    | `src/shared/session/architecture-boundary.test.ts`                                  |
-| Opaque IDs and private internals                       | `src/shared/session/session-runtime.test.js`                                        |
-| One ordered turn lifecycle and error settlement        | `src/shared/session/session-runtime.test.js`                                        |
-| One Pi text/thinking/tool translation                  | `src/shared/session/session-subscribers.test.js`                                    |
-| Consumer-ready event identity, usage, and tool data    | `src/shared/session/session-runtime-events.test.js`                                 |
-| One shared tool title and semantic-kind implementation | `src/shared/session/tool-event-title.test.ts`                                       |
-| TUI and ACP consume the same transcript                | `src/ui/tui/runtime-adapter.test.js`, `src/acp/event-mapper.test.js`                |
-| Duplicate TUI adapter attachment fails until disposal  | `src/ui/tui/runtime-adapter.test.js`                                                |
-| Local shell is Runtime-owned                           | `src/shared/session/session-runtime.test.js`, `src/ui/tui/bash-interceptor.test.js` |
-| Semantic interactions and cancellation                 | `src/shared/session/session-runtime.test.js`, adapter interaction tests             |
-| Workflow tools emit messages/events without UI ports   | tool tests under `src/tools/__tests__/`                                             |
-| CI, system status, errors, reviews, repair, merge      | `src/shared/workflow/validation.test.js`                                            |
-| Routing, planning, slicing, execution                  | `src/shared/workflow/orchestrator.test.js`, `src/shared/workflow/workflow.test.js`  |
+| Invariant                                              | Principal coverage                                                                                             |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Core knows no consumers; consumers use only Runtime    | `scripts/check-package-boundaries.test.ts`                                                                     |
+| Opaque IDs and private internals                       | `test-support/integration/session/session-runtime.test.ts`                                                     |
+| One ordered turn lifecycle and error settlement        | `test-support/integration/session/session-runtime.test.ts`                                                     |
+| One Pi text/thinking/tool translation                  | `packages/session-runtime/native-session-events.test.ts`                                                       |
+| Consumer-ready event identity, usage, and tool data    | `test-support/integration/session/session-runtime-events.test.ts`                                              |
+| One shared tool title and semantic-kind implementation | `packages/session-runtime/tool-event-title.test.ts`                                                            |
+| TUI and ACP consume the same transcript                | `apps/tui/runtime-adapter.test.ts`, `packages/acp/event-mapper.test.ts`                                        |
+| Duplicate TUI adapter attachment fails until disposal  | `apps/tui/runtime-adapter.test.ts`                                                                             |
+| Local shell is Runtime-owned                           | `test-support/integration/session/session-runtime.test.ts`                                                     |
+| Semantic interactions and cancellation                 | `test-support/integration/session/session-runtime.test.ts`, adapter interaction tests                          |
+| Workflow tools emit messages/events without UI ports   | tool tests under `test-support/integration/tools/`                                                             |
+| CI, system status, errors, reviews, repair, merge      | `test-support/integration/workflow/validation-loop-core.test.ts`                                               |
+| Routing, planning, slicing, execution                  | `test-support/integration/workflow/orchestrator.test.ts`, `test-support/integration/workflow/workflow.test.ts` |
 
 ## Current automated-test map
 
@@ -1060,18 +1137,18 @@ This is a location map, not a claim of sufficient coverage. Test counts alone do
 question is whether invariants hold across module boundaries, cancellation/error paths, persistence, and real process or
 Git behavior.
 
-| Core area                    | Principal test suites                                                                                                                 | Existing emphasis                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Hosted state and registry    | `hosted-session.test.js`, `session-host.test.ts`                                                                                      | Ownership, isolation, disposal, active turn and interaction state                               |
-| Runtime lifecycle            | `session-runtime.test.js`, `root-session.test.ts`, `active-agent-session.test.js`, `workflow-context-session.test.js`                 | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
-| Agent/Pi bridge              | `session-prompt.test.js`, `session-subscribers.test.js`, `agent-switching.test.ts`, `session-catalog.test.js`                         | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
-| Agent workflow handler       | `agent-handler.test.js`, `orchestrator.test.js`, `decisions.test.js`, `workflow-results` coverage inside workflow tests               | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
-| Plan persistence and state   | `plan-store.test.js`, `plan-lifecycle.test.js`, `src/ui/review/plan-review.test.js`, `plan-written.test.js`                           | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
-| Execution and validation     | `workflow.test.js`, `validation.test.js`, `git-snapshot.test.ts`                                                                      | Worktree setup, completion gate, CI/review/repair/merge paths, lifecycle evidence               |
-| Git worktrees                | `worktree.test.js`, `worktree-registry.test.ts`, `git.test.js`                                                                        | Real/temp Git operations, branch targets, merge safety, recovery metadata, non-Git behavior     |
-| Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.js`, `runtime-preflight.test.js`, `session-tools-policy.test.js` | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
-| Collaboration primitives     | Tests under `src/shared/collaboration/`                                                                                               | Crypto, capabilities, protocol normalization, locks, secrets, client behavior                   |
-| Adapter/boundary conformance | `src/shared/session/architecture-boundary.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests                             | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
+| Core area                    | Principal test suites                                                                                                                                          | Existing emphasis                                                                               |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Hosted state and registry    | `hosted-session.test.ts`, `session-host.test.ts`                                                                                                               | Ownership, isolation, disposal, active turn and interaction state                               |
+| Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`                                       | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
+| Agent/Pi bridge              | `session-prompt.test.ts`, `packages/session-runtime/native-session-events.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`                       | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
+| Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests                                        | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
+| Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `packages/browser-review/plan-review.test.ts`, `test-support/integration/tools/contracts/plan-written.test.ts` | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
+| Execution and validation     | `workflow.test.ts`, `validation.test.js`, `git-snapshot.test.ts`                                                                                               | Worktree setup, completion gate, CI/review/repair/merge paths, lifecycle evidence               |
+| Git worktrees                | `worktree.test.js`, `worktree-registry.test.ts`, `git.test.ts`                                                                                                 | Real/temp Git operations, branch targets, merge safety, recovery metadata, non-Git behavior     |
+| Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts`                          | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
+| Collaboration primitives     | Tests under `src/shared/collaboration/`                                                                                                                        | Crypto, capabilities, protocol normalization, locks, secrets, client behavior                   |
+| Adapter/boundary conformance | `scripts/check-package-boundaries.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests                                                              | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
 
 The highest-value cross-boundary paths for later confidence analysis are visible in the diagrams above:
 
@@ -1084,29 +1161,31 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 
 ## Source guide
 
-| Concern                                   | Start here                                                                    |
-| ----------------------------------------- | ----------------------------------------------------------------------------- |
-| Runtime API and turn loop                 | `src/shared/session/session-runtime.ts`                                       |
-| Per-session state                         | `src/shared/session/hosted-session.js`                                        |
-| Session registry                          | `src/shared/session/session-host.ts`                                          |
-| Runtime event contract                    | `src/shared/session/session-runtime-events.js`                                |
-| Interaction contract                      | `src/shared/session/session-runtime-interactions.ts`                          |
-| Pi session construction and prompt bridge | `src/shared/session/session.js`                                               |
-| Agent definition layering                 | `src/shared/session/agents.js`                                                |
-| Agent switching                           | `src/shared/session/agent-switching.ts`                                       |
-| Workflow-aware turn handling              | `src/shared/session/agent-handler.js`                                         |
-| Routing orchestration                     | `src/shared/workflow/orchestrator.js`                                         |
-| Workflow decisions and outcome parsing    | `src/shared/workflow/decisions.ts`, `src/shared/workflow/workflow-results.ts` |
-| Plan execution facade                     | `src/shared/workflow/workflow.ts`                                             |
-| Validation and repair                     | `src/shared/workflow/validation.ts`                                           |
-| Plan lifecycle                            | `src/shared/workflow/plan-lifecycle.js`                                       |
-| Plan persistence                          | `src/plan-store.js`, `src/plan-front-matter.ts`                               |
-| Worktree operations and registry          | `src/shared/worktree.js`, `src/shared/worktree-registry.js`                   |
-| Settings and models                       | `src/shared/settings.js`, `src/shared/models/`                                |
-| Tool policy                               | `src/tools/registry.ts`, agent front matter in `src/agent-definitions/`       |
-| TUI adapter                               | `src/ui/tui/chat-session.js`, `src/ui/tui/runtime-adapter.ts`                 |
-| ACP adapter                               | `src/acp/server.js`, `src/acp/session-map.ts`, mapper modules in `src/acp/`   |
-| Workspace Plan adapter                    | `src/ui/workspace/server/plan-adapter.js`                                     |
-| Review consumer surface                   | `src/ui/review/review-launcher.js`, `src/review-workspace-server.ts`          |
+| Concern                                   | Start here                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Runtime API and turn loop                 | `packages/session-runtime/index.ts`                                                             |
+| Per-session state                         | `packages/session-runtime/hosted-session.ts`                                                    |
+| Persisted Agent and model selection       | `packages/session-runtime/session-agent-selection.ts`                                           |
+| Session registry                          | `packages/session-runtime/host.ts`                                                              |
+| Runtime event contract                    | `packages/session-runtime/events.ts`                                                            |
+| Interaction contract                      | `packages/session-runtime/interactions.ts`                                                      |
+| Pi session construction and prompt bridge | `packages/session-runtime/native-session.ts`                                                    |
+| Agent definition layering                 | `packages/agents/registry.ts`                                                                   |
+| Agent switching                           | `packages/session-runtime/active-agent.ts`                                                      |
+| Workflow-aware turn handling              | `packages/session-runtime/active-agent-handler.ts`                                              |
+| Routing orchestration                     | `packages/session-runtime/interactive-routing.ts`                                               |
+| Workflow decisions                        | `packages/workflow/decisions.ts`                                                                |
+| Session transcript outcome parsing        | `packages/session-runtime/workflow-results.ts`                                                  |
+| Plan execution attempt                    | `packages/workflow/index.ts`                                                                    |
+| Validation and repair                     | `packages/session-runtime/interactive-validation.ts`                                            |
+| Plan lifecycle                            | `packages/plans/lifecycle.ts`                                                                   |
+| Plan persistence                          | `@runwield/plans/store`, `@runwield/plans/format`                                               |
+| Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`          |
+| Settings and models                       | `packages/plans/collaboration/settings.ts`, `src/shared/models/`                                |
+| Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions            |
+| TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                                       |
+| ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`     |
+| Workspace Plan adapter                    | `apps/workspace/server/plan-adapter.ts`                                                         |
+| Review consumer surface                   | `packages/browser-review/review-launcher.ts`, `packages/browser-review/server/review-server.ts` |
 
 [Mnemoteca]: https://github.com/gandazgul/mnemoteca

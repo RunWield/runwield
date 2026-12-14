@@ -1,5 +1,5 @@
 import { prepareDocsDependencies } from "./docs-dependencies.ts";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { readdirSync as fsReaddirSync } from "node:fs";
 import {
@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { PUBLIC_DOCS, renderPublicDocument, stagePublicDocs } from "./public-docs.ts";
@@ -128,7 +128,7 @@ test("production docs build publishes and indexes only fixture manual pages", as
     try {
         await copyTree(join(repositoryRoot, "docs-site", "src"), join(root, "docs-site", "src"));
         await copyTree(join(repositoryRoot, "docs-site", "public"), join(root, "docs-site", "public"));
-        for (const name of ["astro.config.mjs", "package.json", "release.json", "tsconfig.json"]) {
+        for (const name of ["astro.config.ts", "package.json", "release.json", "tsconfig.json"]) {
             await fsCopyFile(join(repositoryRoot, "docs-site", name), join(root, "docs-site", name));
         }
         await fsMkdir(join(root, "docs"), { recursive: true });

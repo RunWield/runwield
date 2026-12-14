@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { argv, env } from "node:process";
 import { createInterface } from "node:readline";
-import { openNativeFileLock } from "../src/shared/native-file-lock.ts";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import { requireSupportedBun } from "./check-bun-runtime.ts";
 
 requireSupportedBun();

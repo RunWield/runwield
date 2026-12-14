@@ -1,10 +1,10 @@
 {
     "compilerOptions": {
-        "target": "ES2022",
+        "target": "ESNext",
         "module": "ESNext",
         "moduleResolution": "Bundler",
-        "lib": ["ES2022", "DOM", "DOM.Iterable"],
-        "types": ["react", "react-dom"],
+        "lib": ["ESNext", "DOM", "DOM.Iterable"],
+        "types": ["react", "react-dom", "vite/client"],
         "jsx": "react-jsx",
         "allowJs": true,
         "checkJs": false,
@@ -13,5 +13,5 @@
         "noEmit": true,
         "allowImportingTsExtensions": true
     },
-    "include": ["src/ui/desktop/renderer/index.tsx", "src/ui/workspace/react/SessionClientSurface.tsx"]
+    "include": ["apps/desktop/renderer/index.tsx", "apps/workspace/react/SessionClientSurface.tsx"]
 }

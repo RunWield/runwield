@@ -1,4 +1,4 @@
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";

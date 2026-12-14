@@ -6,10 +6,10 @@ import process from "node:process";
  * Score human-filled Router judgement CSV files.
  */
 
-import { parseArgs } from "../src/shared/cli-args.ts";
+import { parseArgs } from "../apps/cli/args.ts";
 import { dirname, join } from "node:path";
-import { getHomeDir } from "../src/constants.js";
-import { parseCsv, scoreAgainstHuman } from "./router-eval-utils.js";
+import { getHomeDir } from "@runwield/resources/home";
+import { parseCsv, scoreAgainstHuman } from "./router-eval-utils.ts";
 
 export interface RouterJudgementSummary {
     labelledRows: number;
@@ -106,7 +106,7 @@ export async function main(argv: string[]) {
                 "Usage: bun scripts/evaluate-router-judgements.js [options]",
                 "",
                 "Fill humanJudgement in router-judgements.csv with one of:",
-                "  INQUIRY, IDEATION, OPERATION, QUICK_FIX, FEATURE, PROJECT",
+                "  INQUIRY, IDEATION, OPERATION, QUICK_FIX, PLANNED_CHANGE, PROJECT",
                 "",
                 "Options:",
                 `  --csv <path>                       Judgement CSV (default: ${getDefaultRouterJudgementCsvPath()})`,

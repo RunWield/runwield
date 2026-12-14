@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { assertRejects } from "../src/testing/assertions.ts";
+import { assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { assertReviewAssetsAvailableInRuntime } from "./assert-workspace-review-runtime.ts";
 

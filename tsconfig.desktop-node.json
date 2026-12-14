@@ -10,5 +10,5 @@
         "noEmit": true,
         "allowImportingTsExtensions": true
     },
-    "include": ["src/ui/desktop/main.ts", "src/acp/client/workspace-session-client.ts"]
+    "include": ["apps/desktop/main.ts", "apps/desktop/acp/workspace-session-client.ts"]
 }

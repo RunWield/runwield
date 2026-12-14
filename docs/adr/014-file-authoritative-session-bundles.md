@@ -4,6 +4,14 @@ status: accepted
 
 # File-Authoritative Session Bundles
 
+## Local home-store activation
+
+Ordinary local and manual-SSH Plan and Work Record access now uses the executing account's personal Project store
+under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project catalog authority is separate from
+revision-checked workflow selection. Explicit import preserves original execution ownership until publication is proven
+or the user deliberately abandons the attempt; it never starts a replacement attempt or weakens publication evidence.
+Session bundle authority and managed-remote personal ownership retain their existing contracts.
+
 ## Context
 
 Personal Workspace serves one owner moving between TUI and browser, including a phone. An open window does not own a
@@ -30,6 +38,28 @@ Every local Session uses a bundle under the Project's encoded `~/.wld/sessions/`
 
 Manifest writes use write-sync-rename-parent-sync replacement. Recovery descriptors are refreshed only after the primary
 manifest commits. They are redundant recovery evidence, not a second authority.
+
+### Stable lookup retains original bundles
+
+The personal Core Project identity record binds verified legacy Session Project IDs and storage directories to repository
+and checkout evidence. Deliberate entry records old-root evidence before replacing the checkout root; explicit clone
+linking can associate several existing stores. Session manifests and transcripts keep their original IDs and historical
+cwd. Current tool execution resolves separately, and active worktree execution retains its existing recovery authority.
+Checkout bindings retain every admitted historical root separately from fixed storage directories, so records created
+between successive moves keep valid cwd evidence without relocating their bundles.
+Adoption without a selected checkout rebinds a Project-root planning segment through verified root evidence; a planning
+segment recorded in a different worktree retains that cwd. Storage membership alone cannot choose its execution checkout.
+
+This mapping is a locator, not a second transcript, generation, or activation authority. Bundles, descriptors, and native
+lock files stay at their original paths, including for new records in this storage generation. Copying bundles or rewriting
+headers would create competing writer identities without improving continuity. Missing or conflicting evidence stays
+unavailable. Passive readers consume committed bindings without migration or repair.
+
+Admission tries original Session writer locks in sorted order before publishing under the identity record lock. If a
+writer is busy, it releases checkout admission locks before waiting and rechecks evidence on retry, so that writer can
+itself enter Project runtime while settling. Workspace registration remains a separate access decision; SQLite loss does
+not remove Core history. Attached Workflows use the same identity owner for their original directory locators while their
+existing per-workflow locks and revisions remain authoritative.
 
 ### One writer uses an OS lock
 
@@ -60,6 +90,13 @@ The laptop remains the only Session writer when Pi runs remotely. The remote man
 transcript, not a transcript file. A trusted laptop caller registers an operation with its actual native writer proof;
 HTTP clients cannot supply or replace that proof. The existing authenticated remote control service admits ordered,
 immutable requests for that operation and checks the native lock again on every admission.
+
+Managed Session discovery retains authenticated Git Project, repository and checkout identity together with its
+execution-account home and laptop owner before a remote directory moves. A fresh trusted inspection can bind that
+same identity to a new root on the same authenticated host. The original Session namespace and native lock remain
+fixed. Identity inspection is independent of Plan-store admission, so Guide conversations receive the same continuity.
+Dropping the root comparison alone would expose unrelated history. Sessions without historical identity and non-Git
+Sessions retain exact-root lookup; a missing old path cannot supply evidence retroactively.
 
 Persistence and ownership components are product-owned, not injectable ports. The laptop connection constructs its store
 and operation registry. The store constructs remote owners with the same native-lock context that acquired their proofs.
@@ -154,7 +191,15 @@ in-memory projections. Projection must not rerun a model turn, tool call, workfl
 effect. Normal resumes remain dormant and do not construct a writable root Agent Session until the user's next message.
 On that message, RunWield acquires the Session lock, hydrates the transcript, restores the last persisted Agent and
 model, and continues normally. Router and current configuration defaults are fallbacks only when the transcript does not
-contain an available choice.
+contain an available choice. The [Session selection contract](../architecture.md#persisted-agent-and-model-selection)
+keeps branch reads, marker parsing, and root selection writes in Session Runtime. The transcript carries both effective
+model changes and explicit overrides because an override belongs to one Agent activation. The Agent registry supplies
+canonical identities and definitions during hydration.
+
+An unfinished, explicitly submitted Plan approval has its own recovery path. On reattachment the original Session
+checks its saved submission reference with Plans. A confirmed decision resumes readiness. Only an explicit Run
+decision can resume or create the reviewed execution attempt. Workspace performs the same check on startup for its
+own Sessions. Other Sessions keep their normal dormant restore behavior.
 
 Opening an older single Pi transcript silently creates its bundle and planning segment. If manifests are missing,
 RunWield groups lineage-bearing transcripts by stable Session ID and orders them through parent segment and parent Pi
@@ -202,10 +247,19 @@ are process-local, not manifest state. Saved delivered results remain transcript
 replay, or transfer an unfinished task to another host. Stop and host shutdown cancel owned tasks, while ordinary turn
 settlement and a browser tab closure do not. The Session manifest also keeps the most recently presented Plan review's
 Plan ID, name, and planning Agent as a durable bookmark. It is updated under the Session Writer Lock before presenting
-the review. The bookmark does not store a pending interaction, decision, or approval. A later request to review again
-checks the current Plan's identity and eligibility and starts a new managed review when the Session is idle; if the
-original review is still live, Core returns its current link when available or reports that the review is starting. The
-bookmark does not reconstruct a lost wait or grant authority to execute the Plan.
+the review. Before submitting an approval, the Session also saves the Plan owner's operation reference under the
+same writer lock. For an individual approval with images, the Session saves the submitted bytes in the original
+segment's attachment directory and records their references and checksums. Plans owns the decision.
+
+A remote worker can retrieve those attachments from the original segment after execution moves to a successor.
+When a Pi user message containing approval images exceeds the ordinary append limit, the Session owner verifies
+the referenced attachments and the reconstructed message before appending one transcript entry. A disconnect
+during transfer leaves the last committed transcript intact.
+
+A later request to review again checks the current Plan's identity and eligibility and starts a new managed review
+when the Session is idle. If the original review is still live, Core returns its current link when available or
+reports that the review is starting. On recovery, the Session checks its reference against the owner's receipt and
+reconciles any existing execution attempt before dispatch. Workspace tracks delivery of the HTTP response separately.
 
 A pending interaction remains an in-memory wait in its live process. An ACP interview can end a question's protocol
 request while keeping that Runtime operation and writer lock active for a later answer request. The connection retains

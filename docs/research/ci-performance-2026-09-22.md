@@ -471,7 +471,7 @@ median** for fresh scripts, **143.2ms** for copies of identical contents, and **
 first linked launch was still cold. These measurements establish the benefit of executable reuse here; they do not
 identify the operating-system service responsible for the initial execution cost.
 
-`src/testing/workflow-binary-fixture.sh` now holds the existing external command contracts. Each POSIX fixture gets its
+`test-support/workflow-binary-fixture.sh` now holds the existing external command contracts. Each POSIX fixture gets its
 own command links, calls log, and unexpected-call log. The script resolves its command name and evidence directory from
 the per-test invocation path. Git, Deno, Snip, RunWield internals, Session persistence, and every assertion still run
 normally. PATH remains unique per fixture, so availability checks still execute. Windows retains independently written

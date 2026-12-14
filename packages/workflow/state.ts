@@ -1,0 +1,243 @@
+import type { PackageWorkflowInput } from "@runwield/plans/store";
+import type { ReviewLedger, ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
+import type { PlanAccess } from "@runwield/plans/checkout-access";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanClassification } from "@runwield/plans/format";
+import type { TriageOutcome, WorkKind } from "@runwield/tools";
+import { executionRoles } from "./execution-roles.ts";
+
+/** Carries the Plan metadata and triage choices used to select and guide execution. */
+export interface TriageMeta extends Partial<PlanFrontMatter> {
+    /** Document revision captured with the execution evidence, when available. */
+    revision?: string;
+    classification?: PlanClassification;
+    workKind?: WorkKind;
+    complexity?: "LOW" | "MEDIUM" | "HIGH";
+}
+
+/** Execution facts and review state used while validating a Plan. */
+export interface ValidationWorkflowState {
+    planName: string;
+    triageMeta: TriageMeta;
+    executionAgent: "engineer" | "frontend-engineer";
+    executionStarted?: boolean;
+    executionMode?: "worktree" | "non_git_in_place";
+    baselineTree?: string;
+    projectRoot?: string;
+    executionCwd?: string;
+    worktreeId?: string;
+    worktreeBranch?: string;
+    worktreeBaseBranch?: string;
+    worktreeBaseRef?: string;
+    worktreeBaseCommit?: string;
+    nonGitInPlace?: boolean;
+    validationContinuation?: boolean;
+    validationGeneration?: string;
+    validationRepairGeneration?: string;
+    semanticRound?: number;
+    reviewLedger?: ReviewLedger;
+    repairBaselineTree?: string;
+    lastRepairReport?: string;
+    humanReviewCycle?: number;
+}
+
+/** Tracks the execution location, agent, collaboration choices, and validation state for one attempt. */
+export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
+    packageSelection?: PlanAccess;
+    packageInput?: PackageWorkflowInput;
+    packageAttemptId?: string;
+    inPlaceAttemptId?: string;
+    executionAttemptStartedAtMs?: number;
+    collaborationStyle?: "autonomous" | "pair";
+    collaborationRecommendation?: "autonomous" | "pair";
+    pairCheckpointCount?: number;
+    pairSwitchedToAutonomous?: boolean;
+    pairCapabilityLost?: boolean;
+    pairPauseReason?: "stop" | "canceled";
+    pairStopRequested?: boolean;
+    manualQaName?: string;
+    manualQaContext?: string;
+}
+
+/** Facts recorded when native routing starts a Quick Fix. */
+export interface QuickFixWorkflowStart {
+    triage: TriageOutcome;
+    projectRoot: string;
+    manualQaName: string;
+    manualQaContext: string;
+    startedAtMs: number;
+}
+
+/** Build the initial execution state for a Quick Fix in the current checkout. */
+export function createQuickFixWorkflow({
+    triage,
+    projectRoot,
+    manualQaName,
+    manualQaContext,
+    startedAtMs,
+}: QuickFixWorkflowStart): ActiveExecutionWorkflow {
+    return {
+        planName: "quick-fix",
+        triageMeta: { ...triage, classification: "QUICK_FIX" },
+        executionAgent: executionRoles.quickFixAgent,
+        executionStarted: true,
+        executionAttemptStartedAtMs: startedAtMs,
+        projectRoot,
+        executionCwd: projectRoot,
+        manualQaName,
+        manualQaContext,
+    };
+}
+
+/** Checkout and QA context to retain while the Engineer addresses a blocker. */
+export interface QuickFixPendingRepair {
+    projectRoot: string;
+    executionCwd: string;
+    manualQaName: string;
+    manualQaContext: string;
+}
+
+/** Record the pending repair on the same Quick Fix attempt and preserve its triage. */
+export function createPendingQuickFixRepair(
+    repair: QuickFixPendingRepair,
+    workflow?: ActiveExecutionWorkflow | null,
+): ActiveExecutionWorkflow {
+    return {
+        planName: "quick-fix",
+        triageMeta: { classification: "QUICK_FIX" },
+        executionAgent: executionRoles.quickFixAgent,
+        ...workflow,
+        ...repair,
+        projectRoot: workflow?.projectRoot ?? repair.projectRoot,
+        validationContinuation: true,
+    };
+}
+
+/** Start a fresh Quick Fix completion attempt after validation settles without a pending repair. */
+export function rearmQuickFixExecution(
+    workflow: ActiveExecutionWorkflow,
+    startedAtMs: number,
+): ActiveExecutionWorkflow {
+    return {
+        ...workflow,
+        validationContinuation: undefined,
+        executionStarted: true,
+        executionAttemptStartedAtMs: startedAtMs,
+    };
+}
+
+/** Review state used to validate the next semantic round. */
+export type SemanticRoundState = {
+    semanticRound: number;
+    reviewLedger: ReviewLedger;
+    repairBaselineTree: string;
+    lastRepairReport: string;
+};
+
+/** The current phase of an in-flight validation run. */
+export type ValidationPhaseName = ValidationCheckpointPhase;
+
+/** The phase and any semantic repair wait displayed for a live run. */
+export interface ValidationPosition {
+    phase: ValidationPhaseName;
+    awaiting?: "semantic_repair" | null;
+}
+
+export {
+    completeValidationProgress,
+    createValidationProgress,
+    updateValidationProgress,
+    type ValidationCheckResult,
+    type ValidationCheckResults,
+    type ValidationProgressPatch,
+    type ValidationProgressRecord,
+} from "./validation-progress.ts";
+
+/** Progress evidence from a stored attempt or a live Session. */
+export interface WorkflowProgressFact {
+    kind: "validation_checkpoint" | "publication" | "registry" | "session";
+    phase?: string | null;
+    state?: string | null;
+    status?: string | null;
+    repairKind?: string | null;
+    updatedAt?: string | null;
+    failure?: boolean | null;
+    message?: string | null;
+}
+
+/** Distinguish a saved Plan run from the standalone Quick Fix sentinel. */
+export function isPlanExecutionWorkflow(workflow: ActiveExecutionWorkflow | null | undefined): boolean {
+    if (!workflow) return false;
+    return Boolean(
+        workflow.triageMeta.planId ||
+        (workflow.planName &&
+            (workflow.planName !== "quick-fix" ||
+                workflow.triageMeta.classification !== "QUICK_FIX" ||
+                workflow.executionMode ||
+                workflow.packageSelection ||
+                recordedExecutionAttemptId(workflow))),
+    );
+}
+
+/** A durable execution key carried by a saved report. */
+export function recordedExecutionAttemptId(workflow: ActiveExecutionWorkflow | null | undefined): string | undefined {
+    return workflow?.packageAttemptId || workflow?.worktreeId || workflow?.inPlaceAttemptId;
+}
+
+/** Select the next validation phase for the Plan’s recorded status. */
+export function validationPhaseForStatus(
+    status: string | undefined,
+    passedPhase?: ValidationCheckpointPhase,
+): ValidationCheckpointPhase | null {
+    if (status === "implemented") return passedPhase === "semantic" ? "semantic" : "mechanical";
+    if (status === "validated_ci") return "semantic";
+    if (status === "reviewed") return "delivery";
+    return null;
+}
+
+const VALIDATION_PHASE_ORDER: readonly ValidationCheckpointPhase[] = ["mechanical", "semantic", "delivery"];
+
+/**
+ * Whether a durable checkpoint can still own continuation for this attempt.
+ * An earlier checkpoint keeps the attempt's identity — its generation, repair
+ * receipt, and Review Issues — when the same attempt's Plan has moved ahead without
+ * that phase settling. It does not move the Plan back: the engine runs the phase the
+ * canonical status asks for, because that status is the durable proof that the
+ * earlier phase's checks passed.
+ */
+export function validationCheckpointCanResume(
+    checkpoint: ValidationCheckpoint | undefined,
+    attemptId: string,
+    currentStatus: string,
+    currentPassedPhase?: ValidationCheckpointPhase,
+): checkpoint is ValidationCheckpoint {
+    if (!checkpoint || checkpoint.attemptId !== attemptId) return false;
+    const currentPhase = validationPhaseForStatus(currentStatus, currentPassedPhase);
+    const expectedPhase = validationPhaseForStatus(
+        checkpoint.expectedStatus,
+        checkpoint.expectedStatus === "implemented" ? checkpoint.nextPhase : undefined,
+    );
+    if (!currentPhase || expectedPhase !== checkpoint.nextPhase) return false;
+    const rememberedIndex = VALIDATION_PHASE_ORDER.indexOf(checkpoint.nextPhase);
+    const currentIndex = VALIDATION_PHASE_ORDER.indexOf(currentPhase);
+    return rememberedIndex <= currentIndex;
+}
+
+export {
+    ReviewInspection,
+    type ReviewDiffScope,
+    type ReviewDiffSize,
+    type ReviewDiffSpan,
+} from "./review-inspection.ts";
+
+export {
+    applyRoundFindings,
+    claimReviewFixes,
+    createLedger,
+    normalizeLedger,
+    openItems,
+    renderOpenItems,
+    renderResolvedItems,
+    unaccountedOpenItems,
+} from "./review-ledger.ts";
+export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";

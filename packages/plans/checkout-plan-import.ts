@@ -1,0 +1,57 @@
+import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
+
+import { join } from "node:path";
+import { listPlanPackages } from "@runwield/plans/package-storage";
+
+import { resolve } from "node:path";
+import { stat, realpath } from "node:fs/promises";
+import { importPlanPackages } from "./import-packages.ts";
+
+/** A pathname is an explicit import request; a name never searches the checkout. */
+export async function importLocalPlanReference(cwd: string, reference: string) {
+    const store = inspectLocalHomeStore(cwd);
+    if (store.kind !== "local") return undefined;
+    let catalog = await listPlanPackages(store.identity, true);
+    if (catalog.issues.length) throw new Error(catalog.issues[0].message);
+    let plan = catalog.packages.find(
+        (entry) =>
+            entry.metadata.name === reference ||
+            entry.metadata.planId === reference ||
+            join(entry.path, "context.md") === resolve(cwd, reference),
+    );
+    if (!plan && reference.endsWith(".md")) {
+        const canonicalReference = await realpath(resolve(cwd, reference)).catch(() => undefined);
+        if (canonicalReference) {
+            for (const entry of catalog.packages) {
+                if ((await realpath(join(entry.path, "context.md"))) === canonicalReference) {
+                    plan = entry;
+                    break;
+                }
+            }
+        }
+    }
+    if (!plan && reference.endsWith(".md")) {
+        const path = resolve(cwd, reference);
+        const info = await stat(path).catch((error) => {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+            throw error;
+        });
+        if (info?.isFile()) {
+            const imported = await importPlanPackages(store.identity, path);
+            if ("message" in imported) throw new Error(imported.message);
+            if (imported.planIds.length !== 1) throw new Error("Load one Plan document at a time.");
+            catalog = await listPlanPackages(store.identity, true);
+            plan = catalog.packages.find((entry) => entry.metadata.planId === imported.planIds[0]);
+        }
+    }
+    if (!plan) throw new Error(`No canonical Plan named ${reference}. Import external Markdown explicitly.`);
+    return {
+        name: plan.metadata.name,
+        access: retainLocalPlanAccess({
+            identity: store.identity,
+            planId: plan.metadata.planId,
+            expectedRevision: plan.metadata.revision,
+        }),
+    };
+}

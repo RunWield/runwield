@@ -98,14 +98,14 @@ requirements live in [runwield-connect-prd.md](runwield-connect-prd.md). That do
 **Attached Workflow** as internal architectural terms while using RunWield Connect as the public product name.
 
 The Claude Code FEATURE Preview has recorded live acceptance with explicit source and permission limits. The Codex
-adapter targets desktop and CLI through the native `$runwield:run` skill and the same Core coordinator; both surfaces
+adapter targets desktop and CLI through the native `$wld:run` skill and the same Core coordinator; both surfaces
 remain unqualified for a complete live workflow. Installation, continuation across hosts, and qualification evidence belong to
 the [Connect capabilities](runwield-connect-prd.md#capability-requirements) and the
 [Codex guide](../user-documentation/connect-codex.md). Available source code does not imply published package or Stable
 release availability.
 
 When RunWield Core owns the Session and invokes another harness non-interactively, such as Claude Code through
-`claude -p` or Antigravity CLI, that harness is an **Execution Backend** alongside Pi. Execution Backends are Core
+`claude -p`, that harness is an **Execution Backend** alongside Pi. Execution Backends are Core
 capabilities, not RunWield Connect plugins or separately branded product modes.
 
 <a id="24-naming"></a>
@@ -160,8 +160,7 @@ A Plan connects:
 
 Plans are prospective: they describe what the team intends to do and how.
 
-Plans remain markdown files with stable front matter in Core. Workspace can provide richer collaboration, but must not
-erase the repo-local Plan model. Optional external Ticket links preserve user-identified demand provenance for
+Core stores Plan Markdown with protected identity and lifecycle metadata in a personal Project store. Workspace uses the same canonical Plan. Repository documents support explicit import and optional delivery copies. Optional external Ticket links preserve user-identified demand provenance for
 navigation; RunWield still does not make external trackers mandatory, fetch Ticket data, or synchronize Ticket lifecycle
 state.
 
@@ -383,7 +382,7 @@ phone. Connect brings the same workflow to supported external agent hosts. Each 
 current delivery from proposed work.
 
 The linked Core, Workspace, and Connect PRDs define their release outcomes. Architecture is recorded in [ADRs](../adr/);
-implementation work is tracked in [Plans](../plans/).
+RunWield tracks implementation work in [Plans](../user-documentation/workflows.md#working-with-plans).
 
 ### Living Product Requirements
 

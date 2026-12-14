@@ -12,6 +12,10 @@ former Deno read/write allowlists or subprocess denial. Equivalent isolation is 
 sensitive host directories into these test containers. The deployment profiles below describe operational requirements,
 not production qualification of the current image.
 
+Upgrade the Plan Server before creating new shares with `wld`. The updated client uses a random request ID so
+you can retry a share after a lost reply and recover its original links. Existing reviewer and maintainer links
+continue to work after the upgrade.
+
 ## Deployment profiles
 
 ### Private or VPN deployment
@@ -22,7 +26,7 @@ proxy, SSH tunnel, VPN port forward, or equivalent network configuration.
 
 ### Accountless public deployment
 
-The Plan Server has no user accounts and no password for creating Shared Spaces. Anyone who can reach `POST /api/spaces`
+The Plan Server has no user accounts and no password for creating Shared Spaces. Anyone who can reach `POST /api/spaces/replay`
 can attempt to create encrypted Shared Spaces. For an internet-facing instance, run the Plan Server behind Nginx or an
 equivalent reverse proxy that owns public TLS, request-size limits, and per-IP rate limits. Enable optional inactivity
 retention if you want abandoned public links to be removed automatically.
@@ -35,10 +39,13 @@ it to terminate HTTPS.
 From the repository root:
 
 ```bash
-podman compose -f compose.yml up -d
+sh scripts/plan-server-container.sh compose up -d
 curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/readyz
 ```
+
+The script reads the Bun version from `.bun-version` in this checkout. It uses Podman by default; set
+`RUNWIELD_CONTAINER_ENGINE=docker` to use Docker and Docker Compose.
 
 `/healthz` reports that the server is running. `/readyz` also checks that it can open its database.
 
@@ -88,7 +95,7 @@ The Plan Server rejects JSON request bodies larger than `RUNWIELD_REMOTE_MAX_REQ
 the app if the proxy is misconfigured. Your reverse proxy should enforce the same or smaller body limit so oversized
 requests fail before reaching Bun.
 
-The Nginx example applies a stricter rate limit to `POST /api/spaces` than to ordinary review traffic. Anyone can call
+The Nginx example applies a stricter rate limit to `POST /api/spaces/replay` than to ordinary review traffic. Anyone can call
 that endpoint, so on a public server, watch disk use and request rates.
 
 Inactivity retention is optional:
@@ -98,7 +105,8 @@ Inactivity retention is optional:
   `wld plans pull`, and the remote review page;
 - new Revisions, comments, resolve/reopen, and close refresh expiry;
 - reads and page reloads do not refresh expiry;
-- cleanup hard-deletes expired ciphertext and capability hashes;
+- deletion and expiry remove the share, its revisions, comments, and capability hashes. The server retains only the
+  random create request ID. A late retry returns a gone response. A deliberate new share receives a fresh ID;
 - expired links behave like deleted/not-found remotes, and local Plans stay locked until a maintainer uses
   `wld plans unshare <plan>` recovery.
 
@@ -114,7 +122,7 @@ Project setting example in `.wld/settings.json`:
 
 ```jsonc
 {
-    "planServerUrl": "https://plans.example.com"
+    "planServerUrl": "https://plans.example.com",
 }
 ```
 
@@ -122,30 +130,31 @@ Global setting example in `~/.wld/settings.json`:
 
 ```jsonc
 {
-    "planServerUrl": "http://127.0.0.1:8080"
+    "planServerUrl": "http://127.0.0.1:8080",
 }
 ```
 
-For one command, pass `--plan-server` instead of editing settings:
+To choose a server when first publishing a Plan, pass `--plan-server`:
 
 ```bash
 wld plans share my-plan --plan-server http://127.0.0.1:8080
 ```
 
-Pull, push, and unshare refuse a `--plan-server` override that does not match the Plan's stored
-`collaborationServerUrl`, so a maintainer cannot accidentally mutate a different Plan Server.
+RunWield saves the server and Shared Space with the Plan. Pull by name or ID and unshare use that saved binding,
+even after the default server changes. Pulling a maintainer link uses the server in the link. Pushing a later revision
+uses the saved binding too. If you pass `--plan-server` to push, the URL must match the saved server.
 
 ## Collaboration workflow
 
 1. Share an active local Plan:
 
-   ```bash
-   wld plans share my-plan
-   ```
+    ```bash
+    wld plans share my-plan
+    ```
 
-   RunWield encrypts the Plan payload, creates a remote Shared Space, writes non-secret collaboration metadata to the
-   Plan Front Matter, stores secrets locally, and prints reviewer and maintainer URLs once. If retention is enabled, the
-   command also prints the current expiry.
+    RunWield encrypts the Plan payload, creates a remote Shared Space, writes non-secret collaboration metadata to the
+    Plan Front Matter, stores secrets locally, and prints reviewer and maintainer URLs once. If retention is enabled, the
+    command also prints the current expiry.
 
 2. Send reviewer URLs to stakeholders. Reviewers open the browser page, enter a display name, add global or inline
    comments, and resolve/reopen comments as needed. Reviewer URLs can read, comment, resolve, and reopen; they cannot
@@ -153,33 +162,36 @@ Pull, push, and unshare refuse a `--plan-server` override that does not match th
 
 3. Pull feedback as a maintainer:
 
-   ```bash
-   wld plans pull my-plan
-   # or, in another checkout:
-   wld plans pull '<maintainer-url>' --to my-plan
-   ```
+    ```bash
+    wld plans pull my-plan
+    # or, in another checkout:
+    wld plans pull '<maintainer-url>' --to my-plan
+    ```
 
-   Pull decrypts the latest Revision and its comments locally, updates or creates a locked local Plan, reports current
-   expiry when present, and launches Planner or Architect with decrypted review context for incorporation.
+    Pull decrypts the latest Revision and its comments locally, updates or creates a locked local Plan, reports current
+    expiry when present, and launches Planner or Architect with decrypted review context for incorporation. Use
+    `--to` on the first import to choose the local name. On later pulls, use that name, the Plan ID, or the original
+    maintainer link to refresh the same Plan.
 
 4. After accepting the local Plan revision, publish it:
 
-   ```bash
-   wld plans push my-plan
-   ```
+    ```bash
+    wld plans push my-plan
+    ```
 
-   Push encrypts the current local Plan body as the next remote Revision. The same reviewer link remains valid and can
-   switch between Revisions; comments remain scoped to the Revision where they were created.
+    Push encrypts the current local Plan body as the next remote Revision. The same reviewer link remains valid and can
+    switch between Revisions; comments remain scoped to the Revision where they were created.
 
 5. When review is intentionally over and the remote Shared Space should be removed:
 
-   ```bash
-   wld plans unshare my-plan
-   ```
+    ```bash
+    wld plans unshare my-plan
+    ```
 
-   Unshare is destructive and CLI-only in v1. It requires maintainer secrets, deletes the remote Shared Space, removes
-   matching local collaboration secrets, and clears local Shared Plan Lock metadata. `--force` skips prompts but not
-   authorization or safety checks.
+    Unshare shows the saved server, Shared Space, and revision before deleting the shared copy. It requires
+    maintainer access. The Plan Server checks that the approved revision and status still match. Upgrade an older
+    Plan Server before running unshare with an updated client. After confirmed removal, the local Plan keeps its
+    content and becomes editable, and RunWield removes the matching sharing credentials. `--force` skips the prompt.
 
 ## Privacy model
 
@@ -208,7 +220,7 @@ state, copy the whole volume directory with ownership preserved, then run a real
 copied database before trusting the backup:
 
 ```bash
-podman compose -f compose.yml stop runwield-plan-server
+sh scripts/plan-server-container.sh compose stop runwield-plan-server
 mkdir -p backups
 backup_dir="backups/runwield-plan-server-data-$(date +%Y%m%d%H%M%S)"
 podman run --rm \
@@ -217,7 +229,7 @@ podman run --rm \
   busybox sh -c "mkdir -p /backup/$(basename "$backup_dir") && cp -a /data/. /backup/$(basename "$backup_dir")/"
 
 sqlite3 "$backup_dir/runwield-shared-spaces.sqlite" 'PRAGMA integrity_check;'
-podman compose -f compose.yml up -d
+sh scripts/plan-server-container.sh compose up -d
 curl http://127.0.0.1:8080/readyz
 ```
 
@@ -232,7 +244,7 @@ passed `PRAGMA integrity_check;`, start the service, then verify both SQLite int
 restore_dir="backups/runwield-plan-server-data-YYYYMMDDHHMMSS"
 sqlite3 "$restore_dir/runwield-shared-spaces.sqlite" 'PRAGMA integrity_check;'
 
-podman compose -f compose.yml stop runwield-plan-server
+sh scripts/plan-server-container.sh compose stop runwield-plan-server
 podman run --rm \
   -v runwield-plan-server-data:/data \
   -v "$PWD/$restore_dir:/restore:ro" \
@@ -246,7 +258,7 @@ podman run --rm \
   busybox sh -c 'cp -a /data/. /check/'
 sqlite3 "$restored_check_dir/runwield-shared-spaces.sqlite" 'PRAGMA integrity_check;'
 
-podman compose -f compose.yml up -d
+sh scripts/plan-server-container.sh compose up -d
 curl http://127.0.0.1:8080/readyz
 ```
 

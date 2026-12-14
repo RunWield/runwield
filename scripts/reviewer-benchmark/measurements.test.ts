@@ -1,10 +1,10 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
-import { setExactProjectCustomSetting } from "../../src/shared/settings.js";
-import { ExecutionMetricsRecorder } from "../../src/shared/workflow/execution-metrics.ts";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.js";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { readReviewMeasurements } from "./measurements.ts";
 
 interface TestObservation {
@@ -119,7 +119,7 @@ test("missing token observations do not become a zero measurement", () => {
 test("the production recorder's native turn and alternative records yield one usage total", async () => {
     await withRuntimeCommandFixture("benchmark-measurements-", async ({ projectRoot }) => {
         setExactProjectCustomSetting("workflowMetrics", true, projectRoot);
-        const recorder = new ExecutionMetricsRecorder({
+        const recorder = sessionExecutionRecording.create({
             projectRoot,
             agent: "reviewer",
             model: "claude",
@@ -135,7 +135,7 @@ test("the production recorder's native turn and alternative records yield one us
             model: "native-claude-id",
             aggregationBasis: "alternative",
         });
-        const child = new ExecutionMetricsRecorder({
+        const child = sessionExecutionRecording.create({
             projectRoot,
             agent: "delegated-agent",
             parentExecutionId: recorder.executionId,
@@ -147,8 +147,10 @@ test("the production recorder's native turn and alternative records yield one us
         await child.recordModelUsage({ ...usage, sourceId: "child-total", aggregationBasis: "turn" });
         await child.settleExecution();
         await recorder.settleExecution();
-        await drainWorkflowMetrics();
-        const result = readReviewMeasurements(await readFile(getWorkflowMetricsFilePath(projectRoot), "utf8"));
+        await workflowMetrics.recording.drain();
+        const result = readReviewMeasurements(
+            await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8"),
+        );
         assert.deepEqual(result.tokens, { input: 20, output: 4, cacheRead: 6, cacheWrite: 2 });
         assert.equal(result.toolCallCount, 0);
         assert.equal(result.model, "claude");

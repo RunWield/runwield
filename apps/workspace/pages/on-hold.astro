@@ -1,0 +1,16 @@
+---
+import PlanBoardPage from "../components/PlanBoardPage.astro";
+import { loadCanonicalBoard, serializeCanonicalPlanError } from "../server/astro-canonical-data.ts";
+import { currentWorkspaceCwd } from "../server/cwd.ts";
+
+const workspaceCwd = Astro.request.headers.get("x-runwield-workspace-cwd") || currentWorkspaceCwd();
+let board = null;
+let error = null;
+try {
+    board = await loadCanonicalBoard(workspaceCwd);
+} catch (caught) {
+    error = await serializeCanonicalPlanError(caught);
+    Astro.response.status = 409;
+}
+---
+<PlanBoardPage boardData={board} boardError={error} context="local" view="onHold" />

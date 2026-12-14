@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertEquals } from "../src/testing/assertions.ts";
-import { defineCommittedGitFixture, git } from "../src/shared/git-test-fixture.ts";
+import { assertEquals } from "../test-support/assertions.ts";
+import { defineCommittedGitFixture, git } from "../test-support/git-test-fixture.ts";
 import { bashFixtureExecutable } from "./bash-fixture.ts";
 import { captureScriptProcess } from "./script-process.ts";
 

@@ -1,11 +1,9 @@
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { drainWorkflowMetrics, getWorkflowMetricsFilePath } from "../../src/shared/workflow/metrics.js";
-import { runStandaloneReviewerRound } from "../../src/shared/workflow/standalone-reviewer.ts";
-import type {
-    ReviewerConfigurationOptions,
-    StandaloneReviewerResult,
-} from "../../src/shared/workflow/standalone-reviewer.ts";
+import { runStandaloneReviewerRound } from "./standalone-reviewer.ts";
+import type { StandaloneReviewerResult } from "./standalone-reviewer.ts";
+import type { ReviewerConfigurationOptions } from "./reviewer-configuration.ts";
 import type { ReviewerFixture } from "./fixtures.ts";
 import type { MaterializedProject } from "./materialize.ts";
 import { readReviewMeasurements } from "./measurements.ts";
@@ -21,7 +19,7 @@ export interface FixtureReviewResult extends ReviewMeasurements, StandaloneRevie
 
 async function readJournal(cwd: string): Promise<string> {
     try {
-        return await readFile(getWorkflowMetricsFilePath(cwd), "utf8");
+        return await readFile(workflowMetrics.projects.journalPath(cwd), "utf8");
     } catch {
         return "";
     }
@@ -36,7 +34,7 @@ export async function runFixtureReview(
     const startedAt = performance.now();
     const timeoutMs = options.timeoutMs ?? fixture.manifest.timeoutMs;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Reviewer timeout must be positive");
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const journalBefore = await readJournal(project.cwd);
     const result = await runStandaloneReviewerRound({
         ...options,
@@ -46,7 +44,7 @@ export async function runFixtureReview(
         diffText: project.diffText,
         timeoutMs,
     });
-    await drainWorkflowMetrics();
+    await workflowMetrics.recording.drain();
     const journal = await readJournal(project.cwd);
     return {
         ...result,

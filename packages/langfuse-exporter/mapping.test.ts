@@ -1,18 +1,9 @@
 import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
-import { ok as assert, match as assertMatch } from "node:assert/strict";
-import { assertEquals } from "../../src/testing/assertions.ts";
+import { deepStrictEqual as assertEquals, match as assertMatch, ok as assert } from "node:assert/strict";
 import { deliver, type MetricsExportKind } from "./exporter.ts";
-import {
-    attributes,
-    captured,
-    metadata,
-    native,
-    observation,
-    type ObservationFields,
-    span,
-    withServer,
-} from "./test-fixture.ts";
+import { attributes, metadata, native, span, withServer } from "../../test-support/langfuse-exporter-fixture.ts";
+import { captured, observation, type ObservationFields } from "./test-fixture.ts";
 
 test("complete measured request has native non-overlapping buckets and supplied estimated USD cost", async () => {
     await captured(observation({ reasoningTokens: 12 }), (s, wire) => {
@@ -95,10 +86,7 @@ interface AgyRecordedEvent {
 const agy: AgyFixtureFile = JSON.parse(await fsReadFile(new URL("./fixtures/agy-usage.json", import.meta.url), "utf8"));
 for (const row of agy.rows) {
     test(`partial agy fixture ${row.fixture} keeps known buckets without inventing cache writes or totals`, async () => {
-        const recording = await fsReadFile(
-            new URL(`../../src/shared/session/backends/agy-cli/fixtures/${row.fixture}`, import.meta.url),
-            "utf8",
-        );
+        const recording = await fsReadFile(new URL(`./fixtures/${row.fixture}`, import.meta.url), "utf8");
         const events: AgyRecordedEvent[] = recording
             .trim()
             .split("\n")

@@ -4,9 +4,9 @@ import { readFile, writeFile, access, cp, mkdir, symlink, unlink } from "node:fs
 import { load, JSON_SCHEMA } from "js-yaml";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../../src/cmd/testing/runtime-command-fixture.ts";
-import { captureForegroundProcess } from "../../src/shared/captured-process.ts";
-import { openNativeFileLock } from "../../src/shared/native-file-lock.ts";
+import { withRuntimeCommandFixture } from "../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import type { FixtureOracle } from "./fixtures.ts";
 import { checkoutRoot } from "./configuration.ts";
 import { loadFixture } from "./fixtures.ts";
@@ -77,7 +77,8 @@ test("directory discovery admits an extra package for all and explicit selection
         await cp(join(checkoutRoot, "scripts/reviewer-benchmark"), join(root, "scripts/reviewer-benchmark"), {
             recursive: true,
         });
-        await symlink(join(checkoutRoot, "src"), join(root, "src"), "dir");
+        for (const path of ["scripts/check-bun-runtime.ts", "package.json"])
+            await cp(join(checkoutRoot, path), join(root, path));
         await symlink(join(checkoutRoot, "node_modules"), join(root, "node_modules"), "dir");
         const result = await captureForegroundProcess("bun", {
             cwd: root,
@@ -262,11 +263,12 @@ test("resume refuses changed configuration, fixture truth, selection, and timeou
         await runBenchmark(selected, { out });
         const original = await readFile(join(out, "results.jsonl"), "utf8");
         const manifestText = await readFile(join(out, "run.json"), "utf8");
-        for (const change of ["configuration", "fixture"] as const) {
+        for (const change of ["configuration", "bunVersion", "fixture"] as const) {
             const run = await readRun(out);
             if (change === "configuration")
                 run.manifest.configuration.promptHashes[Object.keys(run.manifest.configuration.promptHashes)[0]] =
                     "0".repeat(64);
+            else if (change === "bunVersion") run.manifest.configuration.bunVersion = "0.0.0";
             else run.manifest.cases[0].fixtureHash = "0".repeat(64);
             for (const result of run.results) result.configuration = run.manifest.configuration;
             await writeFile(join(out, "run.json"), JSON.stringify(run.manifest));

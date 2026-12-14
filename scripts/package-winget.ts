@@ -1,4 +1,4 @@
-import type { RunWieldPackageInstall } from "../src/shared/package-install.ts";
+import type { RunWieldPackageInstall } from "@runwield/resources/runtime-install";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import {
@@ -15,7 +15,7 @@ import process from "node:process";
  */
 
 import { join } from "node:path";
-import { parseReleaseTag } from "./release.js";
+import { parseReleaseTag } from "./release.ts";
 import { releaseLicense } from "./release-license.ts";
 import { sha256 } from "./package-windows.ts";
 

@@ -1,6 +1,6 @@
 import { gc } from "bun";
-import { isStandaloneExecutable } from "../src/shared/runtime-identity.ts";
-import { serveHttp } from "../src/shared/http-server.ts";
+import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
+import { serveHttp } from "@runwield/resources/http-server";
 import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 // Disposable real Workspace page and saved-operation handlers. This file is
@@ -27,12 +27,13 @@ function guard(): void {
 }
 
 export async function createRendererFixture(root: string, origin: string): Promise<Fixture> {
-    const { savePlan } = await import("../src/plan-store.js");
-    const { openOwnerCoordinationStore } = await import("../src/shared/owner-coordination/index.ts");
-    const { createOwnerWorkspaceApp, createWorkspaceApp, createReviewWorkspaceApp, createSessionQuestionWorkspaceApp } =
-        await import("../src/ui/workspace/server.js");
+    const { savePlan } = await import("@runwield/plans/testing/checkout-plan-mutations");
+    const { openOwnerCoordinationStore } = await import("@runwield/owner-coordination");
+    const { createOwnerWorkspaceApp, createWorkspaceApp } = await import("../apps/workspace/server.ts");
+    const { createReviewWorkspaceApp } = await import("@runwield/browser-review/server/review-server");
+    const { createSessionQuestionWorkspaceApp } = await import("@runwield/browser-review/server/question-server");
     const { createWorkRecordMnemotecaFixture } =
-        await import("../src/shared/work-records/test-fixtures/mnemoteca-port.ts");
+        await import("../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts");
     const projects = [join(root, "project-a"), join(root, "project-b")];
     for (const [index, project] of projects.entries()) {
         await fsMkdir(project, { recursive: true });
@@ -43,7 +44,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
             `# Fixture Plan ${index}\n\n## Context\n\nMemory plan body ${index}`,
             {
                 planId: `fixture-id-${index}`,
-                classification: "FEATURE",
+                classification: "PLANNED_CHANGE",
                 status: "draft",
                 summary: `Memory plan body ${index}`,
             },
@@ -51,7 +52,7 @@ export async function createRendererFixture(root: string, origin: string): Promi
     }
     await savePlan(projects[0], "fixture-1", "# Fixture Plan 1\n\n## Context\n\nMemory plan body 1", {
         planId: "fixture-id-1",
-        classification: "FEATURE",
+        classification: "PLANNED_CHANGE",
         status: "draft",
         summary: "Memory plan body 1",
     });
@@ -67,9 +68,11 @@ export async function createRendererFixture(root: string, origin: string): Promi
         csrfFactory: () => "memory-csrf",
     });
     const ids = projects.map(
-        (project, index) => store.registerProject({ root: project, displayName: `Memory Project ${index}` }).projectId,
+        (project, index) =>
+            store.projects.register({ root: project, displayName: `Memory Project ${index}` }).projectId,
     );
-    const { writeBareSessionTranscript } = await import("../src/testing/bare-session-transcript-fixture.ts");
+    const { writeBareSessionTranscript } =
+        await import("../test-support/integration/session-runtime/testing/bare-session-transcript-fixture.ts");
     const runtimeProject = store.ensureRuntimeProject({ root: projects[0] });
     const sessionIds: string[] = [];
     for (let index = 0; index < 2; index++) {
@@ -85,7 +88,8 @@ export async function createRendererFixture(root: string, origin: string): Promi
         });
         sessionIds.push(session.runwieldSessionId);
     }
-    const { makeManagedSessionFixture } = await import("../src/testing/managed-session-fixture.ts");
+    const { makeManagedSessionFixture } =
+        await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
     const managed = await makeManagedSessionFixture({
         home: process.env["HOME"]!,
         projectRoot: projects[0],
@@ -260,11 +264,12 @@ async function configureModelFixture(home: string) {
 // remain production implementations.
 async function runOperationWorkload(root: string, combined: boolean, forceGc: boolean): Promise<void> {
     const { fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
-    const { makeManagedSessionFixture } = await import("../src/testing/managed-session-fixture.ts");
-    const { WorkspaceSessionContinuationService } = await import("../src/ui/workspace/server/session-continuation.js");
+    const { makeManagedSessionFixture } =
+        await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
+    const { WorkspaceSessionContinuationService } = await import("../apps/workspace/server/session-continuation.ts");
     const { ownerSessionOperationStatusApi, ownerSessionOperationStreamApi } =
-        await import("../src/ui/workspace/routes/owner-session-api.js");
-    const { createOwnerConnectionRegistry } = await import("../src/ui/workspace/server/owner-connections.ts");
+        await import("../apps/workspace/routes/owner-session-api.ts");
+    const { createOwnerConnectionRegistry } = await import("../apps/workspace/server/owner-connections.ts");
     const home = process.env["HOME"]!;
     const projectRoot = join(root, "operation-project");
     await fsMkdir(projectRoot, { recursive: true });

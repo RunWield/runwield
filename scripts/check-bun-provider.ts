@@ -78,7 +78,7 @@ try {
     const project = join(home, "project");
     const bin = join(home, "bin");
     await Promise.all([mkdir(state), mkdir(project), mkdir(bin)]);
-    await installPackageHelperFixtures(bin, argv[3] || join(ROOT, "src/testing/workflow-binary-fixture.sh"));
+    await installPackageHelperFixtures(bin, argv[3] || join(ROOT, "test-support/workflow-binary-fixture.sh"));
     const models = {
         providers: {
             fixture: {

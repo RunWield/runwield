@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../src/testing/runtime-source-args.ts";
+import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -11,14 +11,14 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 
 interface PackageConfig {
     scripts: Record<string, string>;
 }
 
-const GOLDEN_TUI_DIRS = ["src/ui/tui/golden-scenarios", "src/ui/tui/testing"];
+const GOLDEN_TUI_DIRS = ["apps/tui/golden-scenarios", "apps/tui/testing"];
 
 async function readPackageConfig(): Promise<PackageConfig> {
     return JSON.parse(await fsReadFile(new URL("../package.json", import.meta.url), "utf8")) as PackageConfig;
@@ -50,7 +50,7 @@ test("the test runner skips excluded paths it would otherwise discover", async (
             args: runtimeSourceArgs([
                 "run",
                 "-A",
-                fileURLToPath(new URL("./run-tests.js", import.meta.url)),
+                fileURLToPath(new URL("./run-tests.ts", import.meta.url)),
                 "--isolated",
                 root,
                 "--exclude",
@@ -104,7 +104,7 @@ test("isolated shards execute the whole fixture portfolio exactly once with real
                     args: runtimeSourceArgs([
                         "run",
                         "-A",
-                        "scripts/run-tests.js",
+                        "scripts/run-tests.ts",
                         "--isolated",
                         root,
                         "--shard",
@@ -153,7 +153,7 @@ test("prepared dependencies preserve isolated execution and changed-source failu
                 });\n`,
             );
         }
-        const args = ["run", "-A", "scripts/run-tests.js", "--report-dir", reports, "--isolated", root];
+        const args = ["run", "-A", "scripts/run-tests.ts", "--report-dir", reports, "--isolated", root];
         const command = () =>
             captureScriptProcess(process.execPath, {
                 args: runtimeSourceArgs(args),
@@ -271,6 +271,8 @@ interface WorkflowMatrixEntry {
     phase?: string;
     shard?: number;
     asset?: string;
+    workers?: string;
+    job_minutes?: number;
 }
 interface WorkflowJob {
     if?: string;
@@ -278,6 +280,8 @@ interface WorkflowJob {
     needs?: string | string[];
     with?: Record<string, string>;
     "runs-on"?: string;
+    "timeout-minutes"?: number | string;
+    env?: Record<string, string>;
     steps?: WorkflowStep[];
     strategy?: {
         "fail-fast": boolean;
@@ -362,8 +366,23 @@ test("platform checks are release-only, use the selected commit, and cannot sile
 
 test("release matrix qualifies Unix assets and keeps Windows diagnostics paused", async () => {
     const unix = await readGate("release-unix");
-    assertEquals(unix.jobs.source.strategy?.matrix.runner, ["macos-latest"]);
-    assertEquals(unix.jobs.source.strategy?.matrix.shard, [1, 2, 3, 4]);
+    const source = unix.jobs.source;
+    assertEquals(source.strategy?.matrix, {
+        include: [
+            { runner: "macos-latest", shard: 1, workers: "4", job_minutes: 75 },
+            { runner: "macos-latest", shard: 2, workers: "2", job_minutes: 110 },
+            { runner: "macos-latest", shard: 3, workers: "4", job_minutes: 75 },
+            { runner: "macos-latest", shard: 4, workers: "2", job_minutes: 110 },
+        ],
+    });
+    assertEquals(source["runs-on"], "${{ matrix.runner }}");
+    assertEquals(source["timeout-minutes"], "${{ matrix.job_minutes }}");
+    assertEquals(source.env?.WLD_TEST_CONCURRENCY, "${{ matrix.workers }}");
+    assertEquals(source.env?.WLD_TEST_FILE_TIMEOUT_MS, "900000");
+    assertEquals(
+        source.steps?.filter((step) => step.env?.WLD_TEST_SHARD).map((step) => step.env?.WLD_TEST_SHARD),
+        ["${{ matrix.shard }}/4"],
+    );
     assertEquals(unix.jobs.package.strategy?.matrix.runner, ["ubuntu-latest", "macos-latest"]);
     const windows = (await readGate("release-windows")).jobs.native;
     assertEquals(windows.if, "${{ false }}");
@@ -385,6 +404,28 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
     assertEquals(
         release.jobs["native-package-check"].strategy?.matrix.include?.map((entry) => entry.asset),
         ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"],
+    );
+});
+
+test("Windows portability selects the current checkout, live Session, and SSH test suites", async () => {
+    const steps = (await readGate("release-windows")).jobs.native.steps || [];
+    const script = steps.find((step) => step.run?.includes("checkout_test="))?.run || "";
+    assertStringIncludes(
+        script,
+        'checkout_test=$(test_path packages/projects/checkout.test.ts "$(test_path src/shared/primary-checkout.test.ts src/shared/project-checkout.test.ts)")',
+    );
+    assertStringIncludes(script, '"$checkout_test"');
+    assertStringIncludes(
+        script,
+        "$(test_path packages/session-runtime/live/connection.test.ts src/shared/session/live-session-connection.test.ts)",
+    );
+    assertStringIncludes(
+        script,
+        "$(test_path packages/session-runtime/live/projection.test.ts src/shared/session/live-session-events.test.ts)",
+    );
+    assertStringIncludes(
+        script,
+        "$(test_path apps/cli/cmd/remote/entry-isolation.test.ts src/shared/remote/entry-isolation.test.ts)",
     );
 });
 

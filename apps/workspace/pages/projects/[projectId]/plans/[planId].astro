@@ -1,0 +1,240 @@
+---
+import LoadingSurface from "@runwield/browser-review/components/LoadingSurface.astro";
+import WorkspaceLayout from "../../../../layouts/WorkspaceLayout.astro";
+import OwnerReviewLayout from "../../../../layouts/OwnerReviewLayout.astro";
+import { PlanDetail, type PlanDetailData } from "../../../../components/PlanDetail.tsx";
+import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
+import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
+import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
+import type { PlanFrontMatter } from "@runwield/plans";
+import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import {
+    getAstroOwnerWorkspaceSessionContinuation,
+    getAstroOwnerWorkspaceStore,
+    loadOwnerProjectPlanDetail,
+} from "../../../../server/astro-owner-data.ts";
+
+type CanonicalPlanError = { error: string; repair: string };
+
+type WorkspaceSessionContinuation = {
+    getLivePlanReview?: (options: {
+        projectId: string;
+        planId: string;
+        runwieldSessionId: string;
+        operationId: string;
+        interactionId: string;
+    }) => Promise<{
+        recovery?: { message: string };
+        request?: {
+            planReview?: {
+                plan?: string;
+                documentRevision?: string;
+                frontmatter?: PlanFrontMatter;
+                sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
+                previousPlan?: string;
+                planVersions?: Array<{ label?: string; markdown?: string; createdAt?: string }>;
+                classification?: string;
+                agentLabel?: string;
+            };
+        };
+    } | null>;
+};
+
+type OwnerWorkspaceStore = {
+    inspectSessionActivation?: (runwieldSessionId: string) => {
+        activation?: { state?: string };
+        generation?: { generation?: number | null; currentSegmentId?: string | null };
+    };
+};
+
+const projectId = Astro.params.projectId ?? "";
+const planId = Astro.params.planId ?? "";
+const documentName = planId === "document" ? Astro.url.searchParams.get("name") || undefined : undefined;
+const requestedSessionId = Astro.url.searchParams.get("session") || "";
+const operationId = Astro.url.searchParams.get("operation") || "";
+const interactionId = Astro.url.searchParams.get("interaction") || "";
+let liveReview: Awaited<ReturnType<NonNullable<WorkspaceSessionContinuation["getLivePlanReview"]>>> | null = null;
+let plan: PlanDetailData | null = null;
+let error: CanonicalPlanError | null = null;
+let reviewError: CanonicalPlanError | null = null;
+let recoveryGeneration: number | null = null;
+let recoveryCurrentSegmentId: string | null = null;
+try {
+    plan = await loadOwnerProjectPlanDetail(projectId, planId, { reviewOnly: Boolean(operationId && interactionId), documentName });
+} catch (caught) {
+    const serializedError = await serializeCanonicalPlanError(caught) as CanonicalPlanError;
+    error = serializedError;
+    Astro.response.status = serializedError.error.includes("not found") || serializedError.error.includes("Plan not found")
+        ? 404
+        : 409;
+}
+const store = getAstroOwnerWorkspaceStore() as OwnerWorkspaceStore | null;
+const provenSessionId = requestedSessionId;
+if (provenSessionId && operationId && interactionId) {
+    try {
+        const continuation = getAstroOwnerWorkspaceSessionContinuation() as WorkspaceSessionContinuation | null;
+        liveReview = await continuation?.getLivePlanReview?.({
+            projectId,
+            planId,
+            runwieldSessionId: provenSessionId,
+            operationId,
+            interactionId,
+        }) || null;
+        if (liveReview?.recovery) Astro.response.status = 409;
+    } catch (caught) {
+        reviewError = await serializeCanonicalPlanError(caught) as CanonicalPlanError;
+        Astro.response.status = 409;
+    }
+}
+const fromDashboard = Astro.url.searchParams.get("from") === "dashboard";
+let searchReturnHref = "";
+try {
+    const candidate = new URL(Astro.url.searchParams.get("return") || "", Astro.url.origin);
+    if (candidate.origin === Astro.url.origin && candidate.pathname === "/search") {
+        searchReturnHref = `${candidate.pathname}${candidate.search}`;
+    }
+} catch {
+    searchReturnHref = "";
+}
+const sessionId = provenSessionId;
+if (store && plan && sessionId && recoveryGeneration === null && !error) {
+    try {
+        const inspected = store.inspectSessionActivation?.(sessionId);
+        recoveryGeneration = inspected?.generation?.generation ?? null;
+        recoveryCurrentSegmentId = inspected?.generation?.currentSegmentId ?? null;
+    } catch {
+        recoveryGeneration = null;
+        recoveryCurrentSegmentId = null;
+    }
+}
+const sessionHref = sessionId
+    ? `/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`
+    : `/projects/${encodeURIComponent(projectId)}/sessions?plan=${encodeURIComponent(planId)}`;
+const canRecover = false;
+const planHomePayload = plan
+    ? {
+        mode: "workspace",
+        packageDocument: plan.packageDocument,
+        documentUrl: plan.packageDocument ? `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}/documents` : undefined,
+        planId,
+        planName: plan.planName,
+        title: plan.title || plan.planName || planId,
+        status: plan.status || plan.attrs?.status,
+        classification: plan.classification || plan.attrs?.classification,
+        type: plan.type || plan.attrs?.type,
+        parentPlan: plan.parentPlan || plan.attrs?.parentPlan,
+        artifactPath: plan.path,
+        markdown: plan.markdown || plan.body || "",
+        returnHref: searchReturnHref || (fromDashboard ? "/" : `/projects/${encodeURIComponent(projectId)}/plans`),
+        returnLabel: searchReturnHref ? "Back to Search" : fromDashboard ? "Back to Dashboard" : "Back to Plans",
+        planHref: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
+        sessionHref,
+        reviewHref: operationId && interactionId && sessionId
+            ? `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${encodeURIComponent(sessionId)}&operation=${encodeURIComponent(operationId)}&interaction=${encodeURIComponent(interactionId)}`
+            : "",
+        reviewKind: liveReview ? "plan" : "",
+        interactionHref: operationId && interactionId && sessionId
+            ? `${sessionHref}#interaction-${encodeURIComponent(interactionId)}`
+            : "",
+        progressApiUrl: documentName ? "" : `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}/progress${sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""}`,
+        continueUrl: "",
+        planWorkflowUrl: sessionId
+            ? `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/plan-workflow`
+            : "",
+        recoveryUrl: "",
+        canRecover,
+        expectedGeneration: recoveryGeneration,
+        expectedCurrentSegmentId: recoveryCurrentSegmentId,
+        workflow: {
+            sessionState: "",
+            degradedMessage: plan.readAvailability?.kind === "pending" ? plan.readAvailability.message || "Workflow details pending." : "",
+            progressFacts: [],
+        },
+    }
+    : null;
+const reviewPayload = plan && liveReview && !liveReview.recovery
+    ? {
+        mode: "workspace",
+        csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
+        sequenceDocuments: liveReview.request?.planReview?.sequenceDocuments,
+        plan: liveReview.request?.planReview?.plan ?? plan.markdown ?? plan.body ?? "",
+        documentRevision: liveReview.request?.planReview?.documentRevision,
+        frontmatter: liveReview.request?.planReview?.frontmatter,
+        previousPlan: liveReview.request?.planReview?.previousPlan || undefined,
+        planVersions: liveReview.request?.planReview?.planVersions || undefined,
+        projectId,
+        planId,
+        planPath: plan.path,
+        classification: liveReview.request?.planReview?.classification,
+        agentLabel: liveReview.request?.planReview?.agentLabel || "Planner",
+        runwieldSessionId: sessionId,
+        reviewContext: {
+            projectLabel: projectId,
+            sessionHref,
+            sessionLabel: sessionId,
+            actingSession: sessionId,
+            planLabel: plan.title || plan.planName || planId,
+            planStatus: plan.status || plan.attrs?.status,
+            live: true,
+        },
+        interactionAnswerUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/session-operations/${
+            encodeURIComponent(operationId)
+        }/interactions/${encodeURIComponent(interactionId)}/answer`,
+        interactionAnswerBaseUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/session-operations/${
+            encodeURIComponent(operationId)
+        }/interactions`,
+        interactionId,
+        operationStatusUrl: `/api/owner/session-operations/${encodeURIComponent(operationId)}`,
+        planDetailUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}`,
+        recoveryUrl: `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${
+            encodeURIComponent(sessionId)
+        }/force-recovery`,
+        recoveryExpectedGeneration: recoveryGeneration,
+        recoveryExpectedCurrentSegmentId: recoveryCurrentSegmentId,
+        progressUrl: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${
+            encodeURIComponent(sessionId)
+        }`,
+    }
+    : null;
+const Layout = reviewPayload || liveReview?.recovery || reviewError ? OwnerReviewLayout : WorkspaceLayout;
+const workspaceProps = Layout === WorkspaceLayout
+    ? { surfaceTitle: planHomePayload?.title || "", selectedTab: "projects", url: Astro.url.href }
+    : {};
+---
+<Layout
+    title={plan ? `${plan.planName} · RunWield Workspace` : "Project Plan · RunWield Workspace"}
+    {...workspaceProps}
+>
+    {liveReview?.recovery || reviewError ? (
+        <section class="error-panel" role="alert">
+            <h2>{liveReview?.recovery ? "Recovery needed" : "Plan review could not be refreshed"}</h2>
+            <p>{liveReview?.recovery?.message || reviewError?.error}</p>
+            {reviewError?.repair && <p>{reviewError.repair}</p>}
+            <a href={Astro.url.pathname + Astro.url.search}>Reload review</a>
+        </section>
+    ) : error ? (
+        <section class="error-panel">
+            <h2>Project Plan lookup failed</h2>
+            <p>{error.error}</p>
+            <p>{error.repair}</p>
+        </section>
+    ) : reviewPayload ? (
+        <PlanReviewSurface payload={reviewPayload} client:only="react">
+            <LoadingSurface slot="fallback" label="Loading Plan review" />
+        </PlanReviewSurface>
+    ) : planHomePayload ? (
+        <PlanHomeSurface payload={planHomePayload} presentation="workspace" client:only="react">
+            <LoadingSurface slot="fallback" label="Loading Plan" />
+        </PlanHomeSurface>
+    ) : (
+        <PlanDetail
+            plan={plan!}
+            url={Astro.url.href}
+            editIntent={false}
+            progress={null}
+            projectId={projectId}
+            runwieldSessionId={sessionId}
+            client:load
+        />
+    )}
+</Layout>

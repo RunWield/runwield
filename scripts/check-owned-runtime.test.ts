@@ -6,14 +6,14 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { captureScriptProcess } from "./script-process.ts";
-import { defineCommittedGitFixture } from "../src/shared/git-test-fixture.ts";
+import { defineCommittedGitFixture } from "../test-support/git-test-fixture.ts";
 
 const missedRuntimePaths = defineCommittedGitFixture({
     "package.json": JSON.stringify({ scripts: { check: "deno check main.ts" } }),
     "docs-site/package.json": JSON.stringify({ scripts: { dev: "deno task dev" } }),
     ".wld/settings.json": JSON.stringify({ verification_command: "deno task ci" }),
     ".claude/settings.json": JSON.stringify({
-        hooks: { PostToolUse: [{ hooks: [{ command: "deno task seams:check" }] }] },
+        hooks: { PostToolUse: [{ hooks: [{ command: "deno task lint" }] }] },
     }),
     "brand/tool.ts": "Deno.writeTextFile('out', 'content');",
     "pages/review.astro": "---\nconst mode = globalThis.Deno.env.get('MODE');\n---\n<p>Review</p>",
@@ -31,6 +31,24 @@ test("owned-runtime discovery includes hidden command defaults, docs, brand and 
             "package.json",
             "pages/review.astro",
         ]);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("the root layout guard allows application-local src directories", async () => {
+    const fixture = defineCommittedGitFixture({
+        "src/obsolete.ts": "export {};",
+        "apps/sample/src/entry.ts": "export {};",
+    });
+    const root = await fixture.checkout({ prefix: "runwield-root-layout-" });
+    try {
+        assert.deepEqual(
+            (await checkOwnedRuntime(root)).map(({ file }) => file),
+            ["src"],
+        );
+        await rm(join(root, "src"), { recursive: true });
+        assert.deepEqual(await checkOwnedRuntime(root), []);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -77,9 +95,9 @@ test("maintained mascot tools execute with Bun and an empty executable search pa
         "brand/mascot/readme/build.ts",
         "brand/runwield-tui.png",
         "brand/runwield-tui-triage.png",
-        "src/ui/mascot/frames.ts",
-        "src/ui/design-system/theme-bridge.ts",
-        "src/ui/design-system/themes/dark.ts",
+        "packages/bundled-assets/mascot/frames.ts",
+        "packages/design-system/theme-bridge.ts",
+        "packages/design-system/themes/dark.ts",
     ];
     try {
         for (const file of files) {

@@ -8,14 +8,13 @@ import { captureScriptProcess } from "./script-process.ts";
 
 // Public tasks from the final Deno toolchain at 9d4bb0374. Keep this inventory
 // independent of the active package manifest so accidental renames fail CI.
+// Intentionally retired tasks are removed from this inventory.
 const LEGACY_TASKS = [
     "ci",
     "cli",
     "submodules:check",
     "submodules:check:remote",
     "snip:check",
-    "language-policy:check",
-    "seams:check",
     "doc-links:check",
     "docs:stage",
     "docs:dev",
@@ -23,7 +22,6 @@ const LEGACY_TASKS = [
     "docs:check",
     "skills:sync:check",
     "skills:sync:update",
-    "seams:update",
     "test",
     "test:suite",
     "test:all",
@@ -77,7 +75,7 @@ async function packageConfig(): Promise<PackageConfig> {
     return JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 }
 
-test("all 49 public Deno tasks remain available under their original Bun script names", async () => {
+test("retained public tasks remain available under their original Bun script names", async () => {
     const { scripts } = await packageConfig();
     for (const task of LEGACY_TASKS) {
         ok(scripts[task], `Missing original task: ${task}`);
@@ -114,12 +112,12 @@ test("original compound task names preserve argument boundaries and prerequisite
             task: "test",
             args: ["a directory/test.ts", "--filter", "literal [name]"],
             last: {
-                path: "scripts/run-tests.js",
+                path: "scripts/run-tests.ts",
                 args: [
                     "--exclude",
-                    "src/ui/tui/golden-scenarios",
+                    "apps/tui/golden-scenarios",
                     "--exclude",
-                    "src/ui/tui/testing",
+                    "apps/tui/testing",
                     "a directory/test.ts",
                     "--filter",
                     "literal [name]",
@@ -129,7 +127,7 @@ test("original compound task names preserve argument boundaries and prerequisite
         {
             task: "test:all",
             args: ["--fail-fast", "a directory/test.ts"],
-            last: { path: "scripts/run-tests.js", args: ["--fail-fast", "a directory/test.ts"] },
+            last: { path: "scripts/run-tests.ts", args: ["--fail-fast", "a directory/test.ts"] },
         },
         {
             task: "test:bun",
@@ -141,7 +139,7 @@ test("original compound task names preserve argument boundaries and prerequisite
             args: ["--mode", "test mode"],
             last: {
                 path: "node_modules/astro/bin/astro.mjs",
-                args: ["build", "--config", "src/ui/workspace/astro.config.mjs", "--mode", "test mode"],
+                args: ["build", "--config", "apps/workspace/astro.config.ts", "--mode", "test mode"],
             },
         },
         {
@@ -153,6 +151,27 @@ test("original compound task names preserve argument boundaries and prerequisite
             },
         },
         {
+            task: "workspace:remote",
+            args: [],
+            last: { path: "apps/plan-server/remote-server.ts", args: [] },
+        },
+        {
+            task: "workspace:test",
+            args: ["--filter", "remote"],
+            last: {
+                path: "scripts/run-tests.ts",
+                args: [
+                    "--isolated",
+                    "apps/workspace",
+                    "apps/plan-server",
+                    "packages/browser-review",
+                    "apps/cli/cmd/plans/ui.test.ts",
+                    "--filter",
+                    "remote",
+                ],
+            },
+        },
+        {
             task: "docs:build",
             args: ["--outDir", "a directory"],
             last: { path: "docs-site/node_modules/astro/bin/astro.mjs", args: ["build", "--outDir", "a directory"] },
@@ -160,7 +179,7 @@ test("original compound task names preserve argument boundaries and prerequisite
         {
             task: "release:candidate",
             args: ["--version", "v1.2.3-rc.1"],
-            last: { path: "scripts/release.js", args: ["candidate", "--version", "v1.2.3-rc.1"] },
+            last: { path: "scripts/release.ts", args: ["candidate", "--version", "v1.2.3-rc.1"] },
         },
         {
             task: "package:windows",
@@ -187,7 +206,7 @@ test("original compound task names preserve argument boundaries and prerequisite
     ];
     try {
         await writeFile(join(root, "package.json"), JSON.stringify(await packageConfig()));
-        await mkdir(join(root, "src/ui/workspace"), { recursive: true });
+        await mkdir(join(root, "apps/workspace"), { recursive: true });
         for (const path of paths) {
             await mkdir(dirname(join(root, path)), { recursive: true });
             await writeFile(

@@ -6,7 +6,7 @@ await requireDesktopArtifacts();
 const index = process.argv.indexOf("--project");
 const input = index < 0 ? "" : process.argv[index + 1] || "";
 if (input && !isAbsolute(input)) throw new Error("The optional Project candidate must be absolute.");
-const args = [join(desktopBuild, "main.mjs"), "--bun", process.execPath, "--cli", join(desktopRoot, "src/cli.ts")];
+const args = [join(desktopBuild, "main.mjs"), "--bun", process.execPath, "--cli", join(desktopRoot, "apps/cli/cli.ts")];
 if (input) args.push("--project", input);
 const inspect = process.argv.indexOf("--cdp-port");
 if (inspect >= 0) args.push("--cdp-port", process.argv[inspect + 1] || "");

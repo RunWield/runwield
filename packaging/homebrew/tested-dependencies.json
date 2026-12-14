@@ -1,16 +1,16 @@
 {
     "mnemoteca": {
-        "tag": "v0.3.3",
+        "tag": "v0.4.0",
         "license": "MIT",
         "homepage": "https://github.com/gandazgul/mnemoteca",
         "assets": {
             "darwin-arm64": {
-                "url": "https://github.com/gandazgul/mnemoteca/releases/download/v0.3.3/mnemoteca_0.3.3_darwin_arm64.tar.gz",
-                "sha256": "1096e08c4269962a215fcb534ef54f6b7602d078580adf558a62a59ed49dcb35"
+                "url": "https://github.com/gandazgul/mnemoteca/releases/download/v0.4.0/mnemoteca_0.4.0_darwin_arm64.tar.gz",
+                "sha256": "96f04fcbb054789b979e873ed81fc3346612db9b5406010600a4fa98b66f15eb"
             },
             "darwin-x64": {
-                "url": "https://github.com/gandazgul/mnemoteca/releases/download/v0.3.3/mnemoteca_0.3.3_darwin_amd64.tar.gz",
-                "sha256": "db0d5d449c3011dab4566201044951d4270d6b9f3cba94db6bcff49cf27d643e"
+                "url": "https://github.com/gandazgul/mnemoteca/releases/download/v0.4.0/mnemoteca_0.4.0_darwin_amd64.tar.gz",
+                "sha256": "2244af7b81a57e964758c93980a8b9986ebb748876ec98c357abe6b4b054c47f"
             }
         }
     },

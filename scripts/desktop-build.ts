@@ -4,11 +4,11 @@ import react from "@vitejs/plugin-react";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { desktopBuild, desktopRoot } from "./desktop-paths.ts";
-import { renderRunWieldThemeCss } from "../src/ui/design-system/theme-bridge.ts";
+import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
 
 await mkdir(desktopBuild, { recursive: true });
 const main = await bundle({
-    entryPoints: [join(desktopRoot, "src/ui/desktop/main.ts")],
+    entryPoints: [join(desktopRoot, "apps/desktop/main.ts")],
     outfile: join(desktopBuild, "main.mjs"),
     bundle: true,
     platform: "node",
@@ -19,7 +19,7 @@ const main = await bundle({
 });
 await writeFile(join(desktopBuild, "main.meta.json"), JSON.stringify(main.metafile));
 const preload = await bundle({
-    entryPoints: [join(desktopRoot, "src/ui/desktop/preload.ts")],
+    entryPoints: [join(desktopRoot, "apps/desktop/preload.ts")],
     outfile: join(desktopBuild, "preload.cjs"),
     bundle: true,
     platform: "node",
@@ -31,7 +31,7 @@ const preload = await bundle({
 await writeFile(join(desktopBuild, "preload.meta.json"), JSON.stringify(preload.metafile));
 await build({
     configFile: false,
-    root: join(desktopRoot, "src/ui/desktop/renderer"),
+    root: join(desktopRoot, "apps/desktop/renderer"),
     base: "./",
     publicDir: false,
     plugins: [

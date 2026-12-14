@@ -43,6 +43,12 @@ or from the CLI:
 wld model <provider>/<model_id>
 ```
 
+In the local TUI model picker, select **Refresh catalog** with the arrow keys and press **Enter**, or press **Ctrl+R**.
+This refreshes the Pi model catalog from the network without waiting for its cache to expire. The list updates in place
+and keeps your search text. A refresh stops after 15 seconds. If it
+fails or times out, the picker reports the error and keeps the cached models. Opening `/model` uses the existing cache;
+it does not force a network update. Remote SSH catalogs remain laptop-owned and require a new control connection.
+
 RunWield expects strict `provider/model_id` references for explicit model settings and per-agent overrides.
 
 ## Agent model overrides
@@ -55,49 +61,28 @@ RunWield can assign different models to different agents:
         "router": {
             "model": "openai/gpt-5-mini",
             "thinkingLevel": "minimal",
-            "temperature": 0.1
+            "temperature": 0.1,
         },
         "engineer": {
             "model": "anthropic/claude-sonnet-4-5",
             "thinkingLevel": "high",
-            "temperature": 0.4
-        }
-    }
+            "temperature": 0.4,
+        },
+    },
 }
 ```
 
 See [Settings Reference](settings.md) for `agents`, `activeModelPreset`, and `modelPresets`.
 
-## Antigravity CLI
+## Antigravity CLI (removed)
 
-Antigravity models run through the `agy` CLI using your Antigravity sign-in, so you don't need an API key.
+RunWield no longer runs Antigravity CLI models or generates images through Antigravity. Existing Session history
+keeps its original model names. To continue with Gemini, configure the `google/<model>` provider with a
+[Google AI Studio API key](https://ai.google.dev/gemini-api/docs/api-key). This uses Gemini API billing, not your
+Antigravity subscription.
 
-**Set up:**
-
-1. Install `agy` and sign in to Antigravity.
-2. Select `agy-cli/gemini-3.8-flash` or `agy-cli/gemini-3.1-pro` with `/model` or in your settings.
-3. On first use, RunWield asks before installing the Antigravity agent and MCP configuration it needs.
-
-> **Warning:** Antigravity can't ask you to approve actions while RunWield runs it in the background. During execution,
-> RunWield therefore starts it with `--dangerously-skip-permissions`, which approves every command and file change the
-> Agent requests. Use this backend only when you trust the Agent to run commands and change files with your account's
-> permissions. See
-> [Antigravity's headless permissions documentation](https://antigravity.google/docs/cli/headless/#permissions-in-headless-mode).
-
-Each Agent can use only the tools it is allowed. For example, an Agent without write access cannot create or edit files.
-If Antigravity blocks an action, RunWield shows what was blocked.
-
-**Thinking level** sets Antigravity's effort:
-
-| Thinking level    | Flash effort | Pro effort |
-| ----------------- | ------------ | ---------- |
-| off, minimal, low | low          | low        |
-| medium            | medium       | high       |
-| high, xhigh, max  | high         | high       |
-
-**Limitations:**
-
-- You can't attach images to an Antigravity conversation. Use [`visionFallback`](settings.md#visionfallback) to inspect
-  images through another model.
-- The Session shows Antigravity's commands, file edits, and results as they happen. After a reload, it shows only the
-  steps that finished.
+If you used the bundled `agy` preset, choose a supported preset in `/settings` or clear `activeModelPreset`.
+Use `/model` to choose a supported model before continuing an affected Session. Update defaults, Agent models,
+and personal or project presets that still refer to `agy-cli/<model>`. Change or clear
+[`visionFallback.model`](settings.md#visionfallback) and [`imageGeneration.model`](settings.md#imagegeneration)
+if they use Antigravity. RunWield does not silently switch the provider or billing method.

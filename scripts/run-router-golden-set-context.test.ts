@@ -1,18 +1,18 @@
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import { test } from "node:test";
 import { readFile as fsReadFile, rm as fsRm, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
-import { assertEquals, assertStringIncludes } from "../src/testing/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { withRuntimeCommandFixture } from "../src/cmd/testing/runtime-command-fixture.ts";
-import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
+import { withRuntimeCommandFixture } from "../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
 import {
     main,
     mergeGoldenRowsWithResultRows,
     normalizeGoldenRow,
     runRouterGoldenSet,
-} from "./run-router-golden-set.js";
-import { parseCsv, ROUTER_JUDGEMENT_COLUMNS, toCsv } from "./router-eval-utils.js";
+} from "./run-router-golden-set.ts";
+import { parseCsv, ROUTER_JUDGEMENT_COLUMNS, toCsv } from "./router-eval-utils.ts";
 
 const fixture = defineGitFixture(async (cwd) => {
     await fsWriteFile(join(cwd, "marker.txt"), "before");

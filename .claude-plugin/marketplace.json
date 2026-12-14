@@ -6,7 +6,7 @@
     "plugins": [
         {
             "name": "runwield",
-            "source": "./src/attached/claude/plugin"
+            "source": "./plugins/claude"
         }
     ]
 }

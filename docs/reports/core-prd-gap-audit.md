@@ -65,9 +65,11 @@ Workspace claims interaction support
 
 **Evidence:**
 
-- `src/ui/workspace/server/session-continuation.js:925`: interaction support claim.
+- `WorkspaceSessionContinuationService.createInteractionAdapter` in `apps/workspace/server/session-continuation.ts`
+  supplies the Workspace interaction adapter.
 - `src/tools/pair-checkpoint.ts:173`: checkpoint request; `:226`: selected-only decision extraction; `:295`: fallback.
-- `src/ui/workspace/components/SessionTimeline.jsx:442,487`: typed-response mapping and generic interaction card.
+- `sessionInteractionTypedResponse` and `SessionInteractionCard` in `apps/workspace/components/SessionTimeline.tsx`
+  map typed answers and render the generic interaction card.
 
 **Failure example:** The user types “stop” or asks for a visual revision. The answer is not treated as that decision;
 autonomous execution can continue. This is a user-control defect, not a missing visual refinement.
@@ -192,17 +194,17 @@ recovery fixes wait for a rewrite of the entire workflow engine.
 **Required outcome:** Users own Plan prose. RunWield repairs its own metadata, preserves the latest body and decisions,
 and leaves unrelated Plans usable. Ordinary listing must not mutate an external Markdown draft.
 
-**Evidence:** `src/plan-store.js:1705` returns a malformed-file result without repair. At `:2733`, any unresolved active
-Plan parse issue makes the whole listing throw. `src/cmd/load-plan/index.ts:300` rejects unknown status values.
+**Evidence:** `parsePlanTextStrict` in `src/plan-store.ts` returns a malformed-file result without repair. An unresolved
+active Plan parse issue makes `readPlansWithTargetChildren` throw during strict listing. `src/cmd/load-plan/index.ts:300` rejects unknown status values.
 
 **Failure example:** One Plan contains `status: [unterminated`. Listing other valid Plans fails. Loading does not
 recover RunWield's lifecycle metadata. A separate body edit must not be lost while recovering this state.
 
-**Existing tests:** `src/plan-store.test.js:968` expects listing to reject; `:1988` expects malformed metadata updates
-to reject while preserving bytes. Byte preservation is valuable, but these tests do not prove automatic recovery.
+**Existing tests:** `src/plan-store.test.ts` expects strict listing to reject malformed Plans and metadata updates to
+reject while preserving bytes. Byte preservation is valuable, but these tests do not prove automatic recovery.
 
 **Existing strengths:** Read-only metadata-free drafts, deliberate adoption, original age, stable identity, and body
-preservation have coverage at `plan-store.test.js:2848–2909`; adoption is implemented around `plan-store.js:3512`.
+preservation have coverage in `src/plan-store.test.ts`. `onboardExternalPlan` implements adoption.
 
 **Boundaries:** Do not relax review or infer that malformed metadata grants approval. Do not add a Plan-body parser. A
 repair must preserve lifecycle evidence and recent edits, not merely make the file parse. The dirty Plan-store and
@@ -283,7 +285,8 @@ image transfer or predecessor lookup. `src/tools/see-image.ts:94–98` supplies 
 access, and isolation between two Sessions. Include working-directory changes because execution can move into a
 worktree.
 
-**Boundary:** Keep the file-authoritative Session model in ADR-015 and the focused handoffs in ADR-012. Do not solve
+**Boundary:** Keep the [file-authoritative Session model](../adr/014-file-authoritative-session-bundles.md) and
+[focused handoffs](../adr/011-segment-session-transcripts-at-execution-handoff.md). Do not solve
 this by copying all previous conversation into repair. Future Session deletion is not a current missing deletion
 feature.
 
@@ -432,7 +435,7 @@ worktree behavior. If group 12 ships first, follow its current collection rules.
 ### 14. Cancel theme preview back to the visible theme
 
 `src/cmd/theme/index.ts:72` captures the saved theme name. Cancellation at `:89` reapplies it. If that theme is missing,
-`src/ui/theme/theme-registry.ts:75–78` leaves the current preview active. The saved setting stays unchanged, but the
+`packages/terminal-theme/theme-registry.ts:75–78` leaves the current preview active. The saved setting stays unchanged, but the
 screen does not return to the usable fallback it showed before preview.
 
 Example: start with a missing saved theme, preview an installed theme, then cancel. Restore the previous visible theme
@@ -449,7 +452,7 @@ Useful evidence includes:
 
 - Routing and QUICK_FIX validation: `src/shared/workflow/orchestrator.ts:342–353,473–504`.
 - Agent persistence: `agent-switching.js:173–213`, `active-agent-session.js:53–79,150–176` under `src/shared/session/`.
-- Session continuation integration: `src/ui/workspace/session-continuation.integration.test.ts:263,731,945`.
+- Session continuation integration: `apps/workspace/session-continuation.integration.test.ts:263,731,945`.
 - Plan review: `plan-review-actions.ts` and its tests under `src/shared/workflow/`.
 - Epic decomposition: `workflow-slicer.ts`, its integration tests, and `plan-epic-flow.ts`.
 - Customization: `src/shared/session/agents.js:511–519,564–568` and Session tool-policy tests.

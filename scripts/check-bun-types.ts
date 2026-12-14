@@ -11,7 +11,7 @@ const configPath = resolve(root, "tsconfig.bun.json");
 const loaded = ts.readConfigFile(configPath, ts.sys.readFile);
 const config = ts.parseJsonConfigFileContent(loaded.config, ts.sys, root);
 // Native host and renderer use desktop:check without Bun ambient types. Tests retain the isolated Bun gate.
-const desktop = resolve(root, "src/ui/desktop") + sep;
+const desktop = resolve(root, "apps/desktop") + sep;
 const rootNames = [
     ...new Set([...config.fileNames, ...(await walkSourceFiles()).map((file) => resolve(root, file))]),
 ].filter((file) => !file.startsWith(desktop) || file.endsWith(".test.ts") || file.includes(`${sep}testing${sep}`));

@@ -27,7 +27,10 @@ Product and architecture guidance:
 
 ## Development setup
 
-Contributors use Bun 1.4.3. Install the pinned root and docs dependencies before running commands:
+Use the root `.bun-version` for local work, CI, and releases. Run `./scripts/with-bun.sh` in place of `bun` to select that version.
+The launcher reuses a matching Bun on PATH or uses `bun x` to fetch and cache the selected runtime.
+Change the root file to upgrade.
+Install the pinned root and docs dependencies before running commands:
 
 ```bash
 bun run install:locked
@@ -54,7 +57,7 @@ can still suspend CI.
 
 `bun run test` remains the focused source suite. `bun run test:golden-tui` runs the composed TUI scenarios and their
 harness tests; `test:golden-tui:extensive` runs the same complete portfolio. Always use these tasks or
-`bun scripts/run-tests.js <test paths or runner options>`; never invoke `bun test` directly. Each file gets a separate
+`bun scripts/run-tests.ts <test paths or runner options>`; never invoke `bun test` directly. Each file gets a separate
 process, HOME, temporary directory, and Mnemoteca database.
 
 Workspace memory diagnostics use the same Bun compiler and embedded payload as the CLI:
@@ -90,13 +93,11 @@ wld snip-filters cleanup
 ## Task compatibility
 
 Use the established task names with Bun: `bun run compile`, `bun run ci`, `bun run workspace:build`, and so on.
-All 49 original Deno task names remain available. See the [complete task audit](bun-task-compatibility.md) for
-per-task argument contracts and explicit runtime-specific exceptions.
 
 ```bash
 bun run compile --output "bin/my wld" --target x86_64-unknown-linux-gnu
-bun run test:suite src/shared/example.test.ts --filter "test name"
-bun run test:suite src/shared/example.test.ts --filter '/^test name$/'
+bun run test:suite test-support/integration/example.test.ts --filter "test name"
+bun run test:suite test-support/integration/example.test.ts --filter '/^test name$/'
 ```
 
 `compile --reload` has no frozen-install equivalent and fails explicitly; install locked dependencies before compiling.
@@ -143,24 +144,28 @@ See the [Core PRD](prd/runwield-core-prd.md#remote-connection) and the [SSH rele
 
 Use this as an orientation map, not a directory inventory:
 
-- `src/cli.ts` is the executable entry point and command dispatch module. It delegates command behavior to handlers
-  registered from `src/cmd/`.
-- `src/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
+- `apps/cli/cli.ts` is the executable entry point and command dispatch module. It delegates command behavior to handlers
+  registered from `apps/cli/cmd/`.
+- `apps/cli/cmd/` owns CLI command boundaries such as `router`, `load-plan`, `plans`, `workspace`, `init`, settings, auth,
   and install/update helpers.
-- `src/shared/session/` is the live Session runtime center of gravity: hosted sessions, agent construction, transcript
+- `packages/session-runtime/` owns the live Session runtime: hosted sessions, agent construction, transcript
   segments, adapter-neutral events, and continuation control.
-- `src/shared/workflow/` owns routing decisions, Plan approval/execution orchestration, lifecycle transitions,
-  mechanical and semantic validation, repairs, and Epic/FEATURE flow.
-- `src/shared/` also contains cross-cutting project state, settings, model/resource handling, collaboration, worktrees,
-  work records, and runtime preflight helpers.
-- `src/agent-definitions/`, `src/prompt-templates/`, and `src/skills/` are the bundled agent, slash-prompt, and skill
+- `packages/workflow/` owns routing, execution preparation, validation, repair, publication, and usage reporting.
+  `packages/workflow-presentation/` supplies the workflow summary and validation labels used by TUI and Workspace.
+- `apps/cli/metrics-export/` owns exporter grants, scheduling, and the isolated exporter process.
+  `test-support/integration/workflow/` contains workflow qualification that exercises multiple hosts.
+- `packages/resources/` owns portable process and filesystem primitives. `packages/projects/` and
+  `packages/project-runtime/` own project identity and worktrees. `packages/plans/` owns collaboration and Work Records.
+- `packages/agents/definitions/`, `packages/bundled-assets/prompt-templates/`, and `packages/bundled-assets/skills/` are the bundled agent, slash-prompt, and skill
   layers. Project `.wld/` overrides home `~/.wld/`, which overrides these bundled defaults.
-- `src/extensions/` contains runtime integrations for Mnemoteca, Cymbal, and Snip. Keep integration-specific tools,
-  hooks, and tests isolated there when practical.
-- `src/tools/` contains RunWield-specific agent tools that are not better owned by an extension package.
-- `src/ui/tui/` is the terminal adapter. `src/ui/workspace/`, `src/review-workspace-server.js`, and `src/ui/review/` are
-  the browser Workspace and review surfaces. Shared visual language belongs in `src/ui/design-system/` and
-  `src/ui/theme/`.
+- `packages/session-runtime/` owns built-in Pi hooks, native file and Bash bindings, and helper adapters for Memory, Cymbal, Ketch, and Snip.
+- `packages/tools/` owns RunWield tool contracts. `packages/session-runtime/` binds tools that require a live Session.
+- `apps/plan-server/` owns self-hosted Plan sharing, including the HTTP API, database, and encrypted review page.
+  Build the deployable bundle with `./scripts/with-bun.sh run workspace:remote:build`.
+- `apps/tui/` is the terminal adapter. `apps/workspace/` owns the personal browser Workspace and Astro build.
+  `packages/browser-review/` owns the shared Plan, code, and document review surfaces and their HTTP handlers.
+  `packages/owner-coordination/` owns browser pairing, devices, and Session coordination.
+  `packages/design-system/` owns browser styles and components. `packages/terminal-theme/` owns terminal themes.
 - `docs/plans/` stores durable Plan Markdown. `docs/` (outside `docs/plans/`) stores user, contributor, architecture,
   ADR, PRD, and product docs.
 
@@ -208,7 +213,7 @@ all failures by default so an Agent can repair them together. Use `bun run ci --
 feedback: it stops scheduling new files after a failure and lets active files finish. Passing runs still execute every
 selected test; failures and unexecuted files never produce a green gate.
 
-Author scenarios under `src/ui/tui/golden-scenarios/` and shared harness helpers under `src/ui/tui/testing/`:
+Author scenarios under `apps/tui/golden-scenarios/` and shared harness helpers under `apps/tui/testing/`:
 
 - use hand-written scenario scripts and assertions; do not use raw Session Transcript JSONL as the scenario format;
 - drive user behavior through terminal actions or the public Golden runner, not by reaching into private TUI blocks;
@@ -232,33 +237,28 @@ startup/raw-terminal layer rather than replacing these deterministic scenarios.
 
 ## Bundled runtime extensions
 
-Runtime integrations live under `src/extensions/`. They are loaded as Pi extension factories during Agent Session setup.
-
-- `src/extensions/mnemoteca/` adds memory recall, storage, and deletion tools backed by Mnemoteca.
-- `src/extensions/cymbal/` adds code search, symbol lookup, impact analysis, and tracing tools backed by Cymbal.
-- `src/extensions/snip/` adds a fail-open `tool_call` hook that prefixes eligible agent `bash` commands with Snip.
-
-Keep extension behavior isolated to the extension package where practical. Session wiring should decide whether an
-extension is available and register it; the extension should own its event handlers, tool definitions, command
-rewriting, and focused tests.
+Agent Session setup loads the [built-in Pi hooks](../packages/session-runtime/native-pi-hooks.ts)
+from Session Runtime. These include Codemode, Plan re-anchoring after compaction, and Snip for eligible bash commands
+when the helper is available. Session Runtime also supplies the
+[native capability adapters](../packages/session-runtime/native-capability-tools.ts) for Memory, Cymbal
+code intelligence, and Ketch web tools in Pi and Claude CLI. Native Pi Session setup also uses the
+[file and Bash bindings](../packages/session-runtime/native-file-shell-tools.ts) from Session Runtime.
 
 ## Code style
 
-- New production source files should be TypeScript (`.ts` or `.tsx` as appropriate). Existing JavaScript with JSDoc is
-  still valid; do not force-convert unrelated files, but migrate JS files when you are already touching them for source
-  changes and the migration is reasonably bounded.
+- Use TypeScript (`.ts` or `.tsx` as appropriate) for source and tests.
 - Keep Bun-native execution. Use real file extensions in imports, do not add a `tsc` emit pipeline for runtime code,
   and let `bun run check`/CI be the type gate.
 - Do not use `any`, `unknown`, or bare `object` in TypeScript types. Define named object shapes instead of inline
   complex types.
-- In remaining JavaScript, use JSDoc for types. Prefer `@typedef` for object shapes and type function parameters in the
-  `@param` block rather than adding casts or body-local `@type` declarations.
-- Keep CLI entry points thin. Command behavior belongs under `src/cmd/<command>/`; shared behavior belongs under
-  `src/shared/` or the narrower center of gravity that owns it.
-- Resolve home and cwd through `getHomeDir()` and `getCwd()` from `src/constants.js` in `src/`. Do not read
-  `Deno.env.get("HOME")` or `Deno.cwd()` directly in source, and do not cache process-global state at module scope.
+- Export reusable types from the module that owns them and import them through its public surface. Avoid standalone
+  shared-type modules.
+- Keep the CLI dispatcher thin. Put terminal presentation and interactive startup in `apps/tui/`, shared CLI commands
+  in `apps/cli/cmd/`, and domain behavior in its owning package.
+- Resolve home and cwd through `getHomeDir()` and `getCwd()` from `@runwield/resources/home`. Read their values at
+  the point of use so they reflect the active process context.
 - Wrap tests that mutate `HOME` or the working directory in `withProcessGlobalTestLock` from
-  `src/testing/process-global-lock.ts`.
+  `test-support/process-global-lock.ts`.
 - Preserve the layered customization model: project `.wld/` overrides home `~/.wld/`, which overrides bundled defaults.
 - Keep docs, plans, ADRs, PRDs, and Work Records as Markdown.
 
@@ -309,9 +309,16 @@ bun run workspace:remote
 After changing collaboration or its packaging, run this end-to-end check. See the user guide,
 [Self-hosted collaboration](user-documentation/collaboration.md), for setup.
 
+The container wrapper reads `.bun-version` from the checkout and uses Podman by default. To build with raw Docker,
+pass the checkout's exact pin:
+
+```sh
+docker build --build-arg BUN_VERSION="$(sh scripts/read-bun-version.sh)" -f Containerfile -t runwield-plan-server:local .
+```
+
 Use this checklist after changing packaging or collaboration behavior:
 
-1. `podman compose -f compose.yml up -d`.
+1. `sh scripts/plan-server-container.sh compose up -d`.
 2. Confirm `curl http://127.0.0.1:8080/healthz` and `/readyz` return `{"ok":true,"mode":"remote"}`.
 3. Configure `planServerUrl` or pass `--plan-server http://127.0.0.1:8080`.
 4. Run `wld plans share <plan>` and save the reviewer and maintainer URLs securely.

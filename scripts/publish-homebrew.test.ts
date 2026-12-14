@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { defineGitFixture, git } from "../src/shared/git-test-fixture.ts";
-import { assertEquals, assertRejects, assertStringIncludes } from "../src/testing/assertions.ts";
+import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
 import { publishHomebrew } from "./publish-homebrew.ts";
 
 const MANIFEST = "runwield-homebrew-package.json";

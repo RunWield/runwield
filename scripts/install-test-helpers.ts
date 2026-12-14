@@ -1,6 +1,6 @@
 import type { TerminalRuntime } from "./terminal-fixture.ts";
 import { bashFixtureExecutable, bashFixturePath, quoteBashFixture } from "./bash-fixture.ts";
-import { captureForegroundProcess } from "../src/shared/captured-process.ts";
+import { captureForegroundProcess } from "@runwield/resources/process";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import {
@@ -14,7 +14,7 @@ import {
 import process from "node:process";
 import { join } from "node:path";
 
-import { RUNWIELD_ROOT } from "../runtime-root.js";
+import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 
 /**
  * Deno runs test modules concurrently inside one process, so `Deno.cwd()` is

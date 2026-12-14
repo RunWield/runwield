@@ -1,0 +1,12 @@
+{
+    "name": "@runwield/plan-storage-format",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts",
+        "./retained-execution": "./retained-execution.ts"
+    },
+    "dependencies": {
+        "@runwield/parsing": "workspace:*"
+    }
+}

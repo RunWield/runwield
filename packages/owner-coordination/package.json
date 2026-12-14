@@ -1,0 +1,21 @@
+{
+    "name": "@runwield/owner-coordination",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts",
+        "./crypto": "./crypto.ts",
+        "./pairing": "./pairing.ts",
+        "./projects": "./owner-projects.ts",
+        "./session-continuation": "./session-continuation.ts"
+    },
+    "dependencies": {
+        "@runwield/parsing": "workspace:*",
+        "@runwield/pi-ai": "workspace:*",
+        "@runwield/plans": "workspace:*",
+        "@runwield/project-runtime": "workspace:*",
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/session-runtime": "workspace:*"
+    }
+}

@@ -1,0 +1,107 @@
+---
+import WorkspaceLayout from "../../layouts/WorkspaceLayout.astro";
+
+if (!import.meta.env.DEV) {
+    return new Response("Not found", { status: 404 });
+}
+
+const planVariants = [
+    { id: "feature", label: "Planned Change" },
+    { id: "dense", label: "Dense FEATURE Plan (readability comparison)" },
+    { id: "questions", label: "Plan Questions" },
+    { id: "project", label: "PROJECT Epic" },
+    { id: "sequence", label: "PROJECT Sequence" },
+    { id: "stale", label: "Stale review" },
+] as const;
+
+const planReviewLinks = planVariants.flatMap((variant) => [
+    {
+        href: `/dev/plan-review?variant=${variant.id}`,
+        label: `${variant.label} · standalone`,
+        detail: "TUI/browser launcher shell",
+    },
+    {
+        href: `/dev/workspace/plan-review?variant=${variant.id}`,
+        label: `${variant.label} · Workspace`,
+        detail: "Full-window Workspace review",
+    },
+]);
+
+const groups = [
+    {
+        title: "Plan Board",
+        description: "One board body with launcher and owner Workspace shells.",
+        links: [
+            { href: "/", label: "Local launcher board", detail: "The UI opened by wld plans ui" },
+            { href: "/dev/owner-dashboard", label: "Owner Dashboard", detail: "Attention categories and Plan-first navigation" },
+            { href: "/projects/dev/plans/example", label: "Plan home", detail: "Shared workflow card and document layout" },
+            { href: "/projects/dev-project/plans", label: "Workspace board", detail: "Project sidebar and header" },
+        ],
+    },
+    {
+        title: "Plan Review",
+        description: "Every Plan presentation in standalone and Workspace shells.",
+        links: [...planReviewLinks, {
+            href: "/dev/plan-review?variant=read-only",
+            label: "Read-only Markdown",
+            detail: "Shared reader for all Markdown artifacts",
+        }],
+    },
+    {
+        title: "Code Review",
+        description: "One CodeReviewSurface in both contexts.",
+        links: [
+            { href: "/dev/code-review", label: "Standalone Code Review", detail: "TUI/browser launcher shell" },
+            {
+                href: "/dev/workspace/code-review",
+                label: "Workspace Code Review",
+                detail: "Full-window Workspace review",
+            },
+        ],
+    },
+    {
+        title: "Session",
+        description: "The Workspace route that launches full-window reviews.",
+        links: [
+            {
+                href: "/projects/dev-project/sessions/choose-terraform-folder-name",
+                label: "Session showcase",
+                detail: "All tool blocks and message states, plus an in-progress Plan workflow sidebar",
+            },
+            {
+                href: "/projects/dev-project/sessions/agy-cli-gemini-flash",
+                label: "Agy Session fixture",
+                detail: "Committed model, thinking, and backend disclosure",
+            },
+            {
+                href: "/dev/session-question",
+                label: "Session question fallback",
+                detail: "Select, text, approval, error, pending, and completed states",
+            },
+        ],
+    },
+] as const;
+---
+<WorkspaceLayout title="RunWield Surface Lab" selectedTab="dev" shell="local" url={Astro.url.href}>
+    <section class="page-header dev-surface-header">
+        <p class="kicker">Development</p>
+        <h1>Surface Lab</h1>
+        <p>Compare the shared UI bodies in their local/TUI and Workspace shells.</p>
+    </section>
+    <div class="dev-surface-grid">
+        {groups.map((group) => (
+            <section class="dev-surface-group">
+                <h2>{group.title}</h2>
+                <p>{group.description}</p>
+                <div class="dev-surface-links">
+                    {group.links.map((link) => (
+                        <a href={link.href}>
+                            <strong>{link.label}</strong>
+                            <span>{link.detail}</span>
+                        </a>
+                    ))}
+                </div>
+            </section>
+        ))}
+    </div>
+</WorkspaceLayout>

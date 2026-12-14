@@ -193,22 +193,21 @@ Defines named groups of agent overrides. RunWield includes these presets without
 | Preset         | Model assignments                                                                                              | Required access                |
 | -------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `codex`        | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GPT-6 Astra for planning/review                     | Codex account                  |
-| `agy`          | Gemini 3.8 Flash for execution; Gemini 3.1 Pro for Router, Slicer, planning/review                             | Antigravity CLI sign-in        |
 | `opencode`     | GPT-6 Luna for Router/Operator; GPT-6.1 Sol for execution; GLM 5.3 for Slicer/planning; GPT-6 Astra for review | OpenCode Zen API key           |
 | `claude-mixed` | Sonnet for Router/execution; Opus for planning/review                                                          | Claude Code sign-in            |
 | `claude-opus`  | Opus for every Agent, including Router                                                                         | Claude Code sign-in            |
 | `codex-claude` | Codex Luna/Sol for Router/execution; Claude Opus for planning/review                                           | Codex and Claude Code accounts |
 
 Planning means Ideator, Planner, and Architect; review means Reviewer. Execution includes Guide, Engineer, Frontend
-Engineer, and Init. Slicer uses Sol in the Codex presets and Sonnet in `claude-mixed`. Operator uses Flash in `agy`,
-Sonnet in `claude-mixed`, and Opus in `claude-opus`. Validation Repair Engineer inherits Engineer's model and thinking
+Engineer, and Init. Slicer uses Sol in the Codex presets and Sonnet in `claude-mixed`. Operator uses Sonnet in
+`claude-mixed` and Opus in `claude-opus`. Validation Repair Engineer inherits Engineer's model and thinking
 level unless separately configured.
 
 Select a preset in `/settings` → **Model Presets**, or set `activeModelPreset` to its name. Nothing is activated
 automatically. Configure the listed provider access before using its models; selecting a preset does not sign you in.
 These are starting configurations, not a claim that every model has passed RunWield's Router benchmark.
 
-Definitions ship in `src/model-presets/` and are unpacked to `~/.wld/bundled-model-presets/` on first preset access or
+RunWield ships the definitions and unpacks them to `~/.wld/bundled-model-presets/` on first preset access or
 `/init`. The unpacked files are a readable cache refreshed by each RunWield process; edit settings to customize a
 preset. Bundled definitions remain usable if the cache cannot be written.
 
@@ -364,12 +363,11 @@ including Claude CLI.
 
 Supported providers:
 
-| Provider        | `model` format             | Sign-in                                       |
-| --------------- | -------------------------- | --------------------------------------------- |
-| OpenRouter      | `openrouter/<image model>` | OpenRouter credentials through `/login`       |
-| OpenCode        | `opencode/<model>`         | OpenCode credentials through `/login`         |
-| Codex           | `codex-cli/<model>`        | Codex CLI signed in with your ChatGPT account |
-| Antigravity CLI | `agy-cli/<model>`          | `agy` installed and signed in to Antigravity  |
+| Provider   | `model` format             | Sign-in                                       |
+| ---------- | -------------------------- | --------------------------------------------- |
+| OpenRouter | `openrouter/<image model>` | OpenRouter credentials through `/login`       |
+| OpenCode   | `opencode/<model>`         | OpenCode credentials through `/login`         |
+| Codex      | `codex-cli/<model>`        | Codex CLI signed in with your ChatGPT account |
 
 See [Login commands](providers.md#login-commands) for `/login`.
 
@@ -426,21 +424,6 @@ The model must appear in your Codex model list. `thinkingLevel` accepts the reas
 model; `off` means none. `temperature` is not supported. Codex picks the image model itself. `openai-codex/<model>` is
 an accepted alias for `codex-cli/<model>`.
 
-#### Antigravity CLI
-
-```jsonc
-{
-    "imageGeneration": {
-        "model": "agy-cli/gemini-3.8-flash",
-        "thinkingLevel": "medium",
-    },
-}
-```
-
-Install `agy` and sign in to Antigravity. Supported models are `agy-cli/gemini-3.8-flash` and `agy-cli/gemini-3.1-pro`.
-`thinkingLevel` maps to Antigravity effort as in the [Antigravity CLI](providers.md#antigravity-cli) table.
-`temperature` is not supported. Antigravity picks the image model itself.
-
 #### Where to set it
 
 Set `imageGeneration` in global settings, project settings, or a model preset (`modelPresets.<name>.imageGeneration`).
@@ -486,7 +469,20 @@ Verified; it does not mean the onward merge has happened.
 }
 ```
 
+### Delivery copies
+
+`plans.deliveryCopies` defaults to `false`. `workRecords.deliveryCopies` defaults to `true`. Set either in personal
+or Project settings. The Project values take precedence. RunWield saves these choices and the automatic Work Record
+generation preference with the publication attempt before preparing delivery artifacts. Later edits apply to new
+publications.
+
 ## Work Records
+
+### Plan and Work Record retention
+
+Set the count and age independently for each collection in Project settings. See
+[Prune archived Plans and Work Records](workflows.md#prune-archived-plans-and-work-records) for defaults,
+protected records and confirmation commands.
 
 ### `workRecords.autoGenerateOnPlanCompletion`
 
@@ -521,8 +517,9 @@ URL only:
 
 RunWield normalizes trailing slashes and rejects full share URLs, query strings, and fragments. Do not store reviewer or
 maintainer URLs here; those contain secret `#key=...` and capability material. For one-off local testing, pass
-`--plan-server http://127.0.0.1:8080` instead of editing settings. Pull, push, and unshare use the Plan's stored
-`collaborationServerUrl` and reject overrides that point at a different Plan Server.
+`--plan-server http://127.0.0.1:8080` to `wld plans share`. RunWield saves the chosen server with the Plan.
+Changing the default affects future shares. Existing Plans continue to pull, push, and unshare on their saved server.
+A maintainer link supplies its own server on import.
 
 See [Self-hosted collaborative planning](collaboration.md) for Podman/OCI setup and the collaboration privacy model.
 
@@ -542,7 +539,7 @@ These keys are read by RunWield outside the upstream Pi `SettingsManager` schema
 | `verification_command`                     | string            | no default                                      | project          | Command used by Workflow Validation. Init infers candidates from repository evidence, asks the user to confirm one, and saves the confirmed project command. Selecting no implemented verification saves `echo "verification not implemented yet"`.                                                                                                                                                                                                                                                                                    |
 | `codereview`                               | string            | `none`, `ask`, `always`; default `ask`          | global + project | Optional Plannotator human code review gate after local validation and semantic review pass, before merge-back. Invalid values fall back to `none`.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `guidedReview`                             | string            | `none`, `ask`, `auto`, `always`; default `auto` | global + project | Guided Review Explainer generation policy inside human code review. Invalid values fall back to `none`; manual generation remains available when supported.                                                                                                                                                                                                                                                                                                                                                                            |
-| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | When true, successful merge-back removes a clean execution checkout, deletes its registry entry, and clears Plan worktree metadata. Unexpected dirty state is preserved rather than force-deleted. Set false to keep merged worktrees for inspection.                                                                                                                                                                                                                                                                                  |
+| `cleanupMergedWorktrees`                   | boolean           | default `true`                                  | global + project | Stored preference for keeping merged worktrees. Confirmed publication completes its recorded checkout cleanup and preserves leftover files.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `plans.autoMergeIntoTargetBranch`          | boolean           | default `false`                                 | global + project | Standalone Plans deliver to a Plan Branch when off, or directly to `targetBranch` when on. See [Plan Delivery](#plan-delivery).                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `workRecords.autoGenerateOnPlanCompletion` | boolean           | default `true`                                  | global + project | Writes a Work Record when a Plan finishes. Only `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `mascot`                                   | boolean           | default `true`                                  | global + project | Hides the agent mascot in TUI and Workspace when false.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -688,7 +685,7 @@ call. Without an active execution, vision uses an auxiliary start and finish. Gu
 for `wld guided-review` without another job total; external guide commands start an auxiliary measurement before the
 command and record one turn-basis aggregate. A command that supplies no measurements records unavailable usage. Guide
 generation outcomes remain separate events. The explicit remote model proof turn is not recorded, but its vision fallback
-calls are. agy CLI cost is calculated only for an exact built-in catalog model match; otherwise it stays unavailable.
+calls are. Historical usage keeps its recorded cost and coverage, including usage from retired providers.
 Replay shows compaction usage separately from assistant totals. Historical zero-filled CLI transcripts cannot
 distinguish missing measurements from measured zeros.
 
@@ -762,7 +759,7 @@ is running.
 What RunWield can measure depends on the backend:
 
 - **Pi providers:** usage the provider doesn't report is `unavailable`.
-- **Claude CLI and Antigravity CLI:** the tool inventory lists only RunWield's own tools, not the CLI's built-in ones,
+- **Claude CLI:** the tool inventory lists only RunWield's own tools, not the CLI's built-in ones,
   so its coverage is `partial`. The context cost of built-in tools, cache measurements the CLI doesn't report, and usage
   lost when a stream is cut off are `unavailable`.
 

@@ -1,0 +1,38 @@
+{
+    "extends": "astro/tsconfigs/strict",
+    "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "jsx": "react-jsx",
+        "jsxImportSource": "react",
+        "baseUrl": "../..",
+        "paths": {
+            "@tanstack/react-table": ["apps/workspace/react/plannotator-table-compat.ts"],
+            "@plannotator/ui/*": ["third_party/plannotator/packages/ui/*"],
+            "@plannotator/shared/*": ["third_party/plannotator/packages/shared/*"],
+            "@plannotator/ai": ["third_party/plannotator/packages/ai/index.ts"],
+            "@plannotator/ai/*": ["third_party/plannotator/packages/ai/*"]
+        },
+        "types": ["astro/client", "vite/client", "bun"]
+    },
+    "include": [
+        "./**/*",
+        "../../packages/browser-review/components/**/*.astro",
+        "../../packages/browser-review/layouts/**/*.astro",
+        "../../packages/browser-review/react/**/*",
+        "../plan-server/pages/**/*",
+        "../plan-server/react/**/*",
+        "../../third_party/plannotator/packages/ui/components/RenderedMarkdown.tsx"
+    ],
+    "exclude": [
+        "./node_modules",
+        "./.astro",
+        "./dashboard-test-dom.ts",
+        "./**/*.test.ts",
+        "./**/*.test.tsx",
+        "../../packages/browser-review/react/**/*.test.ts",
+        "../../packages/browser-review/react/**/*.test.tsx",
+        "../../third_party/plannotator/**/*.test.ts",
+        "../../third_party/plannotator/**/*.test.tsx",
+        "../../third_party/plannotator/apps/**/*"
+    ]
+}

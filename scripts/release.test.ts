@@ -10,8 +10,8 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { assertEquals, assertRejects, assertStringIncludes } from "../src/testing/assertions.ts";
-import { defineCommittedGitFixture } from "../src/shared/git-test-fixture.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../test-support/assertions.ts";
+import { defineCommittedGitFixture } from "../test-support/git-test-fixture.ts";
 
 import {
     type CommandResult,
@@ -23,7 +23,7 @@ import {
     promoteCandidate,
     releaseMetadataForTag,
     stableTagForCandidate,
-} from "./release.js";
+} from "./release.ts";
 
 test("release command rejects unsafe or unsupported tags before external operations", async () => {
     for (const tag of [

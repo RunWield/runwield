@@ -37,18 +37,28 @@ async function entry(path: string, name: string): Promise<void> {
 }
 
 try {
-    await mirror("", ["runtime-root.js", "src", "dist"]);
-    await fsCopyFile(join(sourceRoot, "runtime-root.js"), join(root, "runtime-root.js"));
-    await mirror("src", ["ui", "shared"]);
-    await mirror("src/shared", ["browser-host"]);
-    await mirror("src/shared/browser-host", ["page-runtime.ts"]);
+    await mirror("", ["apps", "packages", "dist", "node_modules"]);
+    await mirror("apps", ["workspace"]);
+    await mirror("apps/workspace", ["server.ts"]);
+    await mirror("packages", ["browser-review", "resources"]);
+    // The copied renderer must resolve Resources from the fixture's node_modules.
+    await mirror("packages/browser-review", ["server", "node_modules"]);
+    await mirror("packages/browser-review/server", ["astro-renderer.ts"]);
+    await mirror("packages/resources", ["runtime-root.ts"]);
+    await mirror("node_modules", ["@runwield"]);
+    await mirror("node_modules/@runwield", ["browser-review", "resources"]);
+    for (const name of ["browser-review", "resources"]) {
+        await fsSymlink(join(root, "packages", name), join(root, "node_modules", "@runwield", name), "junction");
+    }
     await fsCopyFile(
-        join(sourceRoot, "src/shared/browser-host/page-runtime.ts"),
-        join(root, "src/shared/browser-host/page-runtime.ts"),
+        join(sourceRoot, "packages/resources/runtime-root.ts"),
+        join(root, "packages/resources/runtime-root.ts"),
     );
-    await mirror("src/ui", ["workspace"]);
-    await mirror("src/ui/workspace", ["server.js"]);
-    await fsCopyFile(join(sourceRoot, "src/ui/workspace/server.js"), join(root, "src/ui/workspace/server.js"));
+    await fsCopyFile(join(sourceRoot, "apps/workspace/server.ts"), join(root, "apps/workspace/server.ts"));
+    await fsCopyFile(
+        join(sourceRoot, "packages/browser-review/server/astro-renderer.ts"),
+        join(root, "packages/browser-review/server/astro-renderer.ts"),
+    );
     const source = join(
         root,
         process.versions.bun ? "dist/workspace-bun/server/entry.mjs" : "dist/workspace/server/entry.mjs",
@@ -56,7 +66,7 @@ try {
     const runtime = join(root, "dist/workspace-runtime/server.mjs");
     if (process.argv.slice(2)[0] !== "missing") await entry(source, "source");
     await entry(runtime, "runtime");
-    const { createWorkspaceApp } = await import(toFileUrl(join(root, "src/ui/workspace/server.js")).href);
+    const { createWorkspaceApp } = await import(toFileUrl(join(root, "apps/workspace/server.ts")).href);
     const handler = createWorkspaceApp({ cwd: root, token: "secret" }).handler();
     const page = async (value: string): Promise<string> => {
         const response = await handler(new Request(`http://localhost/?token=secret&page=${value}`));

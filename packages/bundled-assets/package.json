@@ -1,0 +1,12 @@
+{
+    "name": "@runwield/bundled-assets",
+    "private": true,
+    "type": "module",
+    "exports": {
+        "./catalog": "./catalog.ts",
+        ".": "./index.ts",
+        "./model-presets": "./model-presets.ts",
+        "./mascot/frames": "./mascot/frames.ts",
+        "./mascot/mascot": "./mascot/mascot.ts"
+    }
+}

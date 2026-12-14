@@ -1,4 +1,4 @@
-import { assertEquals } from "../src/testing/assertions.ts";
+import { assertEquals } from "../test-support/assertions.ts";
 import { test } from "node:test";
 import {
     buildBaseline,
@@ -10,7 +10,7 @@ import {
 test("summarizeJudgements compares router against human labels", () => {
     const summary = summarizeJudgements([
         {
-            humanJudgement: "FEATURE",
+            humanJudgement: "PLANNED_CHANGE",
             routerDecision: "QUICK_FIX",
         },
         {

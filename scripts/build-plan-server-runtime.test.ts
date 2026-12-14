@@ -8,9 +8,9 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { assertEquals, assertRejects } from "../src/testing/assertions.ts";
+import { assertEquals, assertRejects } from "../test-support/assertions.ts";
 import { join } from "node:path";
-import { readWorkspaceStyles } from "../src/ui/workspace/workspace-styles.ts";
+import { readWorkspaceStyles } from "@runwield/browser-review/workspace-styles";
 import { buildPlanServerRuntime, findProhibitedRuntimeFiles, listRuntimeFiles } from "./build-plan-server-runtime.ts";
 
 interface RuntimeBuildCommand {
@@ -28,28 +28,28 @@ async function writeFile(path: string, content = "fixture"): Promise<void> {
 }
 
 const AGENT_DEFINITION_ASSETS = [
-    "src/agent-definitions/architect.md",
-    "src/agent-definitions/engineer.md",
-    "src/agent-definitions/guide.md",
-    "src/agent-definitions/ideator.md",
-    "src/agent-definitions/operator.md",
-    "src/agent-definitions/planner.md",
-    "src/agent-definitions/recorder.md",
-    "src/agent-definitions/router.md",
-    "src/agent-definitions/tester.md",
+    "packages/agents/definitions/architect.md",
+    "packages/agents/definitions/engineer.md",
+    "packages/agents/definitions/guide.md",
+    "packages/agents/definitions/ideator.md",
+    "packages/agents/definitions/operator.md",
+    "packages/agents/definitions/planner.md",
+    "packages/agents/definitions/recorder.md",
+    "packages/agents/definitions/router.md",
+    "packages/agents/definitions/tester.md",
 ];
 
 async function writeRuntimeInputs(root: string): Promise<void> {
-    await writeFile(join(root, "src/ui/workspace/remote-server.ts"), "console.log('remote');\n");
+    await writeFile(join(root, "apps/plan-server/remote-server.ts"), "console.log('remote');\n");
     await writeFile(join(root, "dist/workspace-runtime/server.mjs"), "export default {};\n");
     await writeFile(join(root, "dist/workspace-runtime/client/_astro/app.js.asset"), "browser");
     await writeFile(join(root, "brand/logo.svg"), "<svg></svg>\n");
     for (const asset of AGENT_DEFINITION_ASSETS) await writeFile(join(root, asset), "---\nname: test\n---\n");
-    await writeFile(join(root, "src/ui/workspace/static/styles.css"), "body{}\n");
-    await writeFile(join(root, "src/ui/workspace/static/workspace.css"), ".workspace{}\n");
-    await writeFile(join(root, "src/ui/design-system/tokens.css"), ":root{}\n");
-    await writeFile(join(root, "src/ui/design-system/components.css"), ".button{}\n");
-    await writeFile(join(root, "src/ui/theme/catppuccin-mocha.json"), '{"name":"catppuccin-mocha"}\n');
+    await writeFile(join(root, "packages/browser-review/static/styles.css"), "body{}\n");
+    await writeFile(join(root, "packages/browser-review/static/workspace.css"), ".workspace{}\n");
+    await writeFile(join(root, "packages/design-system/tokens.css"), ":root{}\n");
+    await writeFile(join(root, "packages/design-system/components.css"), ".button{}\n");
+    await writeFile(join(root, "packages/terminal-theme/catppuccin-mocha.json"), '{"name":"catppuccin-mocha"}\n');
 }
 
 test("buildPlanServerRuntime creates a minimal runtime root", async () => {
@@ -59,7 +59,6 @@ test("buildPlanServerRuntime creates a minimal runtime root", async () => {
         const commands: RuntimeBuildCommand[] = [];
         await buildPlanServerRuntime(
             {
-                remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
                 workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                 runtimeDir: join(root, "dist/plan-server"),
             },
@@ -82,29 +81,29 @@ test("buildPlanServerRuntime creates a minimal runtime root", async () => {
                     "--minify",
                     "--outfile",
                     join(root, "dist/plan-server/remote-server.js"),
-                    join(root, "src/ui/workspace/remote-server.ts"),
+                    "apps/plan-server/remote-server.ts",
                 ],
             },
         ]);
 
         const packagedCss = await fsReadFile(
-            join(root, "dist/plan-server/src/ui/workspace/static/workspace.css"),
+            join(root, "dist/plan-server/packages/browser-review/static/workspace.css"),
             "utf8",
         );
-        assertEquals(packagedCss, await readWorkspaceStyles("src/ui/workspace/static/workspace.css"));
+        assertEquals(packagedCss, await readWorkspaceStyles("packages/browser-review/static/workspace.css"));
         assertEquals(packagedCss.includes("@import"), false);
 
         assertEquals(await listRuntimeFiles(join(root, "dist/plan-server")), [
             "brand/logo.svg",
             "dist/workspace-runtime/client/_astro/app.js.asset",
             "dist/workspace-runtime/server.mjs",
-            "remote-server.js",
             ...AGENT_DEFINITION_ASSETS,
-            "src/ui/design-system/components.css",
-            "src/ui/design-system/tokens.css",
-            "src/ui/theme/catppuccin-mocha.json",
-            "src/ui/workspace/static/styles.css",
-            "src/ui/workspace/static/workspace.css",
+            "packages/browser-review/static/styles.css",
+            "packages/browser-review/static/workspace.css",
+            "packages/design-system/components.css",
+            "packages/design-system/tokens.css",
+            "packages/terminal-theme/catppuccin-mocha.json",
+            "remote-server.js",
         ]);
     } finally {
         await fsRm(root, { recursive: true });
@@ -115,14 +114,14 @@ test("buildPlanServerRuntime removes stale output", async () => {
     const root = await makeTempRoot();
     try {
         await writeRuntimeInputs(root);
-        await writeFile(join(root, "dist/plan-server/src/cli.ts"), "stale");
+        await writeFile(join(root, "dist/plan-server/apps/cli/cli.ts"), "stale");
         await writeFile(
-            join(root, "dist/plan-server/src/agent-definitions/subagent-definitions/reviewer-prompt.md"),
+            join(root, "dist/plan-server/packages/agents/definitions/subagent-definitions/reviewer-prompt.md"),
             "stale",
         );
         await buildPlanServerRuntime(
             {
-                remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
+                remoteEntry: join(root, "apps/plan-server/remote-server.ts"),
                 workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                 runtimeDir: join(root, "dist/plan-server"),
             },
@@ -134,8 +133,8 @@ test("buildPlanServerRuntime removes stale output", async () => {
         );
 
         const files = await listRuntimeFiles(join(root, "dist/plan-server"));
-        assertEquals(files.includes("src/cli.ts"), false);
-        assertEquals(files.includes("src/agent-definitions/subagent-definitions/reviewer-prompt.md"), false);
+        assertEquals(files.includes("apps/cli/cli.ts"), false);
+        assertEquals(files.includes("packages/agents/definitions/subagent-definitions/reviewer-prompt.md"), false);
     } finally {
         await fsRm(root, { recursive: true });
     }
@@ -148,7 +147,7 @@ test("buildPlanServerRuntime fails when required inputs are missing", async () =
             () =>
                 buildPlanServerRuntime(
                     {
-                        remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
+                        remoteEntry: join(root, "apps/plan-server/remote-server.ts"),
                         workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                         runtimeDir: join(root, "dist/plan-server"),
                     },
@@ -175,7 +174,7 @@ test("buildPlanServerRuntime fails clearly when Workspace runtime output lacks s
             () =>
                 buildPlanServerRuntime(
                     {
-                        remoteEntry: join(root, "src/ui/workspace/remote-server.ts"),
+                        remoteEntry: join(root, "apps/plan-server/remote-server.ts"),
                         workspaceRuntimeDir: join(root, "dist/workspace-runtime"),
                         runtimeDir: join(root, "dist/plan-server"),
                     },
@@ -200,21 +199,23 @@ test("findProhibitedRuntimeFiles rejects broad source and state copies", () => {
         findProhibitedRuntimeFiles([
             "remote-server.js",
             "dist/workspace-runtime/server.mjs",
-            "src/ui/workspace/static/styles.css",
-            "src/ui/workspace/server.js",
+            "packages/browser-review/static/styles.css",
+            "apps/plan-server/pages/shared-space.astro",
+            "apps/workspace/server.ts",
             "docs/plans/example.md",
             ".wld/collaboration-secrets.json",
             "data/runwield.sqlite",
             ".git/config",
-            "src/ui/workspace/workspace.test.js",
+            "apps/workspace/workspace.test.js",
         ]),
         [
-            "src/ui/workspace/server.js",
+            "apps/plan-server/pages/shared-space.astro",
+            "apps/workspace/server.ts",
             "docs/plans/example.md",
             ".wld/collaboration-secrets.json",
             "data/runwield.sqlite",
             ".git/config",
-            "src/ui/workspace/workspace.test.js",
+            "apps/workspace/workspace.test.js",
         ],
     );
 });
