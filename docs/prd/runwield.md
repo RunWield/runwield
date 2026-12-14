@@ -132,8 +132,8 @@ Avoid public phrasing such as "Wield AI" because it risks brand collision and po
 - **Artifacts over traces:** Durable team knowledge lives in Plans, PRDs, ADRs, and Work Records, not raw chat logs.
 - **Private working space:** In-between user/agent conversations are private-first. Artifacts persist; chat minutia does
   not become shared project knowledge by default.
-- **Local-first core:** Core artifacts are repo-local markdown first. Workspace enhances collaboration and cross-project
-  knowledge search while preserving independent local use.
+- **Local-first core.** Users can work with their Markdown documents locally. Workspace adds collaboration and
+  search across Projects.
 - **Distilled memory:** Future planning should use approved/final records and rationale, not noisy intermediate debate.
 - **Owner control:** The user chooses when to share artifacts, approve work, and execute it.
 
@@ -160,9 +160,12 @@ A Plan connects:
 
 Plans are prospective: they describe what the team intends to do and how.
 
-Core stores Plan Markdown with protected identity and lifecycle metadata in a personal Project store. Workspace uses the same canonical Plan. Repository documents support explicit import and optional delivery copies. Optional external Ticket links preserve user-identified demand provenance for
-navigation; RunWield still does not make external trackers mandatory, fetch Ticket data, or synchronize Ticket lifecycle
-state.
+Every Session and interface uses the same current Plan for the Project. Users can import Plans from a repository
+and choose to publish copies with delivered work. [Core Plan authoring](runwield-core-prd.md#plan-authoring-and-external-adoption)
+defines Plan access and editing. [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle) covers approval and history.
+
+Users can link a Plan to the external Ticket that prompted the work. RunWield works without an external tracker
+and neither fetches Ticket data nor updates Ticket status.
 
 <a id="42-prd"></a>
 
@@ -290,9 +293,9 @@ in a Plan, and what completed work taught the team in a Work Record. Requirement
 named observable outcomes and acceptance scenarios. Shared requirements have one owner and references; current, target,
 and deferred behavior remain distinct. A Plan or record is not proof that an unmet target already works.
 
-Project artifacts remain repository-owned Markdown and usable outside RunWield. They survive surface changes without
-conversion to proprietary document-only storage. Work Records distill results and lessons rather than becoming raw
-review logs or replacing Git’s commit history. Operational memory remains separate from these durable artifacts.
+Project documents remain usable as Markdown outside RunWield. Users can switch interfaces without converting
+their documents. Work Records summarize results and lessons. Git keeps the commit history. Operational memory
+remains separate from these durable artifacts.
 
 Detailed owners:
 [Core capability-organized product requirements](runwield-core-prd.md#capability-organized-product-requirements),

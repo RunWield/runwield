@@ -67,8 +67,8 @@ ideate or inquire
 - **Approval and execution are separate choices.** The owner approves and runs now, or approves for later.
 - **Artifacts outrank transcripts.** Plans, PRDs, ADRs, and Work Records are durable knowledge. Session Transcripts are
   owner-private history.
-- **Repository artifacts stay canonical.** Plans and knowledge stay usable from the CLI and TUI without migration to
-  Workspace-only data. Local TUI and ACP use work without Workspace.
+- **Workspace is optional.** Users can work with the same Plans and Project documents from the CLI and TUI.
+  Local ACP clients also work without Workspace.
 - **Work continues without the browser.** Running work stops only at completion, cancellation, failure, or the next
   required human decision.
 - **Continuity is ordinary.** Opening, refreshing, or changing screens keeps the conversation and unsent drafts. TUI and
@@ -101,8 +101,6 @@ Durable artifacts:
 - **ADR:** an authoritative architecture decision.
 - **Work Record:** a retrospective account of completed planned work and its lessons.
 - **Session Transcript:** owner-private raw history for resume and navigation.
-
-Workspace indexes and projects repository artifacts; the repository files stay canonical.
 
 ## Audience
 
@@ -269,27 +267,24 @@ dark browser identity.
 
 ### Local Plan management
 
-**Local package authority:** A registered Project can display Core-owned home Plans and separate context,
-validation, manual-QA and integration-report documents. Document saves compare the complete Core revision, preserve
-controller metadata, and retain rejected local drafts. The built owner server and ordinary Core browser review use the
-same admitted authority across requests; healthy packages remain visible beside catalog diagnostics. Search and Work
-Record browsing read the canonical personal record, including when repository delivery copies are stale or absent.
-Passive views do not import Plans. Ordinary local requests reconstruct Project authority independently of a selected Plan. An empty personal store remains empty even when checkout copies exist; managed-remote activation remains deferred.
+**Scope and maturity:** Current local browser behavior, with the same availability targets as
+[Core Plan authoring](runwield-core-prd.md#plan-authoring-and-external-adoption). Managed remote access to
+this board is deferred.
 
-**Acceptance:** Edit a document from a second surface, reject the first revision's save or review decision, refresh,
-and review the current input. Restoring the rejected draft retains its original revision and cannot overwrite the newer
-content. Nested Plan links, evidence-document fragments and repository-relative links resolve from the displayed
-Plan; repository reads retain containment checks. Package document selection retains Sequence child tabs and grouped
-decisions; evidence links use the same authorized document context as the review. A different registered Project must not inherit the first Project's package authority.
+**Requirement: Show the Project’s current Plans.** The board, editor, and review page use the same Plan Store.
+Users can open a Plan’s context, validation, manual QA, and integration reports. Browsing never imports Plans.
+Search and Work Record views show the user’s saved records even when repository copies are missing or out of date.
 
-**Scope and maturity:** Current local browser baseline.
+**Acceptance:** If someone saves a newer version elsewhere, Workspace rejects a stale save or review decision.
+The user can refresh to see the latest text and recover their draft without overwriting the newer version.
 
-**Requirement: Edit and navigate Plans safely.** `wld plans ui` opens a local browser board for the current checkout.
+**Acceptance:** Links to nested Plans, report sections, and repository files open within the selected Project.
+Following a link during Sequence review preserves the child tabs and group decision.
+
+**Requirement: Edit and navigate Plans safely.** `wld plans ui` opens a local browser board for the current Project.
 It shows Plans by stage, separates active, held, and finished work, and presents Epics as top-level cards with child
 progress. Opening a Plan is read-first; editing has a clear action and saves explicitly. Refresh recovers an unsaved
-draft. Body edits keep Markdown usable from the CLI and keep lifecycle fields as they were.
-An unfinished imported Plan opens the original execution document for editing when Core verifies its live checkout.
-A Plan opened from a Git snapshot remains readable with editing disabled. See [Core execution and recovery](runwield-core-prd.md#execution-validation-and-recovery).
+draft. Saved edits are visible from the CLI and follow Core’s review rules.
 
 Manual board moves record the owner's choices without claiming automated review or verification. Users can reflect
 externally started or completed work, close without verification, or hold work. Failure and hold offer recovery or
@@ -317,10 +312,8 @@ and an empty column shows one consistent empty message. Drag-and-drop feedback a
 
 - Given healthy and malformed active Plans, the Board keeps healthy cards and names each malformed document with its
   parse explanation. Correcting or deleting a document clears its warning on refresh without repairing files during a read.
-- Given a Plan opened from the board, when the owner edits its body and saves, the Markdown stays usable from the CLI
-  and lifecycle fields are unchanged.
-- Given an unfinished imported Plan opened from its original checkout, the browser saves the body there. If the
-  displayed revision becomes stale before save, the browser reports the conflict and keeps the draft.
+- A user saves a Plan in Workspace and opens it from the CLI in another worktree of the same Project.
+  The CLI shows the saved edits.
 - When the owner moves or manually closes work, the board records that choice without claiming verification; failure
   and hold offer recovery or resume.
 - When a Plan or Epic is renamed, its existing links resolve and child progress stays visible.
@@ -1235,8 +1228,7 @@ external edits appear after a background scan. Search filters leave Project sett
 **Requirement: Index knowledge without preparing its sources.** Search reads existing checked authority and follows
 [Core passive Plan inspection](runwield-core-prd.md#plan-authoring-and-external-adoption). It may update its own derived
 index and status, but not Plan or runtime sources. ID-less Plans stay out of durable-ID search without adoption.
-Pending canonical Plan authority prevents uncertain Plan facts from being indexed or returned as current evidence;
-a primary copy is not a fallback. The affected Project keeps a safe status message, and healthy Projects keep results.
+If Workspace cannot read the current Plan, search omits it and explains why. Other Projects keep their results.
 Each query reuses its catalog only within that query and checks current source eligibility before returning results.
 
 Work Record results show the summary, Project, source links, completion confidence, and notices, so the owner can tell
@@ -1253,8 +1245,8 @@ owned by [Core Work records](runwield-core-prd.md#work-records).
 - Given a document added during indexing, search finds it when its requested refresh completes.
 - When one Project cannot be indexed, healthy results and the failed Project's status stay visible.
 - Given a Plan without an ID, search skips it, leaves its file as it is, and returns the Project's other results.
-- Given pending canonical Plan authority, indexing and query-time source checks withhold uncertain Plan facts, show
-  the affected Project's status, and retain healthy Projects' results without migration, fetch, or repair scheduling.
+- If a Plan becomes unavailable after indexing, search hides the stale result and shows the affected Project’s
+  status. Other Projects’ results remain available.
 - Given repeated indexing and searches, only the search service's derived index and status may change; Plan bytes,
   runtime sources, ignore rules, writer-lock paths, refs, and worktrees stay unchanged.
 - When the owner opens a Work Record, the shared reader shows current content and returns to Search.
@@ -1323,8 +1315,8 @@ This cross-capability journey shows that the capabilities work together. One tru
 - Several Projects progress at once while human attention stays understandable.
 - Each request runs once, and changed Plans are shown before approval.
 - Search returns eligible data from registered Projects only.
-- Repository artifacts stay usable through the CLI and TUI.
-- Users can tell durable knowledge, private transcript history, and Plan-worktree changes apart.
+- Plans and Project documents stay usable through the CLI and TUI.
+- Users can tell durable knowledge, private transcript history, and code changes apart.
 - Workspace feels like a Plan and workflow product.
 
 ## Risks and Mitigations
@@ -1348,7 +1340,7 @@ This cross-capability journey shows that the capabilities work together. One tru
 - A generic Work Item, Task, ticket, Scrum, or issue-tracker layer.
 - Database-only replacements for Markdown Plans, PRDs, ADRs, or Work Records.
 - A browser IDE: editors, language servers, terminals, debugging, or extension management.
-- Requiring Git, GitHub, pull requests, or Plan worktrees for every workflow.
+- Requiring Git, GitHub, pull requests, or worktrees for every workflow.
 - A raw WebTUI as the main Session experience.
 - Blind workflow replay after a crash, or repeating unfinished work whose outcome is unknown.
 - Separate hosted execution environments per Project.
