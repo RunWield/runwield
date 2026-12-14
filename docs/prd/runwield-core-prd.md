@@ -3484,14 +3484,6 @@ omitting required tools, or moving project operations to laptop files.
 
 ### Installation and updates
 
-**Requirement: Supported development runtime.** Local source, test, build, and release commands accept any stable
-Bun in the supported range. CI and release artifacts use one exact Bun version for repeatable builds. Release source
-checks install the real Stable Mnemoteca with checksum-verified native dependencies; an unavailable dependency download
-fails setup rather than skipping Work Record integration checks.
-
-- Given a stable Bun in the supported range other than the CI version, local commands and the full test suite pass.
-- Given a Bun outside the supported range or another runtime, the check stops with the required range and detected runtime.
-
 **Scope and maturity:** Current Linux/macOS shell installation and Candidate release baseline. The public macOS tap
 provides RunWield and Mnemoteca packages. Windows releases and checks, including WinGet manifest preparation and
 submission, are paused by owner decision. Existing Windows assets and runtime code remain available. Runtime layout

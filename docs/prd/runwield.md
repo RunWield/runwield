@@ -336,7 +336,7 @@ Detailed owners: [Connect first-class use](runwield-connect-prd.md#first-class-c
 
 ### Public documentation
 
-**Scope and maturity:** Current. `docs.runwield.dev` is deployed from the release-aligned documentation branch.
+**Scope and maturity:** Current. The public manual is available at `docs.runwield.dev`.
 
 **Requirement: Find usable instructions.** Users can search and navigate a public manual for installing, using,
 configuring, and troubleshooting RunWield. Internal PRDs, Plans, audits, research, and product proposals do not appear
@@ -348,9 +348,9 @@ Stable release. Candidate and unreleased `main` behavior does not replace those 
 **Requirement: Correct documentation independently.** Maintainers can correct the current Stable manual without
 publishing or changing a product release. Corrections remain present when the next Stable release updates the manual.
 
-**Requirement: Release the manual with Stable.** A Stable release publishes its qualified manual archive and deploys
-that manual without operator recovery. `docs/stable` gains one commit per Stable release. Retries reuse that commit;
-independent corrections remain supported.
+**Requirement: Release the manual with Stable.** Each Stable release includes a downloadable manual and updates
+the public site. Readers keep access to the last valid manual if an update fails. Publishing a Candidate leaves
+the Stable manual in place.
 
 **Shared requirements:** [Core installation and updates](runwield-core-prd.md#installation-and-updates) owns truthful
 package availability. [Core execution, validation, and recovery](runwield-core-prd.md#execution-validation-and-recovery)
@@ -360,18 +360,10 @@ remains authoritative for product delivery and recovery.
 
 - Given a new user, when they open the documentation home, they can reach installation, first-use, configuration, and
   troubleshooting guidance without navigating internal product records.
-- Given a Candidate or an unreleased change on `main`, when it changes documentation, the public manual continues to
-  identify and describe the latest Stable release.
-- Given an error in Stable documentation, when a reviewed correction is published, the manual changes while the Stable
-  product tag and assets remain unchanged; the correction is retained in the next Stable manual.
-- Given a Candidate release, when publication succeeds, no docs asset is attached, `docs/stable` gains no commit, and
-  the live manual stays on the latest Stable.
-- Given a Stable release, when publication succeeds, its qualified manual archive is published with the binaries and
-  deployed from `docs/stable` without rebuilding; a correction made during qualification is preserved.
-- Given a retried Stable publication, when docs deployment runs again, it reuses the release merge commit and
-  `docs/stable` gains no new commit.
-- Given a failed or stale documentation deployment, when publication stops or is retried, the last valid manual remains
-  live and an older release cannot replace a newer one.
+- A reader can download the manual for a Stable release alongside its binaries. Publishing a later Candidate keeps the
+  public site on the latest Stable release.
+- When a maintainer corrects the published manual, readers see the fix before another product release and can still
+  find it in the next Stable manual.
 
 <a id="8-delivery-and-references"></a>
 

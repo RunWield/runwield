@@ -262,15 +262,10 @@ remote access. Deployment and image publication are deliberate owner actions.
 brand colors and website typography: compact controls, a mint sidebar brand rail, blue selected context and actions,
 and distinct semantic status colors. Browser appearance is independent of OS color preferences and the TUI theme.
 
-**Requirement: Ready for future browser themes.** Browser colors are separate from layout, spacing, and typography. A
-future light or custom token set replaces the dark set through the same browser theme renderer, including shared review
-components, without restyling each surface. See the [RunWield Design System](../design-system.md#browser-themes).
+See the [RunWield Design System](../design-system.md#browser-themes).
 
-**Acceptance scenarios:**
-
-- Given a light OS setting or a light TUI theme, Workspace, Plan Review, and Code Review use the dark browser identity.
-- Given an alternate browser token set supplied to the renderer, Workspace and review components use its semantic
-  colors with their layout, typography, and component styles unchanged.
+**Acceptance scenario:** Given a light OS setting or a light TUI theme, Workspace, Plan Review, and Code Review use the
+dark browser identity.
 
 ### Local Plan management
 
