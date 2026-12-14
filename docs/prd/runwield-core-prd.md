@@ -562,153 +562,46 @@ Lifecycle rules:
 - `on_hold` pauses work and resumes from the previous stage.
 - Board actions follow the same rules as CLI and TUI actions.
 
-**Requirement: Plan lifecycle has one metadata authority.** An explicit established owner/Project, Plan ID
-and revision selects the home package for shared lifecycle actions. Its definition/controller metadata changes
-atomically without modifying Markdown; YAML-looking prose cannot assign status or identity. ID-based families and
-Sequence review read live package documents without Git transport. Local and manual-SSH discovery use the canonical
-home store described in [Plan authoring and external adoption](#plan-authoring-and-external-adoption).
-An unfinished imported legacy attempt continues through its revalidated original owner.
+**Requirement: Preserve review decisions.** Discussing a Plan leaves its status unchanged. Accepted decisions
+survive interruptions. **Approve & Run** authorizes one execution. **Approve for Later** leaves the work waiting.
+[Plan review](#plan-review) defines when changes require a new decision.
 
-**Requirement: Confirm archived Plan pruning.** The personal Plan store groups an archived Epic with its children.
-Only units with Work Record coverage through `provenance.sourcePlans` qualify. The Project keeps the newest
-`plans.archiveKeepLast` eligible units (default 10) and those within `plans.archiveRetentionDays` (default 14).
-Zero days applies only the count floor. Retention settings come from the Project, including when using a linked
-worktree. The archive reminder and `wld plans prune --dry-run` read the same eligibility without changing stored state.
-Confirmation rechecks stable identities, family membership, approved contents, current policy and unfinished workflow inputs.
-An approval with insufficient evidence to identify the observed files leaves them intact. Both prune commands verify
-every token before saving a new approval. An interrupted batch keeps its saved approval. Core skips any malformed
-token from an older batch bound to the same checkout and rechecks the remaining tokens. An empty saved batch from
-the same checkout leaves newly eligible items visible and is cleared or replaced at the next confirmation.
-Pruning an approved family removes its packages and milestone versions. An active child or its unfinished attempt
-keeps its archived family intact, including when the child is saved only in its execution checkout under a flat
-filename. If Core cannot verify an unfinished legacy attempt's parent, it keeps the legacy archives until that
-relationship can be verified.
+**Requirement: Show how work ended.** Users can distinguish RunWield verification from three manual outcomes.
 
-**Acceptance:** Given a due, covered archived Epic beside an uncovered Plan, confirmed pruning removes the
-Epic and child histories. The uncovered Plan and its history remain readable. If a family member becomes
-needed for recovery after preview, the whole family stays. If a legacy archive member changes or is replaced after
-preview, the whole family stays. Restarting an interrupted prune resumes the saved approval without adding newly due
-families. An interruption while creating an archive staging directory resumes the approved prune and removes its
-unused empty directory. An archive directory without a parent Plan stays, and unrelated families can still be pruned.
-A legacy family stays when any member has a filename Core cannot safely replay. Recovery preserves affected bytes
-when a directory moves during staging or the final cleanup check finds a staged file changed by an editor. If the
-original path cannot be restored, recovery saves the file separately, including when the original filename is
-already at the filesystem limit. When two saves compete for the same path, Core preserves both and reports where
-it kept the detached save. Core leaves unrelated staging files intact, even if they use a recovery filename, and
-continues the approved batch.
+- **User Verified** records the user’s verification note, ends execution, and counts toward dependencies and Epic
+  completion. RunWield creates a Work Record and shows whether the work was published.
+- **Done enough** lets users close an Epic with a summary when the delivered children meet the goal.
+- **Closed without verification** records why the user chose to abandon the remaining work.
 
-**Requirement: Keep and restore Plan History.** Approval, confirmed delivery, manual closure and archive each keep
-a frozen version of the Plan's Markdown under its stable ID. Each approved Sequence member has its own version.
-Delivery uses the publication's retained documents, even after later edits or execution cleanup. Manual closure
-keeps the owner's reason. A Plan can start with empty history. When an Epic passed integration before Core retained
-its documents, publication confirms delivery without creating a historical version from later edits. Inspecting history
-preserves Project ownership and leaves an uninitialized store untouched.
+Manual closure preserves unfinished work. Users can reopen both Verified and User Verified Plans for review.
 
-**Acceptance: Inspect and restore a milestone.** Given a renamed or archived Plan, its ID still resolves its history.
-The user can inspect the named documents and restore the complete set on an editable Plan. Restore checks the
-observed revision of every document and records one new revision. A meaningful edit to approved or ready content
-returns the Plan to draft for review. The current name, relationships, execution binding and delivery evidence come
-from the live Plan. Archived Plans require archive restore before editing. A stale restore preserves newer edits.
+**Acceptance:** If validation passes but publication fails, the Plan shows both results and offers a way to
+continue. If the user marks the work User Verified, the Plan still shows the work as unpublished.
 
-**Acceptance: Keep one version per event.** Given an interruption, retry exposes a complete version once. A later
-approval gets a distinct version even when the documents repeat. Local and non-Git Projects use their personal
-store. A managed remote Project reads large catalogs and document sets in bounded replies from its initiating laptop.
-Retrying after a lost restore acknowledgement returns the original revision and preserves intervening edits.
+**Requirement: Keep and restore Plan History.** Users can inspect and restore saved versions of a Plan.
+Restoring earlier text preserves the Plan’s identity and history. A change in scope reopens review.
 
-**Acceptance: Read history after interrupted Sequence approval.** A history request for any member settles the
-previous approval before returning milestones. If the complete approval was accepted, every member keeps its version.
-Before acceptance, recovery clears the preparation even if no member metadata changed, or rolls back any approval
-metadata already written. It preserves editor documents and leaves unrelated Plans untouched. The request uses the
-ordinary history API. Subsequent reads leave the settled store untouched.
+**Target:** The Plan Store saves a version in Plan History only at approval and at verification.
+RunWield verifies work by confirming publication or checking the work in place.
 
-**Acceptance: Recover a submitted approval.** Workspace records the decision with Plans for the individual Plan or
-the whole displayed Sequence before acknowledging submission. Attached does the same for its individual Plan reviews.
-When the original Session resumes after a crash, Workflow uses the saved decision to finish readiness. Approve & Run
-authorizes one execution attempt. If the attempt already exists, recovery continues it. Approve for Later leaves
-the work saved. A changed review input before acceptance requires a fresh decision. Bookkeeping alone preserves an
-open review and any decision already accepted.
+**Acceptance:** A user restores an earlier approved version after revising a Plan. The earlier text becomes
+current, later history remains available, and the user can review the restored scope.
 
-- Given Plans committed a Sequence approval and the Session could not publish its handoff, retrying the accepted
-  answer publishes one handoff for the saved child revision. The Sequence keeps its approval when the decision
-  advances lifecycle status or persists the reviewed execution defaults and edits accepted in that decision.
-  The same recovery works after direct terminal review or a Workspace answer. A new Session can continue the
-  accepted answer without reapplying the tool's original proposal when the request selects that Sequence.
-  A new, unrelated Router request goes to the Planner and leaves the earlier Run available. Deliberately
-  opening Review Plan in Workspace or reopening direct terminal review shows the current Sequence. Sending a ready child back for re-review opens a Planner
-  turn against its draft and leaves it unstarted. Approve for Later or final feedback replaces any pending Run.
-  An interrupted Session can recover the handoff even after a Workflow consumer read its event. The same
-  approval can start only one execution attempt. Bookkeeping alone keeps the original decision usable. A later
-  edit to a member's meaning, execution policy or identity stays saved and blocks the stale handoff. The next review can display the current Sequence. A later
-  independent Approve for Later supersedes an earlier Run authorization even if all member text is identical.
-- Given an approved Sequence needs non-Git consent, a relevant member edit while consent is pending prevents a
-  new execution attempt. Recovery of a matching attempt already reserved by the approval continues that attempt,
-  including when Git preparation was interrupted before the worktree was recorded.
+**Requirement: Archive and restore Plans.** Archiving removes Plans and Epics from the active list. RunWield
+blocks archiving if it would lose unfinished work. Restoring a Plan brings back its name, contents, links,
+and history.
 
-**Requirement: Conversation is not a Plan Status.** Review chat alone does not change status or write Plan front
-matter. Legacy `feedback` and `in_review` Plans read as `draft` in every surface, including Epic, Sequence, dependency,
-and load-plan paths. No user migration is needed. A later write uses `draft`. The board has no Feedback column or
-manual `feedback` target. Review revisions follow [Plan review](#plan-review).
+**Acceptance:** If a Plan changes while the user is confirming an archive, RunWield leaves it active and
+tells the user which Plan changed.
 
-**Requirement: Record the owner's acceptance as User Verified.** Users can mark a Plan `user_verified` with a
-verification note. This satisfies dependencies and Epic completion and stays visibly distinct from RunWield
-verification. User Verification ends the execution workflow and carries the accepted Plan and note to the primary
-checkout. RunWield asks before it removes the execution worktree; declining keeps the checkout, and Archive asks again.
-Unmerged branch commits stay recoverable. A User Verified Plan can be archived when no recoverable work would be lost.
-User Verified and RunWield Verified Plans share one terminal menu: Archive, Re-open for review, View, and Cancel.
+**Requirement: Confirm archived Plan pruning.** Users can preview and confirm permanent deletion of archived Plans
+and their history. RunWield treats an Epic and its children as one group. It protects groups needed for unfinished
+work and those without a Work Record covering them. By default, the Project keeps the 10 newest eligible groups
+and all groups archived within the last 14 days. Users can adjust both limits or set days to zero to use only the
+count.
 
-**Requirement: Preserve Plan identity during catalog archive and restore.** Project-bound archive and restore
-check the Plan ID and observed revision. Restoring a Plan returns its current saved content to the active catalog
-under the same name and ID. Restoring a historical version is a separate document edit. A lifecycle transition
-acknowledges the Plan ID and committed revision. Clients that display current content read it from the Plan store.
-[Checkout archive contract](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-archive.md)
-
-**Requirement: Archive without blocking the conversation.** After required confirmations, Load Plan runs Plan and
-Epic archive writes and retention checks in the background. It reopens the Load Plan menu with pending archives
-excluded, so the user can select another Plan without waiting. If no Plans remain, it returns to chat. It reports
-completion or failure in the conversation. A repeat request for the same pending archive does not start a second archive.
-Epic archive uses each child's authoritative document for its revision check and preserves that document in the archive.
-
-**Requirement: Deliberate closure.** Users can mark an Epic done enough, with a summary, when its delivered children
-meet the goal; this records a done-enough completion. `closed_without_verification` records the user's deliberate
-abandonment of the remaining work. Both outcomes keep unfinished work available and are labeled as distinct from
-verification.
-
-**Acceptance scenarios:**
-
-- Given a Plan changed since it was opened, a stale catalog archive or restore leaves its current catalog entry
-  intact. A restore against the current archived revision returns the original ID to the active catalog.
-- Given an exact-status bulk archive confirmation, a parent whose body changed and its children stay active while
-  other eligible confirmed Plans can archive. The command reports the stale parent alongside successful moves.
-- Given a retained Plan that has no ID and is replaced while archive confirmation is open, the replacement stays
-  active and keeps its bytes. Confirming the unchanged document allows Core to record its identity and archive it.
-- Given a bulk archive candidate whose classification or Epic parent changes before Core observes its revision,
-  Core reports that child as changed and leaves it active. An unrelated interrupted Plan does not block a
-  healthy match or trigger recovery for an empty bulk selection.
-- Given a child changes identity, classification, or parent during a Load Plan Epic archive confirmation,
-  Core reports the change in the background and leaves the family active.
-- Given a named archive or restore in an unadmitted matching clone, linking the Project permits the requested
-  action. Canceling leaves the clone unadmitted. Archive listing and an empty bulk selection leave identity untouched.
-- Given a managed archive commits and its reply is lost, retrying the outstanding request acknowledges the original
-  archive revision even if another client has already restored the Plan. The restored Plan stays active.
-- Given a saved `feedback` or `in_review` Plan, the board and load-plan show and handle it as draft without changing
-  its bytes on read. A later write saves draft.
-- Given five reply-only review turns, the Plan file and status are unchanged.
-- Given implemented work whose delivery failed, the Plan shows validation and publication as separate outcomes and
-  offers a recovery action.
-- Given a Plan marked User Verified with a note, dependency and Epic checks accept it, and every view labels it
-  distinctly from RunWield verification.
-- Given a Plan in an execution worktree, User Verification saves the Plan and note in the primary checkout, asks to
-  remove the worktree, and generates the Work Record. Reloading offers the shared terminal menu.
-- Given the user declines worktree removal, the execution files stay; Archive asks again.
-- Given a confirmed Plan or Epic archive waiting for storage, Load Plan reopens its menu before the write completes,
-  excludes pending archives, and reports the result later. If no Plans remain, it returns to chat. A repeat request
-  reports that the archive is already running.
-- Given an Epic child with a registered planning document and an older primary copy, Epic archive reads the revision
-  from the registered document and preserves that document's content and metadata in the archive. A real metadata
-  change after the read still blocks the write.
-- Given a background archive that fails, the conversation reports the failure and does not claim completion.
-- Given the user closes a Plan without verification, the Plan records that outcome and its reason.
-- Given an unpublished workflow, User Verification labels it unpublished, and a canceled turn keeps the workflow open.
+**Acceptance:** A user previews an archive cleanup. If a Plan changes or becomes necessary for recovery before
+confirmation, RunWield keeps the whole group. Only entries the user confirmed can be deleted.
 
 ### Epic decomposition and hold
 
