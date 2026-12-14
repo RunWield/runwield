@@ -246,7 +246,11 @@ export class RuntimeReads {
                 ? { contextUsage: null, autoCompactionEnabled: false }
                 : getRuntimeContextCapacity(session);
         const systemContextTokens = session.rootAgentState.readStaticContextTokens();
-        const activeModelState = session.getActiveModelState();
+        const liveModel = session.getActiveModelState();
+        const activeModel =
+            liveModel.model || liveModel.provider
+                ? liveModel
+                : { model: managed?.model || "", provider: managed?.provider || "" };
         const foregroundAgent = session.getActiveAgentInfo();
         const reviewerInfo =
             foregroundAgent?.agentName === agentRegistry.ids.primary.REVIEWER
@@ -256,8 +260,6 @@ export class RuntimeReads {
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;
         const liveSessionName = sessionManager?.getSessionName?.() || "";
-        const managedModel = managedDormant ? managed?.model || "" : "";
-        const managedProvider = managedDormant ? managed?.provider || "" : "";
         const managedThinkingLevel = managedDormant ? managed?.thinkingLevel || "" : "";
         const artifacts =
             managed && this.services.sessionStore
@@ -304,8 +306,8 @@ export class RuntimeReads {
                 ? { displayName: pendingAgentName, model: "", provider: "", agentName: pendingAgentName }
                 : activeAgentInfo,
             activeModel: {
-                model: pendingManagedIntent.model || activeModelState.model || managedModel,
-                provider: pendingManagedIntent.provider || activeModelState.provider || managedProvider,
+                model: pendingManagedIntent.model || activeModel.model,
+                provider: pendingManagedIntent.provider || activeModel.provider,
             },
             thinkingLevel: pendingManagedIntent.thinkingLevel || managedThinkingLevel || session.getThinkingLevel(),
             busy: session.isTurnActive() || this.events.isBusy(session.id),
@@ -439,13 +441,12 @@ export class RuntimeReads {
             return emit(pendingEvents);
         }
         const managed = session.getManagedMetadata?.() || null;
-        const manager = session.getRootSessionManager();
-        if (managed && !manager && this.services.remotePersistence) {
+        if (managed && this.services.remotePersistence) {
             const saved = await this.services.remotePersistence.read(managed.runwieldSessionId);
             const events = createProjectedReplayEvents(sessionId, saved.entries);
             return emit(events);
         }
-        if (managed && !manager) {
+        if (managed) {
             const projected = await this.readSavedSessionProjection(sessionId, {
                 ...options,
                 completeHistory: true,
@@ -453,6 +454,7 @@ export class RuntimeReads {
             if (!projected.ok) return { ok: false, replayed: 0, error: projected.error };
             return emit(projected.projection.events);
         }
+        const manager = session.getRootSessionManager();
         const events = createProjectedReplayEvents(sessionId, manager ? getRootSessionBranchEntries(manager) : []);
         return emit(events);
     }
@@ -528,14 +530,20 @@ export class RuntimeReads {
     async getSessionContextReport(sessionId: string): Promise<SessionContextReportResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return null;
-        if (session.getManagedMetadata?.() && !session.getRootSessionManager?.()) {
-            const managed = session.getManagedMetadata?.();
-            const projected = await this.readSavedSessionProjection(sessionId);
-            if (!projected.ok) return { ok: false, error: projected.error, message: projected.message };
-            const info = buildProjectedSessionInfo(projected.entries, {
+        const projection = session.rootAgentState.readContextProjection();
+        if (!projection) {
+            const managed = session.getManagedMetadata();
+            const manager = session.getRootSessionManager();
+            let entries = manager ? getRootSessionBranchEntries(manager) : [];
+            if (managed && !manager) {
+                const projected = await this.readSavedSessionProjection(sessionId);
+                if (!projected.ok) return { ok: false, error: projected.error, message: projected.message };
+                entries = projected.entries;
+            }
+            const info = buildProjectedSessionInfo(entries, {
                 sessionId,
                 cwd: session.cwd,
-                transcriptPath: session.getManagedMetadata?.()?.transcriptPath,
+                transcriptPath: managed?.transcriptPath,
             });
             return buildSessionContextReport({
                 agentName: managed?.activeAgent || "",
@@ -543,7 +551,7 @@ export class RuntimeReads {
                     ? agentRegistry.displayName(managed.activeAgent, session.cwd)
                     : "",
                 model: { provider: managed?.provider || "", model: managed?.model || "" },
-                projection: buildProjectedSessionContextProjection(projected.entries),
+                projection: buildProjectedSessionContextProjection(entries),
                 contextUsage: null,
                 activeMessageTokens:
                     info.inputTokens === null ||
@@ -552,16 +560,6 @@ export class RuntimeReads {
                     info.cacheWriteTokens === null
                         ? undefined
                         : info.inputTokens + info.outputTokens + info.cacheReadTokens + info.cacheWriteTokens,
-                contextWindow: null,
-            });
-        }
-        const projection = session.rootAgentState.readContextProjection();
-        if (!projection) {
-            return buildSessionContextReport({
-                agentName: "",
-                agentDisplayName: "",
-                projection: buildProjectedSessionContextProjection([]),
-                contextUsage: null,
                 contextWindow: null,
             });
         }

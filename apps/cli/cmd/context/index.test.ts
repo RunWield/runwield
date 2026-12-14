@@ -136,7 +136,7 @@ test("runContextCommand reports missing active Agent Session", async () => {
     assertEquals(messages, ["Error: No active Agent Session context is available yet."]);
 });
 
-test("context command renders the committed Session model and estimates without inventing resident context", async () => {
+test("context command renders the live Session model and estimated context usage", async () => {
     await withRuntimeCommandFixture("context-command-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("Context is ready.");
         const runtime = createSessionRuntime();
@@ -153,7 +153,9 @@ test("context command renders the committed Session model and estimates without 
                 "Context Usage",
                 "Guide (guide)",
                 "runtime-command-fixture/fixture-model",
-                "Committed conversation:",
+                "Estimated usage by category",
+                "Agent instructions:",
+                "Conversation & provider overhead:",
                 "(estimated)",
                 "None loaded.",
             ]) {

@@ -84,7 +84,7 @@ test("ACP keeps an open segment while a new load reads the saved successor from 
             const earlier = startTestServer();
             const reopened = startTestServer();
             const { runwieldSessionId, piSessionId } = fixture.session;
-            async function load(server: ReturnType<typeof startTestServer>) {
+            async function initialize(server: ReturnType<typeof startTestServer>) {
                 await sendMessage(server, {
                     jsonrpc: "2.0",
                     id: "initialize",
@@ -93,6 +93,8 @@ test("ACP keeps an open segment while a new load reads the saved successor from 
                 });
                 const initialized = await readThroughResponse(server, "initialize");
                 assert(initialized.response.result, JSON.stringify(initialized.response));
+            }
+            async function load(server: ReturnType<typeof startTestServer>, sessionPath?: string) {
                 await sendMessage(server, {
                     jsonrpc: "2.0",
                     id: "load",
@@ -101,14 +103,25 @@ test("ACP keeps an open segment while a new load reads the saved successor from 
                         sessionId: piSessionId,
                         cwd: projectRoot,
                         mcpServers: [],
-                        _meta: { runwield: { sessionPath: fixture.transcriptPath } },
+                        ...(sessionPath ? { _meta: { runwield: { sessionPath } } } : {}),
                     },
                 });
                 const loaded = await readThroughResponse(server, "load");
                 assert(loaded.response.result, JSON.stringify(loaded.response));
-                const result = loaded.response.result as { _meta?: { runwield?: { persistedSessionId?: string } } };
+                const result = loaded.response.result as {
+                    _meta?: { runwield?: { persistedSessionId?: string; runtimeSessionId?: string } };
+                };
                 assertEquals(result._meta?.runwield?.persistedSessionId, runwieldSessionId);
-                return JSON.stringify(loaded.messages);
+                const runtimeSessionId = result._meta?.runwield?.runtimeSessionId;
+                assert(runtimeSessionId);
+                const replies = loaded.messages.flatMap(({ params }) => {
+                    const update = (params as { update?: { sessionUpdate?: string; content?: { text?: string } } })
+                        ?.update;
+                    return update?.sessionUpdate === "agent_message_chunk" && update.content?.text
+                        ? [update.content.text]
+                        : [];
+                });
+                return { runtimeSessionId, replies };
             }
             async function continueSession(server: ReturnType<typeof startTestServer>, text: string) {
                 await sendMessage(server, {
@@ -121,7 +134,9 @@ test("ACP keeps an open segment while a new load reads the saved successor from 
                 assertEquals(continued.response.result, { stopReason: "end_turn" }, JSON.stringify(continued.response));
             }
             try {
-                assert((await load(earlier)).includes("Committed hello."));
+                await initialize(earlier);
+                await initialize(reopened);
+                assertEquals((await load(earlier, fixture.transcriptPath)).replies, ["Committed hello."]);
                 const predecessor = store.getCurrentSessionSegment(runwieldSessionId);
                 assert(predecessor);
                 const successorPiId = "pi-acp-successor";
@@ -141,7 +156,9 @@ test("ACP keeps an open segment while a new load reads the saved successor from 
                     fixture.recordedModelResponse("ACP continued the original segment."),
                     fixture.recordedModelResponse("ACP continued the saved successor."),
                 ]);
-                assert((await load(reopened)).includes("Saved successor response."));
+                const firstLoad = await load(reopened, fixture.transcriptPath);
+                assertEquals(firstLoad.replies, ["Committed hello.", "Saved successor response."]);
+                assertEquals(await load(reopened), firstLoad);
                 assertEquals(fixture.modelRequests.length, 0, "Loading history must not call the model");
 
                 await continueSession(earlier, "Continue in the original binding.");

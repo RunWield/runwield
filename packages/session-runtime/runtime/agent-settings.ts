@@ -693,7 +693,7 @@ export class RuntimeAgentSettings {
             },
             { activateAgent: false },
         );
-        if (result.ok && options.releaseActiveWorkflow) {
+        if (result.ok && (options.releaseActiveWorkflow || session.getPendingManagedTurnIntent().agentName)) {
             session.mergePendingManagedTurnIntent({ agentName: result.agentName });
         }
         return result;

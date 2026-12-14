@@ -148,6 +148,7 @@ export interface RuntimeClientReport {
     savedImageDigest?: string;
     errors?: string[];
     selectedId?: string;
+    replayedUserMessages?: string[];
     promptNames?: string[];
     notices?: string[];
     snapshots?: RuntimeClientSnapshot[];
@@ -840,6 +841,8 @@ async function runCommands() {
             } else if (command.kind === "resume-command") {
                 const notices: string[] = [];
                 let selectedId = "";
+                const replayedUserMessages: string[] = [];
+                let unsubscribeReplay: (() => void) | undefined;
                 await runResumeCommand([], {
                     sessionRuntime: runtime,
                     sessionId,
@@ -856,14 +859,18 @@ async function runCommands() {
                     },
                     replaceRuntimeSession(id) {
                         sessionId = id;
+                        unsubscribeReplay = runtime.subscribeSessionEvents(id, (event) => {
+                            if (event.type === RuntimeEventTypes.USER_MESSAGE) replayedUserMessages.push(event.text);
+                        });
                     },
-                });
+                }).finally(() => unsubscribeReplay?.());
                 const snapshot = runtime.getSessionSnapshot(sessionId);
                 console.log(
                     JSON.stringify({
                         kind: "resume-command",
                         ok: true,
                         selectedId,
+                        replayedUserMessages,
                         notices,
                         workflowContext: snapshot?.workflowContext,
                         activeWorkflow: runtime.getRuntimeActiveExecutionWorkflow(sessionId),

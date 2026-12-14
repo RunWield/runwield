@@ -550,10 +550,10 @@ export class RuntimeManagedOperations {
         const agentName = await resolveResumeAgentName(sessionManager, releasedProjectRoot);
         const manual = readPersistedManualModelState(sessionManager, agentName);
         const selection = manual ?? readPersistedModelState(sessionManager);
-        if (selection) hosted.setActiveModelState(selection.model, selection.provider, Boolean(manual));
+        if (manual) hosted.setActiveModelState(manual.model, manual.provider, true);
         const thinking = sessionManager.getBranch().findLast((entry) => entry.type === "thinking_level_change");
         if (thinking) hosted.setThinkingLevel(normalizeThinkingLevel(thinking.thinkingLevel));
-        hosted.setManagedMetadata({ ...managed, activeAgent: agentName });
+        hosted.setManagedMetadata({ ...managed, activeAgent: agentName, ...selection });
     }
 
     async runManagedOperation<T>(

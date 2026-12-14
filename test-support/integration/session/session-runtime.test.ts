@@ -559,6 +559,10 @@ test("SessionRuntime reopens append-only output saved before the first turn sett
                         (event) => event.type === RuntimeEventTypes.USER_MESSAGE && event.text === "preserved output",
                     ),
                 );
+                assertEquals(runtime.getRuntimeActiveAgentName(loaded.sessionId), null);
+                const report = await runtime.getSessionContextReport(loaded.sessionId);
+                assert(report && report.ok !== false);
+                assertEquals(report.categories.find(({ label }) => label === "Saved conversation")?.tokens, 4);
             } finally {
                 await runtime.closeAllSessionsWhenIdle?.();
                 resumedStore.close();
@@ -1254,6 +1258,15 @@ test("SessionRuntime displays saved settings without activating their Agent or w
             assertEquals(snapshot?.thinkingLevel, "medium");
             assertEquals(snapshot?.workflowContext?.routingIntent, "PLANNED_CHANGE");
             assertEquals(snapshot?.workflowContext?.complexity, "LOW");
+
+            const resumed = await runtime.resumeSession({
+                cwd: projectRoot,
+                sessionId: fixture.session.runwieldSessionId,
+            });
+            assert(resumed);
+            const resumedSnapshot = runtime.getSessionSnapshot(resumed.sessionId);
+            assertEquals(resumedSnapshot?.activeAgent, agentRegistry.ids.primary.IDEATOR);
+            assertEquals(resumedSnapshot?.activeModel, { model: "saved-model", provider: "test" });
         } finally {
             await handle.close();
             await fixture.cleanup();

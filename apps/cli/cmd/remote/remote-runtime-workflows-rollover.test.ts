@@ -188,6 +188,7 @@ for (const kind of ["execution", "semantic_repair"] as const) {
             const loaded = await resumed.read();
             assertEquals(loaded.ok, true, loaded.error);
             assertEquals(loaded.savedId, id);
+            assertEquals(loaded.replayedUserMessages, ["Predecessor request.", "Successor request."]);
             await resumed.send({ kind: "turn", text: "Resumed successor request." });
             const result = await resumed.read();
             assertEquals(result.ok, true, result.error);
