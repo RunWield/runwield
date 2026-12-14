@@ -57,8 +57,8 @@ ideate or inquire
   product.
 - **Projects are explicit trust boundaries.** Registration is the only grant of Project access, and each Project's
   data, Agent tools, and failures stay within that Project.
-- **One owner, one conversation across screens.** An open TUI or browser is a view of the Session. The owner continues
-  from any screen and sees the result on return. Browser, TUI, and ACP keep the same Session identity.
+- **One saved conversation across screens.** Users can reopen the same Session in the TUI, browser, or ACP
+  client. [TUI and phone continuity](#tui-and-phone-continuity) covers continuing work across screens.
 - **Familiar behavior across screens.** Session commands, Agent defaults, and override rules match the TUI. Browser
   conveniences such as dropdowns and an image picker make the same actions easier to reach. Changing Agents resets
   model and thinking choices to the selected Agent's settings.
@@ -71,8 +71,6 @@ ideate or inquire
   Local ACP clients also work without Workspace.
 - **Work continues without the browser.** Running work stops only at completion, cancellation, failure, or the next
   required human decision.
-- **Continuity is ordinary.** Opening, refreshing, or changing screens keeps the conversation and unsent drafts. TUI and
-  Workspace update automatically as the other saves work. Long histories and completed Plans accept follow-ups.
 - **One design system.** Workspace, Plan Review, Code Review, and related browser surfaces use the
   [RunWield Design System](../design-system.md).
 
@@ -178,8 +176,8 @@ runtime authority remains in [Core Session continuity](runwield-core-prd.md#sess
   a second authoritative store. With provider access unavailable, browse saved work and see its actual prerequisite.
 - Given an approved Plan saved for later, open it in desktop and browser; neither action starts execution. A stale
   review decision is refused by the same Core checks on both surfaces.
-- Given an idle TUI and desktop showing the same Session, continue from either; the other observes committed history
-  without becoming a second writer or replacing newer configuration.
+- A user leaves the TUI open and continues the same Session in the desktop app. Reloading the Session in the
+  TUI shows the saved conversation, including the work done in the app.
 - Given active work, close and reopen the desktop window and see its current progress. Explicit Quit and unexpected
   runtime exit preserve truthful saved state and never cause automatic replay of an uncertain action.
 - Install and update compatible desktop artifacts on macOS, Windows, and Linux without a development toolchain;
@@ -607,61 +605,40 @@ Session. Restored history raises no alerts. Delivery errors are diagnosable and 
 
 ### Browser Sessions
 
-**Scope and maturity:** Current. Whole-history virtualization and active-turn size limits are deferred.
+**Scope and maturity:** Current in the browser. [Desktop Workspace](#desktop-workspace) targets the same
+conversation features. [TUI and phone continuity](#tui-and-phone-continuity) covers access from multiple screens.
 
-**Requirement: A complete conversation timeline.** The owner creates, reopens, follows, and continues Sessions in
-Workspace with the same conversation, Agent, and model as the TUI. The timeline shows:
+**Requirement: Follow the conversation.** Users can create, reopen, and continue Sessions with the same
+conversation, Agent, and model as in the TUI. Saved and live entries appear once in chronological order.
+Users can follow Agent handoffs, tool results, questions, Plan review links and decisions, execution,
+validation, cancellation, and recovery.
+They can see usage and tell when the Agent is working, waiting for input, or finished.
 
-- user and Agent messages, with Agent identity and handoffs;
-- tool progress and structured output;
-- live human interactions while the owner process is active;
-- Plan review links and outcomes;
-- execution and validation progress;
-- cancellation, failure, and recovery;
-- usage and Session status where useful.
+Consecutive completed tool calls and Thinking appear in collapsible **Activity** groups between messages.
+An expanded group stays open as new activity arrives. Shared conversation rules follow
+[Core TUI conversation](runwield-core-prd.md#tui-conversation).
 
-Saved history and live events appear once, in chronological order. Activity groups hold consecutive completed tools and
-Thinking between messages. Opening Activity keeps it open as events arrive, and its toggle opens or closes the Thinking
-blocks; each Thinking block also toggles on its own. Shared conversation rules follow
-[Core TUI conversation](runwield-core-prd.md#tui-conversation) and
-[Session continuity](runwield-core-prd.md#session-continuity).
+**Requirement: Read workflow reports live and later.** Users can read decisions, review notes, checklists,
+and final outcomes during work and in saved history. Warnings and failures are easy to distinguish from
+ordinary activity and from each other.
 
-**Requirement: Workflow reports stay readable.** Every workflow tool appears as a prominent, fully expanded block whose
-report, decisions, review notes, checklist, and outcome stay readable live and in saved history. A finished block shows
-its final status. Workflow blocks have square corners, mint titles, and a mint left rail, distinct from blue user
-messages; failures are red. System notices use a mint stripe and tint; warnings and errors use amber and red.
+**Requirement: Choose the Project before composing.** Users can see and change the selected Project while
+the draft is empty. Each Project keeps its own draft and Agent and model defaults. Unsent text and images
+stay with the selected Project, even after a failed send. Once a Session starts, its Project stays fixed.
 
-**Requirement: Choose a Project before the first message.** New Session shows its Project above the composer. The New
-Session link uses the current enabled Project, then the Project last opened in this browser, then the first enabled
-Project. While the draft is empty and no create request is pending, the owner can choose another enabled Project; this
-opens that Project's New Session with its own draft and Agent and model defaults. Text, whitespace, an image, or a
-restored draft locks the choice. An explicit Project route stays explicit, and a retry after a network error stays with
-its original Project. After the Session is accepted, its Project is fixed.
+**Requirement: Preserve drafts and images.** Users can attach, paste, preview, and send images. Unsent text
+and images survive a refresh or failed send. If the selected model cannot accept an image, Workspace explains
+the problem and keeps the draft and previews.
 
-**Requirement: Drafts and images survive.** The owner attaches, pastes, views, and sends images, including while the
-same Session is open in the TUI. Unsent text and images survive a refresh and a failed send. An image the selected
-model or backend cannot accept is rejected before the request is accepted, with the draft and previews intact; after
-the owner fixes the model or image setup, one send is accepted.
+**Requirement: Control work from the composer.** When work is running and the user can stop it, the
+empty composer offers **Stop** as its primary action. Adding text or an image changes the primary action
+to **Send** for a new message or **Steer** to guide the running Agent. **Queue** is a separate choice
+for sending a follow-up later.
 
-**Requirement: A compact composer.** On desktop and phone, the unfocused composer is one row: the Agent mascot (per
-[Core's setting](runwield-core-prd.md#agent-mascots)), Attach, the Agent, provider, model, and Thinking summary, and the
-primary action. Focusing it reveals the full input and settings; moving focus between its controls keeps it open, and
-leaving collapses it with text, images, selections, and queued messages intact. The history position stays put during
-expansion. On phones, expanded settings show common selections without clipping, and the composer stays above the
-on-screen keyboard. While a stoppable Session runs, an empty composer's primary action is **Stop**; text or an image
-makes it **Send** or **Steer**. **Queue** is a separate action. When Core becomes busy, the end of the conversation
-shows the shared dots loader and "Thinking...", which pauses for owner input and clears when Core is idle; saved history
-shows no busy indicator. The composer's accessible name identifies a saved draft.
-
-**Requirement: Session context in a sidebar.** The Session sidebar shows the active Agent, provider and model, and
-Thinking at the top, following the active Session state. When `plan_written` attaches a new Plan, the sidebar follows it
-at once and selects the Workflow tab once; progress keeps updating through execution and review. Workflow content uses
-the Workflow tab as its heading and the sidebar as its scroll area, with an active stripe on the current step. At 900px
-and narrower, the sidebar starts hidden and the owner can open it; the desktop preference returns when the window
-widens. On a phone, the open sidebar fills the height below the header, its tabs and close control stay reachable,
-arrow keys and Home and End move between tabs, keyboard focus stays inside the sidebar, and the covered conversation
-returns in place on close. A queued configuration change shows as queued until it applies. The toggle keeps
-its position, and the header keeps its height.
+**Requirement: See the current Session context.** Users can see the active Agent, provider, model, and
+Thinking setting, and tell which changes are pending. When the Session gains a Plan, Workspace shows it
+automatically and tracks progress through execution and review. Users can navigate with a keyboard and use
+the composer and Session controls on a phone without losing their draft or place in the conversation.
 
 **Requirement: Commands match the TUI.** Browser command controls use the shared command catalog with the same Agent
 defaults and override rules. Workspace offers navigation commands and leaves out TUI process controls (`/theme`,
@@ -694,19 +671,14 @@ universal process-memory limit; memory use of live observation remains a targete
 
 **Acceptance scenarios:**
 
-- From New Session, the owner sees the Project above the composer on desktop and phone; with an empty draft, choosing
-  another enabled Project loads its draft and settings. Typing locks the choice, and clearing the draft unlocks it.
-- Given a failed Project read, the selector offers Retry; with no Projects, it links to Projects.
-- Given a typed message and images, the draft and previews survive a failed send and a refresh.
-- Given an attachment the backend cannot accept, the request is rejected with the draft intact, for new and resumed
-  Sessions.
-- Given a running Session and an empty composer, the primary action stops the work; typing turns it into Send or Steer.
+- A user expands Activity to inspect a tool result. More results arrive, and the group stays open.
+- While the Agent works, a user adds an image to an empty composer. The primary action changes from Stop
+  to Steer. The user can still queue the image for a follow-up instead.
+- A user starts a draft on a phone, closes the keyboard, and refreshes. The draft and image previews
+  are still available in the original Project.
 - Given an active model turn or an unanswered browser question, stopping the Workspace server cancels the wait and
   settles accepted work before it closes the coordination store.
-- Given a phone, the composer stays visible above the keyboard and the draft and history position survive closing it.
-- Given a Session switched from Ideator to Planner, the sidebar follows the new Plan as `plan_written` attaches it,
-  without a reload, on local and attached browsers.
-- Given a finished workflow tool, its full report stays readable and its block shows the final status.
+- A user starts with Ideator and moves to Planner. The new Plan and its progress appear without a reload.
 - Given an idle Session, Archive removes its row at once; given a busy Session, Confirm stops and settles the work
   first, and Cancel leaves it running.
 - Given a confirmed Archive while the observed turn finishes, Workspace recognizes its saved settlement and archives
@@ -806,37 +778,31 @@ Callout authoring is owned by [Core Plan authoring](runwield-core-prd.md#plan-au
 
 ### TUI and phone continuity
 
-**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) removes the automatic
-cross-surface refresh promise and permits independent concurrent work against one Session. The journey below remains
-the existing baseline until implementation reconciles it with that proposal.
+**Scope and maturity:** [Core Session continuity](runwield-core-prd.md#session-continuity) describes current
+behavior. Independent concurrent work is a target under
+[Simple Sessions and Permissive Reconnection](simple-sessions-prd.md#warning-only-session-concurrency).
 
-**Scope and maturity:** Current required journey. The shared authority is
-[Core Session continuity](runwield-core-prd.md#session-continuity); these are its browser and phone journeys.
+**Requirement: Continue a saved conversation.** Users can leave the TUI open and continue the same Session
+from a paired phone, or go the other way. Reopening or refreshing the Session shows saved history. Users
+can follow up on long conversations and completed Plans without loading every older message first.
 
-**Requirement: Change screens without losing input or duplicating work.**
+**Requirement: Stay connected to running work.** Users can follow live progress, answer a question, or
+steer the running Agent from either screen. Switching screens or refreshing preserves drafts and lets work
+continue without repeating a request. If a failure interrupts work, users keep their input and see what
+they can do next.
 
-- As the owner, I start a conversation in the TUI, leave it open, and send the next message from my phone when the
-  Agent is ready for input.
-- When I return to the TUI, it shows the messages and results from my phone. The same holds from Workspace back to the
-  TUI.
-- I read the conversation while work runs. Changing screens or refreshing keeps the work running, submits each request
-  once, and keeps my draft.
-- I answer an Agent question from my phone and the same work continues. If the process that asked has stopped, the UI
-  says the question needs a retry and keeps the conversation.
-- I continue a long conversation without loading every older message. Completed work stays open for follow-up.
-- I steer the running Agent from either screen and see the message and its response in the same conversation.
-- While work runs, I see what is happening and what I can do next. Another open screen never blocks me or asks me to
-  recover the Session.
-- If a real failure interrupts the Session, I keep my input and receive a concrete next action.
+**Target: Work independently in the same Session.** Users can start independent work in the browser,
+desktop app, or TUI while the same Session is open or running elsewhere. If RunWield already knows the
+Session is busy, it warns the user and proceeds without waiting for confirmation or for other work to finish.
+Users can start work from an older view without refreshing. Idle screens do not check for updates from
+other screens in the background.
 
 **Acceptance scenarios:**
 
-- Given an idle TUI left open, when the owner continues from a paired phone, the same conversation advances and appears
-  in the TUI on return.
-- Given a long history or a completed Plan, a follow-up from either screen proceeds directly.
-- When the browser disconnects during work, work continues; reconnecting shows saved progress and keeps the draft.
-- When the process behind a live question has stopped, the owner sees that it needs a retry, with no dead control or
-  invented answer.
+- A user sends a message from a phone while the TUI stays open. Reopening the Session in the TUI shows
+  the saved message and reply.
+- A user reconnects after losing the network during a task. They can see saved progress and resume their draft.
+- If the Agent that asked a question has stopped, Workspace explains that the user needs to retry.
 
 ### Browser Plan review and workflow
 
@@ -1001,8 +967,8 @@ This cross-capability journey shows that the capabilities work together. One tru
 5. Run live Sessions in two Projects at once, each with its own Session, tool, interaction, and workflow state.
 6. Start work in Workspace, disconnect the browser, and reconnect to the saved conversation and current progress with
    the request submitted once and the draft intact.
-7. Start a Session in the TUI, leave it open, send the next message from a phone, and return to the updated TUI; then
-   the reverse, including a long conversation and a follow-up after a completed Plan.
+7. Leave the TUI open, continue the Session from a phone, then reload the saved conversation in the TUI.
+   Repeat in the other direction with a long conversation and a follow-up after a completed Plan.
 8. Change a Plan after opening its review and see the update before approval is accepted.
 9. Complete a bounded FEATURE through planning, Plan Review, **Approve & Run**, execution, Workflow Validation, and
    Work Record visibility from Workspace.
@@ -1051,7 +1017,6 @@ This cross-capability journey shows that the capabilities work together. One tru
 - A raw WebTUI as the main Session experience.
 - Blind workflow replay after a crash, or repeating unfinished work whose outcome is unknown.
 - Separate hosted execution environments per Project.
-- Identical token-by-token animation on every open screen; each screen updates as work is saved.
 - Replacing Shared Plan capability links with Workspace device identity.
 
 ## References
