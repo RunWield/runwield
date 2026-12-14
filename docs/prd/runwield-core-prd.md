@@ -333,13 +333,10 @@ return, they can continue editing the draft Epic without restarting any child’
 `/plan-review` returns to the open review. In an idle Session, it reopens the most recently presented Plan
 for a new decision or explains why the Plan is unavailable.
 
-**Requirement: Settle embedded Plan Questions on approval.** Browser approval replaces each valid `wld-question`
-block in the reviewed Plan with its question and answer in place. An owner answer is marked “answered in review”. An
-unanswered question uses its recommended default, marked “recommended; not answered in review”. Without a default, it
-records “Not answered. Engineer decides.” This happens before the approved Plan is saved, for both approval actions.
-Feedback leaves question blocks available for the planning conversation. Invalid blocks stay unchanged. The bundled
-Agents do not write these blocks; local Planner instructions can opt in. Sequence approval applies the same settlement
-rules to each reviewed document, including child Plans.
+**Requirement: Record Plan Questions at approval.** When a user approves a Plan in the browser, RunWield
+records each answer beside its question. For an unanswered question, RunWield labels the answer as a
+recommended default. If there is no default, the Plan says the question remains unanswered and Engineer
+will decide. The same rules apply to every Plan in a Sequence.
 
 ### Plan authoring and external adoption
 

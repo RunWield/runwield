@@ -943,119 +943,53 @@ the existing baseline until implementation reconciles it with that proposal.
 
 ### Browser Plan review and workflow
 
-**Home-store acceptance:** Ordinary local review reads and edits the same canonical documents as CLI and Connect. Each request revalidates ownership and revision; body saves preserve Core metadata and stale saves retain the user’s draft. An unrelated Project cannot inherit a previous request’s authority.
+**Scope and maturity:** Current. [Core Plan review](runwield-core-prd.md#plan-review) defines approval choices.
+[Plan lifecycle](runwield-core-prd.md#plan-lifecycle) and [Code Review](runwield-core-prd.md#code-review-gate)
+define what happens after a decision.
 
-**Scope and maturity:** Current. Shared rules come from [Core Plan review](runwield-core-prd.md#plan-review),
-[Plan lifecycle](runwield-core-prd.md#plan-lifecycle), and
-[execution, validation, and recovery](runwield-core-prd.md#execution-validation-and-recovery).
+**Requirement: Review the work on screen.** Each browser tab keeps its own Project and review. A decision
+applies only to the work shown in that tab. If changes require a fresh decision, Workspace preserves the
+user’s draft and asks them to review the changes. Refresh shows the latest Plan, the full Sequence, or the
+current code changes. Approval to run applies only to the originating Session.
 
-**Requirement: Review the current Plan and keep explicit execution choices.** From Workspace, the owner reviews, gives
-feedback, approves for later, or approves and runs the current Plan:
+After a final decision, Workspace returns the user to the originating Session. If Workspace cannot confirm
+the decision, the review stays open. After reconnecting, the user can see whether RunWield accepted it.
 
-- **Approve & Run** approves the Plan and authorizes the current Session to proceed through readiness, execution, and
-  Workflow Validation.
-- **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
+**Requirement: Review on any screen.** Users can read, navigate, annotate, and approve work on a phone or
+desktop. They can inspect Plan metadata and edit the full Markdown. Code Review remembers the user’s choice
+of split or unified view in that browser.
 
-Only Approve & Run authorizes execution, and only for the current Session; approval gives no other Session permission
-to run the Plan. Refreshing a live Plan review loads the current saved text from the checkout or store that owns the
-review. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
-original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
-the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
-for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its
-decision can be accepted. When the reply to a live Plan decision is interrupted, retrying the same decision from the
-open tab reuses the request ID. A changed decision or displayed revision starts a new request. A review request that
-supplies an approval value must use a boolean. Malformed values leave the Plan and live review unchanged. Feedback
-and review chat may omit approval.
+**Requirement: Open the right files.** Links in a Plan or Sequence open the documents for the selected Plan
+and revision. If a document has changed, the user can refresh the review. Plan and Code Review only open
+files within the reviewed Project. Opening a file leaves its contents and permissions unchanged.
 
-**Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
-layout: their own toolbar, Contents or Files on the left, and Annotations or chat on the right. Left sidebars use square
-underline tabs (Contents and Versions; Files and Changes). The right sidebar header holds its Annotations and chat tabs
-and the collapse control in one row. After a successful decision in Workspace (approval for later, approval to run or
-decompose, or no-chat Code Review feedback), the owner returns to the originating Session in the same tab. Plan review
-and Code Review chat stay on the review page. A failed decision keeps the review open. Standalone reviews keep their
-close-tab or auto-close behavior after a final decision.
+**Requirement: Discuss changes in the review.** During Plan review and validation-time Code Review, users can
+ask questions, edit annotations, and choose which notes, answers, attachments, and suggested edits to share.
+Unsent feedback stays available. Users can still submit feedback when chat is unavailable.
 
-**Requirement: Review layouts fit the screen and the owner's preferences.** Code Review remembers the owner's last Split
-or Unified view in this browser. Both layouts and Guided Review wrap long lines. Validation-time Code Review opens
-with chat when available; no-chat review starts with the right sidebar collapsed and opens it at the first annotation.
-A later manual collapse holds until an explicit question submission reopens Plan review on Planner. Plan review selects
-chat when the sidebar opens.
-At 980px and narrower, Files in Code Review, and Contents and Annotations in Plan Review, start collapsed; each opens from the toolbar, fills the
-workbench below the header, and opening one closes the other. The compact Plan Review header keeps the title, approval,
-and the View, Edit, and Changes controls, with execution and annotation tools in menus. On a phone, the Plan fits the
-screen with its actions reachable, and the Code Review diff stays readable below its file list.
+Replies and revisions appear in the same conversation. Users can follow repairs and checks without losing
+their place in Code Review. The updated diff appears in the review, and Workspace identifies any guidance
+that describes an earlier version.
 
-**Requirement: Plan content comes before front matter.** Plan Review uses Wide when no valid width preference is saved.
-Saved width choices remain available in standalone review; Workspace review uses the full document width. View mode
-starts with the front matter card hidden. Show front matter reveals it, and Hide front matter hides it again. Edit mode
-keeps the full Markdown, including editable front matter, regardless of the card's visibility. On phones, document
-actions sit above the title, not beside its first lines.
+**Requirement: Warn about discussion after the last revision.** If the conversation continued without a Plan
+revision, Workspace warns the user before approval. They can ask Planner or Architect to update the Plan,
+approve the current text, or keep reviewing.
 
-**Requirement: Plan-relative links.** Plan Review resolves relative document links from the reviewed Plan's directory,
-including nested child Plans and each Sequence tab. In a live Sequence review, a tab's context link reopens the
-Markdown shown in that tab, and links to its saved companion documents use the same Plan and revision. If the
-saved Plan changed, the owner can refresh the review and reopen its companions. This applies in Workspace and
-standalone Plan Review. Project-root source references remain project-root references, and linked-file reads stay
-inside the reviewed Project.
+**Requirement: Answer Plan Questions in context.** Users can answer questions where they appear in the Plan.
+Recommendations are visible and remain unselected until the user chooses them. Users can send answers across
+a Sequence together without sending other drafts. Answers survive a refresh of the same revision.
 
-**Requirement: Contained working-file reads.** Code Review validates the OS-resolved path of the opened file before
-reading response bytes from that same file object. A concurrent directory replacement cannot redirect the read outside
-the Project. If the host cannot verify the opened object's containment, it refuses the read. Reads do not modify files
-or change access controls.
+Before approval, Workspace shows any unanswered questions and the defaults that would apply. Users can go
+back to answer them or confirm approval under [Core’s Plan Question rules](runwield-core-prd.md#plan-review).
 
-**Requirement: Chat in the review.** Plan review and validation-time Code Review select chat by default and use the
-shared Review Queue. All available context types are included automatically: Plan annotations, file annotations,
-images, direct edits, and question answers; Code Review annotations, attachments, and edit suggestions. Each type shows
-its count and an X. X excludes that type from the next send without deleting its items. Send and its keyboard shortcut
-accept a message, included queued context, or both. Sent items leave the queue; excluded items remain and return to
-included after a send. Working or unavailable chats stay disabled.
+**Acceptance scenarios:**
 
-The Annotations pane lists and edits notes. With chat available, these surfaces have no Send Annotations, feedback
-decision, or attach-to-chat button; chat Send does not close the review. Without chat, the existing feedback button
-remains. Standalone Code Review (`wld review`) is unchanged.
-
-Planner and Architect can reply without revising under [Core Plan review](runwield-core-prd.md#plan-review). In Code
-Review, Engineer can reply, edit code, or both under [Core's patch identity rule](runwield-core-prd.md#code-review-gate).
-The same review and conversation stay open across turns.
-
-**Requirement: Warn before approving conversation without a revision.** If an owner turn completed after the latest
-Plan revision in this review, Approve & Run, Approve for Later, or Approve & Slice shows three choices:
-
-- **Ask Planner (or Architect) to update the Plan** sends a fixed request to record the conversation in the Plan.
-- **Approve as is** continues to the existing open-questions confirmation and approval.
-- **Cancel** keeps the review open.
-
-The warning does not appear when the latest turn produced a revision. Queued input still goes with approval.
-
-**Requirement: Answer Plan Questions in place.** A valid `wld-question` fence appears as one question card in its Plan
-section, with Yes/No, text, or multiple-choice controls. Multiple choice includes Other with free text. The form marks
-the recommended answer but does not select it for the owner. Invalid blocks remain readable code with a parse-error
-note. Answers survive a reload of the same Plan revision; answers for removed question ids are dropped after revision.
-
-Answers queue automatically under their own type. Every available question submit button shows the same pending count:
-**Submit Answer** for one, **Submit 2 Answers** for two, **Submit 3 Answers** for three, and so on. Blank text, blank Other,
-unanswered questions, and unchanged sent values do not count; No does. Clicking any button sends all answered, unsent
-questions in one conversation turn under “Question answers”, including answers excluded from normal chat. Sequence
-reviews collect answers across all tabs with each Plan's identity intact. Composer text and other queued items remain
-unsent and intact.
-
-Starting submission opens the right sidebar on Planner before waiting, including after manual collapse or viewing
-Annotations; on compact screens it closes Contents. Planner's working and error states remain visible. Accepted values
-show **Answer sent** and are omitted from later chat sends. While the Agent works, question submit buttons are disabled.
-Edits and new answers entered during that turn stay queued; failed submissions preserve all unsent answers for retry.
-Editing a sent answer queues its new value, while chosen answers remain available for approval.
-
-Before approval, open questions still trigger the existing confirmation with their count and recommended answers.
-Cancel keeps review open. Approval follows [Core's question resolution rules](runwield-core-prd.md#plan-review). A
-no-chat fallback includes answers in Send Annotations. No bundled Agent writes question blocks; local Planner
-instructions can opt in.
-
-**Requirement: Repair code inside the open review.** A Code Review turn keeps the same review screen and conversation.
-A Git-backed reply-only turn reopens with the same diff and no CI rerun. A changed patch keeps the screen through repair
-and the required CI rerun; automatic AI review does not resume. The Agent's reply and the current changes appear in place,
-with chat history, the selected file, diff collapse choices, the Guided Review or diff mode, and collapsed guide
-sections intact. Guide prose from an earlier revision is marked as such until it is regenerated. Long turns keep their
-live updates; waiting for a reply or refreshed review has no fixed send deadline.
+- A user discusses a scope change and chooses to approve the unchanged Plan. Workspace still asks them to
+  confirm any unanswered questions before approval.
+- Two children in a Sequence have validation documents with the same name. Each link opens the correct child’s
+  document. A link outside the Project opens no file.
+- A user answers questions on a phone and sends the answers together. Each answer stays with its Plan, and
+  the user’s unfinished chat message remains available.
 
 **Requirement: One Plan-centered workflow surface.** Once a Plan exists, its Plan home brings together:
 
@@ -1104,87 +1038,8 @@ receipts. A failed Work Record keeps the delivery confirmation and offers **Retr
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
 
-**Requirement: Recover a submitted Plan review.** Workspace acknowledges the individual or Sequence decision after
-the Plan owner records it. An answer belongs to the original Project, Session, Plan, displayed version, and review
-operation. After reconnecting, Workspace can recover the accepted answer even if the Session died before replying.
-The original Session resumes the workflow from that decision. If the attempt already started, it continues the same
-attempt. Approve for Later leaves the Plan ready for a separate Run action. When the owner cannot verify acceptance,
-Workspace preserves the draft and shows the current review.
-
 **Acceptance scenarios:**
 
-- Given a Plan Review with no saved width choice, it opens Wide and its front matter card is hidden. Show front matter
-  reveals the card; Hide front matter removes it without changing the Plan.
-- Given hidden front matter, Edit still shows its YAML. After the owner changes a field and saves, Show front matter
-  shows the changed value.
-- Given a saved Compact or Default width, standalone Plan Review keeps that choice.
-- Given a Plan with no front matter, View has no front matter toggle.
-- Given a Plan with a Plan Question in a section, the owner answers it there and reloads; the same answer is restored.
-- Given annotations and question answers, chat is selected and each type has an included queue chip. X on annotations
-  excludes only those notes from the next send and keeps them on the Plan; answers still go to the Agent.
-- Given included queue items and no typed message, Send works. After a send, sent items leave the queue and excluded
-  items remain, included for the next send.
-- Given one, two, or three pending answers, every available question submit button shows Submit Answer, Submit 2
-  Answers, or Submit 3 Answers. A No answer counts; blank text and blank Other do not.
-- Given answers in several blocks or Sequence tabs, clicking any question submit button sends them together once,
-  preserving each Plan's identity. Composer text and other queued context remain intact, even when answers were excluded
-  from normal chat. Accepted values show Answer sent and are omitted from the next chat send.
-- Given a collapsed right sidebar or Annotations selected, question submission opens Planner and shows working status
-  immediately. On a phone, it closes Contents. A second click while busy cannot start another turn; edits and new
-  answers made during work remain queued after completion. A failed request displays its error and preserves the batch
-  for retry.
-- Given chat is available, the Annotations pane has no send or attach-to-chat button. Without chat, Send Annotations
-  remains available.
-- Given a reply-only turn after the latest revision, each applicable approval action offers Ask the Agent to update,
-  Approve as is, and Cancel. Ask sends the update request; Cancel keeps review open; Approve as is continues to the
-  open-questions confirmation. A revision turn clears the warning.
-- Given an Agent error or canceled turn, the error appears and the same review becomes available again. Canceling the
-  review itself does not reopen it.
-- Given question-answer feedback, Planner can record the decision in the affected section, remove the answered block,
-  and present the revised Plan in the same review loop. Answers for removed ids no longer appear in the draft.
-- Given an open question, either approval action warns with the count. Cancel keeps review open; confirmation saves
-  the resolved Plan under Core's approval rules.
-
-- Given a Workspace Plan review, chat replies and revisions stay on the page. Approval returns to its Session in the
-  same tab. Code Review chat stays on the page; approval or no-chat feedback returns to its Session. A failed decision
-  stays in review.
-- Given standalone Plan Review tabs open for different Projects, each tab loads and reloads its own Plan. Approving
-  either Plan leaves the other Plan's status unchanged and its review available.
-- Given two Sequence tabs with a `context.md` and `validation.md` of their own, each link opens the selected Plan's
-  document. If the selected Plan changes while the review is open, its context link still shows the displayed
-  Markdown and its validation link asks for a refresh. After refresh, reopening the link shows that Plan's saved
-  validation.
-- Given a live Plan review that requires recovery to verify its saved source, Workspace shows the recovery reason and
-  offers to reload the same review. The Session continues waiting. Repeating the same submission returns the original
-  recovery outcome, and a fresh submission can proceed when Workspace can verify the saved source again.
-- Given the managed owner saved a review decision before the connection dropped and the live interaction has ended,
-  repeating the same answer returns the original acknowledgement, even if the Plan has since advanced.
-- Given the reviewed revision or any answer content differs, or the saved operation lacks evidence of the exact committed
-  answer, Workspace asks the user to reopen review and leaves the Plans as saved.
-- Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
-  the current diff. An earlier tab cannot approve the changed diff.
-- Given a child Plan in `docs/plans/external-plan-store/` with a `../external-plan-store.md` link, Plan Review opens
-  `docs/plans/external-plan-store.md` in standalone and Workspace review without changing the pending review.
-- Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.
-- Given concurrent directory changes during a working-file read, Code Review returns only contained content or refuses
-  the read; outside files stay unchanged.
-- Given a Plan changed since the review opened, approval shows the changed content first.
-- Given the same approval click delivered twice, the action runs once; Approve for Later starts no execution.
-- Given a live review receives a nonboolean approval value, the request fails without changing the Plan or consuming the
-  review; a subsequent valid decision still succeeds.
-- Given a saved Epic in review, two message-and-reply rounds with Architect stay on the page, and explicit review
-  actions still decide the review.
-- Given Unified selected, a reload keeps Unified with Annotations closed; the first note opens Annotations and a later
-  manual collapse holds.
-- Given a narrow screen, Files starts closed, its toolbar button opens it, and long lines wrap in Split and Unified.
-- Given validation-time Code Review with chat, chat is the default view. Annotations, attachments, and edit suggestions
-  appear in the Review Queue included by default. No attach-to-chat or feedback-decision button appears.
-- Given X excludes Code Review annotations, the next Send omits those notes without deleting them. Other included types
-  still go to Engineer; excluded notes are included again for the next send.
-- Given a Git-backed Code Review question and no patch change, the reply appears with the same diff, viewed files,
-  collapse choices, guide state, and chat history, without CI progress or navigation away from review.
-- Given a completed patch change in Code Review, CI runs and the reply and fresh diff arrive in the same conversation,
-  with the selected file, collapse choices, and guide state intact. AI review is skipped.
 - Given an idle Plan approved for later, Review Plan opens a live review; Approve & Run starts execution in that
   Session.
 - Given an approved Plan with no Session, Review Plan creates one review Session; repeated requests reuse it.

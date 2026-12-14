@@ -47,7 +47,7 @@ Non-goals:
 - **Live surfaces.** The surface does not change while the user works with it, and the Agent does not take part until
   the user submits. Deferred; see Delivery.
 - **Custom components.** Agents use only a subset of the A2UI Basic Catalog. No RunWield-only components.
-- **Plan Questions** (`wld-question` blocks in Plans) do not change.
+- [Plan Questions](runwield-core-prd.md#plan-review) stay unchanged.
 - **Agent-side surface detection.** The Agent is not told which surface the user is on.
 
 ## Why Are We Building It?
