@@ -72,10 +72,10 @@ The Agent writes one surface-neutral question. Each surface draws it at its own 
 
 | Agent composes           | Workspace            | TUI                               | ACP form               | ACP chat / Telegram          |
 | ------------------------ | -------------------- | --------------------------------- | ---------------------- | ---------------------------- |
-| Option cards with images | Cards with images    | Bordered list, image placeholders | Enum with descriptions | Numbered list with links     |
+| Option cards with images | Cards with images    | Choices with image descriptions   | Enum with descriptions | Numbered list with links     |
 | Slider 1–10              | Slider               | Slider or number prompt           | Number with min/max    | "Type a number from 1 to 10" |
 | Date                     | Date picker          | Date field                        | Date field             | Typed date                   |
-| Several related fields   | One card with fields | One bordered form                 | One flat form          | One prompt per field         |
+| Several related fields   | One card with fields | One form                          | One flat form          | One prompt per field         |
 
 The user submits once. The tool returns one answer object, the same on every surface.
 
@@ -90,19 +90,6 @@ Video, AudioPlayer, Icon, Tabs and Modal are left out. A one-shot question rarel
 
 The three current types stay as **shorthand**. The tool expands them into a one-input surface, so a yes/no question still
 costs about 50 tokens and uses the same rendering path.
-
-### Terminal rendering reference
-
-[`charmbracelet/a2tea`](https://github.com/charmbracelet/a2tea) (Go, Bubble Tea) renders the full Basic Catalog in a
-terminal, and [`muncus/a2term`](https://github.com/muncus/a2term) builds a client on it. They show the TUI can draw rich
-surfaces without looking awkward. Patterns to adopt (inspiration, not dependencies; the RunWield TUI is TypeScript on
-pi-tui):
-
-- monochrome chrome (borders, bold, faint, reverse-video focus), so the host theme wins;
-- the renderer is an embedded component; the host owns focus and exit;
-- Tab / Shift+Tab move between controls; Enter activates or submits;
-- media draws as a one-line placeholder with its alt text;
-- a large surface may get its own pane beside the chat, so it does not flood the transcript.
 
 ## Capability Requirements
 
@@ -141,7 +128,8 @@ not the full catalog JSON Schema (about 7k tokens). The target is about 2k token
 
 **Requirement: Each surface draws the richest version it supports.** The Workspace and the TUI draw the composed layout
 and inputs natively. An ACP client with form support gets a flat form of the inputs. An ACP client without forms, and
-Telegram, get the inputs as typed prompts.
+Telegram, get the inputs as typed prompts. A terminal user can navigate, answer, and submit the whole question
+with the keyboard.
 
 **Requirement: Same answer on every surface.** An answer from any surface has the same shape and passes the same
 validation.
@@ -155,8 +143,8 @@ surface, that surface draws the same question at its own level.
 **Acceptance scenarios:**
 
 - Given a surface with option cards that have images, when it is answered in the Workspace, then the cards show images;
-  when the same surface is answered in the TUI, then the user sees a bordered list with image placeholders and can pick
-  with the keyboard.
+  when the same surface is answered in the TUI, then the user can identify the choices from their descriptions, choose one,
+  and submit it with the keyboard.
 - Given a surface with a Slider and a ChoicePicker, when it reaches a no-form ACP client, then the user gets one typed
   prompt per input, in order, and the Agent gets the same answer shape as in the Workspace.
 - Given a surface pending in the TUI, when the user opens the Session in the Workspace, then the Workspace shows the
@@ -236,8 +224,6 @@ Plans.
 
 - **Workspace renderer:** official `@a2ui/react` or a RunWield renderer? Resolved in planning, after checking the open
   issues. Affects delivery, not scope.
-- **Large surfaces in the TUI:** inline in the transcript or in a separate pane? Resolved with a prototype during
-  planning.
 
 ## Proposed Domain Language
 
