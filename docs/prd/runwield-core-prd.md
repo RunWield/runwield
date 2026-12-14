@@ -14,7 +14,7 @@ complete.
 
 **RunWield Core** is an opinionated, local-first coding harness for AI-partnered software planning and execution. It
 replaces "chat-and-hope" AI with Plan-by-Default work: requests go to specialized Agents, project and Session context
-persist, implementation work is validated, and durable Plan artifacts stay in the repository.
+persist, RunWield validates the work, and Plans stay available across branches and worktrees.
 
 Core is the free local engine behind the broader RunWield product:
 
@@ -436,235 +436,70 @@ stays light, terminal animations pause during human input, and the decision cont
 
 ### Plan authoring and external adoption
 
-**Scope and maturity:** Current baseline. The
+**Scope and maturity:** Current for Plans in the Plan Store. The same access for unfinished work imported
+from older versions is a target. The
 [Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption) describes the mechanics.
 
-**Requirement: Read the saved revision before submitting edits.** A planning Agent can use
-`plan_written` with `readForRevision` to read the current prose and exact write token for a Plan in the canonical
-Plan store without opening review.
+**Requirement: One current version of each Plan.** The Project’s Plan Store keeps Plans outside the repository.
+Users see the same Plans, edits, and status in every Session and interface, regardless of branch or worktree.
+Agents can read a Plan without opening review.
 
-**Acceptance: Protect concurrent edits.** Given a canonical Plan that changes after the Agent reads its revision,
-RunWield rejects an edit submitted with the earlier token, preserves the saved prose, and asks the Agent to read
-the current revision before retrying.
+**Requirement: The user owns the Plan body.** Users can edit Plan prose with their preferred tools. A formatting
+change keeps an approved Plan approved. Changing what an approved or ready Plan asks someone to build reopens review.
+In either case, the Plan keeps its identity and history.
 
-**Requirement: The user owns the Plan body.** Users edit Plan prose with any tool, at any time, in any style. RunWield
-owns the lifecycle metadata and keeps the user's current body intact through metadata repair, failed transitions, and
-rollback. A document save retains its assigned Plan identity and durable workflow decisions. Saving content protects edits made since that content was opened. Changes to the intended work follow normal
-Plan review.
+**Acceptance: See saved edits across Sessions.** A user saves an edit in Workspace and opens the Plan from
+another worktree on a different branch. They see the latest text and status without a Git commit or merge.
 
-**Acceptance: Material edits reopen review.** A material change to an approved or ready Plan saves the new prose
-and reopens review in one operation. Formatting-only edits preserve approval. Workspace and agent writes reject
-an archived Plan or a stale revision and keep its current bytes. An action selected before a rename or archive must
-reload the Plan before acting.
+**Acceptance: Protect a changed Plan.** If a Plan changes after a user opens it in Workspace or an Agent reads it,
+a stale edit cannot overwrite it. The user or Agent must read the latest text first. Archived Plans reject edits.
+After a rename or archive, users must reopen the Plan before acting on it.
 
-**Requirement: Canonical packages keep metadata beside editable documents.** Local and manual-SSH Project operations persist one ID-addressed package in home storage, with versioned
-`plan.wld.json`, required `context.md` and `validation.md`, and optional QA and integration resources. Document hashes
-and metadata revisions are independent: changing either cannot overwrite or unnecessarily stale the other. Markdown,
-including YAML-looking prose, cannot assign identity or workflow state. Rename preserves identity, references and
-ID-based relationships; archive visibility does not archive children. Strict passive reads distinguish missing,
-damaged, unsafe and pending packages while keeping healthy packages available.
-Creation and rename reject a destination whose existing directory spelling differs from the requested name on the
-store's filesystem, preserving readable packages and the existing namespace.
+**Requirement: Keep Plans accessible through renames and archives.** Renaming a Plan preserves its links, children,
+and dependencies. Archiving an Epic leaves its children in their current state. If one Plan is damaged, users can
+still open the others. If their personal Plans are unavailable, RunWield explains the problem without silently
+opening a repository copy.
 
-Local and manual-SSH discovery and selected workflows use this personal home store. Checkout Plans are explicit
-import sources or optional delivery copies; absence, damage or denial of home storage never selects a checkout copy.
-`wld plans import <file-or-folder>` and explicit Markdown path loading preserve source bytes and import selected
-artifacts. Name lookup never adopts a checkout document. New planning uses Markdown documents and typed definition
-fields through `plan_written`; Core owns protected metadata. Managed remote launch selects the initiating laptop's
-home-only Project store through the same public owner. Service loss cannot select an execution account's personal store.
+**Requirement: Use personal Plans with a remote Project.** A developer connects through `wld remote` to a Project
+they’ve never cloned onto their laptop. They can write and review a Plan from the laptop, execute it against the
+remote Project, and publish to the chosen target there. Their Plan and searchable Work Record stay with their
+laptop account. Users can read their saved Plans on the laptop while the remote host is offline.
 
-**Acceptance: Linux login homes.** A physical login home and a symlink to a directory owned by the account select
-the same personal store and locks when they reach the same directory. If the home is retargeted while an operation
-is running, the operation stops and the replacement stays untouched. A symlink inside the store cannot redirect
-writes. These rules apply to manual SSH and to execution state on a managed SSH host.
+**Acceptance: Resume remote execution after a disconnect.** After a disconnect, the user can resume the same execution
+when RunWield confirms the account, Project, repository, and execution attempt match. If any differ, RunWield leaves
+the saved work on both machines untouched.
 
-**Requirement: Managed Plans retain laptop authority.** A remote-only Project needs no laptop checkout or source sync.
-Trusted startup binds the remote Project and repository to the laptop account. Personal Plan documents, controllers,
-native locks, collaboration capabilities and canonical Work Records use that owner. Git registries, worktrees, repair
-state and publication journals use the remote account home. Passive discovery creates neither registration nor runtime.
+**Acceptance: Retry a Plan save over SSH.** A user saves a Plan over SSH and loses the connection before seeing
+confirmation. After reconnecting, they can retry and learn whether the original save succeeded. The retry creates
+no duplicate Plan and preserves any edits, rename, or archive that happened in the meantime.
 
-**Acceptance: Managed authoring and delivery.** Given a trusted managed connection and no laptop source checkout,
-authoring, browser review and execution use one laptop Plan identity. Publishing changes only the execution repository
-and configured target. Canonical records and searches use the laptop store; the remote checkout gains no personal
-package or `.wld/internal/` fallback.
+**Requirement: Protect independent edits.** When an edit affects both a Plan and source files, RunWield protects
+independent changes and reports any conflict it cannot resolve safely.
 
-**Acceptance: Managed disconnect and reconnect.** A passive read keeps registration and runtime unchanged. If the
-host disconnects during a read, the original store handle rejects that read and later requests. Opening the Project
-store after reconnect resolves its canonical laptop owner. A write that committed before its response was lost
-can recover the same outcome under its retained operation ID. A saved execution can resume after reconnect when
-the personal owner, Project, repository, and attempt still match. A different owner or repository leaves both
-stores untouched.
+**Requirement: Import selected Plans.** Users can import Markdown files or folders without changing the originals.
+Existing RunWield Plans keep their history, relationships, Tickets, and progress. Other Markdown documents become
+drafts. Repeating an import preserves subsequent edits and avoids duplicates. RunWield lists any files it skipped,
+explains why, and tells the user how to proceed.
 
-**Acceptance: Author a Plan over SSH.** A create request carries the proposed Plan and a retry ID. The personal
-Plan store assigns the Plan ID and returns that same ID if the request is replayed after a lost response. A revision
-names the existing Plan ID and the revision the author edited. A fresh stale revision leaves the Plan untouched.
-Both local and managed `create` and `revise` return the document they committed, including its name, body, metadata
-and revision. If a reply is lost and another writer edits, renames or archives the Plan, replaying a new managed
-write returns its original document and preserves the later change. Historical receipts that contain only an ID and
-revision keep their existing replay behavior. Requests saved by an older client finish with their recorded operation
-and Plan IDs. A fresh read still returns the current document.
+Folder imports skip archived Plans unless the user includes them. If an archive date is unknown, RunWield keeps
+the Plan out of age-based pruning. After importing a repository folder, users can choose whether RunWield publishes
+copies of delivered Plans to the repository.
 
-**Acceptance: Recover a Plan whose execution lives on an SSH host.** The laptop reads the saved Plan without
-contacting the execution host. During recovery, the authenticated host reports what happened to the requested
-attempt. Plans checks the personal owner, Project, repository, Plan and attempt against its saved records and checks
-that the observation supports the requested action. A mismatch stops the operation before it changes the Plan.
-The observation applies only to that recovery operation. When Recreate replaces a worktree, the same saved
-recovery operation must identify both the old attempt and its distinct replacement. Plans verifies the old
-reservation and the replacement before switching the Plan to the new attempt. If the reply is lost after the
-switch, retrying the operation returns the same outcome. A journal that records the old registry entry and its removal
-can prove abandonment after that entry is gone. Git must also confirm that the old checkout and branch registration
-are gone. A changed replacement branch, checkout, or Git baseline preserves the original reservation.
+**Import acceptance scenarios:**
 
-**Acceptance: Original attempts survive adoption.** Given an unfinished pre-cutover managed attempt, admission verifies
-staged personal bytes and original owner, repository, checkout, attempt, branch and base before source retirement.
-Saved continuation resumes that original attempt. Its controller, publication and recording remain usable without
-silently importing its repository Plan. Missing or conflicting evidence preserves recovery state.
-After proven publication cleanup or deliberate abandonment, explicit import and renewed approval can reserve a new
-attempt for the same Plan. Saved continuations for the completed original attempt cannot enter that replacement,
-including handles saved after managed adoption. Another reservation cannot replace the live new attempt.
+- A user imports an Epic and its children. Each child keeps its place in the Epic and its dependencies. The Epic
+  retains its QA and integration documents.
+- A user imports an ordinary Markdown document and can review the original text as a draft Plan.
+- A user edits and renames an imported Plan, then imports the same file again. They see one Plan with the new name
+  and their edits intact.
 
-**Acceptance: Managed non-Git completion.** Given an approved Plan executed in a non-Git folder, validation and Recorder
-acceptance complete through the laptop owner. The owner checks the reserved attempt and execution-host identity,
-retains non-Git Delivery Evidence, and approves the canonical Work Record without inventing a Git commit or target.
-Recording retries reuse the accepted record. A different attempt cannot settle the Plan or replace its evidence.
+**Requirement: Browse Plans without changing them.** Users can list Plans, read a Plan, or check its progress
+without changing the Plan or Project, importing files, or starting work. A new Project shows an empty list.
+If RunWield can’t read the saved Plans, it explains why.
 
-**Acceptance: Retained non-Git recording recovery.** Given a child’s verified in-place delivery and a terminal Epic,
-resuming approves the Epic’s prepared Work Record using its recorded provenance. If index synchronization fails after
-approval, a retry uses the same canonical Markdown and repairs the derived index. A changed checkout, Plan, attempt,
-or record provenance leaves the record untouched. A terminal Epic that takes the original owner’s name cannot supply
-a replacement record. Older child deliveries without a proven record link leave the current Epic’s pending record
-untouched. Canonical in-place recovery requires the current delivery receipt. A saved handle from an older attempt
-cannot report or repair a newer delivery. Concurrent supersession and index repair leave one derived entry for the
-current canonical record.
-
-**Acceptance: Resume a recovered in-place Work Record.** Given a verified in-place delivery whose Recorder initially
-failed, a successful recording retry uses the saved source and reserved record ID. Reopening the same delivery reports
-the linked Work Record and preserves the original delivery evidence. Ordinary Core validation records the original
-Epic before post-verification recording begins. A delayed retry uses that child attempt’s reservation. Replacing the
-Epic or changing its linked Work Record cannot redirect the retry.
-
-**Acceptance: Publication policy and proof cross hosts.** Given different laptop and execution settings, the attempt
-freezes the execution repository's independent Plan-copy and Work Record-copy choices before publication. Later settings
-changes do not replace them. Lifecycle and record confidence remain pending until an independent execution-host probe
-proves the matching Git candidate and target, or confirms the reserved non-Git execution. Reconnect reconciles the
-original operation and proof; it does not repeat Git publication or substitute a matching commit string supplied by a caller.
-If the host stopped after saving recording or final publication input but before acknowledging it in the Plan, a resumed
-attempt uses the original policy, family inputs, and target. The same attempt may seal a newly reviewed Git commit with
-those inputs. A retained final publication also preserves the Work Record decision and finished copy payload. After
-settlement, a replay must match the receipt's exact candidate and target. A fresh seal request for the same settled
-non-Git attempt returns its original receipt with empty candidate and target. Conflicting inputs leave the original
-files and Plan references untouched.
-
-**Acceptance: Composed delivery survives cleanup and relocation.** Given imported Epic siblings and a saved external-host
-continuation, editing a sibling is visible to later planning without publication. A fresh host resumes the exact saved
-workflow and reviewed revision. With both delivery-copy settings off, publication changes only implementation files.
-If recording failed, the first successful retry after execution cleanup keeps the reserved record ID and sealed Plan
-prose even when live prose changed. Moving the Project preserves its Session identity and native writer exclusion.
-An eligible parent Epic remains the Work Record owner when a child supplied the sealed delivery; mismatched owners,
-attempts and parent revisions are refused. Replaying a lost settlement acknowledgement preserves one publication and
-one canonical record.
-
-**Requirement: One Plan store owns persistence.** Every surface uses the same Plan operations for authoring, review,
-lifecycle events, imports, resource access and execution input. One owner selects the admitted source and enforces
-identity, revisions, lock ordering and durable writes. Callers do not arrange a sequence of raw reads and writes to
-maintain those invariants. Lifecycle policy defines allowed events; the store persists their results. Retained legacy
-execution sources and optional delivery copies remain distinct from live canonical Plans.
-
-**Requirement: Keep managed file edits with their original Plan owner.** A single-file or multi-file edit sends its
-Plan requests through the connection it started with. For a mixed Plan and source edit, a confirmed Plan save lets the
-prepared source edits finish locally after disconnect. If the Plan reply is missing or uncertain, source files stay
-unchanged until a deliberate retry in the same Project confirms the retained Plan operation. Source-only edits work
-without a live Plan connection or personal mount.
-
-**Acceptance: Reconnect during a mixed edit.** Given a dropped successful Plan reply, a retry preserves the original
-Plan revision and finishes the source edit once. A retry can start from the original bytes or finish a partial source
-write that matches its recorded progress. If a crash leaves partial bytes without a verified checkpoint, the retry
-preserves those bytes, reports a conflict, and stops before changing any later source file. The confirmed Plan revision
-stays the same. The retry also preserves a replaced file or an independent change, even if the bytes resemble an
-interrupted write.
-If one source file finishes and a later file conflicts, the retry also preserves independent changes to the finished file.
-If a source file already contains its full replacement after an interruption, a retry settles it without rewriting it
-and continues with the remaining source files.
-Given a validated Plan reply before disconnect, the source edit can finish and the tool reports success without a
-request on the replacement connection.
-
-**Acceptance: Concurrent operations preserve one generation.** When two authors save from the same revision, one
-complete context/validation generation succeeds and the other receives a stale-input result. Protected lifecycle fields
-cannot be changed by a prose or definition save. Resolving an execution target and reserving the reviewed input happen
-under one owner transaction; dispatch uses that reserved input even if editable documents later change.
-[Deliberate workflow preparation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-locations.md#deliberate-workflow-preparation)
-
-**Acceptance: Empty store and explicit upgrade.** Given a checkout containing old Plans but no imported packages,
-passive catalog/read/help shows an empty store without writes or an import question. Importing one selected file makes
-that package visible across local surfaces, leaves unselected files invisible and preserves source bytes. A first
-`plan_written` submission with Markdown prose creates a canonical draft without a planning-only checkout. A sibling
-edit becomes visible on its next load without Git publication.
-
-**Requirement: Explicit internal import preserves selected Plans and continuation evidence.** An established ordinary
-Project can import a selected Markdown file or folder as one recoverable package batch. It preserves original files,
-Plan IDs and age, canonical status, Sequence type, Tickets, delivery intent, closure/hold/archive facts and ID-based
-relationships. Exact post-front-matter prose becomes `context.md`; generic YAML and plain Markdown retain all bytes as
-external drafts. Epic QA and integration files remain resources of their selected Epic. Required `validation.md` points
-to the retained context rather than moving verification prose.
-
-Import retains immutable source bytes, source locators, relationship mappings and typed legacy controller/attempt
-references. Unfinished Plans use registered documents or locally available target snapshots, with persisted controller
-and repository evidence; uncertain authority never selects a stale primary. Retained checkpoints, receipts, pending
-repair/Recorder work and publication attempts remain evidence owned by their existing runtime authorities. Import
-neither advances them nor grants execution admission. Later lifecycle admission must revalidate that binding.
-
-An ID-less source keeps its allocated ID across restarts and overlapping selections; changed bytes at that locator
-produce a conflict. Reimporting an existing ID preserves current package edits and names. Conflicting identities,
-ambiguous relationships and unavailable evidence block the affected Plan and any selected Plans that need it. A
-folder import commits the remaining Plans together and reports each skipped file, the reason, and a recovery step
-at the end. Folder imports exclude archived Plans unless the user selects an archive directly or passes
-`--include-archived`. An explicit file import returns an error if its source cannot be imported. An explicitly
-selected child may use its local target snapshot. A folder import can also find a required sibling in the same
-target commit when the sibling's path is inside the selected folder. Import never fetches remote refs or includes
-unrelated target-only siblings.
-Original repository-relative paths remain available for later pruning; this operation performs no pruning or delivery
-copy setup inside the import transaction. Public local commands expose explicit import and store-only discovery; the
-separate post-import folder choice controls delivery copies. After importing a repository folder, Core offers that choice once with Yes preselected. The upgrade announcement directs existing users to run `wld plans import docs/plans/` once per Project.
-
-Plan import reports when project storage preparation starts. If a stale Git worktree registration points to a folder
-with a missing Git link, Core names the affected folder and explains how to review and prune obsolete registrations
-before retrying. Core leaves the folder and its Git registration available for recovery.
-Historical workflow names prefixed with `archived/` remain valid evidence for an archived source with the same
-explicit Plan ID. A conflicting identity blocks that source and reports how to continue.
-An older source under the repository archive imports as archived even when its archive date is missing. Core shows the
-date as unknown and keeps these archive families out of age-based pruning. References to missing Plans in such an
-archive remain in the retained source evidence. Core resolves available relationships and refuses ambiguous matches.
-An archive remains importable after its verified publication's execution checkout has been removed. Its publication
-record remains evidence for cleanup.
-
-**Requirement: External Markdown Plans are first-class.** An external Markdown file becomes a canonical draft through
-explicit `wld plans import <file-or-folder>` or pathname `/load-plan`. Import preserves the source bytes and records its
-identity and original age. A name lookup never discovers or adopts checkout files. Reimport preserves current package
-edits and lifecycle state; conflicting source identities retain both sides for resolution.
-
-**Requirement: Inspect Plans without preparing them.** Listing, indexing, browsing, body reads and passive progress
-reads inspect only admitted personal storage. They do not import checkout documents, change Plan or runtime files,
-reconcile ignore rules, assign IDs, fetch Git data, change refs or worktrees, take writer locks, or schedule repair.
-Fresh Projects and empty stores expose no saved Plans. Missing home authority has no checkout fallback. Unsafe or
-unreadable authority retains a specific diagnostic rather than appearing as an authoritative empty result.
-
-Recorded pre-cutover attempts retain their original document, registry, checkpoint and publication owners until proven
-settlement. Their continuation rechecks that evidence before consequential actions. Managed-remote launch retains its
-existing admitted contract. See [Work protection](#work-protection) and [automatic recovery](#execution-validation-and-recovery).
-
-Doctor does not require a target branch for a draft Epic with no children, saved attempts, or execution evidence.
-A missing target for an approved Epic or one with children or attempt history remains a diagnostic, as does unreadable
-target evidence. If a cached child snapshot has no ID, Doctor retains the ID already assigned to the current document
-with the same name and parent. An explicit target ID remains authoritative.
-
-**Requirement: Generated Plans are easy to read.** Planner starts each section with its main point, keeps one idea per
-short paragraph, and uses lists for separate points. Implementation Steps and the Verification Plan stay exact. Planner
-can mark the few points a reader must not miss with a WARNING, NOTE, or TIP callout. Callouts are optional authoring
-guidance; Plans in any style stay valid. New Plan filenames and headings are descriptive, without ordinal prefixes.
-Child sequence belongs in typed Plan definition `order`. Reordering keeps filenames, Plan IDs, and dependency references stable;
-existing numbered filenames remain valid. Top-level menus keep status/type priority. Child menus and child-filtered
-completions use numeric `order`, independent of filenames and status. Display fallbacks for missing or equal orders do
-not authorize automatic execution.
+**Requirement: Generated Plans are easy to read.** Generated Plans are easy to scan, explain important risks,
+and provide precise implementation and verification steps. Users can reorder child Plans without breaking their
+relationships.
 
 **Requirement: Domain reasoning fits the user's project.** For changes that affect domain behavior, Architect and
 Planner identify the relevant concepts, identities, rules, owners, consistency needs, and external translations in the
@@ -679,68 +514,14 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
 
 **Acceptance scenarios:**
 
-- Given a selected Epic family with archived children and resources, import preserves exact originals, age, Tickets,
-  statuses and ID relationships; generic YAML remains complete draft prose.
-- Given a registered linked worktree root selected from the primary checkout, import attaches QA and integration
-  resources to their Epic; repeated imports preserve the package's current name and edited resources.
-- Given an imported ID or ID-less locator, a restarted or overlapping import returns the same package. Later package
-  edits and rename survive repeats; changed ID-less source bytes require an explicit content decision.
-- Given stale primary prose and a registered execution document, import retains the execution prose and exact
-  controller/checkpoint/publication evidence. Missing, foreign or racing authority produces no committed batch.
-- Given interruption during a family import, passive ID/name/catalog reads expose the whole committed family or pending
-  evidence, never a partial family; deliberate recovery completes it without touching original workflow authorities.
-- Given a pending import whose published documents match the retained batch, passive catalog and header reads report
-  one recovery issue for the batch. Changed documents, unrelated incomplete packages, and unsafe links remain visible.
-- Given an explicit package and an ordinary editor change, a metadata update preserves every document byte. A
-  document save rejects an old document hash; a metadata update rejects an old metadata revision independently.
-- Given an Epic package renamed or archived, its ID, Session references, children and dependency IDs stay stable;
-  reserved QA and integration resources never become executable Plans.
-- Given a saved Session Plan or Epic artifact reference and a replacement Plan using the original name, the Session
-  reader continues to show the document owned by the original Plan ID, including after archive.
-- Given `Epic/first` on a case-insensitive filesystem, creating or renaming another package to `epic/second` fails
-  before publication. Existing packages remain readable, and a correctly spelled destination remains usable.
-- Given package inspection in a missing or damaged store, no identities, locks, directories or repairs are created;
-  healthy packages remain inspectable. Existing repository Plan discovery and saves retain their behavior.
-- Given an external Plan without metadata, a listing or board shows it unchanged; loading it adopts it with its prose
-  intact.
-- Given `/load-plan` without an argument, the picker lists local Plan documents; Cancel leaves everything as it was.
-  Selecting a saved Epic reads its Plan and child list from the Plan Store. Recovery starts when the user chooses a workflow action.
-
-- Given a Session that moves to another Project, the next `/load-plan` completion uses the new Project. A picker
-  selection from the previous Project is rejected, even if both Projects have a Plan with the same name and ID.
-- Given a body edit during a metadata transition that fails, the latest body remains.
-- Given malformed lifecycle metadata, recovery repairs RunWield's own state and keeps the user's prose.
-- Given an adopted Plan, loading it again keeps its age, identity, and decisions.
-- Given pending workflow details, a deliberate review or validation action prepares them automatically before using
-  revisions or checkpoints; passive reads remain side-effect-free. A later prose save retains the prepared identity
-  and Code Review policy.
-- Given a fresh Project, repeated listing and body reads show local documents without creating runtime storage or
-  changing `.gitignore`, Plan bytes, refs, or worktrees.
-- Given pending adoption or controller import, browsing shows safe documents and a workflow-details notice without
-  repair. A selected load prepares the Plan without requiring an earlier listing; a later read rechecks availability.
-- Given missing local target evidence, browsing reports pending workflow details rather than claiming no children or
-  fetching the target, including missing promised objects in a partial clone. Available target-only documents are read
-  directly from local Git objects without temporary files.
-- Given an unstarted draft Epic with no children or saved attempts, Doctor accepts a missing target without creating
-  it. An approved Epic, an Epic with children or attempt history, an invalid target, or unreadable target evidence still
-  produces a target diagnostic.
-- Given a cached child snapshot without an ID and a current document with an assigned ID, Doctor retains that identity
-  without rewriting either document. A target-only child without an ID still produces a missing-ID diagnostic; an
-  explicit target ID is not replaced by a different local ID.
-- Given a registered document worktree, ready reads use its current document and controller facts; missing or unsafe
-  authority never authorizes fallback to stale primary workflow facts. An unattached directory or another repository
-  cannot authorize a document or action. Other healthy Plans remain available.
-- Given a retained execution with a malformed Plan copy in the primary checkout, naming the Plan in `/load-plan`
-  opens the execution document and leaves the primary copy untouched.
+- When a user opens `/load-plan`, the picker lists the current Project’s Plans. Selecting an Epic shows its
+  children. Canceling leaves the Project as it was.
+- When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
+  previous Project, even if the names match.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
   verification item is exact.
-- Given new child Plans, their filenames have no generated ordinal prefix; changing only `order` changes child menu
-  position without changing their paths, Plan IDs, or prerequisite references.
-- Given an existing numbered child draft, regeneration keeps its path when it is the unique legacy name match;
-  ambiguous matches and attempts to regenerate non-draft children are rejected before writes. Filename digits never
-  supply missing order metadata.
-- Given top-level Plans with explicit orders, their menus retain status/type priority; child-filtered completions use
-  child order instead.
+- When a user reorders an Epic’s children, the Plan picker reflects the new order and existing dependencies
+  remain intact.
 - Given a change to domain rules, the Epic or Plan names their owners and consistency needs and carries them into
   verification in the project's conventions.
 - Given a consequential architectural choice, the Epic names affected dependencies, lasting effects, and what changing
@@ -941,121 +722,45 @@ own review and approval. The conversation can pause and resume. `load-plan` offe
 child selection, execution, or recovery action and explains unfinished dependencies. `wld plans` shows Epic progress and
 child status separately from standalone Plans. While a child's publication is pending, loading the parent Epic shows
 that state and offers the child's publication continuation. Changed child scope after an Epic revision needs the user's
-review. Ready Epics also offer the explicit Architect send-back action defined in
-[Plan review](#plan-review); it preserves child work and requires new parent approval.
+review. See [Plan review](#plan-review) for returning an Epic to Architect.
 
 **Requirement: Resume an accepted Slicer handoff.** Approve & Slice starts Slicer in the Session that received the
 review answer, with the approved ready revision, review annotations, and images. When that Session reattaches after
 an interruption, RunWield retries a handoff that failed before dispatch. A recorded handoff stays in the existing
 Slicer conversation. A live or resumed Slicer finalizes only the saved Project and Epic selected for that conversation.
 If the Epic was renamed and another Plan took its former name, finalization leaves both Plans unchanged. Reopen the
-original Epic under its saved name to continue. Slicer shows the approved document from the registered checkout
-when it owns the Epic. The child handoff includes existing children on the locally available Epic branch.
+original Epic under its saved name to continue. Slicer uses the approved Epic and its existing children.
 
-**Requirement: Preserve saved child authority during decomposition.** RunWield inherits the Epic's target branch
-when a child descriptor omits its branch. An explicit null remains effective when RunWield finalizes saved
-drafts or retries branch preparation. A branch deliberately saved on a child is preserved. An opted-out child
-opens from its own document and starts fresh execution against its selected target or the repository default.
-An existing attempt keeps its recorded branch. Regenerating an ordinary
-draft keeps its Work Kind when the descriptor omits it. A retained child already owned by a registered worktree
-or an available Epic branch keeps that document and lifecycle. If a later child write fails, RunWield compensates
-earlier writes that still hold their written revision and preserves concurrent editor saves. Branch preparation
-uses the identity of the committed Epic. A repair decision applies to the draft observed before the user's choice,
-with its saved ID and revision. After a passing review, the gate closes only the observed, unchanged repair drafts
-before advancing the Epic. A replaced or edited draft stays open and the gate remains available for retry.
+**Requirement: Preserve existing child Plans.** Revising an Epic’s breakdown preserves each child’s saved edits,
+Work Kind, progress, and delivery choices unless the user changes them.
 
-**Requirement: Every Epic starts and ends on its own branch.** Architect names an Epic branch, by default
-`epic/<epic-name>`. Children inherit that branch as their delivery target by default. A child with an explicit
-opt-out uses its own saved branch or the repository target. A retained independent child can start with its saved
-Plan document at the target's current code baseline when the target has no copy. A conflicting Plan identity at the
-target blocks preparation, including on the repository default. An interrupted setup keeps the attempt's branch
-and checks any later explicit target change before resuming. Independent execution prepares its own Plan in its
-worktree and keeps its deviations in that Plan. Epic QA and the Epic's generated deviation summary stay with work delivered to the Epic branch.
-The integration gate confirms an independent child's delivery on its recorded target. It reviews the combined
-changes delivered to the Epic branch before that branch can be merged into its final target. When its first inherited
-child starts, RunWield prepares the Epic branch from the latest primary branch and records the starting commit
-on the child's execution attempt. An independent child can publish before the Epic branch exists. If every child
-delivers independently, RunWield prepares the Epic branch during delivery reconciliation before offering the
-integration gate. An existing branch keeps its history. Saved Plans stay in the Plan Store and the user's checkout
-stays as it is. Epics whose inherited children started before Epic branches existed keep their earlier behavior.
+**Requirement: Integrate the Epic’s code.** Architect names the integration branch, by default
+`epic/<epic-name>`. Child changes go there by default. The user can direct an individual change to another
+target. The child’s deviations remain visible in the Epic alongside its QA guidance.
+RunWield confirms each child’s delivery on its chosen target and reviews the combined changes before the
+user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
 
-**Requirement: Browse saved Epics from the Plan Store.** `/load-plan` lists the saved child names, order, and status.
-Opening the Epic, its child list, or Plan details does not fetch Git refs, prepare branches or worktrees, or reconcile
-delivery. RunWield checks delivery after child publication and when the user starts the integration gate.
+**Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
+status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
+children and RunWield explains why automatic continuation is paused.
 
-**Requirement: Read legacy checkout Plans from the Epic branch.** Legacy checkout mode uses available local Git
-snapshots for child membership, names, and published content. This includes an existing default Epic branch when
-its name is not yet recorded on the Epic, even if children have already started. Decomposition verifies branch
-membership against the saved Epic in the primary or a linked worktree. Adding a missing branch Epic requires
-independent evidence for each linked child already on the branch. Loading and finalization honor a published
-rename and preserve compatible saved planning edits and the child's stable identity. Opening the earlier name
-reports the published name and leaves the older checkout unchanged. Opening the published name resumes the same
-unstarted planning worktree and carries compatible edits forward. Two committed names with the same child ID
-block finalization and integration until the conflict is resolved. Finalization requires an
-existing draft's saved family to match the selected Epic, including when its path matches a proposed child.
-Slicer also stops at startup if a saved child and the committed Plan at its path have different Plan IDs.
-The Epic's child list and integration gate show an active child's execution status and delivery evidence under
-its published name. Active execution keeps its own document authority. If a child has no Plan ID when its
-session starts, Core creates one during worktree preparation and saves it in the child's planning document.
-Later sessions reuse that identity and worktree.
-When a different checkout Plan occupies a committed child's path and prevents selecting the published child,
-the integration gate reports the conflict and leaves the family pending.
-Before successful worktree creation, the Epic branch or primary checkout owns the Plan document. After creation, the
-worktree owns the document, even if the source copy changes or is removed. The registry owns attempt metadata keyed by
-Plan ID; it does not replace document content. A failed creation that was rolled back does not transfer document
-ownership.
-
-**Requirement: Legacy checkout child selection reflects the authoritative document.** When the primary checkout is on the Epic target
-branch, child discovery and selection include its local edits and valid untracked child Plans. On any other branch,
-checkout files do not enter the target family. Registered planning and execution documents retain their content,
-lifecycle, and order authority; a saved planning document does not restore a child removed from the target catalog.
-The picker skips completed children in the next-child shortcut. For a legacy child marked `validated`, RunWield can
-confirm delivery from its exact committed Plan on the Epic branch. When the Plan and controller name validation or
-delivery commits, every distinct claim must be in that branch's history. Unpublished edits and active execution do
-not count as delivery.
-The picker shows distinct child-relative paths without repeating the Epic parent prefix and orders children by explicit
-Front Matter `order`, never filename prefixes. Mixed numbered and descriptive child names follow that same rule,
-including when statuses differ. Generated integration repairs take their next order from child metadata, including
-children available only on the target branch, not from filename digits.
-Missing or duplicate order blocks the next-child shortcut and automatic continuation with a clear explanation; manual
-selection and reading remain available.
-
-**Requirement: Each child starts with the preceding children's published code.** Before the next child is prepared,
-Core fetches the latest Epic branch. The child's planning worktree starts from, or imports, that commit while keeping
-its saved scope and status. The refreshed commit is the child's baseline. If the Epic history was rewritten, Core
-carries only the child's planning changes onto the current target and retains the old planning head for recovery.
-Committed files that already match the published target do not block refresh. Unpublished implementation changes are
-never discarded. A failed fetch keeps continuation recoverable.
-
-**Requirement: A child worktree starts only with a session.** Core creates a child's planning worktree only when
-planning, review, re-review, execution, or automatic continuation starts a session in that child. It starts from the
-latest fetched Epic branch. Plan location lookups are pure. Loading, selecting, viewing, canceling, pushing, or sharing
-never creates a child worktree. A session-less write to an unstarted child without a worktree is refused: start planning
-first, with no changes to the Plan or Git state. All Plans use the same session-start preparation, including standalone
-Plans with a recorded delivery branch. Existing planning worktrees are reused and refreshed; no automatic cleanup
-removes worktrees created earlier. [Checkout Workflow Plan locations](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/checkout-plan-locations.md)
+**Requirement: Prepare code when work starts.** Each child starts with the latest code on its delivery target,
+including earlier children’s published changes. RunWield preserves unpublished work.
 
 **Requirement: Children are slices, and their boundaries can move.** A child moves the Epic forward; it need not be a
 finished feature by itself. Planner plans each child just before it runs and can reshape any unstarted sibling: move
 scope in or out, or split a new draft. A reshaped sibling that was approved returns to draft. Started and validated
-children keep their scope. Core carries compatible edits into an unstarted sibling's planning worktree; only
-conflicting requirements or started work need the user's decision.
+children keep their scope. Planner asks the user to resolve conflicts with existing requirements or started work.
 
-Each child's review judges that child's own correctness, with the Epic as context. A reviewer can leave Integration
-Notes for the later integration review in the Epic's `### Integration Notes` subsection. The saved-note message names
-the parent Epic and states that the notes guide its integration review. Integration Notes and confirmed child deviation
-blocks are written in the child's execution checkout and travel with its delivery to the Epic branch, not through a
-write to the primary checkout.
+Each child’s review judges that child’s work in the context of the Epic. Reviewers can leave Integration Notes
+on the Epic for the final review. Readers can see which child each note or confirmed deviation came from.
 
-**Requirement: An Epic finishes through its integration gate.** The Epic is implemented when every included child is
-delivered to the Epic branch. The integration gate then checks the exact branch head as one change: the project's
-checks, an integration review of the whole Epic diff, and Code Review per the user's `codereview` setting. Before
-checks or review, the temporary checkout initializes submodules recursively and runs the configured
-`worktree_setup_command`. Both reviews use the Epic document from that exact branch head, not the primary checkout.
-Missing branch requirements or failed checkout setup pause the gate without creating a repair child. A pass
-marks the Epic reviewed for that commit. Integration review treats confirmed child deviations as user-approved
-replacements: a gap caused only by a deviation is not a finding. It names each affected Epic outcome and source child
-in an advisory. Defects unrelated to the deviation, and work its replacement requires, remain findings.
+**Requirement: An Epic finishes through its integration gate.** Once all included changes reach their intended
+targets, RunWield checks the combined code against the approved Epic. It runs the Project’s checks, an integration
+review of the whole diff, and Code Review according to the user’s settings. A setup failure pauses review without
+creating a repair child. A pass marks the Epic reviewed for that commit. Integration review treats confirmed
+child deviations as user-approved replacements. The report names the affected Epic outcome and source child.
+Reviewers flag defects and missing work against the revised requirements.
 
 The gate keeps a persistent Review Issue Ledger with stable finding IDs. Its first tracked review checks the whole
 Epic; later reviews confirm or reject open IDs and check only changes since the last checked commit for regressions.
@@ -1072,9 +777,10 @@ review verifies findings and the new changes. The user merges the reviewed Epic 
 manual checks are collected in an advisory [Manual QA checklist](#manual-qa-checklist) for the Epic.
 
 If an implemented Epic is blocked only by gate-created repair children still in draft, its load-plan menu offers
-**Retry the integration gate** and names the drafts and report. A passing retry closes all open repair drafts without
-verification, with a reason that names the checked commit; it does not delete them. New findings replace the newest
-draft's Findings and checked commit while preserving its identity and other sections. RunWield adds the evidence
+**Retry the integration gate** and names the drafts and report. A passing retry closes only the repair drafts it checked,
+without verification. Drafts edited during review stay open. Closed drafts remain available and name the
+checked commit. New findings replace the newest draft's Findings and checked commit while preserving its
+identity and other sections. RunWield adds the evidence
 when the author has removed the generated layout. A pause leaves drafts unchanged.
 A started repair or any undelivered non-repair child blocks retry. The automatic gate still requires every child to be
 settled; it does not skip repair drafts.
@@ -1088,21 +794,8 @@ siblings active. Listings show held work separately from active and finished wor
 
 **Acceptance scenarios:**
 
-- Given a saved Epic without its branch, browsing the Epic and its children leaves Git and saved Plan state unchanged.
-  First child execution creates the branch from the latest primary branch and keeps Plan documents in the Plan Store.
-- Given a legacy Epic, branch preparation adds a missing Epic document and child drafts while preserving requirements
-  already on the branch and leaving the user's checkout unchanged.
-- Given Planner renumbers children on the Epic branch, `/load-plan` lists the new names, excludes removed names, and
-  opens the selected branch Plan without restoring stale checkout drafts. A renamed child's saved planning edits stay
-  in its planning worktree.
-- Given an existing default Epic branch and completed children, but no recorded Epic target, `/load-plan` lists that
-  branch's current children and opens its next child, not a stale primary-checkout name.
-- Given that the Epic branch contains a completed legacy `validated` child, the picker opens the next incomplete child
-  without updating the completed Plan or recording new lifecycle state.
-- Given the primary checkout on the Epic target branch, a local child order edit and an untracked new child appear in
-  the picker and selection opens those same documents. A known older remote snapshot does not hide them. First Resume
-  planning transfers only the selected Plan to its registered planning worktree, assigns a missing ID on the copy, and
-  uses the latest target snapshot for code. Source files and the target branch are unchanged; no draft is published.
+- A user adds a child to an Epic in one Session. Another Session sees the new child immediately, even before
+  any code has been published.
 - Given nested children `epic/frontend/setup` and `epic/backend/setup`, the picker shows `frontend/setup` and
   `backend/setup`, not identical `setup` labels or the repeated Epic prefix.
 - Given missing or duplicate child order, the picker explains the ambiguity and offers no next-child shortcut;
@@ -1112,50 +805,19 @@ siblings active. Listings show held work separately from active and finished wor
   question without sending the original handoff again.
 - Given an accepted Approve & Slice answer and a failure before the first Slicer turn, reopening the Session with
   Slicer available starts it with the original ready revision and review context without asking for another approval.
-- Given completed Slicer decomposition, resuming a draft child in the same Session opens its planning worktree with
-  Planner active. The handoff does not reload or restore the Epic-scoped Slicer as a selectable Agent.
-- Given a target branch path occupied by a Plan outside the selected Epic, Slicer reports the Epic identity
-  mismatch when asked to save or finalize a child at that path. If a saved child at that path has a different Plan ID,
-  Slicer reports the mismatch at startup. The Epic, child drafts, and target branch stay unchanged.
-- Given a target-branch child without a Plan ID, starting its session creates a durable identity and planning worktree.
-  Repeated or concurrent session preparation reuses both without changing the primary checkout or publishing to the Epic
-  branch.
-- Given an unstarted child without a worktree, holding or pushing it without starting a session says to start planning
-  first and changes nothing.
-- Given a failed creation that removed its worktree before it saved an identified Plan, session start retries from the source
-  automatically. A stale ownership reference from that failed creation does not block the retry.
-- Given an established planning document, loading keeps its saved contents and identity even when its source copy is
-  removed. A missing established document is not replaced by an older source copy.
+- After Slicer finishes, resuming a draft child in the same Session opens Planner.
 - Given AI review rejects a child and repair then passes validation, continuation opens the next child once. A reply
   that completes the repair succeeds and returns the replacement Session, without retrying the closed child Session.
   Direct validation also continues once.
 - Given a child published from another checkout, preparing the next child includes that publication.
-- Given the next child already has a planning worktree with saved edits, continuation imports the published code and
-  keeps those edits.
-- Given the Epic branch was rewritten after the next child's planning worktree was created, continuation moves that
-  worktree onto the new Epic branch, keeps saved scope and status, and does not merge the replaced code history. A retry
-  settles the same refresh.
-- Given saved committed changes whose files already match the published Epic branch, continuation imports publication
-  and keeps saved Plan edits instead of reporting implementation changes.
-- Given unpublished implementation changes in that child worktree, continuation preserves them and refuses the planning refresh.
-- Given conflicting saved scope, continuation preserves both versions without leaving an unfinished merge.
 - Given a last child that has validated but not finished publishing, the Epic is not yet implemented.
-- Given the branch contains a `reviewed` child without delivery evidence or a child whose recorded validation commit
-  is absent from that branch, the integration gate stays closed. A matching committed legacy `validated` child counts
-  as delivered when it predates commit stamps or its recorded commit is present.
-- Given a legacy child with different validation and delivery commits, dependency preparation leaves it unverified
-  and records no verification timestamp until the Epic branch contains both commits. The gate also waits for both.
-- Given an independently routed child with an older same-ID Plan on its target, validation uses the current owned
-  Plan's claims. When an upstream is configured, dependency preparation and the gate require those commits on the
-  upstream even when every commit is available in the local checkout.
-- Given a confirmed non-Git project with an unstamped legacy `validated` child, dependency preparation can verify
-  the child in place. An unavailable Git repository cannot prove non-Git completion.
+- If a child’s changes have reached only a local branch and delivery requires an upstream, the Epic waits
+  for confirmation from that upstream.
+- A non-Git Project can verify work in place. Losing access to Git does not count as in-place verification.
 - Given all children delivered, a passing integration gate marks the Epic reviewed for that branch head; the primary
   branch is unchanged.
 - Given a fresh gate checkout with submodules and a configured setup command, submodules are initialized before setup,
   and setup completes before checks or review. Setup failure pauses the gate and removes the temporary checkout.
-- Given different Epic requirements in the primary checkout and checked branch, review uses the checked branch document.
-  If that document is missing, the gate pauses instead of using the primary copy.
 - Given gate findings before the third review, the report and draft repair child list stable IDs; delivery runs a
   verify-only review that confirms or rejects those IDs and checks the repair delta for regressions.
 - Given a verify result that omits an open ID, the gate requests a verdict on that ID instead of accepting the result.
@@ -1166,9 +828,9 @@ siblings active. Listings show held work separately from active and finished wor
 - Given Code Review changes at any round, a repair child carries them without another limit prompt.
 - Given an Epic with two earlier integration repair children and no saved review state, its first tracked full review
   counts as round three and findings require a user decision.
-- Given an implemented Epic blocked only by an unstarted gate repair draft, including a draft only in the primary
-  checkout, load-plan offers **Retry the integration gate** and names the draft and report. A passing retry marks the
-  Epic reviewed and closes the draft without verification with a reason that names the checked commit.
+- Given an implemented Epic blocked only by an unstarted repair draft, Load Plan offers **Retry the integration gate**
+  and names the draft and report. A passing retry marks the Epic reviewed and closes the draft without verification
+  with a reason that names the checked commit.
 - Given new findings on a retry, the newest open repair draft receives the findings and checked commit without a new
   child. Its Plan ID, order, status, target, and other sections stay unchanged. If its generated Findings section
   and context are missing, the next retry adds the evidence and subsequent retries refresh it in place.
@@ -1177,8 +839,7 @@ siblings active. Listings show held work separately from active and finished wor
 - Given a started repair child or an undelivered ordinary child, no retry option is offered. An open repair draft still
   blocks the automatic gate.
 - Given Planner moves scope into an approved, unstarted sibling, the sibling returns to draft with the change.
-- Given a child review with Integration Notes, the notes appear in the execution checkout's Epic subsection, travel
-  with child delivery, and reach the branch-head integration review; the primary copy is unchanged.
+- When a reviewer leaves Integration Notes on a child, the Epic reviewer sees them during the integration review.
 - Given a delivered child deviation that removes an Epic outcome, integration review reports the outcome and source
   child as an advisory, not a finding. Other integration defects still block approval.
 - Given an approved Epic, saved draft children stay drafts until finalization and their own approval.
@@ -1189,8 +850,6 @@ siblings active. Listings show held work separately from active and finished wor
 ### Execution, validation, and recovery
 
 The [shared validation workflow](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/workflow-validation.md#validation-execution) advances the recorded attempt for both live Sessions and saved host turns.
-
-**Local home-store continuity:** Selected actions revalidate Project, repository, personal owner, Plan ID and revision. An imported unfinished attempt continues its recorded execution owner and checkpoint. Only proven publication with completed cleanup or deliberate abandonment records settlement; later canonical work no longer depends on the old checkout document. Changed or missing evidence cannot start a replacement attempt.
 
 **Resuming a saved execution.** Workflow checks that a saved implementation report belongs to its original
 attempt before checkpointing or acknowledging it. An exact saved attempt or a matching retained approval
@@ -1217,41 +876,6 @@ with current Plan and attempt evidence at the recorded checkout. A replacement c
 available for recovery. The first saved turn entry consumes the marker. A reopened Session can settle a saved report
 for the same repair generation without dispatching the Agent again.
 
-**Reading an imported Plan during a run.** Given an unfinished run whose Plan was imported, reading its ID shows
-the latest edits in the original checkout. If that checkout is missing, a verified local Git snapshot can supply the
-document. If ownership conflicts, the read reports the conflict and preserves both copies. Other Plans remain
-readable by ID. After settlement, the same ID reads the canonical document. These reads leave files and Git refs
-untouched.
-
-If the original checkout is unavailable and a verified snapshot cannot supply the request, RunWield reports
-that the source is unavailable and preserves its receipt for retry. A reachable checkout with a different owner
-still fails the identity check.
-
-**Linked checkout action evidence.** If another clone linked to the Project reads a Plan whose original registry
-cannot confirm a saved reservation, the action reports recovery for the known original attempt without using the
-clone's registry.
-
-**Editing an imported Plan during a run.** In local and manual-SSH use, the Project editor can save the body in the
-verified original checkout. RunWield checks the observed revision, including the source it came from, before saving
-and checks any body hash supplied to the Project store or registered document API. The checkout editor supplies both
-its displayed revision and body hash. The edit preserves the original checkout front matter byte for byte,
-including historical runtime fields, and preserves the imported package. A local Git snapshot is read-only.
-
-**Acceptance.** Open an unfinished imported Plan in the Project editor and save a body change. The resumed workflow
-sees the new text in the original checkout. If two saves use the same revision, the first change makes the other
-revision stale. If the checkout or branch no longer matches the original, the save fails. If the checkout disappears,
-the verified snapshot remains readable. Save attempts neither recreate the checkout nor change Git refs or the package.
-
-**Controller-only updates to a retained Plan.** Recording or clearing validation bookkeeping updates the controller
-evidence while keeping the original document bytes and revision. This applies to older documents that still carry
-embedded runtime fields. The first checked update can import those fields and apply the bookkeeping in one
-operation. Current controller state takes precedence over the embedded fields. If another controller update has
-committed since the caller read the Plan, the caller must read again before updating.
-
-**Acceptance.** Given a retained Plan with a retry count and old failure reason embedded in Markdown, record
-a new count and clear the failure reason through workflow bookkeeping. Reopening the Plan shows the new count
-and no failure reason, with the same Markdown bytes and document revision.
-
 **Acceptance: Recover a missing checkout at its registered location.** When a workflow resumes and Git still records
 the physical checkout location, RunWield can rebuild the checkout from verified Git evidence if the saved path still
 identifies that location. This includes paths through an alias. If a parent now redirects the saved path elsewhere,
@@ -1263,8 +887,6 @@ journals. If the Plan still has the original revision and reservation, RunWield 
 mounted Plan Store. If the Plan Store already committed that operation, Load Plan uses its saved receipt and preserves
 any prose saved since recreation. The next retry uses the same receipt to retire any remaining verified journals.
 A missing predecessor, conflicting operation receipt, or changed checkout leaves the existing evidence intact.
-
-**Acceptance:** A terminal registry label without target publication proof remains recoverable. After proven settlement, deleting legacy documents does not prevent canonical loading or later work.
 
 **Completion report ownership.** Each Session settles its own accepted tool reports. If a root handler stops after claiming a report and before recording settlement, reopening the Session makes the report available again. A recorded settlement survives reopening.
 
@@ -1312,7 +934,7 @@ without Task Completion, the Session keeps the repair pending. When Engineer lat
 runs Mechanical Validation before generating the Manual QA checklist for the same work.
 
 **Requirement: RunWield repairs its own machinery automatically.** Locks, settings, storage, lifecycle metadata,
-registries, and Plan synchronization are RunWield's responsibility. RunWield diagnoses, reconciles, repairs, and
+and registries are RunWield's responsibility. RunWield diagnoses, reconciles, repairs, and
 continues automatically and out of the user's view. Detailed diagnostics stay available for deliberate support
 inspection. Automatic repair keeps user content, truthful validation, real permissions, and user decisions intact. It
 confirms the outcome of an uncertain external action before it repeats that action. Repair belongs to the deliberate
@@ -1336,7 +958,7 @@ status; explicitly admitted lifecycle consumers separately bind and revalidate t
 **Requirement: One package attempt survives clone races and interruption.** Ordinary local and manual-SSH package execution reserves
 one unfinished attempt across the personal owner's linked clones. The binding identifies the repository that owns its
 physical Git work. Retry reuses that attempt after interruption; another clone receives its recorded continuation.
-Code remains isolated in a worktree without a package Plan copy. Implementation dispatch uses retained complete input,
+Code remains isolated in a worktree. Implementation dispatch uses retained complete input,
 and later editor changes neither rewrite that input nor erase code. Consequential continuation requires current
 review/readiness. Checkpoints retain exact generations, review issues and repair receipts through restart. Recovery
 respects native lock owners and compensates only owned metadata. Explicitly admitted packages continue through real
@@ -1378,12 +1000,8 @@ finishes the recorded batch after staging, partial publication or lost acknowled
 committed edits. Committed packages and retained evidence remain usable after original sources disappear. Import does
 not reseal, advance or clean a legacy publication attempt.
 
-**Requirement: Separate saved delivery evidence from fresh publication proof.** Passive progress reads show applicable
-saved evidence without remote verification. A valid controller publication receipt can preserve established delivery
-after attempt cleanup. Doctor uses the same controller evidence for Epic children read from cached target snapshots
-as it does for ordinary Plan files. Deleting a delivered Epic branch does not invalidate an applicable saved receipt. Cached target snapshots do not
-reactivate committed archived children that have no active document or unfinished attempt.
-A receipt for another candidate, target, or live execution remains historical evidence, not current completion proof.
+**Requirement: Keep confirmed delivery visible.** Users can see a confirmed delivery even after the branch or
+worktree is removed. A previous delivery cannot complete a new attempt.
 Missing or inapplicable proof leaves publication unconfirmed; neither absence of an attempt nor
 a stale tracking ref proves completion. Reopening or a new execution invalidates prior completion evidence. Publication
 and recovery actions still obtain the fresh target proof required by
@@ -1393,11 +1011,6 @@ and recovery actions still obtain the fresh target proof required by
 attempt when it cannot get a positive answer about that item. An empty, unreadable, timed-out, truncated, or unknown
 result means "could not tell". It does not mean "dead", "finished", "clean", or "passed". RunWield never releases,
 reaps, takes over, or retries an item because a query was empty or failed. It never reports success on that basis.
-
-**Requirement: Test success requires current execution evidence.** RunWield's own isolated test runner counts a file
-as passing only after a successful process exit and a fresh report of executed tests. Missing or empty evidence fails
-validation; explicitly skipped tests remain skipped. Reusing a report directory cannot reuse evidence from an earlier
-invocation, including for files that fail-fast leaves unexecuted.
 
 **Requirement: Preserve work and report uncertainty.** After remote loss, disconnect is neither completion nor
 abandonment. Remote edits and project artifacts remain on the server; completed personal saves and history remain on
@@ -1428,12 +1041,6 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
 
 **Acceptance scenarios:**
 
-- Given an explicitly selected package and a poisoned checkout Plan, review/readiness and execution use only the home
-  documents and metadata across ordinary public entry points.
-- Given a reviewed package, changing required resource membership, parent context or policy rejects old readiness;
-  formatting-only review preserves the decision and retains the new bytes, while reply-only leaves status unchanged.
-- Given an editor changes a required document during single-Plan or Sequence approval, the decision is refused;
-  restart preserves both saved review edits and editor changes, and a fresh review can approve the current input.
 - Given simultaneous starts in two linked clones, one exact unfinished attempt wins. Fresh-process retry after intent,
   registry reservation or Git creation reuses it and preserves editor changes; a held native lock is waited on.
 - Given an imported dirty unfinished legacy attempt, internal selection returns its original owner and checkpoint;
@@ -1505,15 +1112,8 @@ point. Commands are copy-ready with real values. Waiting for the user's action s
 - Given local publication staging delivery metadata, its live ownership proof keeps the scratch checkout out of
   concurrent runtime inspection and admission while Git sets it up or removes it. A disconnected registration
   without live publication ownership still requires the usual checkout evidence.
-- Given two Plans and a missing execution document for one, catalog reads and validation identity preparation for the
-  other succeed. Neither operation changes the missing Plan's primary copy or registry entry.
-- Given that missing document, loading its Plan reports the exact execution path and does not use the primary copy.
-- Given a new Plan, identity assignment does not reuse the registered ID of a Plan whose execution document is missing.
-- Given a same-name catalog copy and another Plan sharing its registered ID, authority replacement or removal selects
-  the same-name copy regardless of filesystem order. With available authority, identity preparation and explicit
-  backfill reject the collision without changing either document. Missing or archived authority hides only its own
-  copy. Renamed Plans retain identity-based discovery when no same-name copy exists.
-  **Requirement: Continue Attached delivery through the shared completion authority.**
+
+**Requirement: Continue Attached delivery through the shared completion authority.**
 
 After accepted semantic review, Attached validation continues automatically into configured Code Review, recording, and
 publication, as Core execution does. It does not stop at `awaiting_delivery`. Saved child 05 `reviewed` records resume
@@ -1583,8 +1183,6 @@ or its branch has moved beyond the confirmed evidence, RunWield preserves the fi
 
 **Requirement: Execute approved work in isolation.** Executable Plan work starts from `ready_for_work` in an isolated
 worktree. The user's checkout changes stay as they are, and execution keeps a useful recovery point.
-The selected Plan and any materialized Epic family documents appear in the starting baseline and preparation commit
-even if Git ignores them.
 
 **Requirement: Prepare the worktree before Agent work.** RunWield runs the project's `worktree_setup_command`, or a
 command the user confirms, before the first commit that runs the project's Git hooks. When hooks exist and no command
@@ -1596,21 +1194,19 @@ setup output out of the preparation commit. Completed setup runs once per worktr
 Unrelated working-file and staging changes, including partial staging, count as implementation work and stay out of
 the preparation commit.
 
-**Requirement: New worktrees carry the project's setup context.** New planning, execution, and Tutorial worktrees
+**Requirement: New worktrees carry the project's setup context.** New execution and Tutorial worktrees
 receive the primary checkout's uncommitted `.wld/settings.json`, `docs/domain-language.md`, and RunWield's managed
 `.gitignore` block. RunWield merges compatible target-branch changes to those files and reports conflicts before it
 creates the worktree. Reused worktrees keep their own copies. Later edits to these files count as implementation work.
-At publication, unchanged Init output and RunWield's own settings writes land with the Plan; unrelated user edits stay
+At publication, unchanged Init output and RunWield's own settings writes land with the code. Unrelated user edits stay
 protected. If local publication fails or is interrupted before integration, RunWield restores the original setup
 files and staging for retry.
 
 **Requirement: Planning uses relevant pending changes.** Planner and Architect inspect pending changes, use relevant
 evidence, and leave unrelated edits out of discussion and Plans. A dirty checkout is ordinary context.
 
-**Requirement: Planning work carries into execution.** Draft Plans, parent Epic edits, and metadata updates made in a
-reused planning worktree carry into execution as part of its starting baseline. Planning checkpoints and target refreshes
-do not run project Git hooks or require dependency setup. This exception applies only to planning; execution preparation
-and implementation commits still run the project's hooks.
+**Requirement: Planning work carries into execution.** Execution follows the approved Plan. Starting work or
+refreshing the code preserves saved planning edits.
 
 **Acceptance scenarios:**
 
@@ -1619,27 +1215,17 @@ and implementation commits still run the project's hooks.
 - Given Init discovery, the user confirms verification and setup independently or together; the same save tool preserves
   omitted commands. Canceling either choice leaves Init incomplete, and older projects can rerun Init to supply a
   missing setup choice.
-- Given a fresh planning worktree with dependency-backed Git hooks, opening a child without a Plan ID saves its new
-  identity without installing dependencies or running hooks. Refreshing the target preserves saved planning edits under
-  the same rule. Normal commits still run the hooks.
 - Given a dependency-backed Git hook and an approved setup command, setup runs before the first execution preparation
   commit, the hook passes, and one execution preparation commit precedes Agent work.
-- Given a Plan excluded by the repository's local Git rules, starting it from a linked worktree records the Plan in
-  the execution baseline and preparation commit. The source Plan stays untracked and its exclude rule still applies.
 - Given failed setup, the Plan stays ready and the worktree and diagnostics remain; a corrected retry continues that
   attempt.
-- Given a saved lifecycle write and a later staged executable-bit edit or an unstaged edit that Git honors, setup
-  leaves the user's working file and staging intact and pauses before creating a preparation commit.
-- Given a saved lifecycle write and a physical executable-bit edit Git ignores, setup can continue and preserves
-  the Plan's working permissions if it rewrites the document.
 - Given a prepared worktree, resuming keeps its baseline without a second setup or preparation commit.
 - Given completed Init with uncommitted settings, glossary, and ignore rules, a new execution worktree contains them
   before Engineer starts, and Mechanical Validation uses the confirmed command.
-- Given uncommitted Init output in the primary checkout, local delivery lands the validated versions with the Plan and
-  keeps unrelated user edits.
+- Given uncommitted Init output in the primary checkout, delivery includes the validated Project setup and
+  preserves unrelated user edits.
 - Given conflicting context edits on the target branch, worktree creation stops and both versions remain.
 - Given existing checkout edits, starting execution isolates the approved work and keeps those edits.
-- Given a reused planning worktree with Epic edits and draft Plans, execution preparation keeps them and starts.
 
 #### Plan deviations
 
@@ -1656,13 +1242,8 @@ Retrying the same call returns the saved entry. Ordinary feedback and direct Pla
 Canceled, unsupported, or stale confirmation leaves the requirement as it was; a changed Plan revision or execution
 identity invalidates a pending confirmation. A host without confirmation support keeps the work and stops the turn.
 
-**Requirement: Epic readers see child deviations.** A confirmed deviation in an Epic child also appears in a managed
-`### Child Plan Deviations` subsection under the Epic's Objective. Each child has one replaceable block. The child
-Plan's `planDeviations` remains authoritative; neither the Epic's own deviation front matter nor Work Record aggregation
-uses that projection as a second source. Recording and same-call retries synchronize the block in the execution
-checkout. Publication retries synchronization before its checkpoints. A projection error does not revoke the saved
-child entry. Missing or collaboration-locked parents are left unchanged. Standalone and Sequence Plans keep ordinary
-recording without an Epic projection.
+**Requirement: Epic readers see child deviations.** A confirmed deviation appears on the child Plan and in the
+parent Epic. Readers can see which requirement changed, what replaced it, and why.
 
 **Acceptance scenarios:**
 
@@ -1670,16 +1251,10 @@ recording without an Epic projection.
   confirmation, and acceptance records the replacement.
 - Given a restored, compacted, or repair Session, the Agent records an accepted replacement in the active execution
   Plan.
-- Given execution interrupted before its first checkpoint, resuming records a confirmed replacement in the execution
-  checkout.
 - Given a recorded replacement, reload, independent review, and the Work Record keep it.
 - Given canceled confirmation or a changed Plan revision, the effective requirement stays as it was.
-- Given an Epic child and accepted confirmation, both the child entry and its Epic block contain the exact superseded
-  requirement, replacement, optional reason, and approval time; the Epic's front matter is unchanged.
-- Given the same call retried after interruption, one child entry and one Epic block remain. A missing projection is
-  restored before publication sealing.
-- Given deviations from two children, replacing one block preserves the other and user-owned Objective text.
-- Given canceled, unsupported, or stale confirmation, the Epic stays byte-identical.
+- When the user confirms a change to one child, the Epic shows the decision alongside the other children’s
+  deviations and preserves the user’s own text.
 - Given a standalone Plan or Sequence child, recording changes only the execution Plan.
 - Given child delivery, its Epic block reaches the branch-head integration review and the Epic Work Record lists the
   child deviation once.
@@ -1853,7 +1428,7 @@ Guided Review keeps its `auto` option; stored review `none` is labeled **Never**
   link, and approval records one decision.
 - Given the reviewed worktree changes while the browser is open, approval from the old page fails before and after a
   second tab reloads. The refreshed tab displays the current target-relative patch and can submit a decision.
-- Given a Git-backed Plan in Code Review, when the owner asks why a change was made and Engineer only replies, review
+- Given a Git Project in Code Review, when the owner asks why a change was made and Engineer only replies, review
   reopens with the same patch and approval remains available. No CI starts, no Delivery Evidence changes, the decision
   and timestamp stay unchanged, and the Plan stays `reviewed`.
 - Given Engineer reports a fix without changing the patch, the turn has the same reply-only result. An edit reverted
@@ -1872,9 +1447,8 @@ Guided Review keeps its `auto` option; stored review `none` is labeled **Never**
 #### Delivery and publication
 
 **Requirement: Deliver validated work to its target and confirm it.** RunWield delivers validated work to its
-configured target and confirms the outcome before it reports delivery. The execution Plan's current target applies to
-every validation phase and to publication. The committed Plan records the validated commit and the actual target
-branch, so delivery stays recognizable from Git. In non-Git projects, the completed status is enough.
+configured target and confirms the outcome before it reports delivery. Users can see which commit was validated
+and where it landed. In a non-Git Project, the Plan shows the result of verification in place.
 
 When recovering a legacy publication, RunWield recognizes the sealed Work Record's approved form in the target commit,
 including the stored bytes produced by the target path's Git clean filter. For upstream delivery, it reads the
@@ -1941,9 +1515,6 @@ after publication is an explicit user choice.
   target ref, lists the blocking paths, and keeps the index and files unchanged.
 - Given the target branch checked out in another worktree, metadata publication refreshes that worktree's index and
   files to the new commit without creating staged reversions.
-- Given a Git clean filter that changes the approved status's YAML formatting, recovery recognizes the matching
-  Work Record in the target commit and retries leave that commit intact. A changed record whose stored bytes do not
-  match the expected form leaves publication unconfirmed.
 - Given an execution Plan edited to target `release/next` after the Session loaded it, validation and publication use
   `release/next`.
 - Given a Plan targeting `main` while Git config points `main` at another upstream, publication updates and verifies
@@ -1982,25 +1553,10 @@ attempt.
 **Requirement: Rewritten candidates are validated again.** Before integration, a rewritten source history or changed
 sealed files restart validation against the current execution checkout. Old review approvals and the validation stamp
 are reset, and earlier publication evidence and repairs are kept. An unchanged candidate resumes its publication. An
-integration that may already be pushed keeps its publication proof. A publication retry recovers unstaged
-formatting-only Plan drift when the original seal and attached checkout prove the same Plan path. It keeps changed
-definitions, arbitrary front-matter values, body text, and staged or committed changes. Git determines which
-working executable-bit changes affect the candidate. Any checked Plan rewrite preserves the working file's
-permissions.
+integration that may already be pushed keeps its publication proof.
 
 Acceptance scenarios:
 
-- Given a canonical sealed Plan with only unstaged YAML formatting drift, publication restores the sealed bytes in
-  the same execution checkout. If the seal is missing or the Plan path is replaced by a symlink, recovery leaves the
-  files untouched and follows the usual validation path.
-- Given a retained Plan with an edited YAML collection tag or mapping key, publication preserves the edit and requires
-  validation even if both versions decode to the same JavaScript values.
-- Given a staged or committed executable-bit change on the retained Plan, or an unstaged change that Git honors,
-  publication preserves it and restarts validation, including while the Recorder is pending.
-- Given a sealed native publication with Git configured to ignore working executable bits, a physical mode change alone
-  leaves the candidate unchanged. If RunWield restores formatting-only drift, it keeps the Plan file's current permissions.
-- Given a native Plan checkout on a filesystem that projects a fixed executable bit, an unchanged candidate resumes
-  when Git is configured to ignore that working bit.
 - Given an implemented Plan with review findings and committed and uncommitted repairs, when the user revises and
   approves it again, execution continues in the same worktree with the approved revision and all repairs intact.
 - Given a restarted Session without cached execution details, approval finds the existing attempt in the registry
@@ -2009,7 +1565,7 @@ Acceptance scenarios:
 
 **Requirement: RunWield repairs its own machinery automatically.**
 
-Internal inconsistencies involving locks, settings, storage, lifecycle metadata, registries, or Plan synchronization are
+Internal inconsistencies involving locks, settings, storage, lifecycle metadata, or registries are
 RunWield's responsibility. It diagnoses, reconciles, repairs, and continues automatically without requiring the user to
 inspect files, choose storage strategies, run internal repair commands, or understand bookkeeping. These repairs stay
 out of the ordinary user experience. Detailed diagnostics remain available for deliberate support/developer inspection;
@@ -2019,39 +1575,21 @@ Automatic repair preserves user content, truthful validation, and real permissio
 published, overwrite user decisions, repeat uncertain external side effects, or destroy work to make internal state
 consistent. A broken internal state never removes the obligation to retain and recover the workflow.
 
-**Requirement: Settle implementation effects before accepting completion.**
-
-Shared completion holds the Plan and attempt locks while it checks issued document evidence, restores a missing
-execution Plan from its recorded baseline, and settles lifecycle, Git checkpoint, journal, and registry effects. A
-recorded `implementation_finished` event alone does not prove that checkpoint settlement finished. Retry completes
-remaining effects without repeating the lifecycle event. Carriers may require the issued Plan revision and body;
-ordinary Session completion does not acquire that extra requirement. A missing Plan can be restored only when
-the baseline proves the original Plan ID, or when the original attempt’s registry and baseline identify a legacy
-ready Plan. An issued body can authorize a restored Plan with a different revision only while the document still
-matches the exact restored bytes.
+**Requirement: Confirm the implementation belongs to the approved work.** RunWield accepts completion only
+for the work the user approved. An interruption preserves the changes and the user’s approval.
 
 **Acceptance scenarios (current shared execution preparation and completion):**
 
-- Given a home-store child without an explicit target branch, preparation resolves its current-branch target before
-  reserving the execution input. The attempt retains the reviewed document references, so its generated checklist and
-  publication accept that resolved target while still rejecting unreviewed document changes.
+- When a child starts with a default delivery target, its checklist and publication use that same target.
 - Given remembered planned-work consent in a non-Git project and process loss after preparation, when preparation is
   retried against the same `in_progress` Plan, Core continues in the same files without repeating the execution-start
   lifecycle transition. It reconciles proven settled preparation journals before retry. The Attached carrier uses this
   same authority; its host journey is owned by
   [Connect isolated implementation](runwield-connect-prd.md#isolated-implementation).
-- Given process loss after a first Git worktree is registered but before its Plan is materialized, retry reconciles the
-  original source preparation evidence before document selection and continues the same attempt. It still requires the
-  approved source revision and the existing worktree safety checks.
 - Given process loss after `implementation_finished` but before the Git checkpoint or registry settlement, completion
   retry saves the worker changes, settles the journal and registry, and only then accepts implementation.
-- Given an Engineer-deleted execution Plan and an unchanged issued body, a restore can continue completion when the
-  original baseline proves the Plan and the reloaded document matches the exact restored revision. A legacy baseline
-  missing its Plan ID requires the original attempt's registry and a ready Plan. A concurrent creation or metadata
-  edit is preserved and cannot count as the restored revision.
-- Given completion bound to an issued Plan and a body edit while completion waits for the Plan lock, Core rejects the
-  stale completion without recording implementation. Baseline restoration and replay after complete Core settlement
-  still work when the issued body is unchanged.
+- If the approved scope changes before the Agent reports completion, the earlier report cannot complete the
+  revised Plan.
 
 **Requirement: Ask only for an outcome-level decision or a genuine external prerequisite.**
 
@@ -2087,44 +1625,22 @@ returns the saved entry without another write or transcript approval replay. Ord
 edits are not confirmed deviations. Canceled, unsupported, blocked, or stale confirmation leaves the requirement
 unchanged. A changed execution identity or Plan revision invalidates pending confirmation. Unsupported confirmation
 preserves work and stops the turn without creating Pair checkpoint state in autonomous execution.
-**Requirement: Missing execution documents stay contained.** When one Plan's execution document is missing, other
-Plans' catalog reads and validation continue. Loading the affected Plan reports the exact missing path and keeps all
-work, runtime state, and its Plan ID.
-
-**Requirement: Plan action lookup confirms absence.** An action lookup reports a missing Plan only after checking its
-applicable saved sources. Unavailable documents, missing package metadata, or a pending registry prevent confirming
-absence. Recovery keeps known attempt IDs for the requested Plan, including attempts still in planning. Looking up
-a Plan action leaves its files, refs, and runtime state unchanged.
-
-**Requirement: Continuation evidence does not wait on unrelated remotes.** Catalog and Plan action evidence reads use
-existing local Git snapshots and registered execution documents without fetching Epic branches. Remote refresh stays
-with the selected Epic's workflow preparation; continuing an existing implementation does not refresh other Epics.
 
 **Acceptance scenarios:**
 
-- Given a reopened Plan whose retained document is unavailable, reading its action evidence keeps the registered
-  attempt ID and reports recovery. Given a child saved only on a target branch, a pending registry keeps the child
-  lookup unavailable until the registry can be read.
-- Given saved package documents with missing metadata, the local lookup and the managed owner report unavailable
-  evidence. Given a retained Sequence with an inaccessible child directory, a lookup cannot confirm its child is
-  missing, and other saved Plans remain available to browse.
 - Given an implemented Plan with committed and uncommitted repairs, revising and approving it again continues in the
   same worktree with all repairs.
 - Given a restarted Session, approval finds the existing attempt; an explicitly abandoned attempt stays retired.
 - Given a rewritten unpublished candidate, validation checks the current files, then creates new publication evidence;
   a restart during this recovery finishes the same reset.
-- Given a reviewed candidate whose push failed, the source Plan stays reviewed and recovery proves the published Plan
-  and Work Record before cleanup.
+- When a push fails, the Plan stays reviewed until RunWield confirms publication.
 - Given a paused Validation Repair Engineer conversation, a reply after compaction continues the same Session and
   repair worktree.
 - Given execution started from a fresh Session, an interrupted repair accepts the next message in that worktree,
   including after compaction or reload.
 - Given a committed archived Plan with no active attempt, Doctor reports no publication problem; an archived Plan with
   an unfinished attempt receives the normal recovery check.
-- Given two Plans and a missing execution document for one, the other Plan's reads and validation succeed, and loading
-  the affected Plan names the missing path.
-- Given an in-progress Plan and unrelated Epics with remote branches, choosing Continue and Proceed loads execution
-  evidence without fetching those branches and preserves the selected Plan's worktree authority.
+- When the user continues an in-progress Plan, unavailable branches for unrelated work do not delay it.
 
 ### Semantic review and repair
 
@@ -3830,8 +3346,10 @@ Open product questions:
 
 **Acceptance scenarios:**
 
+- On Linux, users can open the same personal Plans through different paths to their home folder. If a path changes
+  during a save or would send the write outside the personal store, RunWield stops before writing to the new location.
 - Given ordinary runtime in primary and linked checkouts, entry moves every item into its home owner, preserves
-  configuration bytes and legacy Plan authority, and leaves both checkout internal roots absent.
+  configuration and saved Plans, and leaves both checkout internal roots absent.
 - Given a crash after copying, verification, Git repair, mapping publication, or source retirement, a fresh process
   resumes the same transfer without losing bytes, resetting review decisions, or advancing delivery proof.
 - Given a held legacy controller, registry, Plan, or Work Record lock, cutover preserves source work until the writer
@@ -4424,7 +3942,7 @@ coverage. Recording reuses classification from the retained delivery and its cap
 metadata reads do not consume the append budget. Before recording, Core retains incomplete coverage with a content-free
 reason. Only confirmed persistence makes it complete. Failed, timed-out, interrupted, and legacy unverified observations
 are not queued for replay by later cleanup or restart. A recording failure does not block or reverse publication. A
-process interruption cannot invent an observation. Git evidence and Plan Front Matter remain delivery authority under
+process interruption cannot invent an observation. Delivery follows the rules in
 [Execution, validation, and recovery](#execution-validation-and-recovery). Confirmed publication and deliberate user
 abandonment remain the only delivery conclusions. An interrupted Agent turn is ongoing work, not abandonment. An open
 Session without an observed delivery workflow is not an undelivered failure.
