@@ -647,27 +647,23 @@ defaults and override rules. Workspace offers navigation commands and leaves out
 **Requirement: Session lists are readable.** Session lists use the saved title, then the first user message; a command
 is a valid first message. Sessions with neither stay out of the lists.
 
-**Requirement: Archive conversations from history.** Each history row has Archive. Idle Sessions archive at once. A
-busy Session asks for confirmation; Confirm stops the work, waits for it to settle, then archives, and Cancel leaves it
-running. Pending actions are visible, and a failed request keeps the row with an error and retry guidance. The controls
-work with keyboard and touch. Archived Sessions are restored from
-[Project settings](#project-access-and-navigation).
+**Requirement: Archive Sessions from history.** Users can archive an idle Session immediately. If work is
+running, Workspace asks before stopping it and archiving the Session. Canceling leaves the work running.
+If archiving fails, the Session stays in history and Workspace explains why. Users can archive with a
+keyboard or by touch and restore Sessions from [Project settings](#project-access-and-navigation).
 
-**Requirement: Work runs independently of the tab.** Several Sessions can run across several Projects. Closing a tab or
-losing the network leaves work running, including [Background Tasks](runwield-core-prd.md#background-tasks). Task
-results can start a turn after the user's turn ends and appear in the same conversation. On reconnection, Workspace
-shows the latest saved conversation and current work, and the owner continues when the Session is ready for input.
-Replayed task results stay history. [Pair execution](runwield-core-prd.md#frontend-engineering-and-pair-execution)
-uses the same timeline and composer; a pending checkpoint survives refresh.
+**Requirement: Keep work running when the browser disconnects.** Several Sessions can run across Projects.
+Closing a tab, losing the connection, or using a slow browser leaves work running.
+[Background Tasks](runwield-core-prd.md#background-tasks) can start a follow-up turn in the same conversation.
+When users reconnect, they see saved history, current progress, and task results. Their drafts, unanswered
+questions, and pending reviews remain available. A [Pair checkpoint](runwield-core-prd.md#frontend-engineering-and-pair-execution)
+survives a refresh and can be answered in the conversation.
 
-**Requirement: Server shutdown cancels local work before waiting.** Stopping the Workspace server cancels its active
-Session turns and pending browser interactions before it waits for accepted operations to settle. The coordination
-store stays open until settlement finishes. Shutdown does not wait for a browser answer.
+**Requirement: Stop local work on server shutdown.** When the user stops the Workspace server, it cancels its
+active local work and pending browser interactions without waiting for a browser response.
 
-**Requirement: Workspace stays current through repeated use.** Repeated visits to Sessions, Plans, reviews, and
-questions show current content without a restart, and memory from completed work does not accumulate per visit. A slow
-or disconnected observer receives the latest state when it catches up, and live work continues. This is not a
-universal process-memory limit; memory use of live observation remains a targeted follow-up.
+**Requirement: Stay responsive over time.** Users can repeatedly open Sessions, Plans, reviews, and questions
+without progressive slowdowns or needing to restart Workspace to see current content.
 
 **Acceptance scenarios:**
 
@@ -676,22 +672,10 @@ universal process-memory limit; memory use of live observation remains a targete
   to Steer. The user can still queue the image for a follow-up instead.
 - A user starts a draft on a phone, closes the keyboard, and refreshes. The draft and image previews
   are still available in the original Project.
-- Given an active model turn or an unanswered browser question, stopping the Workspace server cancels the wait and
-  settles accepted work before it closes the coordination store.
 - A user starts with Ideator and moves to Planner. The new Plan and its progress appear without a reload.
-- Given an idle Session, Archive removes its row at once; given a busy Session, Confirm stops and settles the work
-  first, and Cancel leaves it running.
-- Given a confirmed Archive while the observed turn finishes, Workspace recognizes its saved settlement and archives
-  the Session without another confirmation. Missing live access alone does not authorize archive: active, uncertain,
-  or replacement work remains protected.
-- Given a failed archive request, the row stays with an actionable error.
-- Given a Background Task started from Workspace and a closed tab, the task finishes and its result appears in the same
-  conversation on reconnection, with the draft and any pending interaction unchanged.
-- Given several completed Background Task result turns, a later `task_completed` returns the Session to idle and the
-  next message is accepted.
-- Given many completed turns, the browser reconnects to the same Session, sees the complete saved output, and submits a
-  follow-up once.
-- Given a Pair checkpoint, it appears in the normal timeline and a later message in the ordinary composer resolves it.
+- A user cancels an archive while an Agent is working. The Session stays in history and the Agent continues.
+- A user closes a tab while a Background Task runs. When they return after it finishes, they see the result
+  in the same conversation and can continue editing their draft.
 
 ### Session snapshot sharing
 
