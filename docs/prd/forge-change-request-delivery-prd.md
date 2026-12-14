@@ -93,9 +93,7 @@ reimplementing forge policy, automatically acting on untrusted review comments, 
   record.
 - **Dual Review** explicitly requires both Local Human Code Review and Forge review. The two gates run in their own
   surfaces with no state synchronization between them.
-- RunWield local validation never replaces Forge or repository CI. Integrated teams keep a fast local validation tier
-  and a fuller shared CI tier, mirroring this repository's own `deno task ci` versus `deno task release:check`
-  separation.
+- Local validation and Forge-required checks must both pass before delivery.
 - QUICK_FIX retains Mechanical Validation rather than gaining FEATURE-level planning or Semantic Code Review.
 - Opening a Forge Change Request is not completion. Planned work remains visibly nonterminal while awaiting delivery.
 - Any change to the published head invalidates prior local readiness evidence until RunWield explicitly resumes and
@@ -130,12 +128,8 @@ The same folding rule applies to feedback from any review source: including Forg
 
 ### Publication Candidate
 
-- The Publication Candidate is the exact locally validated revision intended for the Forge Change Request.
-- Change Request Delivery does not stage terminal Plan metadata into the published execution branch.
-- Transient lifecycle fields, worktree identity, registry state, and premature verification evidence are excluded.
-- If constructing the publishable candidate changes the validated tree, RunWield must validate the actual candidate
-  rather than assuming that removing artifacts is harmless.
-- Direct Delivery continues using the current staged verified-Plan path.
+The revision submitted for a pull or merge request must be the exact revision RunWield validated. If preparing
+the request changes its contents, RunWield must validate the revised candidate before submission.
 
 ### Upstream Artifact Consent
 

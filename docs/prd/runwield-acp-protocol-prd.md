@@ -521,21 +521,6 @@ models receive the image directly, while text-only models can inspect the persis
 - When an ACP client sends an image prompt, a vision-capable model receives the image. A text-only model with a
   configured vision fallback receives a persisted attachment reference and can inspect it with `see_image`.
 
-## Historical Stage 1 Delivery Environment
-
-The original Telegram-focused proof used the following environment. This is historical planning context, not a limit on
-current JetBrains, Air, or OpenAB chat support:
-
-- one Telegram bot created through BotFather;
-- one private Telegram conversation;
-- an explicit Telegram user allowlist;
-- one configured RunWield project repository;
-- OpenAB's unified service with public HTTPS webhook ingress;
-- an independently reachable Shared Plan server;
-- a pinned OpenAB release or contribution commit.
-
-A development tunnel is acceptable for concept validation; the acceptance scope is one trusted operator.
-
 ## Historical Stage 1 Cross-Capability Acceptance
 
 - An unauthorized Telegram user cannot start or mutate the configured RunWield Session.

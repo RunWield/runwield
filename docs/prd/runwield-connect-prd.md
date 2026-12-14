@@ -1204,44 +1204,10 @@ A private transcript sentinel found in durable artifacts fails qualification eve
 both MCP adapters, current overrides and Skills, settings inheritance, storage/privacy, replay, bound-Plan preservation,
 and selection of older open delivery work. These checks do not prove live host dialogue or native model selection.
 
-**Source-role observations, 2026-11-12 (America/New_York):** Claude Code `2.1.322` and Codex app-server
-`0.164.0-alpha.11.1` each completed both roles through both entry paths: eight combinations, each with a substantive
-initial answer or interview question and a relevant response to the next user reply. These checks used full access
-only in disposable Git projects. Core ran from this dirty source worktree, based on
-`919b03a4b3e4c0f5f9630eab8d248c3caa1e3c42`. Claude loaded the source plugin with its native commands. Codex used the
-packaged Skill files by explicit path and native MCP; installed discovery was checked separately by the package test.
-A temporary Codex installation supplied `0.164.0-alpha.11.1`; the system CLI was `0.167.0-alpha.4.1`.
-The role-dialogue source probes used Claude plugin metadata `0.2.3` and Codex `0.1.0` before the cache-version bumps;
-the subsequent planning probes used `0.2.4` and `0.1.1`. These are dirty-source observations, not claims for older
-published packages.
-
-Observed outcomes:
-
-- Guide cited the fixture README accurately, answered a follow-up, and saved ordinary Markdown only after a request.
-  Claude reported the absent image capability without a file claim. Codex used its available native image capability;
-  the direct-entry output was verified as a real PNG.
-- Ideator interviewed across two user replies and wrote the requested PRD after reading the current document format.
-  It reported the file path without claiming Core registration or Memory writes. Saving the PRD started no planning.
-- Inherited Codex preferences kept role work in the current thread. Explicit `model: gpt-6.1-sol` and
-  `reasoning_effort: high` were observed in native `spawn_agent` arguments with `fork_turns: none`. The fresh worker
-  fetched its own role instructions and continued through the interview and requested PRD. Its thread ID remained
-  `01a1d0a7-fb82-7472-be97-9ef035420514` across subsequent `followup_task` calls. An unsupported `gpt-5.4` probe
-  returned an explicit diagnostic and made no substitute role changes.
-- An explicit planning request after PRD synthesis started a new normal request in each host. Router returned
-  `PLANNED_CHANGE`, Core prepared planning through `start_planning`, and `plan_written` opened the normal pending
-  browser review at revision 4. Claude workflow `dbab076c-2ba1-e431-b19b-2da626263247` and Codex workflow
-  `d5e875a3-47af-e33a-6997-690e54323eec` remained at review. Neither run approved, executed, or published the Plan.
-- With older planning work open, each host answered a newer routed Guide question and then inspected the older open
-  workflow at revision 2. Claude selected `07044353-3917-9a08-8563-50e52b0be317`; Codex selected
-  `54db6d08-6a9c-d4c5-ef7c-60f0abf7aa6c`. Inspection started no planning or review.
-- Direct entries left no Core workflow record or Session. Each routed discussion left one closed revision-2 routing
-  record with no pending action or Plan. Its stored bytes contained no role instructions, dispatch settings, or later
-  user replies. Host transcript logs stayed outside Core storage and are not included here.
-
-**Verification gaps:** these observations do not qualify complete installed-plugin conversations, desktop UI, or
-normal permission prompts. The planning probes stopped at pending browser review; review decisions and downstream
-execution were not part of these conversation probes. Automated delivery tests retain coverage of those gates.
-Historical evidence above is unchanged, and these observations add no Compatibility Matrix entry.
+In source-package checks, Guide and Ideator each answered an initial request and a follow-up in both Claude Code
+and Codex, through direct and routed entry. Ideator saved the requested PRD. Planning began only when the user
+asked for it and reached browser review. Installed-plugin conversations, desktop behavior, default permissions,
+and delivery beyond review remain unverified by these checks.
 
 ### Stable Product Outcomes
 
