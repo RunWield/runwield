@@ -991,72 +991,27 @@ back to answer them or confirm approval under [Core’s Plan Question rules](run
 - A user answers questions on a phone and sends the answers together. Each answer stays with its Plan, and
   the user’s unfinished chat message remains available.
 
-**Requirement: One Plan-centered workflow surface.** Once a Plan exists, its Plan home brings together:
+**Requirement: See the Plan and its progress in one place.** Plan home brings together the Plan, related
+documents, Sessions, feedback, and code changes. Plan home and the Session show the same progress, including
+what finished, what is happening now, what is blocking work, and what the user can do next.
 
-- Plan content and related PRDs, ADRs, research, and Work Records;
-- associated Session activity;
-- review and feedback;
-- readiness and execution authorization;
-- execution progress and affected files;
-- validation, AI review, Guided Review, and repair activity;
-- worktree state and changes;
-- failure details and recovery;
-- confirmed publication or deliberate abandonment, with the applicable Work Record.
+**Requirement: Continue work from Plan home.** Users can open the relevant Session or continue from the
+Plan’s current stage. They can answer questions, review work, and resume paused work from a phone or desktop.
+Available actions follow [Core’s Plan lifecycle](runwield-core-prd.md#plan-lifecycle) and
+[recovery rules](runwield-core-prd.md#execution-validation-and-recovery).
 
-Plan home and the Session Workflow sidebar show the same presentation: ordered stages with the active step marked, the
-blocker, the next action, and the proven working Session link when one exists. Step descriptions explain the work,
-proven results, waiting user actions, and available errors; Publication describes the confirmed phase and any recorded
-failure. Code Review follows AI review, then Publication. Ready-for-work
-Plans show Planning as complete and Execution as next. Plan home uses the shared navigation sidebar and title header,
-with Contents starting collapsed and Contents and Workflow controls on one row.
-
-**Requirement: Continue Plans from Workspace.** Plan home finds its working Session from saved Plan associations.
-Actions follow the current workflow and Session state:
-
-- interrupted execution continues in its existing worktree and transcript segment and proceeds into validation;
-- paused validation resumes at its saved phase in the existing worktree, as `/load-plan` does, with pause reasons
-  shown and later questions and Code Review answerable in Workspace; live progress replaces the paused display;
-- an Epic ready for decomposition opens Slicer;
-- a held Plan offers **Resume from hold**, runs the worktree and staleness checks, rejects a stale Plan revision, and
-  restores its previous stage after the owner confirms any warnings;
-- an approved Plan without a working Session, or an idle Plan approved for later, offers **Review Plan**, which opens
-  the saved Plan in the shared review with no Agent turn and reuses its review Session on repeated requests.
-  When an idle Sequence already has a saved Run, Review Plan opens the current Sequence for a new decision;
-- running and completed work offers navigation.
-
-Each action is an observable operation with its questions, review links, cancellation, progress, and errors shown beside
-it, including on mobile. A repeated delivery of the same request starts one operation. Live questions and reviews belong
-to the Plan that owns them. Workflow recovery follows [Core workflow
-completion](runwield-core-prd.md#workflow-completion-and-automatic-recovery).
-
-**Requirement: Delivery evidence in the Session.** After confirmed delivery, the Session shows a compact evidence card
-that separates mechanical checks, AI review, Code Review, the owner's verification, publication confirmation, and Work
-Record creation. The TUI summary uses the same facts. Review policy is labeled as policy; the card shows only reviews
-and verification that occurred. The checked candidate and the delivered commit are shown separately. Check receipts
-open in the shared reader, and unavailable history is labeled as unavailable. Run and repair counts describe recorded
-receipts. A failed Work Record keeps the delivery confirmation and offers **Retry Work Record**, with an explanation
-that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
-every action stays available.
+**Requirement: Show what was delivered.** After delivery, users can reopen the Session to see which checks
+and reviews ran, what they verified themselves, and whether RunWield created a
+[Work Record](runwield-core-prd.md#work-records). For published work, the Session identifies both the code
+RunWield checked and the commit it published. Workspace and the TUI report the same results and identify
+missing evidence.
 
 **Acceptance scenarios:**
 
-- Given an idle Plan approved for later, Review Plan opens a live review; Approve & Run starts execution in that
-  Session.
-- Given an approved Plan with no Session, Review Plan creates one review Session; repeated requests reuse it.
-- Given an idle Sequence with a pending Run, Review Plan displays its current family in the shared review.
-  Choosing Later or sending final feedback leaves the previously authorized child unstarted.
-- Given interrupted execution resumed from Workspace, file tools write in the saved worktree and completion continues
-  into validation.
-- Given a Session reused for a second Plan, opening the first Plan shows only its own questions and reviews.
-- Given a held Plan, Resume from hold shows worktree warnings, rejects a stale Plan revision, and restores the previous
-  stage after confirmation.
-- Given a Plan home opened without a Session parameter, the working Session and the eligible next action appear.
-- Given a revised Plan review, reloading its URL reconnects to the latest review interaction.
-- On mobile, **Answer agent** closes the workflow sidebar and shows the live question in the Session.
-- Given a reopened Session after delivery, the evidence card remains. A Code Review approval without verification shows
-  **Human verification: Not recorded**, `codereview` Never explains its stored `none` policy, and a failed Work Record
-  can be retried without new execution or publication.
-- Given an internal failure, the workflow stays active while RunWield repairs it, outside Recently Finished.
+- A user opens Plan home on their phone, sees that work is waiting for an answer, and responds to the question.
+  When they return to their desktop, Plan home and the Session show the updated progress.
+- Publication succeeds but Work Record creation fails. The Session shows the confirmed delivery and lets
+  the user create the missing record without publishing again.
 
 ### Durable knowledge search
 
