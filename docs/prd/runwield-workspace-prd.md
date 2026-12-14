@@ -402,65 +402,31 @@ activity/audit feeds, Revision diffs, comment attachments, and closed-Space expo
 
 **Scope and maturity:** Current.
 
-**Requirement: Surface the owner's next consequential action.** The Workspace home is an attention-first queue across
-registered Projects. It answers one question:
+**Requirement: Show what needs attention across Projects.** The Dashboard gives priority to work waiting
+on the user, including work started in the TUI. It groups work across registered Projects into five categories.
 
-> What do I need to work on next?
+- **Pinned** keeps the user’s chosen Projects, Sessions, Plans, and other work within easy reach.
+- **Needs You** shows questions, reviews, Pair checkpoints, and other blockers that require the user’s help.
+- **Ready to Continue** shows Plans and child Plans ready to start and paused work the user can resume.
+- **Recently Finished** shows published work, work the user chose to abandon, and completed requests that
+  required no delivery.
+- **Running Quietly** shows work in progress that needs no input.
 
-It ranks work by workflow consequence:
+**Requirement: Find the next action.** Users can filter work, sort by update time, and expand each group.
+When work needs attention, the Dashboard explains why and links to the Plan or Session where the user can act.
+Users can also inspect Project health, validation results, and Work Records. Browsing or pinning work leaves
+its status and permissions unchanged and never starts execution or repair.
 
-1. **Pinned:** Sessions, Projects, Plans, or workflow items the owner pinned to find them easily.
-2. **Needs You:** a current human decision or external prerequisite: an unanswered question, a Plan review, a Code
-   Review, or an associated Agent stopped with unfinished execution, including a Pair checkpoint. Answering it removes
-   the signal. Active TUI Sessions count without first being opened in the browser. Plan status, review settings, old
-   repair flags, and Project diagnostics alone are not attention items.
-3. **Ready to Continue:** Plans ready for work, paused workflows, ready child Plans, and other safe next actions.
-4. **Recently Finished:** delivery workflows that published or that the owner abandoned, and completed non-delivery
-   requests.
-5. **Running Quietly:** work in progress that needs no decision.
-
-Needs You has the strongest visual priority, and Running Quietly stays secondary. Projects, filters, Session
-transcripts, Plan details, validation evidence, Work Records, and Project health stay explorable from the Dashboard.
-Each row links to the Session or Plan where the owner acts; the Dashboard itself grants no approval or execution.
-
-**Requirement: Readable sections.** Each section starts with the five most recently updated items, has a header button
-to reverse the sort, and offers **Read more** and **Show less**. Sort and expansion survive automatic refreshes. Rows
-show their update time, and finished rows also show their completion time. Row titles use the Plan name, or the Session
-name for questions without a Plan; the secondary text gives the waiting reason and the next step.
-
-**Requirement: Show the Dashboard before checks finish.** The first page shows all four attention cards in a loading
-state. Verified rows appear as their checks finish, independently of other Projects and Plans. Counts stay marked
-incomplete until checks finish. A section says "Nothing here" only after all its checks succeed. A failed check shows
-an error with Retry and keeps verified rows. A failed refresh keeps earlier rows, labeled as not updated, until a
-successful retry replaces them. When a Project cannot be read, the Dashboard says its list may be incomplete and links
-to Project settings. Focus stays on a refreshed row, or moves to its section heading when the row is gone. The
-Dashboard refreshes automatically while visible.
-
-**Requirement: Observe workflow evidence without repair.** Dashboard and progress reads inspect checked local evidence
-without source writes, lock probes, fetch, clone, or queued repair. Pending Plan facts are not ready-action or completion
-signals. The Project diagnostic links to Plans for deliberate selection while healthy rows remain available. Progress
-shows a pending/degraded notice when workflow authority is unavailable. It displays applicable saved delivery evidence,
-not new remote proof; missing proof stays unconfirmed. Core owns
-[publication proof and automatic recovery](runwield-core-prd.md#execution-validation-and-recovery).
+**Requirement: Show when results are incomplete.** The Dashboard updates automatically while open and preserves
+the user’s sort and expansion choices. It flags missing or outdated results and keeps available work visible.
+Work appears as ready or finished only when RunWield can confirm that status.
 
 **Acceptance scenarios:**
 
-- Given two Projects with blocked, ready, finished, and running work, the owner sees what needs attention without
-  opening each Project.
-- Given a live question, Plan review, Code Review, or a Pair checkpoint, it appears in Needs You and links to its
-  Session; answering it removes the signal.
-- Given a ready Plan with old repair or review flags, it appears in Ready to Continue.
-- When the owner pins work, it becomes easier to find and keeps its existing permissions.
-- Given a slow read, all four cards appear at once as loading, and verified rows appear before unrelated checks finish.
-- Given completed checks with no work, a card says "Nothing here"; given a failed check, it shows an error and Retry.
-- Given more than five items, the five newest appear; reversing the sort and expanding survive refresh.
-- Given a Project with thousands of archived Sessions, the Dashboard and sidebar open promptly and reflect newly
-  completed work on refresh.
-- Given pending Plan facts in one Project, the Dashboard reports incomplete workflow information and links to Plans,
-  without treating those facts as actionable or hiding healthy Projects' rows. Progress shows the availability notice.
-- Given attempt cleanup and an applicable saved publication receipt, progress retains established delivery without
-  contacting the remote. Without applicable proof, it reports publication as unconfirmed, not completed or settled,
-  even if saved document metadata says verified. It performs no repair.
+- An Agent asks a question in the terminal. The user opens the Session from Needs You on their phone and
+  answers it. The question disappears from Needs You.
+- One Project is unavailable. The Dashboard identifies the affected Project, marks totals as incomplete,
+  and still shows work from other Projects.
 
 ### Personal usage and outcomes
 
