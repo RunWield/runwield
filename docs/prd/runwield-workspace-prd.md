@@ -668,48 +668,27 @@ without progressive slowdowns or needing to restart Workspace to see current con
 
 ### Session snapshot sharing
 
-**Scope and maturity:** Undelivered Workspace capability. The existing Gist-based sharing path is not this capability.
+**Scope and maturity:** Undelivered Workspace capability.
 
-**Requirement: Share an explicit, read-only snapshot.** `/share` in Workspace previews committed Session history before
-creating an anyone-with-the-link snapshot. The preview makes the content being shared explicit. A TUI connected to
-Workspace uses the same sharing flow. Each Session has at most one active snapshot. It includes committed user and Agent messages and completed tool calls in collapsed,
-expandable groups with their original tool headers. Model thinking and temporary live waits stay private.
+**Requirement: Preview before sharing.** In Workspace or a connected TUI, `/share` shows the owner exactly
+what readers will see before the owner publishes a read-only snapshot. Readers see saved user and Agent
+messages and can expand collapsed groups of completed tool calls. Model Thinking and live prompts awaiting
+a response stay private.
 
-**Requirement: Owner-controlled publication and access.** Later Session activity stays private until the owner updates
-the snapshot. An update replaces its content at the same link. Rotating the secret creates a new link and disables the
-old one; revocation disables sharing while preserving the original Session. The link grants access only to the
-snapshot, not control of the Session, its Project, or live activity. Existing Workspace hosting and network boundaries
-still apply. Team identity and collaboration controls remain separate future scope.
+**Requirement: Control access to the snapshot.** Anyone with the link can read the snapshot within
+Workspace’s network restrictions. The link grants no access to the original Session, its Project, or live
+activity. Each Session can have only one active snapshot.
 
-**Acceptance scenarios:**
-
-- Given a private Session, when the owner previews and creates a snapshot, its link shows the previewed committed history
-  read-only, with tool groups collapsed and thinking omitted.
-- Given an active snapshot, when the original Session receives another message, the shared copy stays unchanged until
-  the owner explicitly updates it; the update keeps the same link.
-- Given a shared link, rotating it disables the old link, and revocation disables the active link without changing the
-  original Session.
-- Given a TUI connected to Workspace, `/share` uses the same preview, snapshot, update, rotation, and revocation flow.
-
-**Proposed Domain Language — Shared Session Snapshot:** The one active, revocable, read-only copy of committed Session
-history published by its owner through a bearer link. It changes only on explicit update. Affected terms: Workspace,
-Session, Session Transcript, and Session Control. The source Session remains private and authoritative; snapshot access
-confers no Session Control or Project access. _Avoid_: shared Session, public Session, live Session link, collaborative
-Session. This term remains proposed until the capability ships.
+Later activity stays private until the owner updates the snapshot at the same link. The owner can replace
+the link to disable the previous one or revoke access entirely. Neither action changes the original Session.
 
 ### Session export
 
-**Scope and maturity:** Undelivered browser capability. Output-format choices are deferred to its implementation work.
+**Scope and maturity:** Undelivered browser capability.
 
-**Requirement: Download a Session from the browser.** The owner can export a Session through its actions or `/export`
-and receive a browser download. Export keeps the existing Session available and preserves its workflow state. This is
-an owner download, separate from publishing a shared snapshot.
-
-**Acceptance scenarios:**
-
-- Given a saved Session, when the owner chooses Export or invokes `/export`, the browser offers its exported
-  conversation as a download and the original Session stays available.
-- Given a canceled or failed download, the original conversation, draft, and workflow remain intact.
+**Requirement: Download a private copy.** The owner can download a saved conversation from the Session’s
+actions or with `/export`. Downloading creates no shared link. Whether the download succeeds, fails, or is
+canceled, the original conversation, drafts, and workflow stay intact.
 
 ### Document reader
 
