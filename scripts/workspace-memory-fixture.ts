@@ -27,36 +27,29 @@ function guard(): void {
 }
 
 export async function createRendererFixture(root: string, origin: string): Promise<Fixture> {
-    const { savePlan } = await import("@runwield/plans/testing/checkout-plan-mutations");
+    const { openPlanStore } = await import("@runwield/plan-store");
+    const { projects: projectStore } = await import("@runwield/projects");
+    const { getHomeDir } = await import("@runwield/resources/home");
+    const planIds: string[] = [];
     const { openOwnerCoordinationStore } = await import("@runwield/owner-coordination");
     const { createOwnerWorkspaceApp, createWorkspaceApp } = await import("../apps/workspace/server.ts");
     const { createReviewWorkspaceApp } = await import("@runwield/browser-review/server/review-server");
     const { createSessionQuestionWorkspaceApp } = await import("@runwield/browser-review/server/question-server");
-    const { createWorkRecordMnemotecaFixture } =
-        await import("../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts");
     const projects = [join(root, "project-a"), join(root, "project-b")];
     for (const [index, project] of projects.entries()) {
         await fsMkdir(project, { recursive: true });
         if (index === 0) await fsWriteFile(join(project, "a"), "Memory code review marker\n");
-        await savePlan(
-            project,
-            `fixture-${index}`,
-            `# Fixture Plan ${index}\n\n## Context\n\nMemory plan body ${index}`,
-            {
-                planId: `fixture-id-${index}`,
-                classification: "PLANNED_CHANGE",
-                status: "draft",
-                summary: `Memory plan body ${index}`,
-            },
-        );
+        const { plans } = openPlanStore(await projectStore.open(project));
+        for (let n = index; n < 2; n++) {
+            const plan = await plans.write({
+                name: `fixture-${n}`,
+                body: `# Fixture Plan ${n}\n\n## Context\n\nMemory plan body ${n}`,
+                initialSettings: { summary: `Memory plan body ${n}` },
+            });
+            if (index === 0) planIds.push(plan.id);
+        }
     }
-    await savePlan(projects[0], "fixture-1", "# Fixture Plan 1\n\n## Context\n\nMemory plan body 1", {
-        planId: "fixture-id-1",
-        classification: "PLANNED_CHANGE",
-        status: "draft",
-        summary: "Memory plan body 1",
-    });
-    const sessionBaseDir = join(process.env["HOME"]!, ".wld", "sessions");
+    const sessionBaseDir = join(getHomeDir()!, ".wld", "sessions");
     const store = openOwnerCoordinationStore({
         dbPath: join(root, "owner.sqlite3"),
         sessionBaseDir,
@@ -71,7 +64,8 @@ export async function createRendererFixture(root: string, origin: string): Promi
         (project, index) =>
             store.projects.register({ root: project, displayName: `Memory Project ${index}` }).projectId,
     );
-    const { writeBareSessionTranscript } = await import("../test-support/integration/session-runtime/testing/bare-session-transcript-fixture.ts");
+    const { writeBareSessionTranscript } =
+        await import("../test-support/integration/session-runtime/testing/bare-session-transcript-fixture.ts");
     const runtimeProject = store.ensureRuntimeProject({ root: projects[0] });
     const sessionIds: string[] = [];
     for (let index = 0; index < 2; index++) {
@@ -87,15 +81,16 @@ export async function createRendererFixture(root: string, origin: string): Promi
         });
         sessionIds.push(session.runwieldSessionId);
     }
-    const { makeManagedSessionFixture } = await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
+    const { makeManagedSessionFixture } =
+        await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
     const managed = await makeManagedSessionFixture({
-        home: process.env["HOME"]!,
+        home: getHomeDir()!,
         projectRoot: projects[0],
         dbPath: join(root, "owner.sqlite3"),
     });
     sessionIds.push(managed.session.runwieldSessionId);
     const owner = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store });
-    const local = createWorkspaceApp({ cwd: projects[0], token, mnemotecaPort: createWorkRecordMnemotecaFixture() });
+    const local = createWorkspaceApp({ cwd: projects[0], token });
     const reviews = ["plan", "code"].map((reviewType) =>
         createReviewWorkspaceApp({
             cwd: projects[0],
@@ -123,8 +118,8 @@ export async function createRendererFixture(root: string, origin: string): Promi
             path: `/fixture/owner/projects/${ids[0]}/sessions/${id}`,
             marker: "Project Session",
         })),
-        { path: `/fixture/local/plans/fixture-id-0`, marker: "Memory plan body 0" },
-        { path: `/fixture/local/plans/fixture-id-1`, marker: "Memory plan body 1" },
+        { path: `/fixture/local/plans/${planIds[0]}`, marker: "Memory plan body 0" },
+        { path: `/fixture/local/plans/${planIds[1]}`, marker: "Memory plan body 1" },
         { path: "/fixture/review/plan", marker: "Memory plan review marker" },
         { path: "/fixture/review/code", marker: "Memory code review marker" },
         { path: "/fixture/question/session-question", marker: "Memory question marker" },
@@ -262,7 +257,8 @@ async function configureModelFixture(home: string) {
 // remain production implementations.
 async function runOperationWorkload(root: string, combined: boolean, forceGc: boolean): Promise<void> {
     const { fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
-    const { makeManagedSessionFixture } = await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
+    const { makeManagedSessionFixture } =
+        await import("../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
     const { WorkspaceSessionContinuationService } = await import("../apps/workspace/server/session-continuation.ts");
     const { ownerSessionOperationStatusApi, ownerSessionOperationStreamApi } =
         await import("../apps/workspace/routes/owner-session-api.ts");

@@ -6,7 +6,7 @@ export const writePlanDefinition = {
     label: "Save Plan draft",
     exposure: "model-only",
     description:
-        "Save the whole Plan as Markdown, including verification instructions. Give a name for a new Plan. " +
+        "Save the whole Plan as Markdown, including verification instructions. Give a name and optional initial branch, Agent and collaboration settings for a new Plan. " +
         "For an existing Plan, supply its ID alone to read it, then its ID, body and exact expectedHash to update it. " +
         "Use stable IDs for parents and dependencies. Saving does not approve the Plan or start execution.",
     parameters: Type.Object(
@@ -14,6 +14,9 @@ export const writePlanDefinition = {
             name: Type.Optional(Type.String({ minLength: 1 })),
             id: Type.Optional(Type.String({ minLength: 1 })),
             body: Type.Optional(Type.String({ minLength: 1 })),
+            targetBranch: Type.Optional(Type.String({ minLength: 1 })),
+            executionAgent: Type.Optional(stringLiteralUnion(["engineer", "frontend-engineer"] as const)),
+            collaborationRecommendation: Type.Optional(stringLiteralUnion(["autonomous", "pair"] as const)),
             expectedHash: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
             type: Type.Optional(stringLiteralUnion(["change", "epic", "sequence"] as const)),
             parentId: Type.Optional(Type.String({ minLength: 1 })),

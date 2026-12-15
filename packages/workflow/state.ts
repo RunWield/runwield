@@ -281,6 +281,16 @@ export {
 } from "./review-ledger.ts";
 export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 
+export function initialPlanSettings(input: TriageMeta): Plan["initialSettings"] {
+    const settings: Plan["initialSettings"] = {};
+    for (const [key, value] of Object.entries(input)) {
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") settings[key] = value;
+    }
+    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths.join("\n");
+    if (input.tickets?.length) settings.tickets = input.tickets.map(({ url }) => url).join("\n");
+    return settings;
+}
+
 export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
     const {
         executionAgent,

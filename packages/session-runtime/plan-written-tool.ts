@@ -4,7 +4,7 @@ import { openPlanStore, PlanInUse, type Plan, type PlanStore, type PlanWriter } 
 import { projects } from "@runwield/projects";
 import { toolRegistry, type PlanWrittenExecutionPolicy } from "@runwield/tools";
 import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
-import type { TriageMeta } from "@runwield/workflow/state";
+import { initialPlanSettings, type TriageMeta } from "@runwield/workflow/state";
 import { emitSystemStatus } from "./event-publication.ts";
 import { requestHostedSessionInteraction } from "./interaction-broker.ts";
 import { RuntimeInteractionTypes } from "./interactions.ts";
@@ -197,12 +197,7 @@ export function createPlanWrittenTool({
                     targetBranch: params.targetBranch ?? triageMeta?.targetBranch,
                     order: params.order,
                 };
-                const initialSettings: Plan["initialSettings"] = {};
-                for (const [key, value] of Object.entries(settings)) {
-                    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
-                        initialSettings[key] = value;
-                    else if (key === "affectedPaths" && Array.isArray(value)) initialSettings[key] = value.join("\n");
-                }
+                const initialSettings = initialPlanSettings(settings);
                 saved = await plans.write({
                     name,
                     body,

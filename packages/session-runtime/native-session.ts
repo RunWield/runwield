@@ -449,7 +449,7 @@ export async function buildAgentSession({
         !finalCustomTools.some((tool) => tool.name === "write_plan")
     ) {
         const { createWritePlanTool } = await import("./native-tools/write-plan.ts");
-        finalCustomTools.push(createWritePlanTool(sessionCwd, targetHostedSession));
+        finalCustomTools.push(createWritePlanTool(sessionCwd, targetHostedSession, triageMeta));
     }
 
     if (
@@ -883,7 +883,7 @@ export async function composeClaudeCliBridgedTools({
 
     if (declared.has("write_plan") && hostedSession && !hasTool("write_plan")) {
         const { createWritePlanTool } = await import("./native-tools/write-plan.ts");
-        finalCustomTools.push(createWritePlanTool(cwd, hostedSession));
+        finalCustomTools.push(createWritePlanTool(cwd, hostedSession, triageMeta));
     }
     if (declared.has("plan_written") && hostedSession && !hasTool("plan_written")) {
         const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");

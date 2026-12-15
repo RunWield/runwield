@@ -886,7 +886,9 @@ export function parseAttachedActionReadInput(
             if (
                 object.resource !== undefined &&
                 (typeof object.resource !== "string" ||
-                    !["context.md", "validation.md", "manual-qa.md", "integration-report.md"].includes(object.resource))
+                    !["body.md", "context.md", "validation.md", "manual-qa.md", "integration-report.md"].includes(
+                        object.resource,
+                    ))
             )
                 reject("invalid_input", "resource", "Use a named Plan document.");
             if (name === "work_record_read") readIdentifier(object, "recordId", "recordId");
@@ -1004,7 +1006,7 @@ const EXISTING_PLANNING_PLAN_SCHEMA = {
         planName: {
             type: "string",
             maxLength: MAX_SHORT_TEXT_LENGTH,
-            description: "Existing Plan name relative to docs/plans/, without .md.",
+            description: "Name of the saved Plan selected by ID.",
         },
         planId: IDENTIFIER_SCHEMA,
         targetBranch: { type: "string", maxLength: MAX_SHORT_TEXT_LENGTH },
@@ -1128,8 +1130,8 @@ export const ATTACHED_OPERATIONS: AttachedOperationDescriptor[] = [
     {
         name: "plan_written",
         description:
-            "Submit the Plan written in docs/plans/ for the pending Planner action. RunWield gives it a Plan ID and " +
-            "Triage Front Matter, and sets up the project runtime. Repeating an accepted operationId returns the saved result.",
+            "Submit Markdown for the pending Planner action. RunWield assigns a stable ID to each new Plan. " +
+            "Repeating an accepted operationId returns the saved result.",
         inputSchema: workflowOperationSchema(["actionId", "planName"], {
             definition: {
                 type: "object",
@@ -1146,7 +1148,7 @@ export const ATTACHED_OPERATIONS: AttachedOperationDescriptor[] = [
             },
             contextMarkdown: {
                 type: "string",
-                description: "Canonical Plan Markdown without front matter; creates the Plan in an empty store.",
+                description: "Plan body in Markdown. Required for new Plans.",
             },
             validationMarkdown: { type: "string", description: "Verification Markdown without front matter." },
             expectedRevision: {
@@ -1157,7 +1159,7 @@ export const ATTACHED_OPERATIONS: AttachedOperationDescriptor[] = [
             planName: {
                 type: "string",
                 maxLength: MAX_SHORT_TEXT_LENGTH,
-                description: "Plan filename without extension, relative to docs/plans/.",
+                description: "Display name of the Plan.",
             },
             executionAgent: { type: "string", enum: ["engineer", "frontend-engineer"] },
             collaborationRecommendation: { type: "string", enum: ["autonomous", "pair"] },
@@ -1567,7 +1569,7 @@ for (const name of ["read_plan", "work_record_read", "work_record_search"] as co
                     ? {
                           resource: {
                               type: "string",
-                              enum: ["context.md", "validation.md", "manual-qa.md", "integration-report.md"],
+                              enum: ["body.md", "context.md", "validation.md", "manual-qa.md", "integration-report.md"],
                           },
                       }
                     : {}),

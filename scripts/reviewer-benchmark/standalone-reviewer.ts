@@ -1,17 +1,14 @@
+import { createHash } from "node:crypto";
 import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { agentRegistry } from "@runwield/agents";
-import { createGitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { getReviewerConfiguration, type ReviewerConfigurationOptions } from "./reviewer-configuration.ts";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { createLedger } from "@runwield/workflow/state";
-import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { runReviewerRound } from "@runwield/workflow/validation-semantic";
+import { runSemanticReviewer, reviewerPrompt } from "@runwield/workflow/validation-semantic";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import type { ValidationReviewOutcome } from "@runwield/workflow/host-contract";
-import type { PhaseContext, ValidationLoopArgs } from "@runwield/workflow/validation-types";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
@@ -54,36 +51,6 @@ export async function runStandaloneReviewerRound(
         )
             nudgeAttempts += 1;
     });
-    const args: ValidationLoopArgs = {
-        planName: options.planName,
-        planContent: options.planContent,
-        triageMeta: {},
-        session: createValidationSessionPort(hosted),
-        git: createGitPort(),
-        localCI: { run: ({ cwd }) => sessionMechanicalValidation.run({ hostedSession: hosted, cwd }) },
-        workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    };
-    const context: PhaseContext = {
-        args,
-        projectRoot: options.cwd,
-        executionCwd: options.cwd,
-        executionAgent: "engineer",
-        nonGitInPlace: false,
-        executionContext: {
-            executionMode: "worktree",
-            planName: options.planName,
-            projectRoot: options.cwd,
-            executionCwd: options.cwd,
-            source: "explicit",
-        },
-        workflowBase: {
-            planName: options.planName,
-            triageMeta: {},
-            executionAgent: "engineer",
-            projectRoot: options.cwd,
-            executionCwd: options.cwd,
-        },
-    };
     let timedOut = false;
     let cancellation: Promise<void> | undefined;
     const timer = setTimeout(() => {
@@ -95,24 +62,29 @@ export async function runStandaloneReviewerRound(
     }, options.timeoutMs);
     let result: Pick<StandaloneReviewerResult, "kind" | "outcome" | "reason">;
     try {
-        const round = await runReviewerRound(
-            args,
-            context,
+        const ledger = createLedger();
+        const outcome = await runSemanticReviewer(
+            createValidationSessionPort(hosted),
             {
-                semanticRound: 1,
-                reviewLedger: createLedger(),
-                repairBaselineTree: "",
-                lastRepairReport: "",
+                kind: "reviewer",
+                identity: {
+                    attemptId: crypto.randomUUID(),
+                    generation: crypto.randomUUID(),
+                    semanticRound: 1,
+                    reviewMode: "discovery",
+                    correctionCount: 0,
+                    diffHash: createHash("sha256").update(options.diffText).digest("hex"),
+                },
+                cwd: options.cwd,
+                reviewMode: "discovery",
+                requiredScope: "full",
+                fullDiff: options.diffText,
+                repairDiff: "",
+                prompt: reviewerPrompt(options.planContent, options.diffText, ledger),
             },
-            "discovery",
-            options.diffText,
+            ledger,
         );
-        result =
-            round.kind === "complete"
-                ? { kind: "complete", outcome: round.outcome }
-                : round.kind === "failed"
-                  ? { kind: "failed", reason: round.reason }
-                  : { kind: round.result.kind === "failed" ? "failed" : "paused", reason: round.result.reason };
+        result = { kind: "complete", outcome };
     } catch (error) {
         result = { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
     } finally {

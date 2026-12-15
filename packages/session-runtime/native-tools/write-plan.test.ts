@@ -12,17 +12,28 @@ import { createWritePlanTool } from "./write-plan.ts";
 test("write_plan gives each draft an ID and protects both agent and external edits", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "write-plan-"));
     const links: string[] = [];
-    const tool = createWritePlanTool(cwd, {
-        recordPlanAssociation({ planId }) {
-            links.push(planId);
+    const tool = createWritePlanTool(
+        cwd,
+        {
+            recordPlanAssociation({ planId }) {
+                links.push(planId);
+            },
         },
-    });
+        { targetBranch: "main", affectedPaths: ["a", "b"], tickets: [{ url: "https://example.org/1" }] },
+    );
     const run = (input: ToolParameters<"write_plan">) =>
         tool.execute("call", input, undefined, undefined, {} as ExtensionToolContext);
-    const first = await run({ name: "account", body: "scope", type: "epic" });
+    const first = await run({ name: "account", body: "scope", type: "epic", executionAgent: "frontend-engineer" });
     const id = first.details!.id;
     const project = await projects.open(cwd);
     const { plans } = openPlanStore(project);
+    const initial = (await plans.get(id)).initialSettings;
+    assert.deepEqual(initial, {
+        targetBranch: "main",
+        affectedPaths: "a\nb",
+        tickets: "https://example.org/1",
+        executionAgent: "frontend-engineer",
+    });
     const file = join(project.path, "plans", "account", "body.md");
     assert.equal(await readFile(file, "utf8"), "scope");
     const opened = await run({ id });
@@ -31,7 +42,9 @@ test("write_plan gives each draft an ID and protects both agent and external edi
     const update = { id, body: "new scope", expectedHash: opened.details!.hash };
     await assert.rejects(run(update), /in use/);
     await plans.unlock(writer);
+    await assert.rejects(run({ ...update, targetBranch: "other" }), /initial settings/);
     const next = await run(update);
+    assert.deepEqual((await plans.get(id)).initialSettings, initial);
     assert.equal(next.details!.id, id);
     assert.equal((await plans.review(id)).previousBody, "scope");
     assert.equal((await plans.get(id)).state.approvedHash, null);

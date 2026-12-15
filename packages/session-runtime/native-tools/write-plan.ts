@@ -1,3 +1,4 @@
+import { initialPlanSettings, type TriageMeta } from "@runwield/workflow/state";
 import { createHash } from "node:crypto";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { toolRegistry } from "@runwield/tools";
@@ -18,7 +19,7 @@ interface PlanningSession {
 
 const digest = (body: string) => createHash("sha256").update(body).digest("hex");
 
-export function createWritePlanTool(cwd: string, session: PlanningSession) {
+export function createWritePlanTool(cwd: string, session: PlanningSession, triage?: TriageMeta) {
     return defineTool<typeof definition.parameters, DraftReceipt>({
         ...definition,
         async execute(_callId, params) {
@@ -28,6 +29,9 @@ export function createWritePlanTool(cwd: string, session: PlanningSession) {
             if (id && body === undefined && Object.keys(params).some((key) => key !== "id"))
                 throw new Error("To read a draft, pass only its ID.");
             if (body !== undefined && !body.trim()) throw new Error("Write a nonempty Markdown body.");
+            const { targetBranch, executionAgent, collaborationRecommendation } = params;
+            if (id && (targetBranch || executionAgent || collaborationRecommendation))
+                throw new Error("Supply initial settings only when writing a new Plan.");
             const project = id ? projects.inspect(cwd) : await projects.open(cwd);
             if (!project) throw new Error("No saved Project for this folder.");
             const { plans } = openPlanStore(project);
@@ -45,6 +49,15 @@ export function createWritePlanTool(cwd: string, session: PlanningSession) {
                           type,
                           parentId,
                           dependencies,
+                          initialSettings: id
+                              ? undefined
+                              : initialPlanSettings({
+                                    ...triage,
+                                    targetBranch: targetBranch ?? triage?.targetBranch,
+                                    executionAgent: executionAgent ?? triage?.executionAgent,
+                                    collaborationRecommendation:
+                                        collaborationRecommendation ?? triage?.collaborationRecommendation,
+                                }),
                           expectedBody: saved?.body,
                           review: true,
                       });
