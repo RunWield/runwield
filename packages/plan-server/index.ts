@@ -1,5 +1,5 @@
 /** Portable Plan Server transport, encryption, review links and wire validation. */
-export { decodeBase64Url, decodeUtf8Base64Url, encodeBase64Url, encodeUtf8Base64Url } from "./plan-server/base64url.ts";
+export { decodeBase64Url, decodeUtf8Base64Url, encodeBase64Url, encodeUtf8Base64Url } from "./transport/base64url.ts";
 export {
     generateBearerCapability,
     hashCapability,
@@ -9,7 +9,7 @@ export {
     REVIEWER_SCOPE,
     timingSafeEqual,
     type CapabilityScope,
-} from "./plan-server/capabilities.ts";
+} from "./transport/capabilities.ts";
 export {
     CollaborationApiError,
     CollaborationClient,
@@ -18,12 +18,12 @@ export {
     createCollaborationClient,
     SYSTEM_COLLABORATION_FETCH,
     type CollaborationClientOptions,
-} from "./plan-server/client.ts";
+} from "./transport/client.ts";
 export {
     openPlanServerConnection,
     type PlanServerConnection,
     type PreparedSharedSpace,
-} from "./plan-server/connection.ts";
+} from "./transport/connection.ts";
 export {
     decryptJsonPayload,
     encryptJsonPayload,
@@ -31,7 +31,7 @@ export {
     generateContentKey,
     generateContentKeyString,
     importContentKey,
-} from "./plan-server/crypto.ts";
+} from "./transport/crypto.ts";
 export {
     assertNonEmptyString,
     assertPositiveInteger,
@@ -63,10 +63,10 @@ export {
     type RevisionMetadata,
     type SharedSpaceDeletePrecondition,
     type SharedSpaceMetadata,
-} from "./plan-server/protocol.ts";
+} from "./transport/protocol.ts";
 export {
     buildApiUrl,
     buildCollaborationUrl,
     parseCollaborationUrl,
     redactCollaborationUrl,
-} from "./plan-server/urls.ts";
+} from "./transport/urls.ts";
