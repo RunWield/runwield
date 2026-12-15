@@ -1,43 +1,25 @@
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
-/**
- * @module cmd/plans/read
- * Open active or archived Plan markdown in a read-only browser view.
- */
+import { stdout } from "node:process";
+import type { Plan, WorkRecord } from "@runwield/plan-store";
+import { printCommandHelp } from "../help/index.ts";
+import { archivedEntry } from "./archive.ts";
+import { openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
 
-import { CLI_BIN } from "@runwield/resources/cli-name";
-import { getCwd } from "@runwield/resources/home";
-
-import { PlanNotFoundError } from "@runwield/plans/store";
-import { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
-import { startArtifactReadSurface } from "@runwield/browser-review/review-launcher";
-
-interface ResolvedPlanReadArtifact {
-    title: string;
-    path: string;
-    markdown: string;
-    readAvailability?: PlanReadAvailability;
-}
-
-async function openPlanReadSurface(
-    artifact: ResolvedPlanReadArtifact,
-    options: { noOpen?: boolean } = {},
-): Promise<void> {
-    const noOpen = options.noOpen === true;
-    const server = await startArtifactReadSurface({
-        cwd: getCwd(),
-        markdown: artifact.markdown,
-        artifactKind: "plan",
-        title: artifact.title,
-        path: artifact.path,
-        notices:
-            artifact.readAvailability?.kind === "pending"
-                ? [artifact.readAvailability.message || "Workflow details pending."]
-                : [],
+export async function readSavedMarkdown(document: Plan | WorkRecord, print: boolean, noOpen: boolean): Promise<void> {
+    if (print) {
+        stdout.write(document.body);
+        return;
+    }
+    const [{ startSavedMarkdownReadSurface }, { NO_OPEN_BROWSER_PORT, SYSTEM_BROWSER_PORT }] = await Promise.all([
+        import("@runwield/browser-review/saved-markdown"),
+        import("@runwield/resources/browser"),
+    ]);
+    const server = await startSavedMarkdownReadSurface({
+        markdown: document.body,
+        title: document.name,
         browser: noOpen ? NO_OPEN_BROWSER_PORT : SYSTEM_BROWSER_PORT,
     });
-    console.log(`[RunWield] Plan read-only view: ${server.url}`);
+    const label = document.kind === "plan" ? "Plan" : "Work Record";
+    console.log(`[RunWield] ${label} read-only view: ${server.url}`);
     if (!server.opened && !noOpen) {
         console.log(
             "[RunWield] Could not open your browser automatically. Open the URL above, then choose Close when finished.",
@@ -46,97 +28,22 @@ async function openPlanReadSurface(
     try {
         await server.waitForDecision();
     } finally {
-        await Promise.race([Promise.resolve(server.stop()), new Promise<void>((resolve) => setTimeout(resolve, 1000))]);
+        await server.stop();
     }
 }
 
 export async function runPlansReadCommand(argv: string[]): Promise<void> {
-    if (argv[0] === "--help" || argv[0] === "-h") {
-        console.log(`Usage: ${CLI_BIN} plans read [--no-open] <plan-name-or-id>`);
+    const parsed = parseStoreArgs(argv, { boolean: ["stdout", "no-open"] });
+    if (parsed.help) {
+        printCommandHelp("plans");
         return;
     }
-    let noOpen = false;
-    const targets: string[] = [];
-    for (const arg of argv) {
-        if (arg === "--no-open") {
-            noOpen = true;
-            continue;
-        }
-        if (arg.startsWith("-")) throw new Error(`Unexpected read argument: ${arg}`);
-        targets.push(arg);
+    if (parsed._.length !== 1 || (parsed.stdout && parsed["no-open"])) {
+        throw new Error("Usage: wld plans read <plan-name-or-id> [--stdout | --no-open]");
     }
-    const target = targets[0];
-    if (!target) throw new Error("Missing Plan name or id.");
-    if (targets.length > 1) throw new Error(`Unexpected read argument: ${targets[1]}`);
-
-    const active = target.replaceAll("\\", "/").startsWith("archived/")
-        ? null
-        : (await checkoutPlanLocations.inspect(getCwd(), target)).plan;
-    if (active && !target.replaceAll("\\", "/").startsWith("archived/")) {
-        await openPlanReadSurface(
-            {
-                title: target.replace(/\.md$/, ""),
-                path: active.path,
-                markdown: active.markdown,
-                readAvailability: active.readAvailability,
-            },
-            { noOpen },
-        );
-        return;
-    }
-
-    const archived = await checkoutPlanDocuments.open(getCwd()).archived(target);
-    if (archived) {
-        await openPlanReadSurface(
-            {
-                title: archived.name,
-                path: archived.path,
-                markdown: archived.markdown,
-                readAvailability: archived.readAvailability,
-            },
-            { noOpen },
-        );
-        return;
-    }
-
-    const archivedMatches = (await checkoutPlanDocuments.open(getCwd()).archives()).filter(
-        (plan) => plan.planId === target,
-    );
-    if (archivedMatches.length > 1) {
-        throw new Error(`Duplicate archived planId values found for ${target}; use an archived Plan name instead.`);
-    }
-    if (archivedMatches.length === 1) {
-        const loaded = await checkoutPlanDocuments.open(getCwd()).archived(archivedMatches[0].name);
-        if (loaded) {
-            await openPlanReadSurface(
-                {
-                    title: loaded.name,
-                    path: loaded.path,
-                    markdown: loaded.markdown,
-                    readAvailability: loaded.readAvailability,
-                },
-                { noOpen },
-            );
-            return;
-        }
-    }
-
-    try {
-        const activeById = await checkoutPlanDocuments.open(getCwd()).byId(target);
-        await openPlanReadSurface(
-            {
-                title: activeById.planName,
-                path: activeById.path,
-                markdown: activeById.markdown,
-                readAvailability: activeById.readAvailability,
-            },
-            { noOpen },
-        );
-        return;
-    } catch (error) {
-        if (!(error instanceof PlanNotFoundError)) throw error;
-        // Only ordinary absence may continue to the user-facing not-found error.
-    }
-
-    throw new Error(`Plan not found: ${target}`);
+    const { plans } = await openLocalPlanStore();
+    const target = String(parsed._[0]);
+    const ref = target.startsWith("archived/") ? archivedEntry(await plans.list(true), target).id : target;
+    const plan = await plans.get(ref);
+    await readSavedMarkdown(plan, Boolean(parsed.stdout), Boolean(parsed["no-open"]));
 }

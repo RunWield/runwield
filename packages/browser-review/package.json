@@ -24,6 +24,7 @@
         "./routes/api/review-file-handlers": "./routes/api/review-file-handlers.ts",
         "./routes/api/review-handlers": "./routes/api/review-handlers.ts",
         "./routes/api/review-image-handlers": "./routes/api/review-image-handlers.ts",
+        "./saved-markdown": "./saved-markdown.ts",
         "./server/astro-dev-mode": "./server/astro-dev-mode.ts",
         "./server/astro-renderer": "./server/astro-renderer.ts",
         "./server/public-workspace-assets": "./server/public-workspace-assets.ts",

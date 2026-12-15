@@ -233,7 +233,7 @@ async function main(): Promise<void> {
         const { confirmProjectDirectory } = await import("../tui/directory-warning.ts");
         const { getCwd } = await import("@runwield/resources/home");
         if (!(await confirmProjectDirectory(getCwd(), allowSystemDirectory))) return;
-        const primaryRoot = projects.checkout.primaryRoot(getCwd());
+        const primaryRoot = projects.primaryRoot(getCwd());
         if (primaryRoot !== getCwd() && !(await confirmProjectDirectory(primaryRoot, allowSystemDirectory))) return;
     }
 
@@ -248,13 +248,6 @@ async function main(): Promise<void> {
         const { createGuidedReviewCliIo, runGuidedReviewCommand } = await import("./cmd/guided-review/index.ts");
         const code = await runGuidedReviewCommand(createGuidedReviewCliIo());
         if (code !== 0) exit(code);
-        return;
-    }
-
-    if (firstPositional === "plans") {
-        const { runPlansCommand } = await import("./cmd/plans/index.ts");
-        const [, ...commandArgs] = normalizedArgs;
-        await runPlansCommand(commandArgs);
         return;
     }
 
@@ -291,7 +284,6 @@ try {
     await main();
 } catch (err) {
     const { DirectoryStartupCanceled } = await import("../tui/directory-warning.ts");
-    const { ProjectRuntimeEntryRefusedError } = await import("@runwield/project-runtime/layout");
     if (err instanceof DirectoryStartupCanceled) exit(0);
     if (!isProtocolOnlyStartup(cliArgs)) {
         try {
@@ -303,7 +295,7 @@ try {
     }
     if (err instanceof Error && err.message.includes("Mnemoteca binary not found")) {
         console.error(err.message);
-    } else if (err instanceof ProjectRuntimeEntryRefusedError) {
+    } else if (err instanceof Error && err.name === "ProjectRuntimeEntryRefusedError") {
         console.error(`[RunWield] Could not prepare project storage. ${err.message}`);
     } else {
         console.error("[RunWield] Fatal error:", err instanceof Error ? (err.stack ?? err.message) : String(err));

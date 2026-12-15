@@ -1,0 +1,28 @@
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { getCwd } from "@runwield/resources/home";
+import { DirectoryStartupCanceled } from "../../../tui/directory-warning.ts";
+import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
+import { parseArgs, type CliArgumentOptions } from "../../args.ts";
+
+export async function openLocalProject(projectId?: string) {
+    const project =
+        projectId === undefined ? await admitProjectWithIdentityChoice(getCwd()) : await projects.byId(projectId);
+    if (project === false) throw new DirectoryStartupCanceled("Project startup canceled.");
+    if (!project) throw new Error(`Project not found: ${projectId}`);
+    return project;
+}
+
+export async function openLocalPlanStore(projectId?: string) {
+    return openPlanStore(await openLocalProject(projectId));
+}
+
+export function parseStoreArgs(argv: string[], options: CliArgumentOptions = {}) {
+    const boolean = [...(options.boolean ?? []), "help"];
+    const parsed = parseArgs(argv, { ...options, boolean, alias: { h: "help" } });
+    const allowed = new Set(["_", "h", ...boolean, ...(options.string ?? [])]);
+    for (const key of Object.keys(parsed)) {
+        if (!allowed.has(key)) throw new Error(`Unsupported flag: --${key}`);
+    }
+    return parsed;
+}
