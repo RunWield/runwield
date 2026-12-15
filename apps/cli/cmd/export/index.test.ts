@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { test } from "node:test";
 import { readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
@@ -115,7 +116,7 @@ test("export reports Runtime read errors and resets the editor", async () => {
 });
 
 test("export does not restore a missing Session Manifest through a snapshot read", async () => {
-    await withRuntimeCommandFixture("export-read-only-", async ({ projectRoot, homeDir, setModelResponse }) => {
+    await withRuntimeCommandFixture("export-read-only-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("Recorded reply.");
         const runtime = createSessionRuntime();
         const created = await runtime.createSession({ cwd: projectRoot });
@@ -126,7 +127,7 @@ test("export does not restore a missing Session Manifest through a snapshot read
                 initialRequest: "Save this Session.",
                 agentName: "operator",
             });
-            const root = join(homeDir, ".wld", "sessions");
+            const root = join((await projects.open(projectRoot)).path, "sessions");
             const manifests = (await readdir(root, { recursive: true })).filter((path) =>
                 path.endsWith("/manifest.json"),
             );

@@ -40,7 +40,7 @@ const DEFAULT_VALIDATION_RETRY_POLICY: ValidationRetryPolicy = Object.freeze({
     maxDelayMs: 60_000,
 });
 
-const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
+export const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
 
 /** Describe a paused validation phase the host can try again. */
 function retryValidationLater(

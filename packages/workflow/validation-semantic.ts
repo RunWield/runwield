@@ -1,3 +1,5 @@
+import { VALIDATION_PROTOCOL_CORRECTION_LIMIT } from "./validation-recovery.ts";
+import { buildValidationUserMessage } from "./validation-user-messages.ts";
 import { agentRegistry } from "@runwield/agents";
 import { toolRegistry } from "@runwield/tools";
 import {
@@ -47,6 +49,8 @@ function checkReviewerLedger(ledger: ReviewLedger, outcome: ValidationReviewOutc
         throw new ValidationHostRejected("Resolve the outstanding findings before approving.");
 }
 
+export class ReviewerPaused extends Error {}
+
 export async function runSemanticReviewer(
     session: LiveValidationSessionPort,
     request: ReviewerRequest,
@@ -58,23 +62,43 @@ export async function runSemanticReviewer(
         requiredScope: request.requiredScope,
         inspection: new ReviewInspection(requiredCoverage(request)),
     };
-    const result = await session.runIsolatedAgentSession({
-        kind: "reviewer",
-        agentName: agentRegistry.ids.isolated.REVIEWER,
-        userRequest: request.prompt,
-        cwd: request.cwd,
-        reviewerMode: request.reviewMode,
-        round: request.identity.semanticRound,
-        controllerRequestId: request.identity.generation,
-        ledger,
-        review,
-    });
-    if (result.outcome === "operational_failure") throw new Error(result.failure.message);
-    if (!result.reviewOutcome) throw new ValidationHostRejected("The Reviewer did not call review_complete.");
-    if (!result.trustedOpaqueMcpReview && review.inspection.unread().length)
-        throw new ValidationHostRejected(review.inspection.feedback());
-    checkReviewerLedger(ledger, result.reviewOutcome);
-    return result.reviewOutcome;
+    let prompt = request.prompt;
+    for (let correction = 0; ; correction++) {
+        const result = await session.runIsolatedAgentSession({
+            kind: "reviewer",
+            agentName: agentRegistry.ids.isolated.REVIEWER,
+            userRequest: prompt,
+            cwd: request.cwd,
+            reviewerMode: request.reviewMode,
+            round: request.identity.semanticRound,
+            controllerRequestId: request.identity.generation,
+            ledger,
+            review,
+        });
+        if (result.outcome === "operational_failure") throw new ReviewerPaused(result.failure.message);
+        if (!result.reviewOutcome) {
+            if (correction >= VALIDATION_PROTOCOL_CORRECTION_LIMIT)
+                throw new ReviewerPaused(
+                    "Protocol correction budget is spent. The Reviewer did not call review_complete.",
+                );
+            session.emitStatus(
+                buildValidationUserMessage({
+                    kind: "reviewer_nudge",
+                    round: request.identity.semanticRound,
+                    attempt: correction + 1,
+                }),
+                "warning",
+            );
+            prompt =
+                "No review_complete was accepted. Continue the review and call review_complete. " +
+                review.inspection.feedback();
+            continue;
+        }
+        if (!result.trustedOpaqueMcpReview && review.inspection.unread().length)
+            throw new ValidationHostRejected(review.inspection.feedback());
+        checkReviewerLedger(ledger, result.reviewOutcome);
+        return result.reviewOutcome;
+    }
 }
 
 export function reviewerPrompt(body: string, diff: string, ledger: ReviewLedger): string {

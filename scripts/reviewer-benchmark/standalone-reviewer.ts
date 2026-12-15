@@ -6,7 +6,7 @@ import { getReviewerConfiguration, type ReviewerConfigurationOptions } from "./r
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { createLedger } from "@runwield/workflow/state";
-import { runSemanticReviewer, reviewerPrompt } from "@runwield/workflow/validation-semantic";
+import { ReviewerPaused, runSemanticReviewer, reviewerPrompt } from "@runwield/workflow/validation-semantic";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import type { ValidationReviewOutcome } from "@runwield/workflow/host-contract";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
@@ -47,7 +47,7 @@ export async function runStandaloneReviewerRound(
             "message" in event &&
             typeof event.message === "string" &&
             event.message ===
-                buildValidationUserMessage({ kind: "reviewer_nudge", round: 1, attempt: nudgeAttempts + 2 })
+                buildValidationUserMessage({ kind: "reviewer_nudge", round: 1, attempt: nudgeAttempts + 1 })
         )
             nudgeAttempts += 1;
     });
@@ -86,7 +86,10 @@ export async function runStandaloneReviewerRound(
         );
         result = { kind: "complete", outcome };
     } catch (error) {
-        result = { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
+        result = {
+            kind: error instanceof ReviewerPaused ? "paused" : "failed",
+            reason: error instanceof Error ? error.message : String(error),
+        };
     } finally {
         clearTimeout(timer);
         await cancellation;

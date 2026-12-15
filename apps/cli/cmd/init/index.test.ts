@@ -43,7 +43,7 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                 const ui = createUi();
                 await runInitCommand([], { uiAPI: ui.uiAPI, sessionPort: UNEXPECTED_SESSION_PORT });
 
-                assertStringIncludes(ui.messages[0].message, "Nothing to initialize yet");
+                assertStringIncludes(ui.messages[0].message, "This Project is empty. Add files before running /init.");
                 assertEquals(await getCwdInitState(), undefined);
             });
 
