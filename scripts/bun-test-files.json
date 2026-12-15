@@ -842,6 +842,7 @@
     "test-support/integration/workflow/orchestrator.test.ts",
     "test-support/integration/workflow/pair-execution.test.ts",
     "test-support/integration/workflow/plan-review-recovery.test.ts",
+    "test-support/integration/workflow/publication-conflict.integration.test.ts",
     "test-support/integration/workflow/publication-outcome-observations.test.ts",
     "test-support/integration/workflow/review-contract.test.ts",
     "test-support/integration/workflow/review-diff-tool.test.ts",

@@ -1,7 +1,15 @@
 import { approvalHash, openPlanStore, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { captureWorktreeTree, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
-import { publishExecutionWorktreeIsolated, removeCleanPublicationStage } from "./isolated-publication.ts";
+import {
+    inspectPublicationRepair,
+    PublicationConflict,
+    publishExecutionWorktreeIsolated,
+    removeCleanPublicationStage,
+    sealPublicationRepair,
+    type PublicationRepairEvidence,
+    type PublicationRepairReceipt,
+} from "./isolated-publication.ts";
 import { effectiveDeliveryBranch, verifyPublication } from "./publication-receipt.ts";
 import { publicationUpstream, type PublicationRemote } from "./publication-target.ts";
 import { executionLocation } from "./workflow-source.ts";
@@ -13,6 +21,7 @@ export interface PublicationOptions {
     expectedTree?: string;
     expectedHead?: string;
     remote?: PublicationRemote;
+    repair?: PublicationRepairReceipt;
 }
 
 async function checkedPlan(project: Project, writer: PlanWriter, executionId: string, expectedApprovalHash: string) {
@@ -46,13 +55,79 @@ async function sealSource(cwd: string, name: string, expectedTree: string) {
     return executionGit(cwd, "rev-parse", "HEAD^{commit}");
 }
 
+type WorktreeLocation = Extract<Awaited<ReturnType<typeof executionLocation>>, { executionMode: "worktree" }>;
+
+async function publicationDestination(
+    project: Project,
+    plan: Plan,
+    location: WorktreeLocation,
+    explicitRemote?: PublicationRemote,
+) {
+    const { deliveryBranch, targetBranch } = plan.initialSettings;
+    const landingBranch =
+        location.landingBranch ??
+        effectiveDeliveryBranch({
+            deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
+            targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,
+        }) ??
+        location.worktreeBaseBranch;
+    const remote =
+        explicitRemote ?? (await publicationUpstream(project.root, landingBranch, location.worktreeBaseBranch));
+    return { landingBranch, remote };
+}
+
+async function assertSealedSource(cwd: string, sourceCommit: string, expectedTree: string) {
+    if (
+        (await executionGit(cwd, "rev-parse", "HEAD^{commit}")) !== sourceCommit ||
+        (await captureWorktreeTree(cwd)) !== expectedTree ||
+        (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all"))
+    )
+        throw new Error("The reviewed worktree changed during publication. Its files are preserved.");
+}
+
+interface PlanPublicationRepair {
+    project: Project;
+    plan: Plan;
+    evidence: PublicationRepairEvidence;
+    expectedTree: string;
+    signal?: AbortSignal;
+}
+
+async function publicationRepairInput({ project, plan, evidence, expectedTree, signal }: PlanPublicationRepair) {
+    const location = await executionLocation(project, plan);
+    if (location.executionMode !== "worktree")
+        throw new Error("Publication repair requires the reviewed Git worktree.");
+    const destination = await publicationDestination(project, plan, location);
+    const assertSource = () => assertSealedSource(location.executionCwd, evidence.sourceCommit, expectedTree);
+    await assertSource();
+    return { project, planId: plan.id, ...destination, signal, sourceCommit: evidence.sourceCommit, assertSource };
+}
+
+export async function inspectPlanPublicationRepair(repair: PlanPublicationRepair) {
+    return await inspectPublicationRepair(await publicationRepairInput(repair), repair.evidence);
+}
+
+export async function completePlanPublicationRepair(repair: PlanPublicationRepair, assertCurrent: () => Promise<void>) {
+    const { assertSource, ...input } = await publicationRepairInput(repair);
+    return await sealPublicationRepair(
+        {
+            ...input,
+            async assertCurrent() {
+                await assertCurrent();
+                await assertSource();
+            },
+        },
+        repair.evidence,
+    );
+}
+
 /** Publish the reviewed candidate while retaining the Plan writer. Verification follows recording. */
 export async function publishValidatedPlan(
     project: Project,
     writer: PlanWriter,
     executionId: string,
     expectedApprovalHash: string,
-    { signal, expectedTree, expectedHead, remote: explicitRemote }: PublicationOptions = {},
+    { signal, expectedTree, expectedHead, remote: explicitRemote, repair }: PublicationOptions = {},
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
     if (plan.state.publication.status === "published" || plan.state.publication.status === "in_place") return plan;
@@ -69,36 +144,27 @@ export async function publishValidatedPlan(
         if (location.executionMode === "non_git_in_place")
             return await plans.advance(writer, { type: "publication", outcome: { status: "in_place" } }, revision);
         if (!expectedTree) throw new Error("The reviewed Git tree is required before publication.");
-        if (expectedHead && (await executionGit(location.executionCwd, "rev-parse", "HEAD^{commit}")) !== expectedHead)
+        if (
+            !repair &&
+            expectedHead &&
+            (await executionGit(location.executionCwd, "rev-parse", "HEAD^{commit}")) !== expectedHead
+        )
             throw new Error("The execution branch changed after review. Validate the updated work before publishing.");
-        const sourceCommit = await sealSource(location.executionCwd, plan.name, expectedTree);
-        const { deliveryBranch, targetBranch } = plan.initialSettings;
-        const selectedBranch =
-            location.landingBranch ??
-            effectiveDeliveryBranch({
-                deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
-                targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,
-            }) ??
-            location.worktreeBaseBranch;
-        const remote =
-            explicitRemote ?? (await publicationUpstream(project.root, selectedBranch, location.worktreeBaseBranch));
-        const landingBranch = remote?.ref.slice("refs/heads/".length) ?? selectedBranch;
+        const sourceCommit =
+            repair?.evidence.sourceCommit ?? (await sealSource(location.executionCwd, plan.name, expectedTree));
+        const destination = await publicationDestination(project, plan, location, explicitRemote);
+        const { remote } = destination;
+        const landingBranch = remote?.ref.slice("refs/heads/".length) ?? destination.landingBranch;
         const commit = await publishExecutionWorktreeIsolated({
             project,
             planId: plan.id,
             sourceCommit,
-            landingBranch: selectedBranch,
-            remote,
+            ...destination,
             signal,
+            repair,
             async assertCurrent() {
                 await assertCurrent();
-                if (
-                    (await executionGit(location.executionCwd, "rev-parse", "HEAD")) !== sourceCommit ||
-                    (await executionGit(location.executionCwd, "status", "--porcelain", "--untracked-files=all"))
-                )
-                    throw new Error(
-                        "The worktree changed during publication. Validate the current work before retrying.",
-                    );
+                await assertSealedSource(location.executionCwd, sourceCommit, expectedTree);
             },
         });
         return await plans.advance(
@@ -107,7 +173,7 @@ export async function publishValidatedPlan(
             revision,
         );
     } catch (error) {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !(error instanceof PublicationConflict)) {
             const reason = error instanceof Error ? error.message : String(error);
             await plans
                 .advance(writer, { type: "publication", outcome: { status: "failed", reason } }, revision)

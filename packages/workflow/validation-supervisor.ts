@@ -44,7 +44,14 @@ import { reviewerPrompt, runSemanticReviewer, validateReviewerResponse } from ".
 import type { ValidationLoopPorts } from "./validation-types.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { executionLocation } from "./workflow-source.ts";
-import { finishPlanPublication, publishValidatedPlan } from "./publication.ts";
+import {
+    completePlanPublicationRepair,
+    finishPlanPublication,
+    inspectPlanPublicationRepair,
+    publishValidatedPlan,
+} from "./publication.ts";
+import { PublicationConflict, PublicationRepairIncomplete } from "./isolated-publication.ts";
+import { executionGit } from "./execution-git.ts";
 
 type Runtime =
     | {
@@ -85,7 +92,7 @@ async function getLocation(source: ValidationSource, ref: ValidationPlanReferenc
 
 async function candidate(location: Location): Promise<Candidate> {
     if (location.executionMode === "non_git_in_place") return { diff: "" };
-    return captureReviewCandidate(location.executionCwd, {
+    return await captureReviewCandidate(location.executionCwd, {
         baseRef: location.worktreeBaseRef,
         head: { kind: "worktree" },
     });
@@ -110,6 +117,15 @@ async function expandRequest(
         return delivered(source.plan) || isInPlaceDelivery(source.plan)
             ? { ...request, cwd: source.project.root, prompt: recorderPrompt(source.plan) }
             : undefined;
+    if (request.kind === "repair" && checkpoint.publicationRepair && checkpoint.tree) {
+        const { evidence } = checkpoint.publicationRepair;
+        const stage = await inspectPlanPublicationRepair({
+            ...source,
+            evidence,
+            expectedTree: checkpoint.tree,
+        });
+        return { ...request, cwd: stage.cwd };
+    }
     const location = await getLocation(source, ref);
     if (request.kind === "repair") return { ...request, cwd: location.executionCwd };
     if (request.kind === "decision" && request.identity.key === "validation-command") return request;
@@ -182,6 +198,12 @@ export async function readValidationHostRepairDiff(
     const request = readValidationCheckpoint(source.plan)?.pending;
     if (request?.kind !== "repair" || !sameHostIdentity(request.identity, ref.identity))
         throw new ValidationHostRejected();
+    const checkpoint = readValidationCheckpoint(source.plan);
+    if (checkpoint?.publicationRepair && checkpoint.tree) {
+        const { evidence } = checkpoint.publicationRepair;
+        const stage = await inspectPlanPublicationRepair({ ...source, evidence, expectedTree: checkpoint.tree });
+        return await executionGit(stage.cwd, "diff", "--no-ext-diff", "--no-textconv", evidence.targetHead, "--");
+    }
     return (await candidate(await getLocation(source, ref))).diff;
 }
 
@@ -262,7 +284,8 @@ async function runSteps(
         reportingWorkflow?.triageMeta.planId === attempt.plan.id &&
         reportingWorkflow.executionId === executionId &&
         reportingWorkflow.validationRepairGeneration &&
-        reportingWorkflow.validationRepairGeneration === attempt.checkpoint.repair?.generation
+        reportingWorkflow.validationRepairGeneration ===
+            (attempt.checkpoint.repair?.generation ?? attempt.checkpoint.publicationRepair?.generation)
             ? completionId
             : undefined;
     const response = args.hostResume;
@@ -443,7 +466,9 @@ async function runSteps(
         await attempt.assertCurrent();
         const saved = checkpoint();
         const current =
-            saved.step === "record" || delivered(attempt.plan) ? undefined : await candidate(await getExecution());
+            saved.step === "record" || saved.publicationRepair || delivered(attempt.plan)
+                ? undefined
+                : await candidate(await getExecution());
         if (current && saved.step !== "ci" && saved.step !== "repair" && !sameCandidate(current, saved)) {
             if (attempt.plan.state.status === "reviewed")
                 await attempt.advance({ type: "set_status", status: "implemented" });
@@ -827,6 +852,93 @@ async function runSteps(
                 if (active) session?.setActiveWorkflow({ ...active, validationRepairGeneration: undefined });
                 break;
             }
+            case "publication_repair": {
+                const repair = saved.publicationRepair;
+                if (!repair || !saved.tree) return stop("The saved publication repair evidence is missing.");
+                const inputs = { ...source(), evidence: repair.evidence, expectedTree: saved.tree, signal };
+                const stage = await inspectPlanPublicationRepair(inputs);
+                const execution = await getExecution();
+                const prompt = buildValidationRepairPrompt({
+                    executionCwd: execution.executionCwd,
+                    repairCwd: stage.cwd,
+                    repairsNeeded:
+                        "Resolve the Git merge conflicts between the reviewed implementation and the landing branch.",
+                    worktreeBaseBranch: repair.evidence.landingBranch,
+                    authorityNote:
+                        "Work only in the publication checkout. Preserve the existing merge parents and leave the original execution checkout and landing branch unchanged.",
+                    completionInstruction:
+                        "Stage every resolution or commit the merge with its existing parents. Verify your changes, then call task_completed. RunWield will verify and publish the merge.",
+                });
+                const active = session?.getActiveWorkflow();
+                if (active) session?.setActiveWorkflow({ ...active, validationRepairGeneration: repair.generation });
+                report("Repairing publication conflicts in the saved staging checkout.", "merge", "merge", "running");
+                await observe({
+                    event: "repair_round",
+                    category: "recovery",
+                    phase: "delivery",
+                    outcome: "ongoing",
+                    operationId: repair.generation,
+                    roundId: repair.generation,
+                });
+                const reportedCompletion =
+                    repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
+                let completed;
+                let repairReport: string | undefined;
+                if (!reportedCompletion && session) {
+                    completed = await session.runIndependentRepairTurn({
+                        kind: "publication",
+                        agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
+                        userRequest: prompt,
+                        cwd: stage.cwd,
+                        repairGeneration: repair.generation,
+                    });
+                    if (!completed.completed)
+                        return pause(completed.blockerText || "The publication repair is still open.");
+                    repairReport = completed.report;
+                } else if (!reportedCompletion) {
+                    const request = await awaitHost({
+                        kind: "repair",
+                        identity: { ...identity(), repairGeneration: repair.generation },
+                        role: "reviewer-feedback-engineer",
+                        repairGeneration: repair.generation,
+                        cwd: stage.cwd,
+                        prompt,
+                    });
+                    if (!digest || response?.kind !== "task_completed") return requestResult(request);
+                    if (!response.report.trim())
+                        throw new ValidationHostRejected("Provide the completed repair report.");
+                    repairReport = response.report;
+                }
+                try {
+                    const commit = await completePlanPublicationRepair(inputs, () => attempt.assertCurrent());
+                    await attempt.save({
+                        step: "publish",
+                        pending: undefined,
+                        publicationRepair: { ...repair, commit },
+                        repairCompletedOperationId: repair.generation,
+                        ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
+                        ...(repairReport && { lastRepairReport: repairReport }),
+                        ...settled(),
+                    });
+                } catch (error) {
+                    completed?.completionClaim?.release();
+                    if (!(error instanceof PublicationRepairIncomplete)) throw error;
+                    return stop(error.message, "paused", {
+                        publicationRepair: { ...repair, generation: randomUUID() },
+                    });
+                }
+                completed?.completionClaim?.settle();
+                await observe({
+                    event: "repair_round_finished",
+                    category: "recovery",
+                    phase: "delivery",
+                    outcome: "succeeded",
+                    operationId: repair.generation,
+                    roundId: repair.generation,
+                });
+                if (active) session?.setActiveWorkflow({ ...active, validationRepairGeneration: undefined });
+                break;
+            }
             case "publish": {
                 if (attempt.plan.state.status === "implemented")
                     await attempt.advance({ type: "set_status", status: "reviewed" });
@@ -843,12 +955,28 @@ async function runSteps(
                 report("Publishing the validated implementation.", "merge", "merge", "running");
                 session?.releaseActiveAgent();
                 await attempt.assertCurrent();
-                attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, {
-                    signal,
-                    expectedTree: saved.tree,
-                    expectedHead: saved.head,
-                });
-                await attempt.save({ step: "record", pending: undefined });
+                try {
+                    const repair = saved.publicationRepair;
+                    attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, {
+                        signal,
+                        expectedTree: saved.tree,
+                        expectedHead: saved.head,
+                        repair: repair?.commit ? { evidence: repair.evidence, commit: repair.commit } : undefined,
+                    });
+                } catch (error) {
+                    if (!(error instanceof PublicationConflict)) throw error;
+                    await attempt.advance({
+                        type: "publication",
+                        outcome: { status: "failed", reason: error.message },
+                    });
+                    await attempt.save({
+                        step: "publication_repair",
+                        pending: undefined,
+                        publicationRepair: { evidence: error.evidence, generation: randomUUID() },
+                    });
+                    break;
+                }
+                await attempt.save({ step: "record", pending: undefined, publicationRepair: undefined });
                 break;
             }
             case "record": {
