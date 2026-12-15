@@ -1,8 +1,58 @@
 import { test, expect } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { approvalHash } from "@runwield/plan-store";
 import { planCommandFixture } from "./plans-command-test-fixture.ts";
+
+test("a single Markdown file becomes an independent draft in the current Project", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    const downloads = await mkdtemp(join(dirname(root), "downloads-"));
+    const folder = join(downloads, "archived");
+    await mkdir(folder);
+    const path = join(folder, "My Plan.md");
+    const body = "# My Plan\r\n\r\n1. Build it.  \r\n2. Test it.\r\n";
+    await writeFile(path, body);
+    await writeFile(join(folder, "unrelated.md"), "# Another file");
+    const output = await run("import", path);
+    expect(output).not.toContain("old wld");
+    const saved = await plans.get("My Plan");
+    expect(saved).toMatchObject({
+        body,
+        archived: false,
+        type: "change",
+        state: { status: "draft", approvedHash: null },
+    });
+    expect(output).toContain(`wld load-plan ${saved.id}`);
+    expect(saved.parentId).toBeUndefined();
+    expect(await readFile(path, "utf8")).toBe(body);
+    await plans.write({ id: saved.id, body: "Saved revision" });
+    expect(await run("import", path)).toContain(`wld load-plan ${saved.id}`);
+    await unlink(path);
+    expect(await run("read", saved.id, "--stdout")).toBe("Saved revision");
+
+    await writeFile(join(root, "copied.md"), "# Copied");
+    await writeFile(join(root, "ignore.md"), "# Ignore");
+    await run("import", "./copied.md");
+    expect((await plans.list()).map(({ name }) => name).sort()).toEqual(["My Plan", "copied"]);
+    expect(await plans.list(true)).toHaveLength(0);
+});
+
+test("an archived Project file prints a read command and an external archived folder stays archived", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    await mkdir(join(root, "archived"));
+    await writeFile(join(root, "archived", "past.md"), "# Past");
+    const output = await run("import", "./archived/past.md");
+    const [past] = await plans.list(true);
+    expect(output).toContain(`wld plans read ${past.id}`);
+    expect(await run("read", past.id, "--stdout")).toBe("# Past");
+
+    const downloads = await mkdtemp(join(dirname(root), "downloads-"));
+    const folder = join(downloads, "archived", "release");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "old.md"), "# Old");
+    await run("import", folder);
+    expect((await plans.list(true)).map(({ name }) => name).sort()).toEqual(["old", "past"]);
+});
 
 test("folder import assigns IDs once and includes archived Markdown only on request", async () => {
     const { root, plans, run } = await planCommandFixture();

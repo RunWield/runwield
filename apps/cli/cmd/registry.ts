@@ -502,6 +502,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans ui --help")}`,
         ],
         notes: [
+            "Use plans import <file.md> to copy one Markdown file into the current Project as a draft. No RunWield metadata is required.",
             "Before upgrading from 0.15.0, finish pending work with the old wld. Then run plans import to copy docs/plans as drafts. Add --include-archived to include archived Plans.",
             "The default list shows active Plans. Use plans archive to list archived Plans in the personal store.",
             "Use plans archive with no target to list archived Plans, and plans read to open active or archived markdown in a local read-only browser view.",

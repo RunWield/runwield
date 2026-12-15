@@ -164,6 +164,22 @@ If code is delivered but Work Record generation fails, choose **Retry Work Recor
 the implementation or merge. `wld wr backfill` regenerates missing or failed records across completed Plans; use
 `wld wr backfill --dry-run` to preview its scope.
 
+## Import one Markdown file
+
+From the Project where you want to work, pass the path to a `.md` file you wrote or received.
+Plain Markdown works without RunWield metadata.
+
+```sh
+wld plans import "$HOME/Downloads/My Plan.md"
+```
+
+You can also use a relative path such as `wld plans import ./proposal.md`. RunWield copies just that file
+into the current Project as a draft. You can move or delete the original afterward. Importing the same
+path again keeps your saved edits.
+
+Run the printed `wld load-plan` command to open the draft. A file from an `archived/` folder inside the
+Project stays archived. For archived Plans, the CLI prints a `wld plans read` command instead.
+
 ## Upgrading from 0.15.0
 
 **Finish pending Plans with the old `wld` before upgrading.** Complete validation and publication, then

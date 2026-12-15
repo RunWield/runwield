@@ -31,9 +31,15 @@ async function findMarkdown(path: string, archived: boolean, includeArchived: bo
     return sources;
 }
 
-function sourceKey(projectRoot: string, path: string) {
+function projectPath(projectRoot: string, path: string) {
     const source = relative(projectRoot, path);
-    if (isAbsolute(source) || source === ".." || source.startsWith(`..${sep}`)) {
+    if (isAbsolute(source) || source === ".." || source.startsWith(`..${sep}`)) return undefined;
+    return source;
+}
+
+function sourceKey(projectRoot: string, path: string) {
+    const source = projectPath(projectRoot, path);
+    if (source === undefined) {
         return `external:${createHash("sha256").update(path).digest("hex")}`;
     }
     return `project:${source.split(sep).join("/")}`;
@@ -56,14 +62,11 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
             );
         throw error;
     });
-    const archived = relative(root, path)
-        .split(sep)
-        .slice(0, -1)
-        .some((name) => name.toLowerCase() === "archived");
     const selection = await stat(path);
-    const archivedFolder = archived || basename(path).toLowerCase() === "archived";
+    const archivePath = selection.isDirectory() ? relative(root, path) : (projectPath(root, dirname(path)) ?? "");
+    const archived = archivePath.split(sep).some((name) => name.toLowerCase() === "archived");
     const sources = selection.isDirectory()
-        ? await findMarkdown(path, archivedFolder, Boolean(parsed["include-archived"]) || archivedFolder)
+        ? await findMarkdown(path, archived, Boolean(parsed["include-archived"]) || archived)
         : selection.isFile() && extname(path).toLowerCase() === ".md"
           ? [{ path, archived }]
           : [];
@@ -76,9 +79,11 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
     const [active, archive] = await Promise.all([plans.list(), plans.list(true)]);
     const existing = new Set([...active, ...archive].map(({ id }) => id));
     const parents = new Map<string, Entry>();
-    console.log(
-        "[RunWield] Import copies Markdown as drafts. Finish pending work with the old wld. Import does not resume execution or restore approval.",
-    );
+    if (selected === undefined) {
+        console.log(
+            "[RunWield] Import copies Markdown as drafts. Finish pending work with the old wld. Import does not resume execution or restore approval.",
+        );
+    }
     for (const source of sources) {
         const folder = dirname(source.path);
         const parent = parents.get(folder);
@@ -106,6 +111,10 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
             );
         const action = existing.has(plan.id) ? "Already imported" : "Imported";
         console.log(`[RunWield] ${action} Plan ${plan.name} (${plan.id}).`);
+        if (selection.isFile()) {
+            const command = plan.archived ? "plans read" : "load-plan";
+            console.log(`Open with wld ${command} ${plan.id}`);
+        }
         existing.add(plan.id);
     }
 }
