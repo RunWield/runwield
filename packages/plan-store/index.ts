@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { approvalHash, initialState, transition, type PlanEvent, type PlanDependency } from "@runwield/plan-lifecycle";
 import type { Project } from "@runwield/projects";
-import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter, WorkRecord } from "./adapter.ts";
+import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
+import { records } from "./work-records.ts";
+import { availableName, resolve, checkBody } from "./adapter.ts";
 import { filesystemStorage } from "./filesystem.ts";
 import { management } from "./management.ts";
 
@@ -33,9 +35,8 @@ export interface WritePlan extends WriteDocument {
     review?: boolean;
 }
 
-export interface WriteWorkRecord extends WriteDocument {
-    planIds?: string[];
-}
+export type { WriteWorkRecord, PendingProposal } from "./work-records.ts";
+export type { WorkRecordProposal } from "./adapter.ts";
 
 export class PlanInUse extends Error {
     constructor(
@@ -43,32 +44,6 @@ export class PlanInUse extends Error {
         readonly owner: string,
     ) {
         super(`Plan ${id} is in use by ${owner}. Confirm takeover to continue.`);
-    }
-}
-
-function availableName(name: string | undefined, siblings: Entry[]) {
-    const base = name?.trim();
-    if (!base || base === "." || base === ".." || /[\/\\\x00-\x1f]/.test(base)) {
-        throw new Error("A document needs a valid name.");
-    }
-    const taken = new Set(siblings.map((e) => e.name.toLowerCase()));
-    let candidate = base;
-    for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${base}-${n}`;
-    return candidate;
-}
-
-function resolve(entries: Entry[], ref: string, exact = false) {
-    const byId = entries.find((e) => e.id === ref);
-    if (byId) return byId;
-    const matches = exact ? [] : entries.filter((e) => e.name === ref);
-    if (matches.length > 1) throw new Error(`Ambiguous name "${ref}". Use the ID.`);
-    if (!matches.length) throw new Error(`Document not found: ${ref}`);
-    return matches[0];
-}
-
-function checkBody(input: WriteDocument, body?: string) {
-    if (input.expectedBody !== undefined && input.expectedBody !== body) {
-        throw new Error("This document changed since you opened it. Reload before saving.");
     }
 }
 
@@ -317,48 +292,3 @@ export type ProgressEvent = Exclude<
     { type: "start" | "approve" | "accept_deviation" | "decline_deviation" }
 >;
 export type PlanStore = ReturnType<typeof openPlanStore>;
-
-function records(storage: StorageAdapter) {
-    const list = () => storage.list("work-record", false);
-    async function read(entry: Entry) {
-        const record = await storage.read(entry);
-        if (record.kind !== "work-record") throw new Error("Expected a Work Record");
-        return record;
-    }
-    const get = async (ref: string) => read(resolve(await list(), ref));
-    async function write(input: WriteWorkRecord): Promise<WorkRecord> {
-        return storage.runExclusive("catalog", async () => {
-            const entries = await list();
-            const current = input.id === undefined ? undefined : await read(resolve(entries, input.id, true));
-            checkBody(input, current?.body);
-            const record: WorkRecord = {
-                id: current?.id ?? randomUUID(),
-                kind: "work-record",
-                archived: false,
-                name: availableName(
-                    input.name ?? current?.name,
-                    entries.filter((e) => e.id !== current?.id),
-                ),
-                body: input.body,
-                planIds: input.planIds ?? current?.planIds ?? [],
-            };
-            await storage.save(record, current);
-            return record;
-        });
-    }
-    async function search(query: string) {
-        const matches: WorkRecord[] = [];
-        for (const entry of await list()) {
-            const record = await read(entry);
-            if ((record.name + "\n" + record.body).toLowerCase().includes(query.toLowerCase())) matches.push(record);
-        }
-        return matches;
-    }
-    return {
-        list,
-        get,
-        write,
-        search,
-        import: (input: Omit<WriteWorkRecord, "id">) => write({ ...input, id: undefined }),
-    };
-}

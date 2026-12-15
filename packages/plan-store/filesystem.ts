@@ -154,7 +154,8 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
     const stagesPath = join(controlPath, "stages");
 
     function documentRoot(kind: DocumentKind, archived: boolean): string {
-        if (kind === "work-record") return join(root, "work-records");
+        if (kind === "work-record")
+            return archived ? join(root, "archive", "work-records") : join(root, "work-records");
         return archived ? join(root, "archive", "plans") : join(root, "plans");
     }
 
@@ -179,7 +180,6 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
 
     return {
         async list(kind, archived) {
-            if (kind === "work-record" && archived) return [];
             return listFolder(documentRoot(kind, archived), kind, archived);
         },
         async read(entry) {
@@ -195,15 +195,15 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
                     throw new Error("Metadata ID or document kind does not match the directory listing");
                 }
                 const { id, name, parentId, archived } = entry;
-                if (metadata.kind === "plan" && !archived) delete metadata.archivedAt;
+                if (!archived) delete metadata.archivedAt;
                 return { ...metadata, id, name, parentId, archived, body };
             } catch (error) {
                 throw new Error(`Cannot read ${entry.kind} ${entry.id} in ${directory}`, { cause: error });
             }
         },
         async save(document, previous) {
-            if (document.kind === "work-record" && (document.parentId || document.archived)) {
-                throw new Error("Work Records cannot be nested or archived");
+            if (document.kind === "work-record" && document.parentId) {
+                throw new Error("Work Records cannot be nested");
             }
             if (document.parentId && document.archived && !previous?.archived) {
                 throw new Error("Archive the parent Plan to archive its children");

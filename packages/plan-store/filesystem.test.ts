@@ -28,6 +28,7 @@ test("Plan folders expose names and IDs and move together when archived", async 
         const child: Plan = { ...draft("child-id", "change-email"), parentId: parent.id };
         const record: WorkRecord = {
             id: "record-id",
+            createdAt: new Date().toISOString(),
             name: "change-email-results",
             kind: "work-record",
             archived: false,

@@ -22,7 +22,18 @@ export interface Plan extends Entry {
     sourceKey?: string;
 }
 
+export interface WorkRecordProposal {
+    recordId: string;
+    reason: string;
+    decision?: "confirm" | "reject";
+}
 export interface WorkRecord extends Entry {
+    createdAt: string;
+    archivedAt?: string;
+    completionMode?: "verified" | "user_verified";
+    proposals?: WorkRecordProposal[];
+    supersededBy?: string;
+    sourceKey?: string;
     kind: "work-record";
     body: string;
     planIds: string[];
@@ -49,4 +60,30 @@ export interface StorageAdapter {
     writer(id: string): Promise<PlanWriter | undefined>;
     setWriter(id: string, writer?: PlanWriter): Promise<void>;
     runExclusive<T>(key: string, operation: () => Promise<T>): Promise<T>;
+}
+
+export function availableName(name: string | undefined, siblings: Entry[]) {
+    const base = name?.trim();
+    if (!base || base === "." || base === ".." || /[\/\\\x00-\x1f]/.test(base)) {
+        throw new Error("A document needs a valid name.");
+    }
+    const taken = new Set(siblings.map((e) => e.name.toLowerCase()));
+    let candidate = base;
+    for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${base}-${n}`;
+    return candidate;
+}
+
+export function resolve(entries: Entry[], ref: string, exact = false) {
+    const byId = entries.find((e) => e.id === ref);
+    if (byId) return byId;
+    const matches = exact ? [] : entries.filter((e) => e.name === ref);
+    if (matches.length > 1) throw new Error(`Ambiguous name "${ref}". Use the ID.`);
+    if (!matches.length) throw new Error(`Document not found: ${ref}`);
+    return matches[0];
+}
+
+export function checkBody(input: { expectedBody?: string }, body?: string) {
+    if (input.expectedBody !== undefined && input.expectedBody !== body) {
+        throw new Error("This document changed since you opened it. Reload before saving.");
+    }
 }

@@ -91,6 +91,57 @@ for (const backend of ["filesystem", "memory"]) {
         const reopen = () => openPlanStore(project, adapter ? () => adapter : undefined);
         return { ...reopen(), project, reopen, adapter: adapter ?? filesystemStorage(project) };
     }
+    test(backend + " retries a completed Work Record without overwriting edits or reversing decisions", async () => {
+        const { workRecords, reopen } = await open();
+        const source = {
+            sourceKey: "plan:done",
+            planIds: ["done"],
+            name: "delivery",
+            body: "shipped",
+            completionMode: "user_verified" as const,
+        };
+        const [first, duplicate] = await Promise.all([workRecords.write(source), reopen().workRecords.write(source)]);
+        expect(duplicate.id).toEqual(first.id);
+        await workRecords.write({ id: first.id, body: "corrected" });
+        const proposals = [{ recordId: first.id, reason: "new approach" }];
+        const second = await workRecords.write({ name: "other", body: "also shipped", proposals });
+        expect(await workRecords.pendingProposals()).toEqual([{ successorId: second.id, ...proposals[0] }]);
+        expect(await workRecords.list()).toHaveLength(2);
+        await workRecords.decide(second.id, first.id, "reject");
+        await expect(workRecords.decide(second.id, first.id, "confirm")).rejects.toThrow();
+        expect(await workRecords.list()).toHaveLength(2);
+        const third = await workRecords.write({ name: "newest", body: "final", proposals });
+        await workRecords.decide(third.id, first.id, "confirm");
+        expect(await workRecords.search("corrected")).toHaveLength(0);
+        expect((await workRecords.search("corrected", true))[0]?.supersededBy).toBe(third.id);
+        await workRecords.archive(first.id);
+        expect(await reopen().workRecords.write(source)).toMatchObject({
+            id: first.id,
+            body: "corrected",
+            archived: true,
+            supersededBy: third.id,
+            completionMode: "user_verified",
+        });
+        await workRecords.restore(first.id);
+        expect(await workRecords.list()).toHaveLength(2);
+        expect(await workRecords.list(true)).toHaveLength(3);
+        expect(await workRecords.pendingProposals()).toEqual([]);
+    });
+    test(backend + " prunes only reviewed archived records and leaves the source Plan", async () => {
+        const { workRecords, plans } = await open();
+        const plan = await plans.write({ name: "plan", body: "draft" });
+        const record = await workRecords.write({ name: "results", body: "work", planIds: [plan.id] });
+        await workRecords.archive(record.id);
+        expect(await workRecords.previewPrune(30)).toEqual([]);
+        const expected = await workRecords.previewPrune(0);
+        await workRecords.restore(record.id);
+        await expect(workRecords.prune(0, { expected })).rejects.toThrow("changed");
+        expect((await workRecords.get(record.id)).body).toEqual("work");
+        await workRecords.archive(record.id);
+        expect(await workRecords.prune(0, { expected: await workRecords.previewPrune(0) })).toEqual([record.id]);
+        await expect(workRecords.get(record.id)).rejects.toThrow();
+        expect((await plans.get(plan.id)).body).toEqual("draft");
+    });
     test(backend + " imports each source once and preserves edits and restored status", async () => {
         const { plans, reopen } = await open();
         const source = { sourceKey: "docs/a.md", name: "proposal", body: "first", archived: true };
