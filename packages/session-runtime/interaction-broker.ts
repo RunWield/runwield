@@ -220,7 +220,11 @@ export async function requestHostedSessionInteraction(
     const reviewMeta =
         request.type === RuntimeInteractionTypes.PLAN_REVIEW && request._meta
             ? {
-                  sequenceDocuments: request._meta.sequenceDocuments?.map(({ body: _body, ...document }) => document),
+                  sequenceDocuments: request._meta.sequenceDocuments?.map(({ planId, planName, revision }) => ({
+                      planId,
+                      planName,
+                      revision,
+                  })),
                   planId: typeof request._meta.planId === "string" ? request._meta.planId : undefined,
                   planName: typeof request._meta.planName === "string" ? request._meta.planName : undefined,
                   classification:

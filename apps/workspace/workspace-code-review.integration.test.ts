@@ -15,7 +15,7 @@ import {
 import { assertEquals, assertFalse, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withLiveWorkspaceInteraction } from "./testing/live-interaction-fixture.ts";
 import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/projects";
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd, args });

@@ -906,18 +906,20 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     }
 
     async function waitForPlannerReview(options) {
-        while (mounted.current) {
+        for (let attempt = 0; mounted.current; attempt++) {
+            if (options.refreshRequired && attempt === 20)
+                throw new Error("The current Plan review is unavailable. Reopen the review from the Session.");
             const response = await fetch(initialPayload.operationStatusUrl);
             const operation = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(operation.error || `${agentLabel} status is unavailable.`);
 
             const events = Array.isArray(operation.events) ? operation.events : [];
-            const reply = collectArtifactConversationReply(events, options.eventStartIndex);
-            if (reply.text) {
-                upsertPlannerReply(options.agentMessageId, reply.text);
-            }
+            const reply = options.agentMessageId
+                ? collectArtifactConversationReply(events, options.eventStartIndex).text
+                : "";
+            if (reply) upsertPlannerReply(options.agentMessageId, reply);
 
-            if (operation.status === "failed") {
+            if (operation.status === "failed" || (options.refreshRequired && operation.status !== "running")) {
                 throw new Error(operation.error || "The Plan review could not be restored. Reload to try again.");
             }
             const interaction = operation.liveInteraction;
@@ -931,34 +933,34 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                         ...options,
                         interactionId: interaction.interactionId,
                         documentRevision: interaction.request.planReview.documentRevision,
-                        reply: reply.text || "I updated the Sequence.",
+                        reply: options.agentMessageId ? reply || "I updated the Sequence." : undefined,
                     });
                     return;
                 }
-                const planResponse = await fetch(initialPayload.planDetailUrl);
-                const planPayload = await planResponse.json().catch(() => ({}));
-                if (!planResponse.ok) throw new Error(planPayload.error || "The revised Plan could not be loaded.");
-                const revisedPlan = planPayload.plan?.markdown || planPayload.plan?.body;
-                if (typeof revisedPlan !== "string") throw new Error("The revised Plan response is incomplete.");
-                const documentRevision = interaction.request?.planReview?.documentRevision;
-                if (documentRevision && planPayload.plan.revision !== interaction.request.planReview.expectedRevision) {
-                    updateReviewInteractionUrl(interaction.interactionId);
-                    globalThis.location.reload();
-                    return;
+                const review = interaction.request.planReview;
+                let revisedPlan = review?.plan;
+                if (typeof revisedPlan !== "string") {
+                    const planResponse = await fetch(initialPayload.planDetailUrl);
+                    const planPayload = await planResponse.json().catch(() => ({}));
+                    if (!planResponse.ok) throw new Error(planPayload.error || "The revised Plan could not be loaded.");
+                    revisedPlan = planPayload.plan?.markdown ?? planPayload.plan?.body;
                 }
+                if (typeof revisedPlan !== "string") throw new Error("The revised Plan response is incomplete.");
                 applyPlannerRevision({
                     priorPlan: options.priorPlan,
                     revisedPlan,
                     previousPlan: interaction.request.planReview.previousPlan,
                     changed: interaction.request.planReview.changed,
                     interactionId: interaction.interactionId,
-                    documentRevision,
-                    reply:
-                        reply.text ||
-                        (revisedPlan === options.priorPlan
-                            ? "I reviewed that request and left the Plan unchanged."
-                            : "I updated the Plan. The changes are open in the diff."),
+                    documentRevision: review?.documentRevision,
+                    reply: options.agentMessageId
+                        ? reply ||
+                          (revisedPlan === options.priorPlan
+                              ? "I reviewed that request and left the Plan unchanged."
+                              : "I updated the Plan. The changes are open in the diff.")
+                        : undefined,
                     agentMessageId: options.agentMessageId,
+                    refreshRequired: options.refreshRequired,
                 });
                 return;
             }
@@ -987,10 +989,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         if (changed) {
             setReviewBasePlan(options.revisedPlan);
             // Keep excluded edits and new drafts made while the Agent was working.
-            if (latestPlan.current.draftPlan === basePlan) {
-                setPlan(options.revisedPlan);
-                setDraftPlan(options.revisedPlan);
-            }
+            if (options.refreshRequired || latestPlan.current.draftPlan === basePlan) setPlan(options.revisedPlan);
+            if (latestPlan.current.draftPlan === basePlan) setDraftPlan(options.revisedPlan);
             setEditorMode("view");
             setIsPlanDiffActive(options.previousPlan !== undefined);
         } else if (options.previousPlan === undefined) {
@@ -2077,8 +2077,25 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         const result = payload?.result || payload;
         const recoveryRequired = result?.status === "recovery_required" || result?.kind === "recovery_required";
         const accepted = response.ok && result?.status === "accepted";
-        if (ownerAnswer && pendingAnswer.current === ownerAnswer && (accepted || recoveryRequired)) {
+        const reviewChanged = result?.status === "review_changed";
+        if (ownerAnswer && pendingAnswer.current === ownerAnswer && (accepted || recoveryRequired || reviewChanged)) {
             pendingAnswer.current = null;
+        }
+        if (reviewChanged) {
+            const message =
+                result.message || "The Plan changed during review. Review the current text before continuing.";
+            setError(message);
+            try {
+                await waitForPlannerReview({
+                    priorPlan: reviewBasePlan,
+                    previousInteractionId: activeInteractionId,
+                    refreshRequired: true,
+                });
+            } catch (error) {
+                setError(error instanceof Error ? error.message : message);
+                throw error;
+            }
+            throw new Error(message);
         }
         if (recoveryRequired) {
             setRecoveryRequest({

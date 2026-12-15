@@ -20,6 +20,7 @@ interface ReviewItems {
 }
 
 interface PlanReviewPayload extends Partial<Pick<SequenceReviewDecision, "approved" | "documents" | "feedback">> {
+    planReviewChanged?: boolean;
     exit?: boolean;
     canceled?: boolean;
     remoteReview?: boolean;
@@ -151,6 +152,7 @@ export async function requestRecoverablePlanReview<Response extends PlanReviewRe
                 message: error instanceof Error ? error.message : String(error),
             };
         }
+        if (planReviewPayload(response).planReviewChanged === true) continue;
         if (isAnsweredPlanReview(response)) {
             // The synthetic unsupported response and absent responses cannot count as answers.
             return { kind: "answered", response: response as Response };

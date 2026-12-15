@@ -43,6 +43,7 @@ export interface ReviewImage {
 }
 
 export interface PlanReviewOutcome {
+    planReviewChanged?: boolean;
     outcome?: string;
     conversationTurn?: boolean;
     canceled: boolean;
@@ -79,6 +80,7 @@ export function decodePlanReview(response: PlanReviewInteractionResult): PlanRev
     const sequenceDecision = meta.sequenceDecision;
     return {
         outcome: response.outcome,
+        planReviewChanged: meta.planReviewChanged,
         canceled: response.outcome === RuntimeInteractionOutcomes.CANCELED || meta.canceled === true,
         cancellationReason: meta.cancellationReason,
         conversationTurn: meta.conversationTurn === true || sequenceDecision?.conversationTurn === true,

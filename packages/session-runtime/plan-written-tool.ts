@@ -369,6 +369,16 @@ export function createPlanWrittenTool({
                                               : outcome.outcome === "repair_required"
                                                 ? outcome.feedback || "Execution needs repair."
                                                 : `Plan "${accepted.name}" approved and saved.`;
+                                } else if (
+                                    approved === false &&
+                                    snapshot.documents.some((document) => document.changed)
+                                ) {
+                                    outcome = {
+                                        outcome: "canceled",
+                                        planName: accepted.name,
+                                        triageMeta: planTriage(accepted),
+                                    };
+                                    text = `Changes to Plan "${accepted.name}" were declined.`;
                                 } else {
                                     outcome = {
                                         outcome: "feedback",

@@ -713,7 +713,6 @@ export function startWorkspaceServer(options: StartWorkspaceServerOptions) {
     );
     if (options.mode !== "owner") return server;
     const owner = app as ReturnType<typeof createOwnerWorkspaceApp>;
-    owner.sessionContinuation.recoverPendingWorkspacePlanReviews();
     const finished = server.finished.finally(() => owner.close());
     return new Proxy(server, {
         get(target, property) {

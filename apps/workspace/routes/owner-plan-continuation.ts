@@ -83,7 +83,7 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
             projectId: ctx.params.projectId,
             planName: plan.planName,
             planContent: plan.markdown,
-            triageMeta: plan.attrs,
+            triageMeta: { planId: plan.planId, status: plan.status },
         });
         return ownerJson(result, 202);
     } catch (error) {

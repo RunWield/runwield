@@ -371,7 +371,7 @@ export type RuntimeTerminalErrorEvent = RuntimeEventBase & {
 
 /** Review facts available to clients while the interaction is pending. */
 export interface RuntimePlanReviewEventDetails {
-    sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
+    sequenceDocuments?: Pick<SequenceReviewPresentation, "planId" | "planName" | "revision">[];
     planId?: string;
     planName?: string;
     classification?: string;

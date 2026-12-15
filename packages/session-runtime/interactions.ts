@@ -129,7 +129,6 @@ export interface SequenceReviewPresentation {
     frontmatter: TriageMeta;
     previousPlan?: string;
     changed?: boolean;
-    planVersions?: { plan: string; timestamp: string }[];
 }
 
 export interface SequenceDocumentDecision {
@@ -174,7 +173,6 @@ export interface RuntimeInteractionRequestMetadata {
     expectedStatus?: string;
     previousPlan?: string;
     changed?: boolean;
-    planVersions?: { plan: string; timestamp: string }[];
     triageMeta?: TriageMeta;
     displayedVersion?: PlanReviewVersion;
     reviewConversation?: ReviewConversation;
@@ -217,6 +215,7 @@ interface RuntimeInteractionReviewRecovery {
 
 /** Review decisions and feedback returned by an interaction adapter. */
 export interface RuntimeInteractionResponseMetadata {
+    planReviewChanged?: boolean;
     approved?: boolean;
     canceled?: boolean;
     exit?: boolean;

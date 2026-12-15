@@ -497,7 +497,7 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
             expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
             planName: plan.planName,
             planContent: plan.body,
-            triageMeta: { ...plan.attrs, planId: plan.planId },
+            triageMeta: { planId: plan.planId, status: plan.status },
         });
         if (result?.error) return ownerJson({ error: result.error }, 409);
         return ownerJson(result, 202);
@@ -564,7 +564,10 @@ export async function ownerSessionInteractionAnswerApi(ctx: OwnerRouteContext<Ow
             response: body.response,
             requirePlanDocumentRevision: true,
         });
-        return ownerJson(result, result?.status === "recovery_required" ? 409 : 202);
+        return ownerJson(
+            result,
+            result?.status === "review_changed" || result?.status === "recovery_required" ? 409 : 202,
+        );
     } catch (error) {
         return ownerErrorJson(error, 409);
     }
