@@ -141,7 +141,17 @@ test("ambiguous Git matches offer saved Projects and can remember either selecti
 
 test("opening a Git subfolder or linked worktree uses the primary checkout's identity", async () => {
     const root = await folder("primary", "file:///local/repo.git");
-    git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial");
+    git(
+        root,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+    );
     const linked = join(fixture, "linked");
     git(root, "worktree", "add", "--detach", linked);
     const nested = join(linked, "subfolder");
@@ -230,4 +240,23 @@ test("inspection matches a new checkout without rebinding or creating anything",
     expect(await readdir(fresh)).not.toContain(".wld");
     expect(await projects.open(nested)).toEqual({ ...saved, root: fresh });
     expect(projects.byIdSync(saved.id)?.root).toBe(fresh);
+});
+
+test("explicit relink recovers a plain folder without a marker and protects other Projects", async () => {
+    const original = await folder("original");
+    const saved = projects.openSync(original);
+    const other = projects.openSync(await folder("other"));
+    const git = await folder("git-repository", "https://host.example/other.git");
+    await writeFile(join(saved.path, "saved.txt"), "saved work");
+    const moved = join(fixture, "moved");
+    await rename(original, moved);
+    await rm(identity(moved));
+
+    expect(() => projects.relinkSync(saved.id, other.root)).toThrow("different Project");
+    expect(() => projects.relinkSync(saved.id, git)).toThrow("different Project");
+    expect(await readdir(git)).toEqual([".git"]);
+    expect(projects.byIdSync(saved.id)).toEqual(saved);
+    expect(projects.relinkSync(saved.id, moved)).toEqual({ ...saved, root: moved });
+    expect(projects.inspect(moved)?.id).toBe(saved.id);
+    expect(await readFile(join(saved.path, "saved.txt"), "utf8")).toBe("saved work");
 });

@@ -1,11 +1,11 @@
-import { projects, type ProjectHealth, type ProjectRegistry, type RegisteredProject } from "@runwield/projects";
+import type { OwnerProjects, ProjectHealth, RegisteredProject } from "@runwield/owner-coordination";
 import { realpathSync } from "node:fs";
 /** @module ui/workspace/server/owner-projects */
 
 import { basename, resolve } from "node:path";
 
 export interface OwnerProjectStore {
-    projects: Pick<ProjectRegistry, "list" | "getHealth" | "requireActiveRoot" | "get">;
+    projects: Pick<OwnerProjects, "list" | "getHealth" | "requireActiveRoot" | "get">;
 }
 
 export interface OwnerProjectSession {
@@ -40,33 +40,30 @@ export function serializeOwnerProject(project: RegisteredProject, health: Projec
     };
 }
 
-export function listOwnerProjects(store: { projects: Pick<ProjectRegistry, "list" | "getHealth"> }) {
+export function listOwnerProjects(store: { projects: Pick<OwnerProjects, "list" | "getHealth"> }) {
     return store.projects
         .list()
         .map((project) => serializeOwnerProject(project, store.projects.getHealth(project.projectId)));
 }
 
 export function requireOwnerProjectRoot(
-    store: { projects: Pick<ProjectRegistry, "requireActiveRoot"> },
+    store: { projects: Pick<OwnerProjects, "requireActiveRoot"> },
     projectId: string,
 ) {
     return store.projects.requireActiveRoot(projectId);
 }
 
 /**
- * Saved Sessions can predate stable Project IDs. Their admitted storage
- * binding or canonical root still establishes membership.
+ * Some Session records only have the transcript's checkout path.
  */
 export function sessionBelongsToOwnerProject(
-    store: { projects: Pick<ProjectRegistry, "get"> },
+    store: { projects: Pick<OwnerProjects, "get"> },
     session: OwnerProjectSession,
     projectId: string,
 ) {
     const project = store.projects.get(projectId);
     if (!project) return false;
-    if (session.projectId === project.projectId) return true;
-    const bindings = projects.storage.inspect(project.currentRoot);
-    if (bindings.length) return bindings.some((binding) => binding.sessionProjectId === session.projectId);
+    if (session.projectId) return session.projectId === project.projectId;
     try {
         return (
             resolve(realpathSync.native(session.transcriptCwd)) === resolve(realpathSync.native(project.currentRoot))

@@ -16,13 +16,15 @@ import {
     getOwnerCoordinationDatabasePath,
     OWNER_COORDINATION_DB_FILENAME,
     OWNER_COORDINATION_SCHEMA_VERSION,
+    openOwnerCoordinationDatabase,
     type OpenOwnerDatabaseOptions,
 } from "@runwield/resources/owner-database";
-import type { ProjectRegistry } from "@runwield/projects";
-import { openProjectOwnerCoordination } from "@runwield/projects/owner-coordination";
+import { getHomeDir } from "@runwield/resources/home";
+import { isAbsolute } from "node:path";
 import { openFileSessionStore, type FileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { listDevices, revokeDevice, verifyDeviceCredential, verifyDeviceCsrf } from "./devices.ts";
+import { openOwnerProjects, type OwnerProjects } from "./projects.ts";
 import {
     approvePairingRequest,
     claimPairingRequest,
@@ -38,6 +40,15 @@ import {
 
 export { getOwnerCoordinationDatabasePath, OWNER_COORDINATION_DB_FILENAME, OWNER_COORDINATION_SCHEMA_VERSION };
 export { OWNER_CSRF_COOKIE, OWNER_DEVICE_COOKIE, OWNER_DEVICE_MAX_AGE_SECONDS } from "./devices.ts";
+export {
+    DirectoryConfirmationRequired,
+    type OwnerProjects,
+    type ProjectHealth,
+    type ProjectRootEvidence,
+    type RegisteredProject,
+    type RegisterProjectOptions,
+    type RelinkProjectOptions,
+} from "./projects.ts";
 
 export interface OpenOwnerCoordinationStoreOptions extends OpenOwnerDatabaseOptions {
     sessionBaseDir?: string;
@@ -80,9 +91,12 @@ export interface OwnerCoordinationStore extends Pick<
     | "stagePlanAssociation"
     | "recordLastPlanReview"
     | "publishGenerationAndRelease"
+    | "publishLocalSessionGeneration"
     | "commitSegmentRolloverAndPublish"
+    | "commitLocalSegmentRollover"
     | "releaseUnchangedActivation"
     | "recoverSessionControl"
+    | "recoverLocalSessionControl"
     | "markSessionReconcileRequired"
     | "markSessionReconcileRequiredWithProof"
     | "markSessionUncertain"
@@ -90,7 +104,7 @@ export interface OwnerCoordinationStore extends Pick<
     path: string;
     sessionStorageDirectory: string;
     close: () => void;
-    projects: ProjectRegistry;
+    projects: OwnerProjects;
     listProjectRootEvidence: FileSessionStore["listProjectRootEvidence"];
     requireSessionProjectRoot: (projectId: string) => string;
     createPairingRequest: (
@@ -135,10 +149,13 @@ export interface OwnerCoordinationStore extends Pick<
  * adapters should consume this narrow method surface.
  */
 export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOptions = {}): OwnerCoordinationStore {
-    const { database, projects, executionAccountHome, projectIdForRowKey, projectRowKeys } =
-        openProjectOwnerCoordination(options);
+    const executionAccountHome = getHomeDir();
+    if (!isAbsolute(executionAccountHome)) throw new Error("An absolute execution account home is required.");
+    const database = openOwnerCoordinationDatabase(options);
+    let projects: ReturnType<typeof openOwnerProjects>;
     let sessionStore: FileSessionStore;
     try {
+        projects = openOwnerProjects(database);
         sessionStore = openFileSessionStore({
             baseDir: options.sessionBaseDir || getRunWieldSessionsBaseDir(executionAccountHome),
         });
@@ -150,13 +167,14 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
         const direct = sessionStore.getSessionProjectById(projectId);
         if (direct) return direct;
         const workspaceProject = projects.get(projectId);
-        return workspaceProject ? sessionStore.ensureRuntimeProject({ root: workspaceProject.currentRoot }) : null;
+        if (workspaceProject?.status !== "active" || projects.getHealth(projectId).status !== "available") return null;
+        return sessionStore.ensureRuntimeProject({ root: workspaceProject.currentRoot });
     };
     function withCanonicalReceiptProject<Receipt extends { projectId: string }>(
         receipt: Receipt | null,
     ): Receipt | null {
         if (!receipt) return null;
-        const projectId = projectIdForRowKey(receipt.projectId);
+        const projectId = projects.projectIdForRowKey(receipt.projectId);
         return projectId && projectId !== receipt.projectId ? { ...receipt, projectId } : receipt;
     }
     return {
@@ -289,14 +307,22 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
         recordLastPlanReview: (proof, review) => sessionStore.recordLastPlanReview(proof, review),
         publishGenerationAndRelease: (proof, evidence, activationOptions) =>
             sessionStore.publishGenerationAndRelease(proof, evidence, activationOptions),
+        publishLocalSessionGeneration: (proof, evidence) => sessionStore.publishLocalSessionGeneration(proof, evidence),
         commitSegmentRolloverAndPublish: (proof, rolloverOptions) =>
             sessionStore.commitSegmentRolloverAndPublish(proof, rolloverOptions),
+        commitLocalSegmentRollover: (proof, rolloverOptions) =>
+            sessionStore.commitLocalSegmentRollover(proof, rolloverOptions),
         releaseUnchangedActivation: (proof, activationOptions) =>
             sessionStore.releaseUnchangedActivation(proof, activationOptions),
         recoverSessionControl: (recoveryOptions) => {
             const project = resolveSessionProject(recoveryOptions.projectId);
             if (!project) throw new Error("Session project is unavailable");
             return sessionStore.recoverSessionControl({ ...recoveryOptions, projectId: project.projectId });
+        },
+        recoverLocalSessionControl: (recoveryOptions) => {
+            const project = resolveSessionProject(recoveryOptions.projectId);
+            if (!project) throw new Error("Session project is unavailable");
+            return sessionStore.recoverLocalSessionControl({ ...recoveryOptions, projectId: project.projectId });
         },
         markSessionReconcileRequired: (session, activationOptions) => {
             const project = resolveSessionProject(session.projectId);
@@ -312,7 +338,7 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
         findOperationReceiptByRequest: (operationOptions) => {
             const keys =
                 operationOptions.projectId && !operationOptions.runwieldSessionId
-                    ? projectRowKeys(operationOptions.projectId)
+                    ? projects.projectRowKeys(operationOptions.projectId)
                     : undefined;
             if (keys?.length === 0) return null;
             return withCanonicalReceiptProject(findOperationReceiptByRequest(database, operationOptions, keys));

@@ -30,9 +30,9 @@ import { createOwnerWorkspaceApp, startWorkspaceServer } from "./server.ts";
 
 type OwnerStore = ReturnType<typeof openOwnerCoordinationStore>;
 
-type RegisterProjectInput = Parameters<OwnerStore["registerProject"]>[0];
+type RegisterProjectInput = Parameters<OwnerStore["projects"]["register"]>[0];
 
-type RelinkProjectInput = Parameters<OwnerStore["relinkProject"]>[0];
+type RelinkProjectInput = Parameters<OwnerStore["projects"]["relink"]>[0];
 
 interface OwnerProjectMutation
     extends
@@ -679,7 +679,7 @@ test("owner Workspace requires CSRF for Project mutation and resolves Project Pl
                 body: JSON.stringify({ action: "rescan" }),
             }),
         );
-        assertEquals(removedRescan.status, 400);
+        assertEquals(removedRescan.status, 404);
         assertEquals(removedCatalogCalled, false);
         assertEquals(store.projects.get(project.projectId), null);
 
@@ -864,7 +864,7 @@ test("owner add and relink expose redacted confirmation before writes and keep a
                     directoryConfirmation: warning.confirmation,
                 })
             ).status,
-            400,
+            409,
         );
         assertEquals(store.listProjectRootEvidence(projectId), evidence);
         assertEquals((await request("/api/owner/projects", { root })).status, 409);

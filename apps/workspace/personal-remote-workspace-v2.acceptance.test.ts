@@ -31,7 +31,10 @@ import { latestLiveWorkflowInteraction } from "./islands/SessionSurface.tsx";
 import { WorkflowSidebar } from "./react/WorkflowSidebar.tsx";
 import { loadOwnerDashboard } from "./server/owner-dashboard.ts";
 import { createWorkspaceSessionContinuationService } from "./server/session-continuation.ts";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import {
+    makeManagedSessionFixture,
+    readTranscriptEvidence,
+} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 
@@ -251,9 +254,7 @@ test("Project settings stays accessible when its root disappears or its registra
         );
         assertEquals(registered.status, 201);
         const { project } = await registered.json();
-        const admitted = projects.checkout.inspect(root);
-        if (admitted.kind !== "existing") throw new Error("Expected admitted Project identity.");
-        assertEquals(project.projectId, admitted.identity.projectId);
+        assertEquals(project.projectId, projects.inspect(root)?.id);
 
         await fsRename(root, movedRoot);
         const settingsUrl = `${origin}/projects/${project.projectId}/settings`;
@@ -335,8 +336,10 @@ test("Workspace retries winning clone choices and rejects stale or competing cho
     const clone = await fixture.checkout();
     const competitor = await fixture.checkout();
     const linked = await fixture.checkout();
-    const roots = [original, clone, competitor, linked];
+    const other = await fixture.checkout();
+    const roots = [original, clone, competitor, linked, other];
     const privateRemote = "https://private-token@github.example.com/team/test-project.git";
+    const previous = projects.openSync(other);
     for (const root of roots) await git(root, ["config", "remote.origin.url", privateRemote]);
     const { store, ownerApp, app } = pairedApp(dir);
     const origin = "http://127.0.0.1:8787";
@@ -358,6 +361,7 @@ test("Workspace retries winning clone choices and rejects stale or competing cho
         const first = await register(original);
         assertEquals(first.status, 201);
         const { project } = await first.json();
+        projects.openSync(other);
         const pending = await register(clone);
         assertEquals(pending.status, 409);
         const pendingText = await pending.text();
@@ -365,7 +369,16 @@ test("Workspace retries winning clone choices and rejects stale or competing cho
         assertEquals(pendingText.includes("remote"), false);
         const choice = JSON.parse(pendingText);
         assertEquals(choice.code, "project_clone_choice_required");
-        assertEquals(choice.candidates, [{ projectId: project.projectId, displayName: "Repository" }]);
+        assertEquals(choice.candidates.length, 2);
+        assertEquals(
+            choice.candidates.find(({ projectId }: { projectId: string }) => projectId === project.projectId)
+                ?.displayName,
+            "Repository",
+        );
+        assertEquals(
+            choice.candidates.find(({ projectId }: { projectId: string }) => projectId === previous.id)?.displayName,
+            "Existing Project",
+        );
         assertEquals((await register(clone, { kind: "new", token: "stale" })).status, 409);
         assertEquals(store.projects.list().length, 1);
 
@@ -377,8 +390,7 @@ test("Workspace retries winning clone choices and rejects stale or competing cho
         const refreshed = await register(clone, { kind: "new", token: choice.token });
         assertEquals(refreshed.status, 409);
         const current = await refreshed.json();
-        assertEquals(current.candidates.length, 2);
-        assertEquals(projects.checkout.inspect(clone).kind, "pending");
+        assertEquals(current.candidates.length, 3);
 
         const newChoice = { kind: "new", token: current.token };
         const confirmed = await register(clone, newChoice);
@@ -389,9 +401,7 @@ test("Workspace retries winning clone choices and rejects stale or competing cho
         assertEquals((await recovered.json()).project, separate);
         const competingLink = { kind: "link", token: current.token, projectId: project.projectId };
         assertEquals((await register(clone, competingLink)).status, 400);
-        const admitted = projects.checkout.inspect(clone);
-        if (admitted.kind !== "existing") throw new Error("Expected admitted clone identity.");
-        assertEquals(separate.projectId, admitted.identity.projectId);
+        assertEquals(separate.projectId, projects.inspect(clone)?.id);
         assertEquals(separate.projectId === project.projectId, false);
 
         const linkPending = await register(linked);
@@ -401,7 +411,9 @@ test("Workspace retries winning clone choices and rejects stale or competing cho
         for (let attempt = 0; attempt < 2; attempt++) {
             const result = await register(linked, linkChoice);
             assertEquals(result.status, 201);
-            assertEquals((await result.json()).project, project);
+            const { project: registered } = await result.json();
+            assertEquals(registered.projectId, project.projectId);
+            assertEquals(registered.displayName, project.displayName);
         }
         assertEquals((await register(linked, { kind: "new", token: linkToken })).status, 400);
         assertEquals(store.projects.list().length, 3);

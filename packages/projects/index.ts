@@ -9,8 +9,10 @@ import { syncParentDirectory, writeJsonAtomically, replaceTextAtomically } from 
 import { getCwd } from "@runwield/resources/home";
 import { personalGlobalRoot } from "@runwield/resources/personal";
 
+export type ProjectId = string;
+
 export interface Project {
-    id: string;
+    id: ProjectId;
     root: string;
     path: string;
     gitUri?: string;
@@ -19,6 +21,7 @@ export interface Project {
 export interface OpenProjectOptions {
     /** Select a matching Project ID or use "new" to create a separate Project. */
     choice?: string;
+    expectedMatches?: readonly ProjectId[];
 }
 
 export class ProjectChoiceRequiredError extends Error {
@@ -55,8 +58,12 @@ class InvalidProjectIdentityError extends Error {
 const identityFile = "project.json";
 const defaultGitPorts: Record<string, string> = { "ssh:": "22", "git:": "9418" };
 
-function validId(id: string) {
-    return /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id);
+export function isProjectId(id: string | null | undefined): id is ProjectId {
+    return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id);
+}
+
+export function parseProjectId(id: string | null | undefined): ProjectId | undefined {
+    return isProjectId(id) ? id : undefined;
 }
 
 function hasCode(error: Error, code: string) {
@@ -89,7 +96,7 @@ function readIdentity(path: string) {
     if (
         !identity ||
         typeof identity.id !== "string" ||
-        !validId(identity.id) ||
+        !parseProjectId(identity.id) ||
         (identity.gitUri !== undefined &&
             (typeof identity.gitUri !== "string" || !/^https:\/\/[^@/?#\s]+\/[^?#\s]+$/.test(identity.gitUri)))
     )
@@ -98,7 +105,7 @@ function readIdentity(path: string) {
 }
 
 function readSavedProject(projectsPath: string, id: string): Project | undefined {
-    if (!validId(id)) throw new Error(`Invalid Project ID "${id}".`);
+    if (!parseProjectId(id)) throw new Error(`Invalid Project ID "${id}".`);
     const path = join(projectsPath, id);
     const file = join(path, identityFile);
     const identity = readIdentity(file);
@@ -188,7 +195,7 @@ function list(projectsPath = savedProjectsPath()) {
 
     const matches: Project[] = [];
     for (const directory of directories) {
-        if (!directory.isDirectory() || !validId(directory.name)) continue;
+        if (!directory.isDirectory() || !parseProjectId(directory.name)) continue;
         try {
             const project = readSavedProject(projectsPath, directory.name);
             if (project) matches.push(project);
@@ -219,7 +226,15 @@ function identifyProject(projectsPath: string, folder: ProjectFolder, options: O
     const candidates = findMatches(projectsPath, folder);
     const file = checkoutIdentityPath(folder.root);
     const concurrent = readIdentity(file);
-    if (concurrent) return concurrent;
+    if (concurrent) return confirmIdentityChoice(concurrent, options);
+
+    if (
+        options.expectedMatches &&
+        (options.expectedMatches.length !== candidates.length ||
+            candidates.some(({ id }) => !options.expectedMatches?.includes(id)))
+    ) {
+        throw new ProjectChoiceRequiredError(folder.root, candidates);
+    }
 
     const match = candidates.length === 1 ? candidates[0] : candidates.find(({ id }) => id === options.choice);
     if (candidates.length > 1 && !match && options.choice !== "new")
@@ -227,6 +242,20 @@ function identifyProject(projectsPath: string, folder: ProjectFolder, options: O
     const id = match?.id ?? randomUUID();
     const gitUri = folder.gitUri ?? match?.gitUri;
     const identity = { id, ...(gitUri && { gitUri }) };
+    return confirmIdentityChoice(claimIdentity(file, identity), options);
+}
+
+function confirmIdentityChoice(identity: ProjectIdentity, { choice, expectedMatches }: OpenProjectOptions) {
+    if (
+        expectedMatches &&
+        choice &&
+        (choice === "new" ? expectedMatches.includes(identity.id) : choice !== identity.id)
+    )
+        throw new Error("The folder already has a different Project identity.");
+    return identity;
+}
+
+function claimIdentity(file: string, identity: ProjectIdentity) {
     try {
         publishIdentity(file, identity);
     } catch (error) {
@@ -242,7 +271,13 @@ function identifyProject(projectsPath: string, folder: ProjectFolder, options: O
 function openSync(folder: string, options: OpenProjectOptions = {}): Project {
     const projectsPath = savedProjectsPath();
     const context = projectFolder(folder);
-    const identity = context.identity ?? identifyProject(projectsPath, context, options);
+    const identity = context.identity
+        ? confirmIdentityChoice(context.identity, options)
+        : identifyProject(projectsPath, context, options);
+    return saveProject(projectsPath, context, identity);
+}
+
+function saveProject(projectsPath: string, context: ProjectFolder, identity: ProjectIdentity): Project {
     const saved = readSavedProject(projectsPath, identity.id);
     const root = context.root;
     const gitUri = context.gitUri ?? saved?.gitUri ?? identity.gitUri;
@@ -250,6 +285,29 @@ function openSync(folder: string, options: OpenProjectOptions = {}): Project {
     const path = join(projectsPath, record.id);
     if (saved?.root !== root || saved.gitUri !== gitUri) writeJsonAtomically(join(path, identityFile), record);
     return { ...record, path };
+}
+
+/** Explicitly link an existing Project to a replacement checkout. */
+function relinkSync(id: ProjectId, folder: string): Project {
+    const projectsPath = savedProjectsPath();
+    const saved = readSavedProject(projectsPath, id);
+    if (!saved) throw new Error(`Saved Project "${id}" was not found.`);
+    const context = projectFolder(folder);
+    let identity = context.identity;
+    if (!identity) {
+        if (
+            context.gitUri !== saved.gitUri ||
+            findMatches(projectsPath, context).some((match) => !context.gitUri && match.id !== id)
+        ) {
+            throw new Error("The replacement folder belongs to a different Project.");
+        }
+        identity = claimIdentity(checkoutIdentityPath(context.root), {
+            id,
+            ...(saved.gitUri && { gitUri: saved.gitUri }),
+        });
+    }
+    if (identity.id !== id) throw new Error("The replacement folder belongs to a different Project.");
+    return saveProject(projectsPath, context, identity);
 }
 
 function byIdSync(id: string) {
@@ -280,6 +338,7 @@ export const projects = {
     primaryRoot,
     inspect,
     openSync,
+    relinkSync,
     byIdSync,
     list: () => list(),
     async open(folder: string, options?: OpenProjectOptions) {

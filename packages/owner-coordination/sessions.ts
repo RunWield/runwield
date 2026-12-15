@@ -21,7 +21,7 @@ import {
     SEGMENT_LINEAGE_CUSTOM_TYPE,
     type SessionSegmentLineageEvidence,
 } from "@runwield/session-runtime/transcript";
-import { bindProjectRegistry } from "@runwield/projects/owner-coordination";
+import { openOwnerProjects, type ProjectRootEvidence } from "./projects.ts";
 
 import type { SQLOutputValue } from "node:sqlite";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
@@ -43,7 +43,6 @@ import type {
     TranscriptEvidence,
 } from "@runwield/session-runtime/persistence";
 import type { OwnerCoordinationDatabase } from "./database.ts";
-import type { ProjectRootEvidence } from "@runwield/projects";
 
 // The SQLite catalog predates the file-backed archive and Plan association fields.
 type SqliteCatalogedSession = Omit<CatalogedSession, "archivedAt" | "planAssociations">;
@@ -481,7 +480,7 @@ export async function validateSuccessorSegmentLocator(
     database: OwnerCoordinationDatabase,
     locator: Omit<SuccessorLocator, "runwieldSessionId">,
 ): Promise<CatalogSafeRootSessionLocator> {
-    const rootEvidence = bindProjectRegistry(database).listRootEvidence(locator.projectId);
+    const rootEvidence = openOwnerProjects(database).listRootEvidence(locator.projectId);
     const matchingRoot = rootEvidence.find((root) => isLocatorForRoot(locator.transcriptCwd, root));
     if (!matchingRoot) {
         throw new Error(`Transcript cwd does not match Project root evidence: ${locator.transcriptCwd}`);
@@ -608,7 +607,7 @@ export async function ensureSessionCatalogRecord(
     const transcriptPath = resolve(locator.transcriptPath);
     const safeLocator = await validateSuccessorSegmentLocator(ownerDb, { ...locator, transcriptPath });
     return ownerDb.transaction(() => {
-        const project = bindProjectRegistry(ownerDb).get(locator.projectId);
+        const project = openOwnerProjects(ownerDb).get(locator.projectId);
         if (!project) throw new Error(`Project not found: ${locator.projectId}`);
         const existingByPath = findSessionByLocator(ownerDb, { transcriptPath });
         if (existingByPath) {
@@ -1074,7 +1073,7 @@ export async function catalogProjectSessions(
     options: SessionCatalogOptions = {},
 ): Promise<CatalogProjectSessionsResult> {
     const ownerDb = requireDatabase(database);
-    const projects = bindProjectRegistry(ownerDb);
+    const projects = openOwnerProjects(ownerDb);
     const project = projects.get(projectId);
     if (!project) throw new Error(`Project not found: ${projectId}`);
     const rootEvidence = projects.listRootEvidence(projectId);
