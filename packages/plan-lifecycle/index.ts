@@ -37,6 +37,9 @@ export interface PlanDependency {
     status: PlanStatus | null;
 }
 
+export type PlanExecution =
+    { mode: "non_git_in_place" } | { mode: "worktree"; baselineTree: string; baseBranch: string; baseCommit: string };
+
 export interface PlanState {
     status: PlanStatus;
     progress: string | null;
@@ -46,6 +49,12 @@ export interface PlanState {
     publication: PlanPublication;
     completion: PlanCompletion | null;
     heldFromStatus: PlanStatus | null;
+    holdReason?: string;
+    heldAt?: string;
+    closedWithoutVerificationReason?: string;
+    closedAt?: string;
+    executionId?: string;
+    execution?: PlanExecution;
 }
 
 export type PlanEvent =
@@ -53,8 +62,14 @@ export type PlanEvent =
     | { type: "approve"; body: string; reviewedHash: string }
     | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
     | { type: "decline_deviation"; body: string; reviewedHash: string }
-    | { type: "set_status"; status: PlanStatus }
-    | { type: "start"; body: string; dependencies: readonly PlanDependency[] }
+    | { type: "set_status"; status: PlanStatus; reason?: string; at?: string }
+    | {
+          type: "start";
+          executionId?: string;
+          execution?: PlanExecution;
+          body: string;
+          dependencies: readonly PlanDependency[];
+      }
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
     | { type: "verify"; at: string }
@@ -143,7 +158,15 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
         const details = blockers.map(({ id, status }) => `${id} (${status ?? "missing"})`);
         throw new Error(`Plan dependencies are incomplete: ${details.join(", ")}.`);
     }
-    return { ...state, status: "in_progress", heldFromStatus: null };
+    return {
+        ...state,
+        status: "in_progress",
+        heldFromStatus: null,
+        holdReason: undefined,
+        heldAt: undefined,
+        executionId: state.executionId ?? event.executionId,
+        execution: state.execution ?? event.execution,
+    };
 }
 
 function publicationComplete(publication: PlanPublication): boolean {
@@ -181,8 +204,20 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 deviations: [...state.deviations, deviation],
             };
         }
-        case "set_status":
-            return setStatus(state, event.status);
+        case "set_status": {
+            const next = setStatus(state, event.status);
+            if (state === next) return state;
+            if (event.status === "on_hold") return { ...next, holdReason: event.reason, heldAt: event.at };
+            if (event.status === "closed_without_verification")
+                return {
+                    ...next,
+                    closedWithoutVerificationReason: event.reason,
+                    closedAt: event.at,
+                    holdReason: undefined,
+                    heldAt: undefined,
+                };
+            return state.status === "on_hold" ? { ...next, holdReason: undefined, heldAt: undefined } : next;
+        }
         case "start":
             return startPlan(state, event);
         case "progress":

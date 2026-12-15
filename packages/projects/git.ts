@@ -1,0 +1,53 @@
+import { execFile } from "node:child_process";
+import { mkdir, realpath } from "node:fs/promises";
+import { join, basename } from "node:path";
+import { promisify } from "node:util";
+import type { Project } from "./index.ts";
+import { openRegistry } from "./registry.ts";
+
+async function git(folder: string, ...args: string[]) {
+    const result = await promisify(execFile)("git", ["-C", folder, ...args], { windowsHide: true });
+    return result.stdout.trim();
+}
+
+export async function isSameFilesystemPath(left: string, right: string) {
+    try {
+        return (await realpath(left)) === (await realpath(right));
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+        throw error;
+    }
+}
+
+async function branchHead(root: string, branch: string) {
+    return git(root, "rev-parse", "--verify", "--end-of-options", `refs/heads/${branch}^{commit}`);
+}
+
+async function worktree(project: Project, planId: string) {
+    const registered = await openRegistry(project).get(planId);
+    if (!registered?.worktree) return;
+    const path = join(project.path, registered.worktree);
+    const common = async (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    if (
+        !(await isSameFilesystemPath(path, await git(path, "rev-parse", "--show-toplevel"))) ||
+        !(await isSameFilesystemPath(await common(project.root), await common(path)))
+    )
+        throw new Error("The saved worktree does not belong to this checkout.");
+    const branch = await git(path, "symbolic-ref", "--short", "HEAD");
+    return { id: basename(path), path, branch, planId };
+}
+
+/** Call while holding the Plan writer. Never overwrite files from a moved Project. */
+async function prepareWorktree(project: Project, planId: string, baseBranch: string) {
+    const existing = await worktree(project, planId);
+    if (existing) return existing;
+    const start = await branchHead(project.root, baseBranch);
+    const path = join(project.path, "worktrees", planId);
+    const branch = `wld/${planId}`;
+    await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
+    await git(project.root, "worktree", "add", "-b", branch, "--", path, start);
+    await openRegistry(project).setWorktree(planId, `worktrees/${planId}`);
+    return { id: planId, planId, branch, path };
+}
+
+export const projectGit = { branchHead, worktree, prepareWorktree };

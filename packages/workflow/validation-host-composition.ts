@@ -1,6 +1,5 @@
 import { createAgentRegistry } from "@runwield/agents";
-import { createGitPort } from "@runwield/project-runtime/git-port";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { projectGit } from "@runwield/projects";
 import {
     assertHostValidationLive,
     type ValidationHostResume,
@@ -17,7 +16,7 @@ interface HostTurnCompositionOptions {
 
 type HostTurnValidationPorts = Pick<
     ValidationPhaseInput,
-    "session" | "git" | "localCI" | "workRecordMnemotecaPort" | "supportsSemanticRepairHandoff" | "hostTurn"
+    "session" | "git" | "localCI" | "supportsSemanticRepairHandoff" | "hostTurn"
 >;
 
 // Host turns cache presentation metadata independently of Session lookups.
@@ -64,13 +63,12 @@ function createHostTurnPort(cwd: string, signal?: AbortSignal): ValidationSessio
 export function createHostTurnValidationPorts(args: HostTurnCompositionOptions): HostTurnValidationPorts {
     return {
         session: createHostTurnPort(args.projectRoot, args.signal),
-        git: createGitPort(),
+        git: projectGit,
         localCI: {
             run() {
                 throw new Error("Host-turn CI is owned by the engine.");
             },
         },
-        workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
         supportsSemanticRepairHandoff: true,
         hostTurn: { resume: args.resume, signal: args.signal },
     };

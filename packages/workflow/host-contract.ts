@@ -1,10 +1,8 @@
 export type HostDeliveryMode = "publication" | "in_place";
 /** Typed process-independent waits. Outcomes are claims; the engine checks them. */
 import type { ReviewCompleteParams, ReviewOutcomeDetails } from "@runwield/tools";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PackageAttemptContinuation } from "@runwield/plans/store";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import type { GitPort } from "@runwield/project-runtime/git-port";
+import type { WorkRecord } from "@runwield/plan-store";
+import type { projectGit } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { ReviewDiffScope, ReviewDiffSpan, ReviewInspection } from "./review-inspection.ts";
 import type { ValidationOperationalFailure } from "./validation-operational-errors.ts";
@@ -18,13 +16,10 @@ import type {
     ValidationDecisionIdentity,
     ValidationHostIdentity,
     ValidationHostReportReceipt,
-    InteractionMetadata,
-    ReviewLedger,
-    ValidationInteractionRequest as StoredInteractionRequest,
-    ValidationInteractionResponse as StoredInteractionResponse,
     ValidationRepairIdentity,
     ValidationRecoveryResult,
-} from "@runwield/plans/controller-state";
+} from "./validation-checkpoint.ts";
+import type { ReviewLedger } from "./review-ledger.ts";
 
 import type { ExecutionSetupInteraction } from "./execution-setup.ts";
 import type {
@@ -66,7 +61,7 @@ export interface EpicContinuationResolution {
     childPlanName?: string;
     childStatus?: string;
     childSummary?: string;
-    childAttrs?: PlanFrontMatter;
+    childAttrs?: TriageMeta;
     reason?: string;
 }
 
@@ -90,9 +85,8 @@ export type ValidationTrigger =
 /** The result of a Workflow validation run, including any work the host can continue. */
 export type WorkflowValidationResult = {
     kind: "verified" | "paused" | "failed" | "semantic_repair_handoff" | "host_request";
-    packageContinuation?: PackageAttemptContinuation;
     hostRequest?: ValidationHostRequest;
-    workRecord?: PlanFrontMatter["workRecord"];
+    workRecord?: WorkRecord;
     planName: string;
     projectRoot: string;
     classification?: string;
@@ -114,7 +108,7 @@ export type ValidationHostResume =
           coverage: ReviewDiffSpan[];
           failure?: ValidationOperationalFailure;
       }
-    | { kind: "decision"; identity: ValidationDecisionIdentity; answer: StoredInteractionResponse }
+    | { kind: "decision"; identity: ValidationDecisionIdentity; answer: ValidationInteractionResponse }
     | { kind: "task_completed"; identity: ValidationRepairIdentity; report: string }
     | { kind: "recorder"; identity: ValidationHostIdentity; sections: string };
 
@@ -152,7 +146,7 @@ export interface VerifiedHostValidationResult {
     kind: "verified";
     planName: string;
     completionMode?: HostDeliveryMode;
-    workRecord?: import("@runwield/plans").PlanFrontMatter["workRecord"];
+    workRecord?: WorkRecord;
 }
 
 /** Reports the next host request or the outcome of this validation turn. */
@@ -193,9 +187,8 @@ export interface ValidationPhaseInput<
     planContent: string;
     triageMeta: TriageMeta;
     session: ValidationSessionPort<Metadata>;
-    git: GitPort;
+    git: typeof projectGit;
     localCI: ValidationLocalCIPort;
-    workRecordMnemotecaPort: WorkRecordMnemotecaPort;
     supportsSemanticRepairHandoff?: boolean;
     hostTurn?: ValidationHostTurn;
     executionContext?: ValidationWorkflowState;
@@ -419,12 +412,17 @@ export interface ValidationInteractionRequestMetadata {
     targetBaseRef?: string;
 }
 
-type ValidationInteractionOption = Omit<NonNullable<StoredInteractionRequest["options"]>[number], "_meta">;
+type ValidationInteractionOption = { label: string; value: string; description?: string };
 
 /** The decision data read by validation. Hosts can add live presentation metadata when composing the port. */
 export type ValidationInteractionRequest<
     Metadata extends ValidationInteractionRequestMetadata = ValidationInteractionRequestMetadata,
-> = Omit<StoredInteractionRequest<Metadata>, "type" | "options"> & {
+> = {
+    id?: string;
+    title?: string;
+    message?: string;
+    prompt?: string;
+    _meta?: Metadata;
     type: ValidationInteractionType;
     options?: ValidationInteractionOption[];
 };
@@ -451,13 +449,19 @@ export interface CodeReviewAnnotation {
     body?: string;
 }
 
-export type ValidationInteractionResponse = StoredInteractionResponse<
-    ValidationInteractionResponseMetadata | InteractionMetadata
->;
+export interface ValidationInteractionResponse {
+    outcome: string;
+    message?: string;
+    value?: string;
+    canceled?: boolean;
+    _meta?: ValidationInteractionResponseMetadata;
+}
 
 /** Post-verification handoffs the engine requests once a Plan is verified. */
 export type PostVerificationHandoffParams = {
     pendingPublication?: boolean;
+    recordOnly?: boolean;
+    planId?: string;
     planName: string;
     planContent: string;
     projectRoot: string;
@@ -486,7 +490,7 @@ export interface ExecutionPreparationHost {
     assertLive(): void;
     getActiveWorkflow(): ActiveExecutionWorkflow | null;
     setActiveWorkflow(workflow: ActiveExecutionWorkflow): void;
-    setWorkflowContext(details: { planName: string; triageMeta: Partial<PlanFrontMatter> }): void;
+    setWorkflowContext(details: { planName: string; triageMeta: TriageMeta }): void;
     recordPlanAssociation(details: {
         planId: string;
         planName: string;

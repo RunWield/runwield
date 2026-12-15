@@ -351,3 +351,15 @@ export const projects = {
 
 export { openRegistry, type Registration } from "./registry.ts";
 export { planWorkspace } from "./workspace.ts";
+export { projectGit, isSameFilesystemPath } from "./git.ts";
+export {
+    getWorktreeReviewDiff,
+    readWorktreeReviewBaseFile,
+    getReviewDiff,
+    reviewCheckoutParent,
+    removeCleanReviewCheckout,
+    WorktreeReviewComparisonError,
+    WorktreeReviewTargetError,
+    captureWorktreeTree,
+    diffTrees,
+} from "./review-git.ts";

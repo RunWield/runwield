@@ -8,6 +8,7 @@ import { projects, openRegistry, type Project, type Registration } from "@runwie
 import { filesystemStorage } from "./filesystem.ts";
 import {
     approvalHash,
+    planRevision,
     openPlanStore,
     PlanInUse,
     type Entry,
@@ -257,10 +258,21 @@ for (const backend of ["filesystem", "memory"]) {
         await expect(plans.unlock(first)).rejects.toThrow("Plan lock lost");
         await expect(plans.write({ id: a.id, body: "late" }, first)).rejects.toThrow("Plan lock lost");
         expect((await reopen().plans.get(a.id)).body).toBe("saved by desktop");
+        await expect(plans.checkStart(second)).rejects.toThrow(a.id);
         await expect(plans.start(second)).rejects.toThrow(a.id);
         await other.advance(takeover, { type: "user_verify", note: "ran checks", at: new Date().toISOString() });
         await other.unlock(takeover);
-        expect((await plans.start(second)).state.status).toBe("in_progress");
+        const beforeStart = await plans.checkStart(second);
+        expect(beforeStart.state.status).toBe("approved");
+        const baseline = { mode: "worktree", baseBranch: "main", baseCommit: "commit", baselineTree: "tree" } as const;
+        const started = await plans.start(second, planRevision(beforeStart), baseline);
+        expect(started.state.status).toBe("in_progress");
+        await expect(
+            plans.advance(second, { type: "set_status", status: "implemented" }, planRevision(beforeStart)),
+        ).rejects.toThrow("Plan changed");
+        const resumed = await plans.start(second);
+        expect(resumed.state.executionId).toBe(started.state.executionId);
+        expect(resumed.state.execution).toEqual(baseline);
         await plans.write({ id: b.id, body: "new scope" }, second);
         await expect(plans.advance(second, { type: "set_status", status: "implemented" })).rejects.toThrow();
         const review = await plans.review(b.id);

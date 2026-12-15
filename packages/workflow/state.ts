@@ -1,16 +1,50 @@
-import type { PackageWorkflowInput } from "@runwield/plans/store";
-import type { ReviewLedger, ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
-import type { PlanAccess } from "@runwield/plans/checkout-access";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PlanClassification } from "@runwield/plans/format";
+import { approvalHash, type Plan, type PlanWriter } from "@runwield/plan-store";
+import type { Project } from "@runwield/projects";
+import type { ReviewLedger } from "./review-ledger.ts";
+import type { ValidationCheckpoint, ValidationCheckpointPhase } from "./validation-checkpoint.ts";
+export type { ReviewLedger, LedgerItem } from "./review-ledger.ts";
+export type {
+    ValidationCheckpoint,
+    ValidationCheckpointPhase,
+    ValidationCheckpointState,
+    ValidationReviewState,
+} from "./validation-checkpoint.ts";
 import type { TriageOutcome, WorkKind } from "@runwield/tools";
 import { executionRoles } from "./execution-roles.ts";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
-export interface TriageMeta extends Partial<PlanFrontMatter> {
+export interface TriageMeta {
+    planId?: string;
+    status?: string;
+    parentPlan?: string;
+    type?: Plan["type"];
+    summary?: string;
+    routingIntent?: TriageOutcome["routingIntent"];
+    affectedPaths?: string[];
+    targetBranch?: string;
+    deliveryBranch?: string;
+    executionAgent?: "engineer" | "frontend-engineer";
+    collaborationRecommendation?: "autonomous" | "pair";
+    executionMode?: "worktree" | "non_git_in_place";
+    worktreeId?: string;
+    worktreePath?: string;
+    worktreeBranch?: string;
+    worktreeBaseBranch?: string;
+    worktreeStatus?: string;
+    inPlaceAttemptId?: string;
+    executionBaselineTree?: string;
+    validationCheckpoint?: ValidationCheckpoint;
+    validationPhase?: ValidationCheckpointPhase;
+    validationCiAttempts?: number;
+    validationSemanticRounds?: number;
+    humanReviewMode?: string;
+    humanReviewDecision?: string;
+    publication?: Plan["state"]["publication"];
+    updatedAt?: string;
+    createdAt?: string;
     /** Document revision captured with the execution evidence, when available. */
     revision?: string;
-    classification?: PlanClassification;
+    classification?: "QUICK_FIX" | "PLANNED_CHANGE" | "PROJECT";
     workKind?: WorkKind;
     complexity?: "LOW" | "MEDIUM" | "HIGH";
 }
@@ -43,8 +77,9 @@ export interface ValidationWorkflowState {
 
 /** Tracks the execution location, agent, collaboration choices, and validation state for one attempt. */
 export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
-    packageSelection?: PlanAccess;
-    packageInput?: PackageWorkflowInput;
+    project?: Project;
+    writer?: PlanWriter;
+    executionId?: string;
     packageAttemptId?: string;
     inPlaceAttemptId?: string;
     executionAttemptStartedAtMs?: number;
@@ -174,14 +209,14 @@ export function isPlanExecutionWorkflow(workflow: ActiveExecutionWorkflow | null
             (workflow.planName !== "quick-fix" ||
                 workflow.triageMeta.classification !== "QUICK_FIX" ||
                 workflow.executionMode ||
-                workflow.packageSelection ||
+                workflow.project ||
                 recordedExecutionAttemptId(workflow))),
     );
 }
 
 /** A durable execution key carried by a saved report. */
 export function recordedExecutionAttemptId(workflow: ActiveExecutionWorkflow | null | undefined): string | undefined {
-    return workflow?.packageAttemptId || workflow?.worktreeId || workflow?.inPlaceAttemptId;
+    return workflow?.executionId || workflow?.packageAttemptId || workflow?.worktreeId || workflow?.inPlaceAttemptId;
 }
 
 /** Select the next validation phase for the Plan’s recorded status. */
@@ -241,3 +276,24 @@ export {
     unaccountedOpenItems,
 } from "./review-ledger.ts";
 export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
+
+export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
+    const { executionAgent, collaborationRecommendation, summary, targetBranch, affectedPaths } = plan.initialSettings;
+    return {
+        ...fallback,
+        planId: plan.id,
+        status: plan.state.status,
+        revision: approvalHash(plan.body),
+        type: plan.type,
+        classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
+        parentPlan: plan.parentId,
+        publication: plan.state.publication,
+        ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
+        ...(collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
+            ? { collaborationRecommendation }
+            : {}),
+        ...(typeof summary === "string" && { summary }),
+        ...(typeof targetBranch === "string" && { targetBranch }),
+        ...(typeof affectedPaths === "string" && { affectedPaths: affectedPaths.split("\n") }),
+    };
+}

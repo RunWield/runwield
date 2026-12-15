@@ -4,6 +4,7 @@ import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assertContainedPath } from "@runwield/resources/fs";
 import type { Project } from "./index.ts";
+import { projectGit } from "./git.ts";
 import { openRegistry } from "./registry.ts";
 
 export function planWorkspace(project: Project) {
@@ -43,7 +44,15 @@ export function planWorkspace(project: Project) {
         async discard(id: string) {
             const paths = await locations(id);
             for (const path of paths) await assertContainedPath(project.path, path);
-            for (const path of paths) await rm(path, { recursive: true, force: true });
+            // A copied worktree can have a stale Git link to the previous machine.
+            const tree = await projectGit.worktree(project, id).catch(() => undefined);
+            for (const path of paths) {
+                if (tree?.path === path) {
+                    await promisify(execFile)("git", ["-C", project.root, "worktree", "remove", "--force", "--", path]);
+                } else {
+                    await rm(path, { recursive: true, force: true });
+                }
+            }
             await registry.remove(id);
         },
     };

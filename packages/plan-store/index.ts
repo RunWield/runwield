@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { approvalHash, initialState, transition, type PlanEvent, type PlanDependency } from "@runwield/plan-lifecycle";
+import {
+    approvalHash,
+    initialState,
+    transition,
+    type PlanEvent,
+    type PlanExecution,
+    type PlanDependency,
+} from "@runwield/plan-lifecycle";
 import type { Project } from "@runwield/projects";
+import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { records } from "./work-records.ts";
 import { availableName, resolve, checkBody } from "./adapter.ts";
@@ -18,7 +26,7 @@ export type {
     WorkRecord,
 } from "./adapter.ts";
 export { approvalHash } from "@runwield/plan-lifecycle";
-export type { PlanEvent, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
+export type { PlanEvent, PlanExecution, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
 
 interface WriteDocument {
     id?: string;
@@ -49,6 +57,10 @@ export class PlanInUse extends Error {
 
 function reviewDigest(body: string) {
     return createHash("sha256").update(body).digest("hex");
+}
+
+export function planRevision(plan: Plan): string {
+    return reviewDigest(canonicalJson(JSON.stringify(plan)));
 }
 
 export type OpenStorage = (project: Project) => StorageAdapter;
@@ -232,13 +244,34 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             previousBody: approved !== hash && previous?.hash === reviewDigest(plan.body) ? previous.body : undefined,
         };
     }
-    async function start(writer: PlanWriter) {
+    function checkRevision(plan: Plan, expected?: string) {
+        if (expected !== undefined && planRevision(plan) !== expected)
+            throw new Error("Plan changed. Refresh the Plan before continuing.");
+    }
+    async function startEvent(plan: Plan, expected?: string, execution?: PlanExecution): Promise<PlanEvent> {
+        checkRevision(plan, expected);
+        return {
+            type: "start",
+            executionId: randomUUID(),
+            execution,
+            body: plan.body,
+            dependencies: await dependencyStates(plan),
+        };
+    }
+    async function checkStart(writer: PlanWriter, expectedRevision?: string) {
+        return mutate(writer.id, writer, async (plan) => {
+            transition(plan.state, await startEvent(plan, expectedRevision));
+            return plan;
+        });
+    }
+    async function start(writer: PlanWriter, expectedRevision?: string, execution?: PlanExecution) {
         return mutate(writer.id, writer, async (plan) =>
-            apply(plan, { type: "start", body: plan.body, dependencies: await dependencyStates(plan) }),
+            apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
     }
-    async function advance(writer: PlanWriter, event: ProgressEvent) {
+    async function advance(writer: PlanWriter, event: ProgressEvent, expectedRevision?: string) {
         return mutate(writer.id, writer, (plan) => {
+            checkRevision(plan, expectedRevision);
             if (plan.state.approvedHash && approvalHash(plan.body) !== plan.state.approvedHash)
                 throw new Error("Confirm the changed Plan before proceeding.");
             return apply(plan, event);
@@ -270,6 +303,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         approve,
         review,
         decideDeviation,
+        checkStart,
         start,
         advance,
         ...management(project, storage, find, readPlan, assertWriter, availableName),
