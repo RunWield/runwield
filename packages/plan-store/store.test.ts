@@ -91,6 +91,18 @@ for (const backend of ["filesystem", "memory"]) {
         const reopen = () => openPlanStore(project, adapter ? () => adapter : undefined);
         return { ...reopen(), project, reopen, adapter: adapter ?? filesystemStorage(project) };
     }
+    test(backend + " imports each source once and preserves edits and restored status", async () => {
+        const { plans, reopen } = await open();
+        const source = { sourceKey: "docs/a.md", name: "proposal", body: "first", archived: true };
+        const [a, b] = await Promise.all([plans.import(source), plans.import(source)]);
+        expect(a.id).toBe(b.id);
+        expect(a.archived).toBe(true);
+        await plans.restore(a.id);
+        await plans.write({ id: a.id, body: "local" });
+        const approved = await plans.approve(a.id, approvalHash("local"));
+        expect(await reopen().plans.import({ ...source, body: "new source" })).toMatchObject(approved);
+        expect((await plans.import({ ...source, sourceKey: "other/a.md" })).id).not.toBe(a.id);
+    });
     test(backend + " keeps binary attachments with a Plan through rename, archive and restore", async () => {
         const { plans, reopen } = await open();
         const a = await plans.write({ name: "first", body: "draft" });

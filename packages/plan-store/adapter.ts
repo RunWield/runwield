@@ -19,6 +19,7 @@ export interface Plan extends Entry {
     initialSettings: Record<string, string | number | boolean>;
     state: PlanState;
     archivedAt?: string;
+    sourceKey?: string;
 }
 
 export interface WorkRecord extends Entry {

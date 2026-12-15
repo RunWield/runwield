@@ -166,8 +166,18 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return input.dependencies ? storage.runExclusive("catalog", update) : update();
         }
         if (writer) throw new Error("A writer must specify the Plan ID.");
+        return insert(input);
+    }
+
+    function insert(input: NewPlan, sourceKey?: string, archived = false) {
         return storage.runExclusive("catalog", async () => {
-            const entries = await list("plan");
+            if (sourceKey) {
+                for (const entry of await allPlans()) {
+                    const saved = await readPlan(entry);
+                    if (saved.sourceKey === sourceKey) return saved;
+                }
+            }
+            const entries = await list("plan", archived);
             const type = input.type ?? "change";
             if (input.parentId !== undefined) {
                 const parent = await readPlan(resolve(entries, input.parentId, true));
@@ -182,7 +192,9 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 id: randomUUID(),
                 kind: "plan",
                 name,
-                archived: false,
+                archived,
+                ...(archived && { archivedAt: new Date().toISOString() }),
+                ...(sourceKey && { sourceKey }),
                 type,
                 parentId: input.parentId,
                 body: input.body,
@@ -274,7 +286,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         list: listings,
         get,
         write,
-        import: (input: NewPlan) => write({ ...input, id: undefined }),
+        import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
         attach,
         attachment,
         lock,
@@ -296,6 +308,10 @@ interface PreviousBody {
     hash: string;
 }
 type NewPlan = Omit<WritePlan, "id">;
+export interface ImportPlan extends NewPlan {
+    sourceKey?: string;
+    archived?: boolean;
+}
 export type ProgressEvent = Exclude<
     PlanEvent,
     { type: "start" | "approve" | "accept_deviation" | "decline_deviation" }
