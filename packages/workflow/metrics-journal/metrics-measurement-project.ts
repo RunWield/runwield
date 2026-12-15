@@ -23,25 +23,36 @@ export class MeasurementProjectUnavailableError extends Error {
     }
 }
 
-function measurementProject(project: Project): MeasurementProject {
+function measurementProject(project: Project, requestedRoot: string): MeasurementProject {
     const journals = join(personalGlobalRoot(), "workflow-metrics");
     const journalPath = join(journals, project.id, "metrics.jsonl");
     const measurement = { root: project.root, projectId: project.id, journalPath };
     // Check older journal locations only before the first measurement in this Project.
     if (!existsSync(join(journals, project.id))) {
-        const hash = createHash("sha256").update(project.root).digest("hex");
-        const label = basename(project.root);
-        const key = "--" + project.root.split(/[\\/]/).filter(Boolean).join("-").replace(/:/g, "-") + "--";
-        const legacy = key.length <= 120 ? key : "--" + label.slice(0, 40) + "-" + hash.slice(0, 32) + "--";
+        const saved = projects.byIdSync(project.id);
+        const roots = new Set([project.root, requestedRoot]);
+        if (saved && !existsSync(saved.root)) roots.add(saved.root);
+        const hashOf = (root: string) => createHash("sha256").update(root).digest("hex");
+        const hashes = Array.from(roots, hashOf);
         try {
-            adoptLegacyWorkflowMetricJournal(
-                journalPath,
-                join(journals, label + "-" + hash, "metrics.jsonl"),
-                [hash],
-                hash,
-                true,
-            );
-            adoptLegacyWorkflowMetricJournal(journalPath, join(journals, legacy, "metrics.jsonl"), [hash], hash);
+            for (const root of roots) {
+                const hash = hashOf(root);
+                const label = basename(root)
+                    .replace(/[^a-zA-Z0-9_-]/g, "_")
+                    .slice(0, 40);
+                const key = "--" + root.split(/[\\/]/).filter(Boolean).join("-").replace(/:/g, "-") + "--";
+                const legacy =
+                    key.length <= 120 ? key : "--" + basename(root).slice(0, 40) + "-" + hash.slice(0, 32) + "--";
+                adoptLegacyWorkflowMetricJournal(
+                    journalPath,
+                    join(journals, label + "-" + hash, "metrics.jsonl"),
+                    hashes,
+                    hash,
+                    true,
+                );
+                adoptLegacyWorkflowMetricJournal(journalPath, join(journals, legacy, "metrics.jsonl"), hashes, hash);
+                if (existsSync(join(journals, project.id))) break;
+            }
         } catch {
             throw new MeasurementProjectUnavailableError(measurement);
         }
@@ -52,11 +63,11 @@ function measurementProject(project: Project): MeasurementProject {
 export function inspectMeasurementProject(root: string, expectedId?: ProjectId): MeasurementProject | undefined {
     const project = projects.inspect(root);
     if (!project || (expectedId && project.id !== expectedId)) return undefined;
-    return measurementProject(project);
+    return measurementProject(project, root);
 }
 
 export async function admitMeasurementProject(root: string): Promise<MeasurementProject> {
-    return measurementProject(await projects.open(root));
+    return measurementProject(await projects.open(root), root);
 }
 
 export function getWorkflowMetricsCapturePath(root: string): string | undefined {
@@ -64,7 +75,7 @@ export function getWorkflowMetricsCapturePath(root: string): string | undefined 
 }
 
 export function getWorkflowMetricsFilePath(cwd: string): string {
-    return measurementProject(projects.openSync(cwd)).journalPath;
+    return measurementProject(projects.openSync(cwd), cwd).journalPath;
 }
 
 export async function hashMetricCwd(value: string): Promise<string> {
