@@ -9,7 +9,7 @@ import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts"
 import { EVIDENCE, readRecordBytes, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { conversation, pendingChat, reply, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { approveSemantic, toDelivery } from "./delivery-test-fixture.ts";
+import { toDelivery } from "./delivery-test-fixture.ts";
 
 test("Code page chat queues and replies without a decision, survives a fresh process, and permits later approval", async () => {
     const fixture = await attachedValidationFixture();
@@ -136,12 +136,11 @@ test("a code chat change persists only its summary, re-verifies, and opens the c
         assertEquals(replay.workflow.nextAction.request.prompt.includes("Export value 9."), false);
         assertEquals(await readRecordBytes(fixture.root, fixture.workflowId), beforeReplay);
         await writeFile(join(fixture.cwd, "implementation.ts"), "export const value = 3;\n");
-        const completion = await fixture.call("task_completed", changed.workflow, {
+        const repaired = await fixture.call("task_completed", changed.workflow, {
             actionId: changed.workflow.nextAction.actionId,
             message: "- Exported value 3.",
         });
-        assert(completion.ok);
-        const repaired = await approveSemantic(fixture, completion.workflow);
+        assert(repaired.ok);
         assert(repaired.workflow.nextAction.kind === "code_review", JSON.stringify(repaired));
         assert(repaired.workflow.nextAction.actionId !== previousActionId);
         assertEquals(await fixture.ciCount(), 2);
@@ -219,20 +218,30 @@ test("Code Review recovery keeps the displayed revision stable through later sta
         const started = await toDelivery(fixture);
         const hosted = await ensureReviewHosted(fixture.root, started.workflow, NO_OPEN_BROWSER_PORT);
         assert(hosted);
+        const original = await conversation(hosted.url);
         const rejected = await fetch(reviewApi(hosted.url, "deny"), {
             method: "POST",
-            body: JSON.stringify({ conversationTurn: true, feedback: "", reviewRevision: 0 }),
+            body: JSON.stringify({ conversationTurn: true, feedback: "", reviewRevision: original.reviewRevision }),
         });
         assertEquals(rejected.status, 409);
         await rejected.text();
         const recovered = await ensureReviewHosted(fixture.root, await fixture.status(), NO_OPEN_BROWSER_PORT);
         assertEquals(recovered?.url, hosted.url);
         const displayed = await conversation(hosted.url);
-        assertEquals(displayed.reviewRevision, 1);
+        assertEquals(displayed.rawPatch, original.rawPatch);
+        assertEquals(displayed.reviewRevision, original.reviewRevision + 1);
         for (let poll = 0; poll < 3; poll++) {
             await ensureReviewHosted(fixture.root, await fixture.status(), NO_OPEN_BROWSER_PORT);
             assertEquals((await conversation(hosted.url)).reviewRevision, displayed.reviewRevision);
         }
+        const stale = await fetch(reviewApi(hosted.url, "decision"), {
+            method: "POST",
+            body: JSON.stringify({ approved: true, reviewRevision: original.reviewRevision }),
+        });
+        assertEquals(stale.status, 409);
+        assertEquals((await stale.json()).error, "stale_code_review");
+        assertEquals((await fixture.plan()).state.publication.status, "pending");
+
         const approved = await fetch(reviewApi(hosted.url, "decision"), {
             method: "POST",
             body: JSON.stringify({ approved: true, reviewRevision: displayed.reviewRevision }),

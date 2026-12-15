@@ -194,7 +194,7 @@ for (const backend of ["filesystem", "memory"]) {
         await workRecords.archive(record.id);
         expect(await workRecords.previewPrune(30)).toEqual([]);
         expect(await workRecords.previewPrune(0)).toEqual([]);
-        await plans.archive(plan.id, "draft");
+        await plans.archive(plan.id);
         expect(await workRecords.previewPrune(0, 0)).toEqual([]);
         await plans.restore(plan.id);
         const expected = await workRecords.previewPrune(0, 0);
@@ -377,9 +377,13 @@ for (const backend of ["filesystem", "memory"]) {
         const { plans } = await open();
         const plan = await plans.write({ name: "tasks", body: "first" });
         await plans.approve(plan.id, approvalHash(plan.body));
-        await expect(plans.archive(plan.id, "draft")).rejects.toThrow("status changed");
+        await expect(plans.archive(plan.id, plan)).rejects.toThrow("Plan changed");
+        const observed = await plans.get(plan.id);
+        await plans.rename(plan.id, "renamed");
+        await expect(plans.archive(plan.id, observed)).rejects.toThrow("Plan changed");
+        await plans.rename(plan.id, plan.name);
         expect((await plans.get(plan.id)).archived).toBe(false);
-        await plans.archive(plan.id, "approved");
+        await plans.archive(plan.id, await plans.get(plan.id));
         const other = await plans.write({ name: plan.name, body: "other" });
         await expect(plans.restore(plan.id)).rejects.toThrow("already uses");
         expect((await plans.get(plan.id)).archived).toBe(true);

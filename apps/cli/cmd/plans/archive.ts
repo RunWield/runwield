@@ -53,9 +53,9 @@ export async function runPlansArchiveCommand(argv: string[]): Promise<void> {
         let failed = 0;
         for (const entry of entries) {
             try {
-                const status = (await plans.get(entry.id)).state.status;
-                if (status !== parsed.status) continue;
-                const plan = await plans.archive(entry.id, status);
+                const observed = await plans.get(entry.id);
+                if (observed.state.status !== parsed.status) continue;
+                const plan = await plans.archive(entry.id, observed);
                 console.log(`[RunWield] Archived ${plan.name} (${plan.id}).`);
                 archived++;
             } catch (error) {

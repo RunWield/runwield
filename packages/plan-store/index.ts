@@ -244,7 +244,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             state.status === "draft" ||
             state.status === "user_verified" ||
             state.status === "closed_without_verification" ||
-            event.type === "reset_execution"
+            event.type === "begin_execution_reset"
         )
             delete next.validationCheckpoint;
         return next;
@@ -372,17 +372,27 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     function resetExecution(
         writer: PlanWriter,
         expectedRevision: string,
-        restoreCheckout: (plan: Plan) => Promise<void>,
+        prepareReset: (plan: Plan) => Promise<() => Promise<void>>,
     ) {
         return mutate(writer.id, writer, async (plan) => {
             checkRevision(plan, expectedRevision);
             if (!canResetPlanExecution(plan)) throw new Error("This Plan cannot reset its execution worktree.");
             if (approvalHash(plan.body) !== plan.state.approvedHash)
                 throw new Error("Confirm the changed Plan before resetting execution.");
-            const next = transitionPlan(plan, { type: "reset_execution", executionId: randomUUID() });
-            await restoreCheckout(plan);
-            await storage.save(next, plan);
-            return next;
+            const restoreCheckout = await prepareReset(plan);
+            const pending = plan.state.executionResetPending
+                ? plan
+                : await apply(plan, { type: "begin_execution_reset", executionId: randomUUID() });
+            try {
+                checkRevision(await readPlan(pending), planRevision(pending));
+                await restoreCheckout();
+                return await apply(pending, { type: "finish_execution_reset" });
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                throw new Error(`The worktree reset is unfinished. Inspect it and confirm the reset again. ${detail}`, {
+                    cause: error,
+                });
+            }
         });
     }
     function saveValidationCheckpoint(writer: PlanWriter, checkpoint: string | undefined, expectedRevision: string) {
@@ -459,7 +469,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         start,
         resetExecution,
         advance,
-        ...management(project, storage, find, readPlan, assertWriter, availableName),
+        ...management(project, storage, find, readPlan, assertWriter, availableName, planRevision),
     };
     const workRecords = records(storage);
     return { plans, workRecords };
@@ -476,6 +486,7 @@ export interface ImportPlan extends NewPlan {
 }
 export type ProgressEvent = Exclude<
     PlanEvent,
-    { type: "start" | "reset_execution" | "approve" | "accept_deviation" | "decline_deviation" }
+    | { type: "start" | "approve" | "accept_deviation" | "decline_deviation" }
+    | { type: "begin_execution_reset" | "finish_execution_reset" }
 >;
 export type PlanStore = ReturnType<typeof openPlanStore>;

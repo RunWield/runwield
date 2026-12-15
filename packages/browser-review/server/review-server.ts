@@ -721,12 +721,14 @@ export function startReviewWorkspaceServer(options: ReviewWorkspaceServerOptions
             appOptions.readCodeReviewPatch = readCodeReviewPatch;
             appOptions.refreshPlanReview = refreshPlanReview;
             const priorRevision = options.reviewPayload.reviewRevision;
-            const codeChanged = options.reviewPayload.rawPatch !== reviewPayload.rawPatch;
+            // Hosted Code Review replaces the decision callback even when the patch is unchanged.
+            const codeRoundChanged =
+                reviewPayload.agentTurnOwner === "host" || options.reviewPayload.rawPatch !== reviewPayload.rawPatch;
             for (const key of Object.keys(options.reviewPayload))
                 delete options.reviewPayload[key as keyof WorkspaceReviewPayload];
             Object.assign(options.reviewPayload, reviewPayload);
             if (options.reviewType === "code")
-                options.reviewPayload.reviewRevision = (priorRevision ?? 0) + (codeChanged ? 1 : 0);
+                options.reviewPayload.reviewRevision = (priorRevision ?? 0) + (codeRoundChanged ? 1 : 0);
             else if (reviewPayload.reviewRevisionUrl) options.reviewPayload.reviewRevision = (priorRevision ?? 0) + 1;
             if (options.reviewConversation && reviewConversation) {
                 options.reviewConversation.agentLabel = reviewConversation.agentLabel;

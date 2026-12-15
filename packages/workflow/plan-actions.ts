@@ -1,7 +1,7 @@
-import { openPlanStore, PlanInUse, planRevision, type PlanStatus } from "@runwield/plan-store";
+import { openPlanStore, PlanInUse, planRevision, type PlanStatus, type PlanWriter } from "@runwield/plan-store";
 import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
 import { captureWorkflowOutcome } from "./outcome-observations.ts";
-import { resetPlanWorktree } from "./worktree-reset.ts";
+import { confirmPlanWorktreeReset } from "./worktree-reset.ts";
 
 export { preparePlanWorktreeReset } from "./worktree-reset.ts";
 
@@ -139,6 +139,8 @@ export async function checkPlanResume(project: Project, planId: string) {
         const { state } = plan;
         const held = state.heldWorktree;
         if (state.status !== "on_hold" || !state.heldFromStatus) failures.push("The Plan is not on hold.");
+        if (state.executionResetPending)
+            failures.push("Confirm the unfinished worktree reset before resuming execution.");
         const current = await worktreeSnapshot(project, planId);
         if (!current && (held || state.execution?.mode === "worktree")) {
             failures.push("The saved worktree is missing. Recover the worktree before resuming.");
@@ -160,6 +162,7 @@ export async function executePlanAction(
     projectRoot: string,
     request: PlanActionRequest,
     confirmTakeover?: (owner: string) => Promise<boolean>,
+    retainedWriter?: PlanWriter,
 ): Promise<PlanActionResult> {
     const error = validatePlanActionRequest(request);
     if (error) return { kind: "invalid_action", message: error };
@@ -167,8 +170,9 @@ export async function executePlanAction(
     if (!project) return { kind: "invalid_action", message: "No saved Project for this folder." };
     const { plans } = openPlanStore(project);
     try {
-        const writer = await plans.lock(request.planId, "Plan action", confirmTakeover);
+        const writer = retainedWriter ?? (await plans.lock(request.planId, "Plan action", confirmTakeover));
         try {
+            if (writer.id !== request.planId) throw new Error("The Plan writer does not match the selected Plan.");
             const observed = await loadPlanActionEvidence(projectRoot, request.planId);
             if (observed.kind !== "success") return observed;
             const { evidence } = observed;
@@ -227,7 +231,7 @@ export async function executePlanAction(
                         return advance({ type: "return_to_planning" });
                     case "reset_worktree":
                         return plans.resetExecution(writer, evidence.revision, (plan) =>
-                            resetPlanWorktree(project, plan, request.confirmedWorktreeRevision!),
+                            confirmPlanWorktreeReset(project, plan, request.confirmedWorktreeRevision!),
                         );
                     case "move_status":
                         return advance({ type: "manual_move", status: request.targetStatus as PlanStatus });
@@ -267,7 +271,7 @@ export async function executePlanAction(
                 },
             };
         } finally {
-            await plans.unlock(writer);
+            if (!retainedWriter) await plans.unlock(writer);
         }
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

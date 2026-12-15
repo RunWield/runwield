@@ -569,6 +569,7 @@ interface StartPlanWorkflowHandoffOptions {
 }
 
 export class WorkspaceSessionContinuationService {
+    readonly #stoppedOperations = new Set<string>();
     declare store: OwnerCoordinationStore;
     declare ownerInstanceId: string;
     declare runtime: ReturnType<typeof createSessionRuntime>;
@@ -646,6 +647,7 @@ export class WorkspaceSessionContinuationService {
             this.notificationListeners.clear();
             for (const operationId of this.remoteNotificationStreams.keys()) this.closeRemoteNotifications(operationId);
             this.operations.clear();
+            this.#stoppedOperations.clear();
             this.createRequests.clear();
             this.pendingCreateRequests.clear();
             this.openingContinuations.clear();
@@ -673,6 +675,7 @@ export class WorkspaceSessionContinuationService {
                 browserNotificationPolicy: this.resolveBrowserNotificationPolicy(record.projectId),
             });
         } else {
+            this.#stoppedOperations.delete(operationId);
             const stopped = record.events.findLast(
                 (event): event is RuntimeAttentionRequestedEvent =>
                     event.type === "attention_requested" &&
@@ -1364,7 +1367,10 @@ export class WorkspaceSessionContinuationService {
             return { ok: true };
         }
         if (!operation?.runtimeSessionId) throw new Error("No running turn to stop.");
-        return this.runtime.cancelSession(operation.runtimeSessionId);
+        const result = this.runtime.cancelSession(operation.runtimeSessionId);
+        if (result.ok && result.aborted && operation.status === "running")
+            this.#stoppedOperations.add(options.operationId);
+        return result;
     }
 
     async steerOperation(options: WorkspaceSteeringRequest) {
@@ -1536,6 +1542,9 @@ export class WorkspaceSessionContinuationService {
         return {
             supportsInteraction: () => true,
             requestInteraction: (request: RuntimeInteractionRequest, signal?: AbortSignal) => {
+                // Stopping the operation also dismisses any follow-up questions.
+                if (this.closing || this.#stoppedOperations.has(options.operationId))
+                    return Promise.resolve({ outcome: "canceled" });
                 const interactionId = String(request.id || crypto.randomUUID());
                 return new Promise<RuntimeInteractionResponse>((resolve, reject) => {
                     const current = this.operations.get(options.operationId);

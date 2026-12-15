@@ -149,7 +149,6 @@ wld wr list --all              # include older and maintenance records
 wld wr search <query>          # search Work Records
 wld wr read <recordId>         # open one in a read-only browser view
 wld wr backfill                # create missing records for finished Plans
-wld wr index rebuild           # rebuild the search index
 ```
 
 If writing a Work Record fails, the Plan stays finished. Run `wld wr backfill` to try again. To stop automatic Work
@@ -163,7 +162,8 @@ Records, set [`workRecords.autoGenerateOnPlanCompletion`](settings.md#workrecord
 | Global settings              | `~/.wld/settings.json`                      |
 | Credentials                  | `~/.wld/auth.json`                          |
 | Custom models                | `~/.wld/models.json`                        |
-| Sessions                     | `~/.wld/sessions/`                          |
+| Project identity             | `.wld/project.json`                         |
+| New Sessions                 | `~/.wld/projects/<projectId>/sessions/`     |
 | Global instructions          | `~/.wld/RUNWIELD.md` or `~/.wld/AGENTS.md`  |
 | Your Agents and prompts      | `~/.wld/agents/`, `~/.wld/prompts/`         |
 | Project settings             | `.wld/settings.json`                        |

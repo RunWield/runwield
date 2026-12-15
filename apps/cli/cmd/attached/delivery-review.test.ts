@@ -7,7 +7,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { approveSemantic, toDelivery } from "./delivery-test-fixture.ts";
+import { toDelivery } from "./delivery-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
 import { openPlanStore } from "@runwield/plan-store";
@@ -67,8 +67,8 @@ test("Attached browser feedback preserves images for the Claude repair", async (
             message: "- Applied the image reference.",
         });
         assert(repaired.ok, JSON.stringify(repaired));
-        const reviewed = await approveSemantic(fixture, repaired.workflow);
-        assertEquals(reviewed.workflow.nextAction.kind, "code_review");
+        assert(repaired.workflow.nextAction.kind === "code_review");
+        assertStringIncludes(String(repaired.workflow.nextAction.request.interaction._meta?.diffText), "value = 3");
         assertEquals(await fixture.ciCount(), 2);
     } finally {
         await fixture.close();

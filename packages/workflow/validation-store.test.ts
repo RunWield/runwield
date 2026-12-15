@@ -261,3 +261,33 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
     assert.equal(git(root, "show", "main:source.txt"), "edited after review");
     assert.equal((await plans.get(plan.id)).state.status, "verified");
 });
+
+test("ordinary validation cannot publish a reviewed Epic", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "epic-validation-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const epic = await plans.write({ name: "feature", type: "epic", body: "Integrate children" });
+    const writer = await plans.lock(epic.id, "review");
+    await plans.approve(epic.id, approvalHash(epic.body), writer);
+    await plans.start(writer, undefined, {
+        mode: "worktree",
+        baseBranch: "main",
+        baseCommit: "base",
+        baselineTree: "tree",
+    });
+    await plans.advance(writer, { type: "implement", commit: "merged" });
+    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+    const reviewed = await plans.advance(writer, { type: "review_epic", commit: "merged" });
+    const result = await runValidationAttempt({
+        projectRoot: project.root,
+        planName: epic.name,
+        expectedPlanId: epic.id,
+        expectedExecutionId: reviewed.state.executionId,
+        writer,
+        runtime: { kind: "host" },
+    });
+    assert.equal(result.kind, "paused");
+    assert.match(result.reason ?? "", /Epic integration review/);
+    assert.deepEqual(await plans.checkWriter(writer), reviewed);
+});

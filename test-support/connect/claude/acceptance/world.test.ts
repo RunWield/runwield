@@ -267,7 +267,7 @@ test("the fixture policy reaches the actual Core handoff and uses Core-assigned 
                 // This child runs two real validation cycles and several review handoffs.
                 timeout: 240_000,
             });
-            equal(JSON.parse(output), { codeReview: true, ciRuns: 2, planStatus: "implemented" });
+            equal(JSON.parse(output), { codeReview: true, ciRuns: 2, planStatus: "reviewed" });
         } finally {
             await world.close();
         }

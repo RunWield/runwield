@@ -37,9 +37,10 @@ export function management(
     read: (entry: Entry) => Promise<Plan>,
     assertWriter: (id: string, writer?: PlanWriter) => Promise<void>,
     availableName: (name: string, siblings: Entry[]) => string,
+    planRevision: (plan: Plan) => string,
 ) {
     const workspace = planWorkspace(project);
-    function move(ref: string, name?: string, archived?: boolean, expectedStatus?: Plan["state"]["status"]) {
+    function move(ref: string, name?: string, archived?: boolean, expected?: Plan) {
         return storage.runExclusive("catalog", async () => {
             const entry = await find(ref);
             if (archived !== undefined && entry.parentId) throw new Error("Archive or restore the parent Plan.");
@@ -51,8 +52,8 @@ export function management(
                 async () => {
                     for (const member of family) await assertWriter(member.id);
                     const plan = await read(entry);
-                    if (expectedStatus && (plan.archived || plan.state.status !== expectedStatus))
-                        throw new Error("The Plan status changed. Refresh before archiving.");
+                    if (expected && (plan.archived || planRevision(plan) !== planRevision(expected)))
+                        throw new Error("The Plan changed. Refresh before archiving.");
                     if (plan.archived === archived) return plan;
                     const destination = archived ?? plan.archived;
                     const siblings = (await storage.list("plan", destination)).filter(
@@ -179,7 +180,7 @@ export function management(
     }
     return {
         rename: (ref: string, name: string) => move(ref, name),
-        archive: (ref: string, expectedStatus?: Plan["state"]["status"]) => move(ref, undefined, true, expectedStatus),
+        archive: (ref: string, expected?: Plan) => move(ref, undefined, true, expected),
         restore: (ref: string) => move(ref, undefined, false),
         previewDelete: (ref: string, cascade = true) => impact(ref, cascade),
         delete: remove,

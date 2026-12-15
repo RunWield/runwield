@@ -407,21 +407,14 @@ Request. _Avoid_: Semantic Review, duplicate review
 execution, Workflow Validation, and delivery as their real events occur. It is not Init, a separate Plan lifecycle, a
 sample project, or a substitute for validation. _Avoid_: Onboarding workflow, training Plan, Workspace tutorial
 
-**Plan**: A canonical package in the personal home Project store for local and manual-SSH work. Editable Markdown
-context, validation and optional evidence documents sit beside Core-owned Plan Metadata. Checkout Markdown is an
-explicit import source or optional delivery copy. _Avoid_: Blueprint, spec, design doc
+**Plan** — A Markdown body with a stable ID and metadata in a saved Project. An Epic or Sequence can contain
+one level of child Plans. The filesystem adapter stores the body in `body.md`.
 
-**Plan Metadata**: Core-owned identity, definition, relationships and workflow facts in `plan.wld.json`. Agent prose
-cannot assign lifecycle state or identity. _Avoid_: editable front matter, agent-authored controller state
+**Plan Metadata** — RunWield's record of identity, initial settings, relationships, approval, progress, validation
+and publication. The filesystem adapter stores these fields in `<plan-id>.json`.
 
-**External Plan Adoption**: Explicit file/folder import into the personal Plan store, including loading an external
-Markdown path. It preserves source bytes and applicable identity/continuation evidence. Name lookup and passive browsing
-never adopt documents. Runtime-layout adoption is separate. _Avoid_: automatic discovery, indexing, pending read
-
-**Plan Read Availability**: Read-result metadata (`ready` or `pending`) carried separately from Plan Front Matter.
-Pending means required workflow authority or preparation is unavailable, not that the Plan has changed lifecycle state,
-failed, or been adopted. Safe local documents can remain browseable by name; pending facts cannot authorize actions or
-stand in for current search evidence. _Avoid_: pending Plan status, migration complete, adoption status, approval
+**External Plan Adoption** — Importing Markdown through `wld plans import`. Import leaves the source intact.
+Browsing by name only searches saved Plans.
 
 **Work Record**: A small canonical personal-Project Markdown retrospective planning-memory artifact that distills what completed planned
 work actually produced. It holds only facts that stay true after later changes: the delivered outcome, recorded Plan
@@ -505,8 +498,7 @@ history remain available until the user restores it or confirms eligible pruning
 **Plan Archive Retention**: Project settings that keep recent archived Plan families. A family needs Work Record
 coverage before it can be pruned. Unfinished publication and recording protect required evidence.
 
-**Archive Prune**: The confirmed removal of eligible archived Plan families and their milestone history from the personal
-store. Recorded repository copies can be removed from the bound working tree for the user to commit.
+**Archive Prune** — Confirmed removal of eligible archived Plan families from the saved Project.
 
 **Work Record Retention**: Independent Project settings that keep the newest Work Records and those inside the recent
 window. Records covering retained archived Plans or needed for unfinished recording or publication remain available.

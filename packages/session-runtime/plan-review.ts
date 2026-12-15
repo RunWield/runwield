@@ -239,7 +239,14 @@ export async function withReviewWriter<T>(
     owner: string,
     confirm: (planName: string, currentOwner: string) => Promise<boolean>,
     operation: (writer: PlanWriter, retain: () => void) => Promise<T>,
+    existing?: PlanWriter,
 ) {
+    if (existing) {
+        const current = await plans.checkWriter(existing).catch((error: Error) => {
+            if (error.message !== "Plan lock lost") throw error;
+        });
+        if (current) return await operation(existing, () => {});
+    }
     const writer = await plans.lock(plan.id, owner, (currentOwner) => confirm(plan.name, currentOwner));
     let retained = false;
     try {

@@ -61,7 +61,7 @@ test("Plan completions sort by name, omit archived Plans and disambiguate child 
         for (const parent of [first, second])
             await plans.write({ name: "shared", body: parent.name, parentId: parent.id });
         const hidden = await plans.write({ name: "hidden", body: "archive" });
-        await plans.archive(hidden.id, "draft");
+        await plans.archive(hidden.id);
         const items = await getLoadPlanCompletions("", root);
         assertEquals(
             items.map((item) => item.label),

@@ -149,7 +149,7 @@ Review acceptance and execution capture have different comparisons. Review toler
 reserved execution input retains exact bytes. Neither comparison permits instructions, links or execution policy to
 change without the corresponding review/readiness evidence.
 
-The [current store requirements](../prd/project-and-plan-store-requirements.md) supersede the checkout
+The [current store requirements](../prd/runwield-core-prd.md#projects-plans-and-work-records) supersede the checkout
 admission and migration rules in this decision. The [Plan Store](../../packages/plan-store/index.ts)
 owns local Plan and Work Record operations. The public interface has concurrency and stale-input tests.
 

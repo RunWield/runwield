@@ -214,6 +214,7 @@ export interface GoldenCaptureProjectFileTextAction {
     type: "captureProjectFileText";
     key?: string;
     path?: string;
+    executionPlanName?: string;
 }
 
 export interface GoldenPathsAction {
@@ -560,6 +561,7 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 
 import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
+import type { ReviewWorkspaceConversation } from "@runwield/browser-review/server/review-server";
 import {
     createScriptedReviewBrowser,
     readReviewPagePayload,
@@ -627,11 +629,11 @@ function createGoldenReviewBrowser(
     onHumanReviewDecision?: GoldenHumanReviewObserver,
 ) {
     const browser = {
-        async open(url: string) {
+        async open(url: string, assistantReply?: string) {
             if (url.includes("/review/code")) {
                 if (!humanReviewSurface) throw new Error("Unexpected Code Review interaction.");
                 const { reviewRevision } = await readReviewPagePayload(url);
-                const response = humanReviewSurface.submit({ url, reviewRevision });
+                const response = humanReviewSurface.submit({ url, reviewRevision, assistantReply });
                 if (response.manual) return false;
                 const opened = await createScriptedReviewBrowser(
                     response.canceled || response.exit ? "exit" : response.conversationTurn ? "deny" : "feedback",
@@ -652,7 +654,7 @@ function createGoldenReviewBrowser(
                     void (async () => {
                         for (let attempt = 0; attempt < 1000; attempt++) {
                             await new Promise((resolve) => setTimeout(resolve, 10));
-                            const status = await fetch(
+                            const status: ReviewWorkspaceConversation | null = await fetch(
                                 new URL(`/api/review/conversation?token=${token}`, page.origin),
                                 {
                                     headers: { "x-runwield-review-token": token || "" },
@@ -660,8 +662,12 @@ function createGoldenReviewBrowser(
                             )
                                 .then((result) => result.json())
                                 .catch(() => null);
-                            if (status?.revision >= humanReviewSurface.consumed.length) {
-                                await browser.open(url);
+                            if (status && status.revision >= humanReviewSurface.consumed.length) {
+                                const reply = status.events
+                                    .filter(({ type }) => type === "assistant_text_delta")
+                                    .map(({ delta }) => delta)
+                                    .join("");
+                                await browser.open(url, reply);
                                 return;
                             }
                         }
@@ -2131,7 +2137,13 @@ async function runComposedTuiScenarioInScope(
                     events.push("project:file-checked");
                 } else if (typed.type === "captureProjectFileText") {
                     const key = String(typed.key || typed.path || "projectFileText");
-                    const path = join(getCwd(), typed.path || "");
+                    let root = getCwd();
+                    if (typed.executionPlanName) {
+                        const plan = await goldenPlans(root).load(typed.executionPlanName);
+                        assert(plan?.attrs.worktreePath, `The Plan ${typed.executionPlanName} has no saved worktree.`);
+                        root = plan.attrs.worktreePath;
+                    }
+                    const path = join(root, typed.path || "");
                     state[key] = await fsReadFile(path, "utf8").catch(() => null);
                     events.push(`project:file-text:${typed.path || ""}`);
                 } else if (typed.type === "assertProjectUnchanged") {

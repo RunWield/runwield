@@ -48,19 +48,26 @@ test("human feedback runs in a Claude repair action and re-verifies before a new
         assertStringIncludes(repair.request.prompt, "Export value 3.");
         assertEquals(readValidationCheckpoint(await fixture.plan())?.repair?.trigger, "human");
         await writeFile(join(fixture.cwd, "implementation.ts"), "export const value = 3;\n");
-        const completion = await fixture.call("task_completed", feedback.workflow, {
+        const reviewed = await fixture.call("task_completed", feedback.workflow, {
             actionId: repair.actionId,
             message: "- Exported value 3 as requested.",
         });
-        assert(completion.ok, JSON.stringify(completion));
-        const reviewed = completion;
+        assert(reviewed.ok, JSON.stringify(reviewed));
         assert(reviewed.workflow.nextAction.kind === "code_review");
         assertStringIncludes(String(reviewed.workflow.nextAction.request.interaction._meta?.diffText), "value = 3");
         assertEquals(await fixture.ciCount(), 2);
-        assert(
-            reviewed.workflow.nextAction.kind === "code_review" &&
-                reviewed.workflow.nextAction.actionId !== started.workflow.nextAction.actionId,
-        );
+        assert(reviewed.workflow.nextAction.actionId !== started.workflow.nextAction.actionId);
+        await writeFile(join(fixture.cwd, "implementation.ts"), "export const value = 4;\n");
+        const stale = await fixture.call("validation_decision", reviewed.workflow, {
+            actionId: reviewed.workflow.nextAction.actionId,
+            answer: { outcome: "approved" },
+        });
+        assert(!stale.ok);
+        const retry = await fixture.call("start_validation", await fixture.status());
+        assert(retry.ok && retry.workflow.nextAction.kind === "validation", JSON.stringify(retry));
+        assert(retry.workflow.nextAction.request.kind === "reviewer");
+        assertEquals(retry.workflow.nextAction.request.requiredScope, "full");
+        assertEquals(await fixture.ciCount(), 3);
     } finally {
         await fixture.close();
     }

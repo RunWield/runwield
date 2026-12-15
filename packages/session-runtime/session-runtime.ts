@@ -276,6 +276,9 @@ export class SessionRuntime implements SessionRuntimeContract {
         if (session?.isTurnActive()) throw new Error("Wait for the current Agent turn to finish.");
         await session?.leaveDraft();
     }
+    getDraftWriter(sessionId: string, projectId: string, planId: string) {
+        return this.#host.getSession(sessionId)?.getPlanningWriter(projectId, planId);
+    }
     /** Run the planning agent with the supplied input. */
     runPlanningAgent(...args: [sessionId: string, options: RuntimePlanningOptions]) {
         this.#ownPlanReviewRuntime(args[0]);

@@ -210,11 +210,31 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                         "Historical Plans do not own another Plan review",
                     );
                     assertEquals(turns, 0);
-                    await service.cancelOperation({ operationId: started.operationId });
+                    await service.answerInteraction({
+                        projectId: project.projectId,
+                        operationId: started.operationId,
+                        interactionId: review.interactionId,
+                        requestId: crypto.randomUUID(),
+                        response: { outcome: "canceled" },
+                    });
+                    const retry = await interaction("select");
+                    assertStringIncludes(retry.request.prompt, "Pick Retry");
+                    await service.answerInteraction({
+                        projectId: project.projectId,
+                        operationId: started.operationId,
+                        interactionId: retry.interactionId,
+                        requestId: crypto.randomUUID(),
+                        response: { outcome: "selected", value: "retry" },
+                    });
+                    const reopened = await interaction("code_review");
+                    assertEquals(reopened.interactionId === review.interactionId, false);
+                    const stopped = await service.cancelOperation({ operationId: started.operationId });
+                    assertEquals(stopped.ok && stopped.aborted, true);
                     for (let i = 0; i < 500 && service.getOperation(started.operationId).status === "running"; i++) {
                         await new Promise((resolve) => setTimeout(resolve, 20));
                     }
                     assertEquals(service.getOperation(started.operationId).status, "completed");
+                    assertEquals((await plans.get(planId)).state.status, "reviewed");
                     assertEquals(turns, 0, "Canceling Code Review must not start a repair turn");
                 }
             } finally {

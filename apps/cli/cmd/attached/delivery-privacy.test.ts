@@ -294,29 +294,6 @@ plugin({ name: "count-core-model-sessions", setup(build) {
             actionId: result.workflow.nextAction.actionId,
             message: "- Exported value 3 as requested.",
         });
-        assert(
-            result.ok &&
-                result.workflow.nextAction.kind === "validation" &&
-                result.workflow.nextAction.request.kind === "reviewer",
-        );
-        const verifier = result.workflow.nextAction;
-        assert(verifier.request.kind === "reviewer");
-        const scope = verifier.request.requiredScope;
-        result = await call("review_diff", result.workflow, { actionId: verifier.actionId, command: "list", scope });
-        assert(result.ok && result.diff);
-        const remaining = [...result.diff.text.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]);
-        assert(remaining.length > 0);
-        for (const path of remaining) {
-            result = await call("review_diff", result.workflow, {
-                actionId: verifier.actionId,
-                command: "show",
-                scope,
-                path,
-                maxBytes: 65536,
-            });
-            assert(result.ok);
-        }
-        result = await call("review_complete", result.workflow, { actionId: verifier.actionId, approved: true });
         assert(result.ok && result.workflow.nextAction.kind === "code_review", JSON.stringify(result));
         result = await call("validation_decision", result.workflow, {
             actionId: result.workflow.nextAction.actionId,

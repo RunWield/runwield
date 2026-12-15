@@ -23,7 +23,7 @@ test("a retry preserves the saved checklist after a child moves and the old name
     await plans.rename(child.id, "new-name");
     const next = await plans.write({ name: "one", parentId: parent.id, body: "Another draft" });
     await rejects(plans.saveManualQa(writer, "stale"), /lock lost/);
-    await plans.archive(parent.id, "draft");
+    await plans.archive(parent.id);
     const reopened = openPlanStore(project).plans;
     deepEqual(await reopened.list(), []);
     equal(await reopened.manualQa(child.id), checklist);

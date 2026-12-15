@@ -1,5 +1,5 @@
 import { agentRegistry } from "@runwield/agents";
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { CLI_BIN } from "@runwield/resources/cli-name";
@@ -61,6 +61,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
 
         await runSavedPlanMenu(project, ref, ui, {
             leaveDraft: () => runtime.leaveDraft(id),
+            getDraftWriter: (planId) => runtime.getDraftWriter(id, project.id, planId),
             review: async (plan, intent) => {
                 let selectedId = id;
                 if (intent === "resume" && options.replaceRuntimeSession) {
@@ -100,6 +101,12 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         session: {
                             managedRunwieldSessionId:
                                 runtime.getSessionSnapshot(selectedId)?.managed?.runwieldSessionId,
+                            getDraftWriter: (projectId, planId) =>
+                                runtime.getDraftWriter(selectedId, projectId, planId),
+                            leaveDraft: async () => {
+                                if (selectedId !== id) await runtime.leaveDraft(id);
+                                await runtime.leaveDraft(selectedId);
+                            },
                             switchAgent: async (agentName) => {
                                 await runtime.switchAgent(selectedId, { agentName });
                             },
@@ -127,6 +134,11 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                     approvalEvidence,
                 });
                 if (result.error) throw new Error(result.error);
+                if (
+                    result.executionContext ||
+                    runtime.getRuntimeActiveExecutionWorkflow(id)?.triageMeta.planId === plan.id
+                )
+                    await runtime.leaveDraft(id);
             },
             decompose: async (plan) => {
                 if (!plan.state.approvedHash) throw new Error("Approve this Epic before splitting it into children.");
@@ -136,23 +148,31 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                     decompositionApproval: { planId: plan.id, revision: plan.state.approvedHash },
                 });
                 if (!result.ok) throw new Error(result.error || "Could not open Slicer.");
+                await runtime.leaveDraft(id);
             },
             validate: async (plan) => {
                 const result = await runtime.runValidation(id, { planName: plan.name, triageMeta: planTriage(plan) });
                 if (result?.error) throw new Error(result.error);
+                if (
+                    result?.kind === "verified" ||
+                    runtime.getRuntimeActiveExecutionWorkflow(id)?.triageMeta.planId === plan.id
+                )
+                    await runtime.leaveDraft(id);
                 if (result?.kind === "failed" && result.reason) ui.appendSystemMessage(result.reason, true, "RunWield");
             },
-            followUp: async (plan) => {
+            followUp: async (plan, confirmTakeover) => {
                 const workflow = await openCheckoutWorkflow({
                     cwd: project.root,
                     planName: plan.name,
                     planId: plan.id,
                 });
                 const attempt = await workflow.resumeAttempt({ attemptId: plan.state.executionId });
-                const nextId = await runtime.replaceSessionForExecutionFollowUp(id, {
-                    ...attempt.state,
-                    executionStarted: true,
-                });
+                const nextId = await runtime.replaceSessionForExecutionFollowUp(
+                    id,
+                    { ...attempt.state, executionStarted: true },
+                    { expectedRevision: planRevision(plan), confirmTakeover },
+                );
+                await runtime.leaveDraft(id);
                 options.replaceRuntimeSession?.(nextId);
             },
             integrate: async (plan) => {

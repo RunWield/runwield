@@ -81,7 +81,7 @@ for (const copyMarker of [true, false])
                 const draft = await plans.write({ name: "draft", body: "initial" });
                 const digest = await plans.attach(draft.id, new Uint8Array([3, 2, 1]));
                 const prior = await plans.write({ name: "done", body: "previous work" });
-                await plans.archive(prior.id, "draft");
+                await plans.archive(prior.id);
                 const receipt = await workRecords.write({
                     name: "result",
                     body: "delivered\n",

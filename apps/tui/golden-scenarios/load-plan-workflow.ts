@@ -442,6 +442,12 @@ export const loadPlanWorktreeInspectResetScenario = {
         { type: "waitForScriptedInteractions", remaining: 4, timeoutMs: 15000 },
         { type: "waitForIdle", timeoutMs: 15000 },
         { type: "captureProjectState", planNames: ["recover-reset"], key: "afterCanceledWorktreeReset" },
+        {
+            type: "captureProjectFileText",
+            executionPlanName: "recover-reset",
+            path: "before-reset.txt",
+            key: "afterCanceledWorktreeResetText",
+        },
         { type: "type", text: "/load-plan recover-reset" },
         { type: "enter" },
         { type: "enter" },
@@ -478,6 +484,7 @@ export const loadPlanWorktreeInspectResetScenario = {
                 ?.controllerState?.executionId;
             assert(before);
             assertEquals(canceled, before);
+            assertEquals(result.state.afterCanceledWorktreeResetText, "old attempt");
             assert(projectState(result).plans?.[0]?.controllerState?.executionId !== before);
             assert(
                 planStatus(result, "recover-reset") === "verified",

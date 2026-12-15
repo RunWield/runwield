@@ -192,7 +192,7 @@ test("fresh CLI workers complete CI repair, direct review, semantic repair, and 
             }
         }
         assertEquals(workflow.nextAction.kind, "code_review");
-        assertEquals((await fixture.plan()).state.status, "implemented");
+        assertEquals((await fixture.plan()).state.status, "reviewed");
         assertEquals(await fixture.ciCount(), 3);
     } finally {
         await fixture.close();

@@ -1,4 +1,4 @@
-import { openPlanStore, PlanInUse, type Plan } from "@runwield/plan-store";
+import { openPlanStore, PlanInUse, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -31,6 +31,8 @@ import type {
 
 interface DirectReviewSession {
     managedRunwieldSessionId?: string;
+    getDraftWriter?(projectId: string, planId: string): PlanWriter | undefined;
+    leaveDraft?(): Promise<void>;
     switchAgent(agentName: string): Promise<void>;
     activateForPlan?(planName: string): Promise<void>;
     executeApprovedPlan?(options: RuntimeExecutePlanOptions): ReturnType<SessionRuntime["executeApprovedPlan"]>;
@@ -104,6 +106,7 @@ export async function reviewLoadedPlanDirectly({
     const plan = await plans.get(selected.id);
     const eligibility = getDirectPlanReviewEligibility(plan);
     if (!eligibility.eligible) throw new Error(eligibility.message);
+    const retained = session.getDraftWriter?.(project.id, plan.id);
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
         const takeover = planTakeoverRequest(name, currentOwner);
@@ -112,18 +115,26 @@ export async function reviewLoadedPlanDirectly({
     if (intent === "resume") {
         if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
         try {
-            const outcome = await withReviewWriter(plans, plan, owner, confirm, async (writer, retain) => {
-                const draft = await plans.checkWriter(writer);
-                if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
-                return await session.runPlanningAgent({
-                    agentName,
-                    planName: draft.name,
-                    triageMeta: planTriage(draft),
-                    initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
-                    intent: "resume",
-                    planningWriter: { projectId: project.id, writer, retain },
-                });
-            });
+            const outcome = await withReviewWriter(
+                plans,
+                plan,
+                owner,
+                confirm,
+                async (writer, retain) => {
+                    const draft = await plans.checkWriter(writer);
+                    if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+                    if (writer.token !== retained?.token) await session.leaveDraft?.();
+                    return await session.runPlanningAgent({
+                        agentName,
+                        planName: draft.name,
+                        triageMeta: planTriage(draft),
+                        initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
+                        intent: "resume",
+                        planningWriter: { projectId: project.id, writer, retain },
+                    });
+                },
+                retained,
+            );
             if (outcome.outcome === "no_call") return { keepPlanAgentActive: true };
             return await finishPlanning(outcome, plans, session, uiAPI, deferExecution);
         } catch (error) {
@@ -136,79 +147,87 @@ export async function reviewLoadedPlanDirectly({
     let answer: PlanReviewOutcome | undefined;
     let outcome: PlanWrittenEventPayload | undefined;
     try {
-        await withReviewWriter(plans, plan, owner, confirm, (writer) =>
-            withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
-                const current = await plans.checkWriter(writer);
-                await session.activateForPlan?.(current.name);
-                if (activatePlanningAgent) await session.switchAgent(agentName);
-                while (true) {
-                    let snapshot = await capturePlanReview(plans, plan.id);
-                    const review = await requestRecoverablePlanReview({
-                        requestReview: async () => {
-                            snapshot = await capturePlanReview(plans, plan.id);
-                            return session.reviewPlan({
-                                ...reviewRequest(snapshot, agentName, projectRoot),
-                                refreshPlanReview: async () =>
-                                    reviewRequest(await capturePlanReview(plans, plan.id), agentName, projectRoot),
-                            });
-                        },
-                        requestRetry: async () => {
-                            const selected = await uiAPI.promptSelect("Review the Plan again?", [
-                                { value: "yes", label: "Yes" },
-                                { value: "no", label: "No" },
-                            ]);
-                            return { value: selected ?? undefined };
-                        },
-                    });
-                    if (review.kind === "complete") {
-                        uiAPI.appendSystemMessage(review.message, false, "RunWield");
-                        return;
-                    }
-                    try {
-                        const revision = review.response.documentRevision;
-                        if (revision && revision !== snapshot.version.documentRevision) {
-                            const current = await capturePlanReview(plans, plan.id);
-                            if (current.version.documentRevision === revision) snapshot = current;
-                        }
-                        if (review.response.conversationTurn) {
-                            if (
-                                review.response.plan !== undefined ||
-                                review.response.sequenceDecision?.documents?.some(({ plan }) => plan !== undefined)
-                            ) {
-                                await saveReviewDecision(
-                                    plans,
-                                    snapshot,
-                                    { ...review.response, approved: undefined },
-                                    writers,
-                                );
-                            }
-                            answer = review.response;
+        await withReviewWriter(
+            plans,
+            plan,
+            owner,
+            confirm,
+            (writer) =>
+                withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
+                    const current = await plans.checkWriter(writer);
+                    if (writer.token !== retained?.token) await session.leaveDraft?.();
+                    await session.activateForPlan?.(current.name);
+                    if (activatePlanningAgent) await session.switchAgent(agentName);
+                    while (true) {
+                        let snapshot = await capturePlanReview(plans, plan.id);
+                        const review = await requestRecoverablePlanReview({
+                            requestReview: async () => {
+                                snapshot = await capturePlanReview(plans, plan.id);
+                                return session.reviewPlan({
+                                    ...reviewRequest(snapshot, agentName, projectRoot),
+                                    refreshPlanReview: async () =>
+                                        reviewRequest(await capturePlanReview(plans, plan.id), agentName, projectRoot),
+                                });
+                            },
+                            requestRetry: async () => {
+                                const selected = await uiAPI.promptSelect("Review the Plan again?", [
+                                    { value: "yes", label: "Yes" },
+                                    { value: "no", label: "No" },
+                                ]);
+                                return { value: selected ?? undefined };
+                            },
+                        });
+                        if (review.kind === "complete") {
+                            uiAPI.appendSystemMessage(review.message, false, "RunWield");
                             return;
                         }
-                        const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
-                        answer = review.response;
-                        if (answer.approved) {
-                            outcome = await approvedPlanOutcome(
-                                projectRoot,
-                                plans,
-                                saved,
-                                answer,
-                                snapshot.version.operationId,
-                            );
+                        try {
+                            const revision = review.response.documentRevision;
+                            if (revision && revision !== snapshot.version.documentRevision) {
+                                const current = await capturePlanReview(plans, plan.id);
+                                if (current.version.documentRevision === revision) snapshot = current;
+                            }
+                            if (review.response.conversationTurn) {
+                                if (
+                                    review.response.plan !== undefined ||
+                                    review.response.sequenceDecision?.documents?.some(({ plan }) => plan !== undefined)
+                                ) {
+                                    await saveReviewDecision(
+                                        plans,
+                                        snapshot,
+                                        { ...review.response, approved: undefined },
+                                        writers,
+                                    );
+                                }
+                                answer = review.response;
+                                return;
+                            }
+                            const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
+                            answer = review.response;
+                            if (answer.approved) {
+                                outcome = await approvedPlanOutcome(
+                                    projectRoot,
+                                    plans,
+                                    saved,
+                                    answer,
+                                    snapshot.version.operationId,
+                                );
+                            }
+                            return;
+                        } catch (error) {
+                            if (!(error instanceof ReviewChanged)) throw error;
+                            uiAPI.appendSystemMessage(error.message, false, "RunWield");
                         }
-                        return;
-                    } catch (error) {
-                        if (!(error instanceof ReviewChanged)) throw error;
-                        uiAPI.appendSystemMessage(error.message, false, "RunWield");
                     }
-                }
-            }),
+                }),
+            retained,
         );
     } catch (error) {
         if (!(error instanceof PlanInUse)) throw error;
         uiAPI.appendSystemMessage(error.message, false, "RunWield");
     }
     if (!answer) return { keepPlanAgentActive: false, reviewUnanswered: true };
+    if (answer.approved && outcome && retained) await session.leaveDraft?.();
 
     if (!outcome) {
         const feedback = reviewFeedback(answer);

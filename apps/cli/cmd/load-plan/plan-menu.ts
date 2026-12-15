@@ -10,6 +10,7 @@ import {
     type PlanWriter,
 } from "@runwield/plan-store";
 import { getWorktreeReviewDiff, projectGit, type Project } from "@runwield/projects";
+import { withReviewWriter } from "@runwield/session-runtime/plan-review";
 import {
     checkPlanResume,
     executePlanAction,
@@ -35,10 +36,11 @@ type LifecycleAction = Pick<
 
 interface PlanWorkflows {
     leaveDraft?(): Promise<void>;
+    getDraftWriter?(planId: string): PlanWriter | undefined;
     review(plan: Plan, intent: "review" | "resume"): Promise<void>;
     execute(plan: Plan, evidence: PlanActionEvidence): Promise<void>;
     validate(plan: Plan): Promise<void>;
-    followUp?(plan: Plan): Promise<void>;
+    followUp?(plan: Plan, confirm: (owner: string) => Promise<boolean>): Promise<void>;
     decompose(plan: Plan): Promise<void>;
     integrate(plan: Plan): Promise<void>;
     reconcileEpicDelivery(plan: Plan, confirm: (owner: string) => Promise<boolean>): Promise<Plan>;
@@ -52,14 +54,16 @@ function confirmTakeover(ui: PlanMenuUi, plan: Plan) {
         ])) === "takeover";
 }
 
-async function withWriter<T>(plans: Plans, plan: Plan, ui: PlanMenuUi, action: (writer: PlanWriter) => Promise<T>) {
+async function withWriter<T>(
+    plans: Plans,
+    plan: Plan,
+    ui: PlanMenuUi,
+    action: (writer: PlanWriter) => Promise<T>,
+    retained?: PlanWriter,
+) {
     try {
-        const writer = await plans.lock(plan.id, "load-plan", confirmTakeover(ui, plan));
-        try {
-            return await action(writer);
-        } finally {
-            await plans.unlock(writer);
-        }
+        const confirm = confirmTakeover(ui, plan);
+        return await withReviewWriter(plans, plan, "load-plan", (_name, owner) => confirm(owner), action, retained);
     } catch (error) {
         if (!(error instanceof PlanInUse)) throw error;
         ui.appendSystemMessage(error.message, false, "RunWield");
@@ -106,7 +110,13 @@ async function actionEvidence(project: Project, plan: Plan) {
     return observed.evidence;
 }
 
-async function runLifecycleAction(project: Project, plan: Plan, ui: PlanMenuUi, action: LifecycleAction) {
+async function runLifecycleAction(
+    project: Project,
+    plan: Plan,
+    ui: PlanMenuUi,
+    action: LifecycleAction,
+    writer?: PlanWriter,
+) {
     const evidence = await actionEvidence(project, plan);
     const result = await executePlanAction(
         project.root,
@@ -118,6 +128,7 @@ async function runLifecycleAction(project: Project, plan: Plan, ui: PlanMenuUi, 
             ...action,
         },
         confirmTakeover(ui, plan),
+        writer,
     );
     ui.appendSystemMessage(result.message, result.kind !== "success", "RunWield");
     return result.kind === "success";
@@ -142,7 +153,7 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
         options.push({ value: "slicer", label: "Split Epic into child Plans" });
     if (status === "draft") options.push({ value: "plan", label: "Resume planning" });
     if (status === "on_hold") {
-        options.push({ value: "resume", label: "Resume Plan" });
+        if (!plan.state.executionResetPending) options.push({ value: "resume", label: "Resume Plan" });
         if (!plan.state.executionId) options.push({ value: "reset_draft", label: "Reset Plan to draft" });
     } else {
         if (plan.type === "change" && ["approved", "ready_for_work", "in_progress", "failed"].includes(status)) {
@@ -153,6 +164,8 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
         }
         if (plan.type === "epic" && children.length && (status === "in_progress" || status === "implemented")) {
             options.push({ value: "integrate", label: "Run Epic integration review" });
+        } else if (plan.type === "epic" && status === "reviewed") {
+            options.push({ value: "confirm_delivery", label: "Check Epic delivery on the target branch" });
         } else if (status === "implemented" || status === "reviewed") {
             options.push({ value: "validate", label: "Continue validation and publication" });
             if (canFollowUp && plan.type === "change" && plan.state.execution?.mode === "worktree")
@@ -188,7 +201,6 @@ export async function runSavedPlanMenu(
 ) {
     const { plans } = openPlanStore(project);
     const entries = (await plans.list()).toSorted((a, b) => a.name.localeCompare(b.name));
-    const named = Boolean(ref);
     if (!ref) {
         const topLevel = entries.filter((entry) => !entry.parentId);
         if (!topLevel.length) {
@@ -199,8 +211,6 @@ export async function runSavedPlanMenu(
         if (!ref) return;
     }
     let plan = await plans.get(ref);
-    if (named && plan.type === "epic" && !plan.archived && ["reviewed", "verified"].includes(plan.state.status))
-        plan = await workflows.reconcileEpicDelivery(plan, confirmTakeover(ui, plan));
     let action: string | null;
     while (true) {
         const children = entries.filter((entry) => entry.parentId === plan.id);
@@ -223,7 +233,19 @@ export async function runSavedPlanMenu(
         plan = await plans.get(child);
     }
 
-    if (action !== "view" && action !== "inspect") await workflows.leaveDraft?.();
+    const finishDraft = async (ready: Plan, outcome: LifecycleAction) => {
+        const writer = workflows.getDraftWriter?.(ready.id);
+        if (!writer) return runLifecycleAction(project, ready, ui, outcome);
+        await withWriter(
+            plans,
+            ready,
+            ui,
+            async (current) => {
+                if (await runLifecycleAction(project, ready, ui, outcome, current)) await workflows.leaveDraft?.();
+            },
+            writer,
+        );
+    };
     switch (action) {
         case "view": {
             const current = await plans.get(plan.id);
@@ -250,10 +272,7 @@ export async function runSavedPlanMenu(
             return;
         }
         case "archive": {
-            const current = await plans.get(plan.id);
-            if (planRevision(current) !== planRevision(plan))
-                throw new Error("Plan changed. Open it before archiving.");
-            await plans.archive(plan.id, plan.state.status);
+            await plans.archive(plan.id, plan);
             ui.appendSystemMessage(`Archived ${plan.name}.`, false, "RunWield");
             return;
         }
@@ -297,14 +316,20 @@ export async function runSavedPlanMenu(
         case "review":
             return workflows.review(plan, "review");
         case "edit":
-            await withWriter(plans, plan, ui, async (writer) => {
-                const current = await plans.get(plan.id);
-                const prompt = ui.promptComposerText ?? ui.promptText;
-                const body = await prompt(`Edit ${current.name}`, { defaultValue: current.body, allowEmpty: true });
-                if (body === null || body === current.body) return;
-                await plans.write({ id: current.id, body, expectedBody: current.body }, writer);
-                ui.appendSystemMessage(`Saved ${current.name}.`, false, "RunWield");
-            });
+            await withWriter(
+                plans,
+                plan,
+                ui,
+                async (writer) => {
+                    const current = await plans.get(plan.id);
+                    const prompt = ui.promptComposerText ?? ui.promptText;
+                    const body = await prompt(`Edit ${current.name}`, { defaultValue: current.body, allowEmpty: true });
+                    if (body === null || body === current.body) return;
+                    await plans.write({ id: current.id, body, expectedBody: current.body }, writer);
+                    ui.appendSystemMessage(`Saved ${current.name}.`, false, "RunWield");
+                },
+                workflows.getDraftWriter?.(plan.id),
+            );
             return;
         case "confirm":
             await confirmCurrentBody(plans, plan, ui);
@@ -326,7 +351,19 @@ export async function runSavedPlanMenu(
         }
         case "follow_up": {
             const ready = await confirmCurrentBody(plans, plan, ui);
-            if (ready) await workflows.followUp?.(ready);
+            if (ready) await workflows.followUp?.(ready, confirmTakeover(ui, ready));
+            return;
+        }
+        case "confirm_delivery": {
+            const ready = await confirmCurrentBody(plans, plan, ui);
+            if (!ready) return;
+            const saved = await workflows.reconcileEpicDelivery(ready, confirmTakeover(ui, ready));
+            if (saved.state.status !== "verified")
+                ui.appendSystemMessage(
+                    "The target branch does not yet contain the reviewed Epic commit.",
+                    false,
+                    "RunWield",
+                );
             return;
         }
         case "integrate": {
@@ -336,8 +373,7 @@ export async function runSavedPlanMenu(
         }
         case "hold": {
             const reason = await ui.promptText("Why are you putting this Plan on hold?", { allowEmpty: true });
-            if (reason !== null)
-                await runLifecycleAction(project, plan, ui, { action: "put_on_hold", holdReason: reason });
+            if (reason !== null) await finishDraft(plan, { action: "put_on_hold", holdReason: reason });
             return;
         }
         case "resume": {
@@ -362,8 +398,7 @@ export async function runSavedPlanMenu(
             const ready = await confirmCurrentBody(plans, plan, ui);
             if (!ready) return;
             const note = await ui.promptText("What did you verify?", { allowEmpty: false });
-            if (note?.trim())
-                await runLifecycleAction(project, ready, ui, { action: "user_verify", userVerificationNote: note });
+            if (note?.trim()) await finishDraft(ready, { action: "user_verify", userVerificationNote: note });
             return;
         }
         case "close": {
@@ -371,7 +406,7 @@ export async function runSavedPlanMenu(
                 allowEmpty: false,
             });
             if (reason?.trim())
-                await runLifecycleAction(project, plan, ui, {
+                await finishDraft(plan, {
                     action: "close_without_verification",
                     closedWithoutVerificationReason: reason,
                 });

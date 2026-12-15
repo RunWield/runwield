@@ -23,6 +23,7 @@ function assertReviewRound(result: GoldenScenarioResult, revisionChange: number)
         Number(consumed[1].request.reviewRevision) - Number(consumed[0].request.reviewRevision),
         revisionChange,
     );
+    return consumed[1].request;
 }
 
 export const validationTreeHumanReviewNoneScenario = withValidationBranches(
@@ -249,6 +250,8 @@ export const validationTreeHumanReviewFeedbackRepairApproveScenario = withValida
     ["human-review:feedback-repair-approve"],
 );
 
+const engineerReply = "Durable evidence lets a later review confirm the change without relying on this conversation.";
+
 export const validationTreeHumanReviewReplyApproveScenario = withValidationBranches(
     {
         ...plannedChangeReviewRepairValidationScenario,
@@ -264,7 +267,7 @@ export const validationTreeHumanReviewReplyApproveScenario = withValidationBranc
                 agent: "engineer",
                 phase: "engineer",
                 ordinal: 5,
-                text: "Durable evidence lets a later review confirm the change without relying on this conversation.",
+                text: engineerReply,
             },
         ],
         scriptedInteractions: [],
@@ -273,7 +276,8 @@ export const validationTreeHumanReviewReplyApproveScenario = withValidationBranc
             (result: GoldenScenarioResult) => {
                 assertEquals(result.actor.remaining, []);
                 assertEquals(result.events.filter((event) => event === "human-review:captured").length, 2);
-                assertReviewRound(result, 0);
+                const continuedReview = assertReviewRound(result, 0);
+                assertEquals(continuedReview.assistantReply, engineerReply);
                 // Initial validation and the existing AI-requested repair only: the chat adds no CI run.
                 assertEquals(result.events.filter((event) => event === "runtime:validation-ci:passed").length, 2);
                 assertEquals(result.events.filter((event) => event === "runtime:tool:start:task_completed").length, 2);

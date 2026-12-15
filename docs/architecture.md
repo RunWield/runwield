@@ -117,7 +117,7 @@ The [lifecycle](../packages/plan-lifecycle/index.ts) decides whether a transitio
 
 [Workflow](../packages/workflow/index.ts) binds an execution attempt to a Plan and its writer. Validation and
 publication compare the [Git candidate](../packages/projects/review-git.ts) with the reviewed work.
-The [store requirements](prd/project-and-plan-store-requirements.md) cover moves and recovery.
+The [store requirements](prd/runwield-core-prd.md#projects-plans-and-work-records) cover moves and recovery.
 
 Workflow owns worktree setup and checks its saved settings, Plan, and Git evidence before execution can retry.
 Session Runtime presents optional command confirmation and status and registers setup with the Session's Stop action.

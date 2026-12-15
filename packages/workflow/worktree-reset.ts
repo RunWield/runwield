@@ -103,12 +103,20 @@ export async function preparePlanWorktreeReset(project: Project, plan: Plan) {
     return { cwd, revision };
 }
 
-/** The Plan Store holds the current Plan writer through this confirmed Git reset. */
-export async function resetPlanWorktree(project: Project, plan: Plan, confirmedRevision: string) {
+/** Check the confirmation before retiring the old execution attempt. */
+export async function confirmPlanWorktreeReset(project: Project, plan: Plan, confirmedRevision: string) {
     const reset = await inspectWorktreeReset(project, plan);
     if (reset.revision !== confirmedRevision)
         throw new Error("The execution worktree changed. Inspect it and confirm the reset again.");
+    return async () => {
+        const current = await inspectWorktreeReset(project, plan);
+        if (current.revision !== confirmedRevision)
+            throw new Error("The worktree changed before the reset began.");
+        await restoreBaseline(project, plan, current);
+    };
+}
 
+async function restoreBaseline(project: Project, plan: Plan, reset: Awaited<ReturnType<typeof inspectWorktreeReset>>) {
     const ref = `refs/heads/${reset.branch}`;
     const assertBranch = async () => {
         if ((await executionGit(reset.cwd, "symbolic-ref", "HEAD")) !== ref)

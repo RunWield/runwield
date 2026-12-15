@@ -1189,6 +1189,12 @@ export const validationTreeSemanticRoundLimitStopDirectScenario = withValidation
                 ...(Array.isArray(turn.toolCalls)
                     ? {
                           toolCalls: turn.toolCalls.map((call) => {
+                              if (call.name === "review_complete" && call.arguments.approved === false) {
+                                  return {
+                                      ...call,
+                                      arguments: { approved: false, feedback: call.arguments.feedback },
+                                  };
+                              }
                               if (
                                   call.name === "write" ||
                                   (call.name === "review_diff" &&

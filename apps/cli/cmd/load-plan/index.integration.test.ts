@@ -193,3 +193,42 @@ test("an external edit during confirmation requires a fresh decision before exec
         ]);
     });
 });
+
+test("viewing a named reviewed Epic is passive and a picker selection can explicitly check delivery", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "reviewed-epic", type: "epic", body: "Integrate changes" });
+        const writer = await plans.lock(epic.id, "other Session");
+        try {
+            await plans.approve(epic.id, approvalHash(epic.body), writer);
+            await plans.start(writer, undefined, {
+                mode: "worktree",
+                baseBranch: "main",
+                baseCommit: "base",
+                baselineTree: "tree",
+            });
+            await plans.advance(writer, { type: "implement", commit: "merge" });
+            await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+            const reviewed = await plans.advance(writer, { type: "review_epic", commit: "merge" });
+            const checked: string[] = [];
+            const select = async (ref: string | undefined, choices: string[]) => {
+                const flow = scenario(choices);
+                await runSavedPlanMenu(project, ref, flow.ui, {
+                    ...flow.workflows,
+                    async reconcileEpicDelivery(plan) {
+                        checked.push(plan.id);
+                        return await plans.checkWriter(writer);
+                    },
+                });
+            };
+            await select(epic.name, ["view"]);
+            await select(epic.id, []);
+            expect(checked).toEqual([]);
+            expect(await plans.checkWriter(writer)).toEqual(reviewed);
+            await select(undefined, [epic.id, "confirm_delivery"]);
+            expect(checked).toEqual([epic.id]);
+        } finally {
+            await plans.unlock(writer);
+        }
+    });
+});

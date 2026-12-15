@@ -89,7 +89,6 @@ export async function reopenSavedPlanReview(
             return response.outcome === "selected" ? String(response.value) : null;
         },
     };
-    await session.leaveDraft();
     const outcome = await reviewLoadedPlanDirectly({
         projectRoot,
         plan: saved,
@@ -114,6 +113,8 @@ function bindPlanWorkflow(runtime: SessionRuntime, session: HostedSession) {
     return {
         cwd,
         managedRunwieldSessionId: session.getManagedMetadata()?.runwieldSessionId,
+        getDraftWriter: (projectId: string, planId: string) => session.getPlanningWriter(projectId, planId),
+        leaveDraft: () => session.leaveDraft(),
         switchAgent: async (agentName: string) => {
             await runtime.switchAgent(id, { agentName });
         },

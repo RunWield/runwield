@@ -70,7 +70,9 @@ test("direct review_diff receipts gate review; listing is not inspection and sta
             workflow = review.workflow;
         }
         assertEquals(workflow.nextAction.kind, "code_review");
-        assertEquals((await fixture.plan()).state.status, "implemented");
+        const plan = await fixture.plan();
+        assertEquals(plan.state.status, "reviewed");
+        assertEquals(plan.state.publication.status, "pending");
     } finally {
         await fixture.close();
     }

@@ -1,5 +1,5 @@
 import { equal, deepEqual, notEqual, ok, rejects } from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { projects, projectGit, openRegistry, planWorkspace } from "@runwield/projects";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import {
+    checkPlanResume,
     executePlanAction,
     loadPlanActionEvidence,
     planActionEvidenceMismatch,
@@ -50,11 +51,21 @@ test("a confirmed reset restores the recorded execution baseline and retires onl
         await writeFile(join(target.path, "tracked.txt"), "committed work\n");
         git(target.path, "rm", "retired.txt");
         git(target.path, "commit", "-am", "Implementation");
-        const implemented = await plans.advance(writer, {
+        await plans.advance(writer, {
             type: "implement",
             commit: git(target.path, "rev-parse", "HEAD"),
         });
-        const checked = await plans.saveValidationCheckpoint(writer, '{"step":"review"}', planRevision(implemented));
+        await plans.advance(writer, { type: "set_status", status: "reviewed" });
+        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+        const failedPublication = await plans.advance(writer, {
+            type: "publication",
+            outcome: { status: "failed", reason: "The test target rejected publication." },
+        });
+        const checked = await plans.saveValidationCheckpoint(
+            writer,
+            '{"step":"publish"}',
+            planRevision(failedPublication),
+        );
         await plans.unlock(writer);
         await writeFile(join(root, "tracked.txt"), "unrelated primary edit\n");
         await writeFile(join(neighbor.path, "untracked.txt"), "other Plan's work\n");
@@ -87,7 +98,47 @@ test("a confirmed reset restores the recorded execution baseline and retires onl
         );
         git(target.path, "switch", target.branch);
         const fresh = await preparePlanWorktreeReset(project, checked);
-        const reset = await executePlanAction(root, { ...request, confirmedWorktreeRevision: fresh.revision });
+        const hooks = join(root, ".git", "reset-test-hooks");
+        await mkdir(hooks);
+        await writeFile(
+            join(hooks, "reference-transaction"),
+            '#!/bin/sh\nif [ "$1" = committed ]; then\n  lock=$(git rev-parse --git-path index.lock) || exit 1\n  : > "$lock"\nfi\n',
+            { mode: 0o755 },
+        );
+        git(root, "config", "core.hooksPath", hooks);
+        const interrupted = await executePlanAction(root, { ...request, confirmedWorktreeRevision: fresh.revision });
+        equal(interrupted.kind, "invalid_action");
+        ok(interrupted.message.includes("The worktree reset is unfinished."));
+        equal(git(target.path, "rev-parse", "HEAD"), base);
+        equal(git(target.path, "show", ":tracked.txt"), "new staged text");
+        equal(await readFile(join(target.path, "untracked.txt"), "utf8"), "untracked work\n");
+        const reopened = openPlanStore(project).plans;
+        const pending = await reopened.get(plan.id);
+        notEqual(pending.state.executionId, checked.state.executionId);
+        equal(pending.state.status, "on_hold");
+        equal(pending.state.validation.status, "pending");
+        equal(pending.state.publication.status, "pending");
+        equal(pending.validationCheckpoint, undefined);
+        const resume = await checkPlanResume(project, plan.id);
+        equal(resume.ok, false);
+        ok(resume.message.includes("Confirm the unfinished worktree reset"));
+        const resumeWriter = await reopened.lock(plan.id, "Resume execution");
+        try {
+            await rejects(reopened.checkStart(resumeWriter), /Confirm the unfinished worktree reset/);
+        } finally {
+            await reopened.unlock(resumeWriter);
+        }
+
+        git(root, "config", "--unset", "core.hooksPath");
+        await rm(join(git(target.path, "rev-parse", "--absolute-git-dir"), "index.lock"));
+        const retryEvidence = await loadPlanActionEvidence(root, plan.id);
+        ok(retryEvidence.kind === "success");
+        const retry = await preparePlanWorktreeReset(project, pending);
+        const reset = await executePlanAction(root, {
+            ...expected(retryEvidence.evidence),
+            action: "reset_worktree",
+            confirmedWorktreeRevision: retry.revision,
+        });
         ok(reset.kind === "success", reset.message);
         equal(git(target.path, "rev-parse", "HEAD"), base);
         equal(git(target.path, "status", "--porcelain=v1"), "");
@@ -96,8 +147,9 @@ test("a confirmed reset restores the recorded execution baseline and retires onl
         equal(await readFile(join(neighbor.path, "untracked.txt"), "utf8"), "other Plan's work\n");
         equal(await readFile(join(target.path, "ignored.txt"), "utf8"), "ignored data must survive\n");
         const saved = await plans.get(plan.id);
-        notEqual(saved.state.executionId, checked.state.executionId);
+        equal(saved.state.executionId, pending.state.executionId);
         equal(saved.state.status, "in_progress");
+        equal(saved.state.executionResetPending, undefined);
         equal(saved.state.approvedHash, checked.state.approvedHash);
         deepEqual(saved.state.execution, { mode: "worktree", baseBranch: "main", baseCommit: base, baselineTree });
         equal(saved.validationCheckpoint, undefined);

@@ -522,7 +522,7 @@ export class HostedSession implements HostedInteractionSession {
     }
 
     async keepDraftOpen(project: Project, lease: PlanningPlanWriter) {
-        await this.leaveDraft();
+        if (this.#openDraft?.writer.token !== lease.writer.token) await this.leaveDraft();
         this.assertActive();
         this.#openDraft = { project, writer: lease.writer };
         lease.retain();

@@ -3,6 +3,10 @@ import type { GoldenScenarioResult } from "../testing/scenario-runner.ts";
 import { loadPlanMalformedFrontMatterScenario } from "./load-plan-workflow.ts";
 import { withValidationBranches } from "./validation-workflow-tree-shared.ts";
 
+function assertResumedWithoutCi(result: GoldenScenarioResult) {
+    ok(!result.events.includes("runtime:validation-ci:started"), "Resume from the saved phase without rerunning CI.");
+}
+
 export const validationTreeMissingPlanScenario = withValidationBranches(
     {
         name: "load-plan-missing-plan-fails-closed",
@@ -186,7 +190,7 @@ export const validationTreeResumeValidatedCiScenario = withValidationBranches(
                 timeoutMs: 120000,
             },
         ],
-        assertions: [],
+        assertions: [assertResumedWithoutCi],
     },
     "validation-tree-resume-validated-ci",
     ["resume-validated-ci"],
@@ -241,7 +245,7 @@ export const validationTreeResumeValidatedReviewerScenario = withValidationBranc
                 timeoutMs: 120000,
             },
         ],
-        assertions: [],
+        assertions: [assertResumedWithoutCi],
     },
     "validation-tree-resume-validated-reviewer",
     ["resume-validated-reviewer"],
@@ -349,7 +353,7 @@ export const validationTreeAheadStatusScenario = withValidationBranches(
                 timeoutMs: 90000,
             },
         ],
-        assertions: [],
+        assertions: [assertResumedWithoutCi],
     },
     "validation-tree-ahead-status",
     ["ahead-status"],

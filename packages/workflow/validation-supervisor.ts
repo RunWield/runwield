@@ -271,6 +271,11 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
     running.add(key);
     try {
         const source = await readValidationPlan(args);
+        if (source.plan.type === "epic")
+            return pause(
+                "Use Epic integration review and check delivery on the target branch.",
+                "epic_integration_required",
+            );
         attempt = new ValidationAttempt(source.project, source.plan, owner, assertLive);
         const ports = runtime.kind === "core" ? runtime.bindPorts() : undefined;
         return await runSteps(attempt, args, ports, signal, pause);
@@ -530,7 +535,14 @@ async function runSteps(
         if (current && saved.step !== "ci" && saved.step !== "repair" && !sameCandidate(current, saved)) {
             if (attempt.plan.state.status === "reviewed")
                 await attempt.advance({ type: "set_status", status: "implemented" });
-            await attempt.save({ step: "ci", pending: undefined, tree: undefined });
+            await attempt.save({
+                step: "ci",
+                pending: undefined,
+                tree: undefined,
+                afterHumanRepair: undefined,
+                reviewRepairTree: undefined,
+                rounds: 0,
+            });
             continue;
         }
 
@@ -623,9 +635,10 @@ async function runSteps(
                     return stop(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
                     );
-                const afterReviewRepair = saved.rounds >= SEMANTIC_REVIEW_CYCLES && openItems(saved.ledger).length > 0;
+                const afterReviewRepair = saved.rounds >= SEMANTIC_REVIEW_CYCLES;
                 await attempt.save({
                     step: saved.afterHumanRepair ? "human" : afterReviewRepair ? "semantic_limit" : "review",
+                    afterHumanRepair: undefined,
                     tree: checkedCandidate.tree,
                     head: checkedCandidate.head,
                     ancestor: checkedCandidate.ancestor,
@@ -636,7 +649,11 @@ async function runSteps(
             }
             case "review": {
                 const execution = await getExecution();
-                if (execution.executionMode === "non_git_in_place" || (isQuickFix() && !current?.diff.trim())) {
+                // Attached hosts can inspect files in place. The native Reviewer needs a Git diff.
+                if (
+                    (session && saved.rounds === 0 && execution.executionMode === "non_git_in_place") ||
+                    (isQuickFix() && !current?.diff.trim())
+                ) {
                     await attempt.save({ step: afterSemanticReview(), pending: undefined, ...settled() });
                     report(
                         "AI review skipped because there is no Git patch to review.",

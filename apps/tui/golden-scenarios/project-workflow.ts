@@ -233,7 +233,8 @@ export const twoChildProjectContinuationScenario = {
     coverage: ["durable:session-replaced", "durable:epic-evidence", "durable:work-record", "durable:epic-completion"],
     scriptedInteractions: [
         { type: "select", promptIncludes: "Work on child-one", value: "plan" },
-        { type: "select", promptIncludes: "Work on epic", value: null },
+        { type: "select", promptIncludes: "Session complete", value: null },
+        { type: "select", promptIncludes: "Work on epic", value: "confirm_delivery" },
     ],
     // Three real Plan Reviews: the Architect defers the Epic, then each child is
     // approved for execution. The second child's review is reached only through the

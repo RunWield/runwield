@@ -1,7 +1,8 @@
-import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { planTriage } from "@runwield/workflow/state";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { projects } from "@runwield/projects";
+import { projectGit, projects } from "@runwield/projects";
 import type {
     RuntimeBusyChangedEvent,
     RuntimeToolEndEvent,
@@ -32,6 +33,7 @@ import { delimiter } from "node:path";
 import { writeWorkflowBinaryFixtures, assertWorkflowBinaryCallsSupported } from "../../workflow-binary-fixtures.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { makeTempFile } from "../../temp-file.ts";
+import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { tmpdir } from "node:os";
 import { after, before, test } from "node:test";
 import {
@@ -60,6 +62,7 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { runLoadPlanCommand } from "../../../apps/cli/cmd/load-plan/index.ts";
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
 import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -1138,6 +1141,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
         const epic = await plans.write({ name: "parent", body: "Parent Epic", type: "epic" });
         await plans.approve(epic.id, approvalHash(epic.body));
         const plan = await plans.write({ name: "existing", body: "Draft to resume", parentId: epic.id });
+        const editedBody = "Draft edited in the terminal.";
         const other = await plans.lock(plan.id, "Another Session");
         const runtime = new SessionRuntime({
             sessionHost: new SessionHost(),
@@ -1178,7 +1182,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                         fauxToolCall("write_plan", {
                             id: plan.id,
                             body: "Updated draft",
-                            expectedHash: createHash("sha256").update(plan.body).digest("hex"),
+                            expectedHash: createHash("sha256").update(editedBody).digest("hex"),
                         }),
                     );
                 },
@@ -1217,6 +1221,40 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             confirmTakeover = true;
             equal((await resume()).keepPlanAgentActive, true);
             await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
+            const selectAction = async (action: "edit" | "hold", answer: string | null) => {
+                let prompts = 0;
+                await runLoadPlanCommand([plan.id], {
+                    sessionRuntime: runtime,
+                    sessionId,
+                    uiAPI: {
+                        appendSystemMessage(message, isError) {
+                            assert(!isError, message);
+                        },
+                        appendAgentMessageStart() {
+                            throw new Error("Only the menu should be active.");
+                        },
+                        requestRender() {},
+                        promptSelect() {
+                            equal(++prompts, 1, "This Session should reuse its own draft writer.");
+                            return Promise.resolve(action);
+                        },
+                        async promptText() {
+                            await rejects(plans.lock(plan.id, "Concurrent Session during the prompt"), PlanInUse);
+                            return answer;
+                        },
+                        showModelSelector() {},
+                        abortActivePrompt() {},
+                    },
+                });
+                equal(prompts, 1);
+                await rejects(plans.lock(plan.id, "Concurrent Session after the menu"), PlanInUse);
+            };
+            await selectAction("edit", null);
+            equal((await plans.get(plan.id)).body, plan.body);
+            await selectAction("hold", null);
+            equal((await plans.get(plan.id)).state.status, "draft");
+            await selectAction("edit", editedBody);
+            equal((await plans.get(plan.id)).body, editedBody);
             const next = await runtime.promptUserTurn(sessionId, {
                 initialRequest: "Update the draft and request review.",
             });
@@ -1227,6 +1265,61 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             const saved = await plans.get(plan.id);
             equal(saved.state.approvedHash, approvalHash("Updated draft"));
             await plans.unlock(await plans.lock(plan.id, "New Session"));
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
+test("Engineer follow-up holds the Plan writer through the next turn after confirmed takeover", async () => {
+    await withRuntimeCommandFixture("execution-follow-up-writer-", async ({ projectRoot, setModelResponseFactory }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const draft = await plans.write({ name: "example", body: "Follow up on the implementation." });
+        const worktree = await projectGit.prepareWorktree(project, draft.id, "main");
+        const baseCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
+        const baselineTree = await git(worktree.path, ["rev-parse", "HEAD^{tree}"]);
+        await plans.approve(draft.id, approvalHash(draft.body));
+        const previous = await plans.lock(draft.id, "Another Session");
+        await plans.start(previous, undefined, { mode: "worktree", baseBranch: "main", baseCommit, baselineTree });
+        const plan = await plans.advance(previous, { type: "implement", commit: baseCommit });
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.resumeAttempt({ attemptId: plan.state.executionId });
+        const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+            const followUp = (confirm: boolean) =>
+                runtime.replaceSessionForExecutionFollowUp(
+                    sessionId,
+                    { ...attempt.state, executionStarted: true },
+                    {
+                        expectedRevision: planRevision(plan),
+                        confirmTakeover: (owner) => {
+                            equal(owner, "Another Session");
+                            return Promise.resolve(confirm);
+                        },
+                    },
+                );
+            await rejects(followUp(false), PlanInUse);
+            equal(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            await plans.checkWriter(previous);
+
+            equal(await followUp(true), sessionId);
+            await rejects(plans.checkWriter(previous), /Plan lock lost/);
+            await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
+            let enteredEngineer = false;
+            setModelResponseFactory(async () => {
+                await rejects(plans.lock(plan.id, "Concurrent Session during the Engineer turn"), PlanInUse);
+                enteredEngineer = true;
+                return fauxAssistantMessage(fauxText("Ready to continue."));
+            });
+            equal((await runtime.promptUserTurn(sessionId, { initialRequest: "What is left to do?" })).ok, true);
+            equal(enteredEngineer, true);
+            await runtime.closeAllSessionsWhenIdle();
+            await plans.unlock(await plans.lock(plan.id, "Later Session"));
         } finally {
             await runtime.closeAllSessionsWhenIdle();
         }

@@ -65,6 +65,7 @@ export interface PlanState {
     closedAt?: string;
     executionId?: string;
     execution?: PlanExecution;
+    executionResetPending?: true;
 }
 
 export interface HeldWorktree {
@@ -76,7 +77,8 @@ export interface HeldWorktree {
 export type PlanEvent =
     | { type: "manual_move"; status: PlanStatus }
     | { type: "reset_to_draft" }
-    | { type: "reset_execution"; executionId: string }
+    | { type: "begin_execution_reset"; executionId: string }
+    | { type: "finish_execution_reset" }
     | { type: "return_to_planning" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
@@ -165,6 +167,8 @@ function confirmReviewedBody(body: string, reviewedHash: string): void {
 }
 
 function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
+    if (state.executionResetPending)
+        throw new Error("Confirm the unfinished worktree reset before resuming execution.");
     const status = state.status === "on_hold" ? state.heldFromStatus : state.status;
     if (status !== "approved" && status !== "ready_for_work" && status !== "in_progress" && status !== "failed") {
         throw new Error(`Cannot start execution while the Plan is ${state.status}.`);
@@ -203,7 +207,8 @@ export function canResetExecution(state: PlanState): boolean {
         state.execution?.mode === "worktree" &&
         state.executionId &&
         state.approvedHash &&
-        ["in_progress", "failed", "implemented", "reviewed"].includes(state.status) &&
+        (["in_progress", "failed", "implemented", "reviewed"].includes(state.status) ||
+            (state.status === "on_hold" && state.executionResetPending)) &&
         !publicationComplete(state.publication),
     );
 }
@@ -250,11 +255,12 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "reset_to_draft":
             if (state.status !== "on_hold") throw new Error("Only a held Plan can be reset to draft.");
             return { ...initialState(), deviations: state.deviations };
-        case "reset_execution": {
+        case "begin_execution_reset": {
             const { execution, approvedHash, deviations } = state;
             if (
                 execution?.mode !== "worktree" ||
                 !canResetExecution(state) ||
+                state.executionResetPending ||
                 !event.executionId ||
                 event.executionId === state.executionId
             )
@@ -262,12 +268,21 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const { implementationCommit: _implementationCommit, ...baseline } = execution;
             return {
                 ...initialState(),
-                status: "in_progress",
+                status: "on_hold",
+                heldFromStatus: "in_progress",
+                holdReason: "The worktree reset is unfinished. Inspect the worktree and confirm the reset again.",
                 execution: baseline,
                 executionId: event.executionId,
+                executionResetPending: true,
                 approvedHash,
                 deviations,
             };
+        }
+        case "finish_execution_reset": {
+            if (state.status !== "on_hold" || !state.executionResetPending)
+                throw new Error("This Plan has no pending worktree reset.");
+            const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
+            return { ...next, status: "in_progress", heldFromStatus: null };
         }
         case "return_to_planning": {
             if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
@@ -288,6 +303,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                     holdReason: undefined,
                     heldAt: undefined,
                     heldWorktree: undefined,
+                    executionResetPending: undefined,
                 };
             return state.status === "on_hold"
                 ? { ...next, holdReason: undefined, heldAt: undefined, heldWorktree: undefined }
