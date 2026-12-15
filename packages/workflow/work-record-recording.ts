@@ -64,14 +64,10 @@ function completionMode(plan: Plan): WorkRecord["completionMode"] {
 }
 
 function formatCompletion(plan: Plan): string {
-    const { completion, publication } = plan.state;
+    const { completion } = plan.state;
     if (completion?.kind === "user") return `User verified on ${completion.at}.\n\n${completion.note}`;
     if (completion?.kind === "runwield") {
-        const delivery =
-            publication.status === "published"
-                ? ` Published commit ${publication.commit} on ${publication.landingBranch}.`
-                : "";
-        return `RunWield verified on ${completion.at}.${delivery}`;
+        return `RunWield verified on ${completion.at}.`;
     }
     return plan.state.status === "user_verified" ? "User verified." : "RunWield verified.";
 }

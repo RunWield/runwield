@@ -17,6 +17,7 @@ export interface WorkRecordCommandOptions {
 
 interface WorkRecordSettings {
     retentionDays?: number;
+    retentionKeepLast?: number;
 }
 
 async function chooseSupersessionDecision(
@@ -97,20 +98,27 @@ async function supersede(rest: string[], options: WorkRecordCommandOptions) {
 }
 
 async function prune(rest: string[]) {
-    const parsed = parseStoreArgs(rest, { boolean: ["dry-run", "yes"], string: ["retention-days"] });
-    if (parsed._.length || parsed["retention-days"] === "" || (parsed["dry-run"] && parsed.yes)) {
-        throw new Error("Usage: wld wr prune [--retention-days <days>] [--dry-run | --yes]");
+    const parsed = parseStoreArgs(rest, { boolean: ["dry-run", "yes"], string: ["retention-days", "keep-last"] });
+    if (
+        parsed._.length ||
+        parsed["retention-days"] === "" ||
+        parsed["keep-last"] === "" ||
+        (parsed["dry-run"] && parsed.yes)
+    ) {
+        throw new Error("Usage: wld wr prune [--retention-days <days>] [--keep-last <count>] [--dry-run | --yes]");
     }
     const cwd = getCwd();
     const project = getCustomSetting("workRecords", "project", cwd) as WorkRecordSettings | undefined;
     const global = getCustomSetting("workRecords", "global", cwd) as WorkRecordSettings | undefined;
     const days =
         parsed["retention-days"] === undefined
-            ? (project?.retentionDays ?? global?.retentionDays ?? 30)
+            ? (project?.retentionDays ?? global?.retentionDays ?? 90)
             : Number(parsed["retention-days"]);
+    const keepLast = Number(parsed["keep-last"] ?? project?.retentionKeepLast ?? global?.retentionKeepLast ?? 100);
+    if (!Number.isSafeInteger(keepLast) || keepLast < 0) throw new Error("Invalid Work Record count");
     if (!Number.isFinite(days) || days < 0) throw new Error("Invalid retention period");
     const workRecords = (await inspectLocalPlanStore())?.workRecords;
-    const due = workRecords ? await workRecords.previewPrune(days) : [];
+    const due = workRecords ? await workRecords.previewPrune(days, keepLast) : [];
     console.log(`[RunWield] Archived Work Record retention: ${days} day(s). Due: ${due.length}.`);
     for (const { id, name } of due) console.log(`  ${name} (${id})`);
     if (!workRecords || parsed["dry-run"] || !due.length) return;
@@ -122,7 +130,7 @@ async function prune(rest: string[]) {
             return;
         }
     }
-    const removed = await workRecords.prune(days, { expected: due });
+    const removed = await workRecords.prune(days, { expected: due, keepLast });
     console.log(`[RunWield] Pruned ${removed.length} archived Work Record(s).`);
 }
 

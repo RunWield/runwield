@@ -13,6 +13,7 @@ test("native Work Record tools apply access mode to the same records the store e
     const cwd = await mkdtemp(join(getHomeDir(), "native-work-records-"));
     try {
         const { workRecords } = openPlanStore(await projects.open(cwd));
+        await workRecords.write({ name: "unrelated", body: "Another subject" });
         const earlier = await workRecords.write({ name: "before", body: "Recorded behavior before the change." });
         const current = await workRecords.write({
             name: "after",
@@ -40,6 +41,7 @@ test("native Work Record tools apply access mode to the same records the store e
             new Set((await search("all")).details.records.map(({ id }) => id)),
             new Set([current.id, earlier.id]),
         );
+        assert.equal((await read(current.id, "current")).details.record?.id, current.id);
         assert.equal((await read(earlier.id, "current")).details.record, null);
         assert.equal((await read(earlier.id.toUpperCase(), "all")).details.record?.supersededBy, current.id);
         await workRecords.archive(current.id);

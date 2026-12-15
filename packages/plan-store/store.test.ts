@@ -134,12 +134,22 @@ for (const backend of ["filesystem", "memory"]) {
         const record = await workRecords.write({ name: "results", body: "work", planIds: [plan.id] });
         await workRecords.archive(record.id);
         expect(await workRecords.previewPrune(30)).toEqual([]);
-        const expected = await workRecords.previewPrune(0);
+        expect(await workRecords.previewPrune(0)).toEqual([]);
+        await plans.archive(plan.id, "draft");
+        expect(await workRecords.previewPrune(0, 0)).toEqual([]);
+        await plans.restore(plan.id);
+        const expected = await workRecords.previewPrune(0, 0);
         await workRecords.restore(record.id);
-        await expect(workRecords.prune(0, { expected })).rejects.toThrow("changed");
+        const replacement = await workRecords.write({ name: "other", body: "different" });
+        await workRecords.archive(replacement.id);
+        await expect(workRecords.prune(0, { expected, keepLast: 0 })).rejects.toThrow("changed");
+        expect((await workRecords.get(replacement.id)).archived).toBe(true);
+        await workRecords.restore(replacement.id);
         expect((await workRecords.get(record.id)).body).toEqual("work");
         await workRecords.archive(record.id);
-        expect(await workRecords.prune(0, { expected: await workRecords.previewPrune(0) })).toEqual([record.id]);
+        expect(await workRecords.prune(0, { expected: await workRecords.previewPrune(0, 0), keepLast: 0 })).toEqual([
+            record.id,
+        ]);
         await expect(workRecords.get(record.id)).rejects.toThrow();
         expect((await plans.get(plan.id)).body).toEqual("draft");
     });

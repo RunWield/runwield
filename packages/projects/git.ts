@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, realpath, lstat } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { promisify } from "node:util";
 import type { Project } from "./index.ts";
@@ -26,7 +26,10 @@ async function branchHead(root: string, branch: string) {
 async function worktree(project: Project, planId: string) {
     const registered = await openRegistry(project).get(planId);
     if (!registered?.worktree) return;
-    const path = join(project.path, registered.worktree);
+    return inspectWorktree(project, planId, join(project.path, registered.worktree));
+}
+
+async function inspectWorktree(project: Project, planId: string, path: string) {
     const common = async (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
     if (
         !(await isSameFilesystemPath(path, await git(path, "rev-parse", "--show-toplevel"))) ||
@@ -45,7 +48,17 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
     const path = join(project.path, "worktrees", planId);
     const branch = `wld/${planId}`;
     await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
-    await git(project.root, "worktree", "add", "-b", branch, "--", path, start);
+    const present = await lstat(path).catch((error: Error & { code?: string }) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+    });
+    if (present) {
+        // A crash can leave a Git worktree in place before the registry update.
+        if (!present.isDirectory() || (await inspectWorktree(project, planId, path)).branch !== branch)
+            throw new Error("The Plan worktree folder contains unrelated files. Inspect the folder before retrying.");
+    } else {
+        await git(project.root, "worktree", "add", "-b", branch, "--", path, start);
+    }
     await openRegistry(project).setWorktree(planId, `worktrees/${planId}`);
     return { id: planId, planId, branch, path };
 }

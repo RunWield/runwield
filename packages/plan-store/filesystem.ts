@@ -2,7 +2,7 @@ import type { Project } from "@runwield/projects";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, extname, dirname, join, resolve } from "node:path";
 import { atomicWriteTextFile, openNativeFileLock, syncDirectory, writeTextAtomically } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
 import type { DocumentKind, Entry, Plan, PlanWriter, StorageAdapter, StoredDocument, WorkRecord } from "./adapter.ts";
@@ -196,7 +196,7 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
                 }
                 const { id, name, parentId, archived } = entry;
                 if (!archived) delete metadata.archivedAt;
-                return { ...metadata, id, name, parentId, archived, body };
+                return { ...metadata, id, name, ...(parentId && { parentId }), archived, body };
             } catch (error) {
                 throw new Error(`Cannot read ${entry.kind} ${entry.id} in ${directory}`, { cause: error });
             }
@@ -314,4 +314,32 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
             }
         },
     };
+}
+
+/** Read an explicit import source without inferring a store from its parent folders. */
+export async function readWorkRecordSource(path: string) {
+    const directory = (await lstat(path)).isDirectory();
+    const folder = directory ? path : dirname(path);
+    const body = await readFile(directory ? join(path, BODY_FILE) : path, "utf8");
+    if (directory || basename(path) === BODY_FILE) {
+        const files = (await readdir(folder)).filter((file) => file.endsWith(".json") && validId(file.slice(0, -5)));
+        if (files.length > 1) throw new Error("Choose a folder containing one Work Record.");
+        if (files.length) {
+            const meta = readMetadata(await readFile(join(folder, files[0]), "utf8"), body);
+            if (
+                meta.kind !== "work-record" ||
+                files[0] !== meta.id + ".json" ||
+                !Array.isArray(meta.planIds) ||
+                !meta.planIds.every((id) => typeof id === "string" && validId(id)) ||
+                typeof meta.archived !== "boolean" ||
+                !Number.isFinite(Date.parse(meta.createdAt))
+            ) {
+                throw new Error("Invalid Work Record metadata.");
+            }
+            return { ...meta, body };
+        }
+    }
+    const name = directory ? basename(folder) : basename(path, extname(path));
+    const sourceKey = "markdown:" + createHash("sha256").update(name).update("\0").update(body).digest("hex");
+    return { name, body, sourceKey };
 }

@@ -25,6 +25,7 @@ export type {
     StoredDocument,
     WorkRecord,
 } from "./adapter.ts";
+export { readWorkRecordSource } from "./filesystem.ts";
 export { approvalHash } from "@runwield/plan-lifecycle";
 export type { PlanEvent, PlanExecution, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
 
@@ -214,6 +215,13 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     async function apply(plan: Plan, event: PlanEvent) {
         const state = transition(plan.state, event);
         const next = { ...plan, state };
+        if (
+            state.status === "draft" ||
+            state.status === "verified" ||
+            state.status === "user_verified" ||
+            state.status === "closed_without_verification"
+        )
+            delete next.validationCheckpoint;
         await storage.save(next, plan);
         if (event.type === "approve" || event.type === "accept_deviation") await storage.setPreviousBody(plan.id);
         return next;
@@ -269,10 +277,28 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
     }
+    async function saveValidationCheckpoint(
+        writer: PlanWriter,
+        checkpoint: string | undefined,
+        expectedRevision: string,
+    ) {
+        return mutate(writer.id, writer, async (plan) => {
+            checkRevision(plan, expectedRevision);
+            if (plan.state.approvedHash !== approvalHash(plan.body))
+                throw new Error("Confirm the changed Plan before proceeding.");
+            const next = { ...plan, validationCheckpoint: checkpoint };
+            await storage.save(next, plan);
+            return next;
+        });
+    }
     async function advance(writer: PlanWriter, event: ProgressEvent, expectedRevision?: string) {
         return mutate(writer.id, writer, (plan) => {
             checkRevision(plan, expectedRevision);
-            if (plan.state.approvedHash && approvalHash(plan.body) !== plan.state.approvedHash)
+            const recovery =
+                event.type === "reset_to_draft" ||
+                (event.type === "set_status" &&
+                    (event.status === "on_hold" || event.status === "closed_without_verification"));
+            if (!recovery && plan.state.approvedHash && approvalHash(plan.body) !== plan.state.approvedHash)
                 throw new Error("Confirm the changed Plan before proceeding.");
             return apply(plan, event);
         });
@@ -303,6 +329,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         approve,
         review,
         decideDeviation,
+        checkWriter: (writer: PlanWriter) => mutate(writer.id, writer, async (plan) => plan),
+        saveValidationCheckpoint,
         checkStart,
         start,
         advance,

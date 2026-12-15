@@ -21,7 +21,7 @@ export type PlanValidation = { status: "pending" } | { status: "passed" } | { st
 export type PlanPublication =
     | { status: "pending" }
     | { status: "failed"; reason: string }
-    | { status: "published"; landingBranch: string; commit: string }
+    | { status: "published"; landingBranch: string; commit: string; remote?: { name: string; ref: string } }
     | { status: "in_place" };
 
 export type PlanCompletion = { kind: "runwield"; at: string } | { kind: "user"; at: string; note: string };
@@ -38,7 +38,8 @@ export interface PlanDependency {
 }
 
 export type PlanExecution =
-    { mode: "non_git_in_place" } | { mode: "worktree"; baselineTree: string; baseBranch: string; baseCommit: string };
+    | { mode: "non_git_in_place" }
+    | { mode: "worktree"; baselineTree: string; baseBranch: string; baseCommit: string; implementationCommit?: string };
 
 export interface PlanState {
     status: PlanStatus;
@@ -50,6 +51,7 @@ export interface PlanState {
     completion: PlanCompletion | null;
     heldFromStatus: PlanStatus | null;
     holdReason?: string;
+    heldWorktree?: HeldWorktree;
     heldAt?: string;
     closedWithoutVerificationReason?: string;
     closedAt?: string;
@@ -57,12 +59,20 @@ export interface PlanState {
     execution?: PlanExecution;
 }
 
+export interface HeldWorktree {
+    branch: string;
+    head: string;
+    tree: string;
+}
+
 export type PlanEvent =
+    | { type: "manual_move"; status: PlanStatus }
+    | { type: "reset_to_draft" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
     | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
     | { type: "decline_deviation"; body: string; reviewedHash: string }
-    | { type: "set_status"; status: PlanStatus; reason?: string; at?: string }
+    | { type: "set_status"; status: PlanStatus; reason?: string; at?: string; heldWorktree?: HeldWorktree }
     | {
           type: "start";
           executionId?: string;
@@ -70,6 +80,7 @@ export type PlanEvent =
           body: string;
           dependencies: readonly PlanDependency[];
       }
+    | { type: "implement"; commit?: string }
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
     | { type: "verify"; at: string }
@@ -164,6 +175,7 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
         heldFromStatus: null,
         holdReason: undefined,
         heldAt: undefined,
+        heldWorktree: undefined,
         executionId: state.executionId ?? event.executionId,
         execution: state.execution ?? event.execution,
     };
@@ -204,10 +216,22 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 deviations: [...state.deviations, deviation],
             };
         }
+        case "manual_move": {
+            if (
+                state.status === "on_hold" ||
+                !["ready_for_work", "ready_for_decomposition", "implemented"].includes(event.status)
+            )
+                throw new Error("Choose an available manual status.");
+            return setStatus(state, event.status);
+        }
+        case "reset_to_draft":
+            if (state.status !== "on_hold") throw new Error("Only a held Plan can be reset to draft.");
+            return { ...initialState(), deviations: state.deviations };
         case "set_status": {
             const next = setStatus(state, event.status);
             if (state === next) return state;
-            if (event.status === "on_hold") return { ...next, holdReason: event.reason, heldAt: event.at };
+            if (event.status === "on_hold")
+                return { ...next, holdReason: event.reason, heldAt: event.at, heldWorktree: event.heldWorktree };
             if (event.status === "closed_without_verification")
                 return {
                     ...next,
@@ -215,11 +239,27 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                     closedAt: event.at,
                     holdReason: undefined,
                     heldAt: undefined,
+                    heldWorktree: undefined,
                 };
-            return state.status === "on_hold" ? { ...next, holdReason: undefined, heldAt: undefined } : next;
+            return state.status === "on_hold"
+                ? { ...next, holdReason: undefined, heldAt: undefined, heldWorktree: undefined }
+                : next;
         }
         case "start":
             return startPlan(state, event);
+        case "implement": {
+            const execution = state.execution;
+            if (
+                state.status === "implemented" &&
+                execution?.mode === "worktree" &&
+                execution.implementationCommit !== event.commit
+            )
+                throw new Error("The Plan already records a different implementation commit.");
+            const implemented = setStatus(state, "implemented");
+            if (execution?.mode !== "worktree") return implemented;
+            if (!event.commit?.trim()) throw new Error("The worktree needs an implementation commit.");
+            return { ...implemented, execution: { ...execution, implementationCommit: event.commit } };
+        }
         case "progress":
             if (state.status !== "in_progress") throw new Error("Start execution before recording progress.");
             return { ...state, progress: event.description };

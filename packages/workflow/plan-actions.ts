@@ -1,5 +1,5 @@
 import { openPlanStore, PlanInUse, planRevision, type PlanStatus } from "@runwield/plan-store";
-import { projects, projectGit } from "@runwield/projects";
+import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
 
 export type PlanWorktreeExpectation =
     { kind: "none" } | { kind: "attempt"; id: string; planId: string; branch: string };
@@ -112,6 +112,41 @@ export async function loadPlanActionEvidence(root: string, id: string): Promise<
     }
 }
 
+async function worktreeSnapshot(project: Project, planId: string) {
+    const tree = await projectGit.worktree(project, planId);
+    if (!tree) return;
+    return {
+        branch: tree.branch,
+        head: await projectGit.branchHead(project.root, tree.branch),
+        tree: await captureWorktreeTree(tree.path),
+    };
+}
+
+export async function checkPlanResume(project: Project, planId: string) {
+    const warnings: string[] = [];
+    const failures: string[] = [];
+    try {
+        const plan = await openPlanStore(project).plans.get(planId);
+        const { state } = plan;
+        const held = state.heldWorktree;
+        if (state.status !== "on_hold" || !state.heldFromStatus) failures.push("The Plan is not on hold.");
+        const current = await worktreeSnapshot(project, planId);
+        if (!current && (held || state.execution?.mode === "worktree")) {
+            failures.push("The saved worktree is missing. Recover the worktree before resuming.");
+        } else if (
+            current &&
+            (!held || held.branch !== current.branch || held.head !== current.head || held.tree !== current.tree)
+        ) {
+            warnings.push(
+                "The worktree may have changed while the Plan was on hold. Confirm the current work before resuming.",
+            );
+        }
+    } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+    }
+    return { ok: !failures.length, warnings, failures, message: failures[0] ?? warnings[0] ?? "Resume Check passed." };
+}
+
 export async function executePlanAction(projectRoot: string, request: PlanActionRequest): Promise<PlanActionResult> {
     const error = validatePlanActionRequest(request);
     if (error) return { kind: "invalid_action", message: error };
@@ -158,8 +193,12 @@ export async function executePlanAction(projectRoot: string, request: PlanAction
                             status: "on_hold",
                             at,
                             reason: request.holdReason?.trim(),
+                            heldWorktree: await worktreeSnapshot(project, writer.id),
                         });
                     case "resume_from_hold": {
+                        const check = await checkPlanResume(project, writer.id);
+                        if (!check.ok || (check.warnings.length && !request.acceptResumeWarnings))
+                            throw new Error(check.message);
                         const { state } = await plans.get(writer.id);
                         if (state.status !== "on_hold" || !state.heldFromStatus)
                             throw new Error("The Plan is not on hold.");
@@ -170,22 +209,9 @@ export async function executePlanAction(projectRoot: string, request: PlanAction
                     case "reset_to_draft":
                         if (evidence.worktree.kind === "attempt")
                             throw new Error("Resolve the Plan worktree before resetting this Plan.");
-                        return advance({ type: "set_status", status: "draft" });
+                        return advance({ type: "reset_to_draft" });
                     case "move_status":
-                        if (
-                            ![
-                                "ready_for_work",
-                                "ready_for_decomposition",
-                                "implemented",
-                                "reviewed",
-                                "failed",
-                            ].includes(request.targetStatus ?? "")
-                        )
-                            throw new Error("Choose an available manual status.");
-                        return advance({
-                            type: "set_status",
-                            status: request.targetStatus as PlanStatus,
-                        });
+                        return advance({ type: "manual_move", status: request.targetStatus as PlanStatus });
                     default:
                         throw new Error("Unsupported Plan action.");
                 }

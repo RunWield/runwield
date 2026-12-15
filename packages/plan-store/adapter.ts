@@ -18,6 +18,7 @@ export interface Plan extends Entry {
     dependencies: string[];
     initialSettings: Record<string, string | number | boolean>;
     state: PlanState;
+    validationCheckpoint?: string;
     archivedAt?: string;
     sourceKey?: string;
 }

@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
-import { join } from "node:path";
 import type { OwnerProjects } from "@runwield/owner-coordination";
 import {
     initialState,
@@ -18,8 +16,13 @@ import {
     type Plan,
     type ProgressEvent,
 } from "@runwield/plan-store";
-import { openRegistry, parseProjectId, projects, type Project } from "@runwield/projects";
-import { executePlanAction, loadPlanActionEvidence, type PlanActionName } from "@runwield/workflow/plan-actions";
+import { parseProjectId, projects, type Project } from "@runwield/projects";
+import {
+    checkPlanResume,
+    executePlanAction,
+    loadPlanActionEvidence,
+    type PlanActionName,
+} from "@runwield/workflow/plan-actions";
 import { PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
 export type WorkspacePlanDetailOptions = { reviewOnly?: boolean; documentName?: string };
@@ -288,7 +291,7 @@ function lifecycleActionsForAttrs(attrs: WorkspacePlanMetadata, savedState?: Pla
             isKnownStatus(target) &&
             target !== status &&
             target !== "draft" &&
-            canTransition(state, { type: "set_status", status: target }),
+            canTransition(state, { type: "manual_move", status: target }),
     );
     return {
         metadata: ACTION_META,
@@ -850,27 +853,8 @@ export async function runWorkspaceResumeCheck(
     cwd: string,
     attrs: Pick<WorkspacePlanMetadata, "planId" | "status" | "heldFromStatus">,
 ): Promise<ResumeCheck> {
-    const failures: string[] = [];
-    const warnings: string[] = [];
-    if (attrs.status !== "on_hold" || !attrs.heldFromStatus || !attrs.planId) {
-        failures.push("The Plan does not have a saved status to resume.");
-    } else {
-        try {
-            const project = openWorkspaceProject(cwd);
-            const registration = await openRegistry(project).get(attrs.planId);
-            if (registration?.worktree && !(await stat(join(project.path, registration.worktree))).isDirectory()) {
-                failures.push("The registered Plan worktree is unavailable.");
-            }
-        } catch {
-            failures.push("The registered Plan worktree could not be checked.");
-        }
-    }
-    return {
-        ok: failures.length === 0,
-        warnings,
-        failures,
-        message: failures.length ? "Resume Check failed." : "Resume Check passed.",
-    };
+    if (!attrs.planId) throw new Error("A Plan ID is required for the Resume Check.");
+    return checkPlanResume(openWorkspaceProject(cwd), attrs.planId);
 }
 
 export interface WorkspaceLifecycleRequest {

@@ -1,5 +1,5 @@
 import { equal, deepEqual, ok } from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -49,6 +49,7 @@ test("holding, resuming and attesting to a Plan preserves decisions and refuses 
     const saved = await openPlanStore(project).plans.get(plan.id);
     equal(saved.state.status, "user_verified");
     equal(saved.state.completion?.kind, "user");
+    if (saved.state.completion?.kind === "user") equal(saved.state.completion.note, "Checked on device");
     equal(saved.state.publication.status, "pending");
 });
 
@@ -79,6 +80,8 @@ test("different Plans can run in different Git worktrees and branch changes inva
     );
     const [first, second] = results;
     ok(first.path !== second.path);
+    await openRegistry(project).remove(first.planId);
+    deepEqual(await projectGit.prepareWorktree(project, first.planId, "main"), first);
     const before = await loadPlanActionEvidence(root, first.planId);
     ok(before.kind === "success");
     git(first.path, "switch", "-c", "another-branch");
@@ -90,9 +93,43 @@ test("different Plans can run in different Git worktrees and branch changes inva
         "refresh_required",
     );
     equal((await plans.get(second.planId)).state.status, "in_progress");
+    const held = await executePlanAction(root, { ...expected(after.evidence), action: "put_on_hold" });
+    ok(held.kind === "success");
+    await writeFile(join(first.path, "edited.txt"), "new work");
+    const resume = { ...expected(held.evidence), action: "resume_from_hold" as const };
+    equal((await executePlanAction(root, resume)).kind, "invalid_action");
+    equal((await plans.get(first.planId)).state.status, "on_hold");
+    equal((await executePlanAction(root, { ...resume, acceptResumeWarnings: true })).kind, "success");
     await planWorkspace(project).discard(first.planId);
     const listed = git(root, "worktree", "list", "--porcelain").toString();
     ok(!listed.includes(first.path));
     ok(listed.includes(second.path));
     equal(await projectGit.worktree(project, first.planId), undefined);
+});
+
+test("changing only the body invalidates a pending action and a declined edit can be reset or closed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "plan-action-"));
+    const { plans } = openPlanStore(await projects.open(root));
+    for (const action of ["reset_to_draft", "close_without_verification"] as const) {
+        const plan = await plans.write({ name: action, body: "before" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const observed = await loadPlanActionEvidence(root, plan.id);
+        ok(observed.kind === "success");
+        await plans.write({ id: plan.id, body: "edited" });
+        equal(
+            (await executePlanAction(root, { ...expected(observed.evidence), action: "put_on_hold" })).kind,
+            "refresh_required",
+        );
+        await plans.decideDeviation(plan.id, approvalHash("edited"), null);
+        const current = await loadPlanActionEvidence(root, plan.id);
+        ok(current.kind === "success");
+        const result = await executePlanAction(root, {
+            ...expected(current.evidence),
+            action,
+            closedWithoutVerificationReason: "stopped",
+        });
+        ok(result.kind === "success");
+        equal(result.evidence.status, action === "reset_to_draft" ? "draft" : "closed_without_verification");
+        equal((await plans.get(plan.id)).body, "edited");
+    }
 });

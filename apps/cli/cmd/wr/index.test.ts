@@ -36,6 +36,7 @@ test("Work Record CLI imports Markdown, searches the saved content, and reads by
         assert.match((await run(root, ["import", "results.md"])).stdout, /Imported Work Record results/);
         const project = await projects.open(root);
         const [record] = await openPlanStore(project).workRecords.list();
+        assert.ok((await run(root, ["import", "results.md"])).stdout.includes(record.id));
         assert.equal((await run(outside, ["read", record.id, "--project", project.id, "--stdout"])).stdout, body);
         assert.ok((await run(root, ["search", "distinctive delivered"])).stdout.includes(record.id));
         assert.match((await run(outside, ["search", "distinctive delivered"])).stdout, /No Work Records found/);
@@ -56,9 +57,15 @@ test("Work Record CLI archives and restores records and prunes only after confir
         await run(root, ["restore", first.id]);
         assert.ok((await run(root, ["list"])).stdout.includes(first.id));
         await run(root, ["archive", first.id]);
-        assert.match((await run(root, ["prune", "--dry-run", "--retention-days", "0"])).stdout, /Due: 1/);
+        assert.match((await run(root, ["prune", "--dry-run", "--retention-days", "0"])).stdout, /Due: 0/);
+        assert.match(
+            (await run(root, ["prune", "--dry-run", "--retention-days", "0", "--keep-last", "0"])).stdout,
+            /Due: 1/,
+        );
         assert.equal((await workRecords.get(first.id)).archived, true);
-        await run(root, ["prune", "--yes", "--retention-days", "0"]);
+        await run(root, ["prune", "--retention-days", "0", "--keep-last", "0"], 1);
+        assert.equal((await workRecords.get(first.id)).archived, true);
+        await run(root, ["prune", "--yes", "--retention-days", "0", "--keep-last", "0"]);
         await assert.rejects(() => workRecords.get(first.id), /Document not found/);
         assert.equal((await workRecords.get(second.id)).body, "Keep this record");
     } finally {
@@ -110,4 +117,25 @@ test("Work Record backfill dry run lists only completed Plans without a record",
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test("Work Record folder imports preserve identity, status, and source Plans and refuse conflicting content", async () => {
+    const root = await mkdtemp(join(getHomeDir(), "wr-import-"));
+    const origin = await projects.open(await mkdtemp(join(getHomeDir(), "wr-source-")));
+    const source = openPlanStore(origin);
+    const plan = await source.plans.write({ name: "source", body: "approved content" });
+    const record = await source.workRecords.write({
+        name: "evidence",
+        body: "result\r\n",
+        planIds: [plan.id],
+        completionMode: "user_verified",
+    });
+    const folder = join(origin.path, "work-records", record.name);
+    await run(root, ["import", folder]);
+    await run(root, ["import", join(folder, "body.md")]);
+    const destination = openPlanStore(await projects.open(root));
+    assert.deepEqual(await destination.workRecords.list(), [record]);
+    await writeFile(join(folder, "body.md"), "changed");
+    await run(root, ["import", folder], 1);
+    assert.deepEqual(await destination.workRecords.get(record.id), record);
 });

@@ -1,3 +1,4 @@
+import { canonicalJson } from "@runwield/resources/canonical-json";
 import { randomUUID } from "node:crypto";
 import {
     availableName,
@@ -51,16 +52,25 @@ export function records(storage: StorageAdapter) {
     }
     const current = (record: WorkRecord) => !record.archived && !record.supersededBy;
     async function get(ref: string) {
-        const documents = await history();
-        const entry = resolve(documents, ref);
-        return documents.find((doc) => doc.id === entry.id)!;
+        return storage.runExclusive("work-records", async () => {
+            const all = await entries();
+            const record = await read(resolve(all, ref));
+            for (const item of all) {
+                if (item.id === record.id) continue;
+                // A damaged sibling cannot supply evidence of supersession.
+                const other = await read(item).catch(() => undefined);
+                if (other?.proposals?.some((p) => p.recordId === record.id && p.decision === "confirm"))
+                    return { ...record, supersededBy: other.id };
+            }
+            return record;
+        });
     }
     async function list(all = false) {
-        const documents = await history();
+        const documents = await storage.runExclusive("work-records", history);
         return all ? documents : documents.filter(current);
     }
     async function write(input: WriteWorkRecord) {
-        return storage.runExclusive("catalog", async () => {
+        return storage.runExclusive("work-records", async () => {
             if (input.id === undefined && input.sourceKey) {
                 const prior = (await history()).find((record) => record.sourceKey === input.sourceKey);
                 if (prior) return prior;
@@ -107,7 +117,7 @@ export function records(storage: StorageAdapter) {
         return (await list(all)).filter((record) => (record.name + "\n" + record.body).toLowerCase().includes(needle));
     }
     function move(ref: string, archived: boolean) {
-        return storage.runExclusive("catalog", async () => {
+        return storage.runExclusive("work-records", async () => {
             const record = await read(resolve(await entries(), ref));
             if (record.archived === archived) return record;
             const next = { ...record, archived, archivedAt: archived ? new Date().toISOString() : undefined };
@@ -125,7 +135,7 @@ export function records(storage: StorageAdapter) {
         return pending;
     }
     function decide(successorId: string, predecessorId: string, decision: "confirm" | "reject") {
-        return storage.runExclusive("catalog", async () => {
+        return storage.runExclusive("work-records", async () => {
             const documents = await history();
             const record = documents.find((item) => item.id === successorId);
             if (
@@ -140,10 +150,34 @@ export function records(storage: StorageAdapter) {
             await storage.save({ ...record, proposals }, record);
         });
     }
-    async function previewPrune(days: number) {
+    async function importRecord(input: Omit<WriteWorkRecord, "id"> | WorkRecord) {
+        if (!("kind" in input)) return write({ ...input, id: undefined });
+        return storage.runExclusive("work-records", async () => {
+            const all = await entries();
+            const existing = all.find(({ id }) => id === input.id);
+            if (existing) {
+                const saved = await read(existing);
+                if (canonicalJson(JSON.stringify(saved)) !== canonicalJson(JSON.stringify(input)))
+                    throw new Error("A different Work Record already uses this ID.");
+                return saved;
+            }
+            if (availableName(input.name, all) !== input.name) throw new Error("A Work Record already uses this name.");
+            await storage.save(input);
+            return input;
+        });
+    }
+    async function previewPrune(days: number, keepLast: number) {
+        if (!Number.isSafeInteger(keepLast) || keepLast < 0) throw new Error("Invalid Work Record count");
         if (!Number.isFinite(days) || days < 0) throw new Error("Invalid retention period");
         const cutoff = Date.now() - days * 86400000;
         const all = await history();
+        const retained = new Set(
+            all
+                .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))
+                .slice(0, keepLast)
+                .map((record) => record.id),
+        );
+        const archived = new Set((await storage.list("plan", true)).map((plan) => plan.id));
         const referenced = new Set(
             all.flatMap((record) => record.proposals?.filter((p) => !p.decision).map((p) => p.recordId) ?? []),
         );
@@ -154,31 +188,36 @@ export function records(storage: StorageAdapter) {
                     record.archived &&
                     record.archivedAt &&
                     Date.parse(record.archivedAt) <= cutoff &&
+                    !retained.has(record.id) &&
+                    !record.planIds.some((id) => archived.has(id)) &&
                     !referenced.has(record.id) &&
                     !successors.has(record.id),
             )
             .sort((a, b) => a.id.localeCompare(b.id));
     }
-    function prune(days: number, { expected }: { expected: WorkRecord[] }) {
-        return storage.runExclusive("catalog", async () => {
-            const eligible = await previewPrune(days);
-            if (JSON.stringify(expected) !== JSON.stringify(eligible))
-                throw new Error("Work Records changed. Review pruning again.");
-            for (const record of eligible) await storage.remove(record);
-            return eligible.map((record) => record.id);
-        });
+    function prune(days: number, { expected, keepLast = 100 }: { expected: WorkRecord[]; keepLast?: number }) {
+        return storage.runExclusive("catalog", () =>
+            storage.runExclusive("work-records", async () => {
+                const eligible = await previewPrune(days, keepLast);
+                if (JSON.stringify(expected) !== JSON.stringify(eligible))
+                    throw new Error("Work Records changed. Review pruning again.");
+                for (const record of eligible) await storage.remove(record);
+                return eligible.map((record) => record.id);
+            }),
+        );
     }
     return {
         list,
         get,
         write,
         search,
-        import: (input: Omit<WriteWorkRecord, "id">) => write({ ...input, id: undefined }),
+        import: importRecord,
         archive: (ref: string) => move(ref, true),
         restore: (ref: string) => move(ref, false),
         pendingProposals,
         decide,
-        previewPrune,
+        previewPrune: (days = 90, keepLast = 100) =>
+            storage.runExclusive("work-records", () => previewPrune(days, keepLast)),
         prune,
     };
 }

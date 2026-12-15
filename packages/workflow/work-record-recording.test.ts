@@ -36,6 +36,19 @@ test("Recorder saves user verification against the stable Plan ID and retry reus
         await store.plans.rename(plan.id, "after");
         assert.equal((await recording.backfill(reviewed)).status, "skipped");
         assert.equal(invoked, 0);
+        const stale = openWorkRecordRecording(root, {
+            store,
+            async runRecorder({ acceptSections }) {
+                await store.plans.rename(plan.id, "during");
+                return {
+                    kind: "submitted",
+                    sections: await acceptSections({ title: "First", summary: "Stale source." }),
+                };
+            },
+        });
+        assert.equal((await stale.retry(plan.id)).status, "skipped");
+        assert.deepEqual(await store.workRecords.list(), []);
+        await store.plans.rename(plan.id, "after");
         const done = await recording.retry("after");
         assert.equal(done.status, "generated");
         if (done.status !== "generated") throw new Error(done.message);
@@ -120,7 +133,7 @@ test("Recorder uses published completion evidence and skips a Plan awaiting publ
         const [record] = await store.workRecords.list(true);
         assert.equal(record.completionMode, "verified");
         assert.ok(record.body.includes("# Update GET /service"));
-        assert.ok(record.body.includes(`Published commit ${commit} on main.`));
+        assert.ok(!record.body.includes(commit));
     } finally {
         await rm(root, { recursive: true, force: true });
     }
