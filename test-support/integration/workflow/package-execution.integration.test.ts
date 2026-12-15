@@ -164,8 +164,11 @@ test("package execution prepares an isolated code worktree without materializing
         ok(plans.identity.isValid(p.metadata.planId));
         const document = await store.read(p.metadata.planId);
         equal(document.attrs.worktreeId, entries[0].id);
-        equal(document.attrs.worktreeStatus, "active");
-        equal(document.attrs.worktreeBranch, entries[0].branch);
+        equal(document.attrs.worktreeStatus, undefined);
+        equal(document.attrs.worktreeBranch, undefined);
+        const activity = (await project.readActivity([planId])).get(planId);
+        equal(activity?.attemptId, entries[0].id);
+        equal(activity?.status, "active");
         equal(await fs.readFile(registryPath, "utf8"), registryBefore);
         equal(await fs.readFile(join(workflow.executionCwd, "README.md"), "utf8"), "package fixture\n");
         const current = await read(f.identity);
@@ -885,7 +888,9 @@ test("two linked clones racing execution retain one package attempt and one code
         const otherIdentity = binding!.repositoryId === f.identity.repositoryId ? linked.identity : f.identity;
         const location = await checkoutPlanLocations.inspect(otherIdentity.checkoutRoot, p.metadata.name);
         equal(location.registryRoot, otherIdentity.checkoutRoot);
-        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), true);
+        equal(location.plan?.attrs.worktreeId, entries[0].id);
+        const executionLocation = await checkoutPlanLocations.resolve(otherIdentity.checkoutRoot, p.metadata.name);
+        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(executionLocation), true);
         const project = openHostProjectWorkflows(otherIdentity.projectId, { admitted: otherIdentity });
         ok(plans.identity.isValid(p.metadata.planId));
         const workflow = project.forPlan(p.metadata.planId);
@@ -963,7 +968,7 @@ test("two linked clones racing execution retain one package attempt and one code
         );
         await settleDiscardedRecoveryAttempt(binding!.repositoryRoot, "one", p.metadata.planId, entries[0], true);
         equal(location.plan?.attrs.worktreeId, entries[0].id);
-        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(location), false);
+        equal(await checkoutPlanLocations.hasActiveExecutionCheckout(executionLocation), false);
         const current = await read(f.identity);
         const prepared = await checkoutWorkflowPreparation.prepareWorkflow(
             otherIdentity.checkoutRoot,
@@ -1170,12 +1175,18 @@ test("attempt authority rejects owner, repository and Plan substitution while a 
                     currentStatus: "ready_for_work",
                 });
                 const original = (await read(f.identity)).metadata.workflow!;
+                const selected = await openCheckoutWorkflow({ cwd: f.root, planName: "one" });
+                const expectedAttempt = { attemptId: workflow.packageAttemptId };
                 for (const override of [{ personalOwner: "foreign" }, { repositoryId: crypto.randomUUID() }]) {
                     const current = await read(f.identity);
                     await updatePlanPackageMetadata(f.identity, p.metadata.planId, current.metadata.revision, {
                         workflow: { ...original, attempt: { ...original.attempt!, ...override } },
                     });
-                    await rejects(loadPackageWorkflowPlan("one"), /owner changed/);
+                    equal((await loadPackageWorkflowPlan("one")).path, join(p.path, "context.md"));
+                    await rejects(
+                        selected.resumeAttempt(expectedAttempt),
+                        /another repository or personal owner|owner changed/,
+                    );
                 }
                 const current = await read(f.identity);
                 await updatePlanPackageMetadata(f.identity, p.metadata.planId, current.metadata.revision, {
@@ -1187,7 +1198,8 @@ test("attempt authority rejects owner, repository and Plan substitution while a 
                     registryPath,
                     registry.replace(`"planId": "${p.metadata.planId}"`, `"planId": "substituted"`),
                 );
-                await rejects(loadPackageWorkflowPlan("one"), /different Plan/);
+                equal((await loadPackageWorkflowPlan("one")).path, join(p.path, "context.md"));
+                await rejects(selected.resumeAttempt(expectedAttempt), /different Plan/);
                 await fs.writeFile(registryPath, registry);
                 await git(f.root, ["worktree", "remove", "--force", workflow.executionCwd!]);
                 equal(

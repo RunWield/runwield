@@ -8,7 +8,10 @@ import { assertEventIncludes, assertScreenIncludes } from "../testing/scenario-r
 import { assertsGoldenCoverage } from "../testing/portfolio-assertions.ts";
 interface GoldenScenarioResult {
     name: string;
-    state: Record<string, unknown> & { projectState?: CapturedProjectState };
+    state: Record<string, unknown> & {
+        projectState?: CapturedProjectState;
+        validationCiRuns?: Array<{ isError: boolean }>;
+    };
     screenText: string;
     scrollbackText?: string;
     events: string[];
@@ -19,6 +22,17 @@ interface GoldenScenarioResult {
 interface CapturedPlan {
     name?: string;
     attrs?: { status?: string; worktreeStatus?: string; planId?: string; failureReason?: string } | null;
+    controllerState?: {
+        validationCheckpoint?: { attemptId?: string; state?: string; repairKind?: string };
+    } | null;
+}
+
+interface CapturedPublication {
+    deliveryAttemptId?: string;
+    validatedCommitPublished?: boolean;
+    deliveredText?: string;
+    registryEntries?: CapturedProjectState["registryEntries"];
+    worktreeBranchExists?: boolean;
 }
 
 interface CapturedProjectState {
@@ -466,15 +480,10 @@ export const loadPlanWorktreeInspectResetScenario = {
         { type: "type", text: "/load-plan recover-reset" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 60000 },
-        // Completion starts CI and AI review; publication gets its own wait after their handoff.
-        { type: "waitForEvent", event: "runtime:tool:end:review_complete", timeoutMs: 60000 },
-        {
-            type: "waitForPlanStatus",
-            planName: "recover-reset",
-            statuses: ["verified"],
-            timeoutMs: 60000,
-        },
+        { type: "waitForEvent", event: "runtime:tool:start:task_completed" },
+        { type: "waitForEvent", event: "runtime:tool:end:review_complete" },
+        // Let publication finish before reading the Plan and registry.
+        { type: "waitForIdle" },
         {
             type: "waitForWorktreeRegistryStatus",
             planName: "recover-reset",
@@ -654,11 +663,34 @@ export const loadPlanImplementedFollowUpRepaintsScenario = {
     ],
 };
 
-export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
+function savedRecoveryPlan(title: string, planId?: string): string {
+    return `---
+${planId ? `planId: ${planId}\n` : ""}classification: PLANNED_CHANGE
+complexity: LOW
+status: ready_for_work
+executionAgent: engineer
+collaborationRecommendation: autonomous
+targetBranch: main
+---
+# ${title}
+`;
+}
+
+const continuePlanId = "123e4567-e89b-12d3-a456-426614174000";
+const localContinuePlan = `---
+planId: ${continuePlanId}
+classification: PLANNED_CHANGE
+status: draft
+---
+# Main checkout edit
+
+Keep this local text.
+`;
+
+export const loadPlanContinueUsesStoreAuthorityScenario = {
     // This scenario isolates automated delivery; human policy gates have dedicated journeys.
     globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
-    name: "load-plan-continue-uses-execution-plan-authority",
+    name: "load-plan-continue-uses-store-authority",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
@@ -666,9 +698,11 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
     coverage: ["workflow:load-plan", "recovery:load-plan-worktree"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
+    ],
+    initialPlans: [
         {
-            path: "docs/plans/continue-authority.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Continue from the execution Plan\naffectedPaths: []\nstatus: ready_for_work\nplanId: continue-authority-plan\n---\n# Continue authority\n",
+            planName: "continue-authority",
+            text: savedRecoveryPlan("Continue from the Plan Store", continuePlanId),
         },
     ],
     script: [
@@ -702,7 +736,6 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
             toolCalls: [
                 { name: "review_diff", arguments: { command: "list" } },
                 { name: "review_diff", arguments: { command: "show", path: "continue-authority.txt" } },
-                { name: "review_diff", arguments: { command: "show", path: "docs/plans/continue-authority.md" } },
                 { name: "review_complete", arguments: { approved: true, feedback: "Continuation approved." } },
             ],
         },
@@ -710,71 +743,58 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
     scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery (in_progress)", value: "continue" }],
     actions: [
         {
-            type: "seedActiveWorktree",
+            type: "seedPackageAttempt",
             planName: "continue-authority",
             status: "in_progress",
-            attrs: {
-                executionMode: "worktree",
-                humanReviewMode: "none",
-                humanReviewDecision: "not_required",
-            },
-        },
-        {
-            type: "setPrimaryPlanStatus",
-            planName: "continue-authority",
-            status: "draft",
-            clearPrimaryWorktreeEvidence: true,
         },
         {
             type: "writeProjectFile",
             path: "docs/plans/continue-authority.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Main checkout edit\naffectedPaths: []\nstatus: draft\nplanId: continue-authority-plan\n---\n# Main checkout edit\n\nKeep this local text.\n",
+            text: localContinuePlan,
         },
         { type: "type", text: "/load-plan continue-authority" },
         { type: "enter" },
         { type: "enter" },
+        { type: "waitForScriptedInteractions" },
         { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 60000 },
-        { type: "waitForRemotePlanStatus", planName: "continue-authority", statuses: ["verified"], timeoutMs: 90000 },
+        { type: "waitForPlanStatus", planName: "continue-authority", statuses: ["verified"], timeoutMs: 90000 },
+        {
+            type: "waitForWorktreeRegistryStatus",
+            planName: "continue-authority",
+            statuses: ["absent"],
+            timeoutMs: 90000,
+        },
         { type: "waitForIdle", timeoutMs: 90000 },
-        { type: "captureProjectState", planNames: ["continue-authority"] },
+        { type: "capturePublicationState", planName: "continue-authority", deliveredPath: "continue-authority.txt" },
         {
             type: "captureProjectFileText",
             path: "docs/plans/continue-authority.md",
-            key: "primaryPlanAfterExecutionAuthority",
+            key: "primaryPlanAfterContinuation",
         },
     ],
     assertions: [
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
-            assertEventIncludes(result, "project:primary-plan-status:continue-authority:draft");
             assertEventIncludes(result, "runtime:tool:start:task_completed");
-            assert(
-                !`${result.scrollbackText || ""}\n${result.screenText}`.includes("Plan text in the main checkout"),
-                "The primary document is not execution authority and must not produce a mismatch warning.",
-            );
-            assert(`${result.scrollbackText || ""}\n${result.screenText}`.includes("Status: in_progress"));
-            assert(
-                typeof result.state.primaryPlanAfterExecutionAuthority === "string" &&
-                    result.state.primaryPlanAfterExecutionAuthority.includes("Keep this local text."),
-                "Expected remote publication to leave the edited main-checkout Plan intact.",
-            );
-            assert(
-                !`${result.scrollbackText || ""}\n${result.screenText}`.includes("old status data"),
-                "Continuation must not expose a mismatch between the primary and execution Plan copies.",
-            );
+            assertScreenIncludes(result, "Status: in_progress");
+            assertEquals(result.state.primaryPlanAfterContinuation, localContinuePlan);
         }),
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
-            const captured = projectState(result);
-            assert(
-                (captured.nonTerminalRegistryEntries || []).length === 0,
-                "Expected the continued worktree to publish and leave no live attempt.",
-            );
+            const publication = result.state.publication as CapturedPublication | undefined;
+            assert(publication, "Expected publication evidence on the target branch.");
+            assert(typeof result.state.seededPackageAttemptId === "string");
+            assertEquals(publication.deliveryAttemptId, result.state.seededPackageAttemptId);
+            assertEquals(publication.validatedCommitPublished, true);
+            assertEquals(publication.deliveredText, "resumed");
+            assertEquals(publication.registryEntries, []);
+            assertEquals(publication.worktreeBranchExists, false);
         }),
     ],
 };
 
+const malformedPlanText = "---\nclassification: [PLANNED_CHANGE\nstatus: draft\n---\n# Broken\n";
+
 export const loadPlanMalformedFrontMatterScenario = {
     name: "load-plan-malformed-front-matter-fails-closed",
-    retainedCheckoutInput: true,
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
@@ -783,40 +803,26 @@ export const loadPlanMalformedFrontMatterScenario = {
     initialProjectFiles: [
         {
             path: "docs/plans/broken.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Broken\naffectedPaths: []\nstatus: draft\n---\n# Broken\n",
+            text: malformedPlanText,
         },
     ],
     actions: [
-        { type: "type", text: "/load-plan broken" },
-        {
-            type: "writeProjectFile",
-            path: "docs/plans/broken.md",
-            text: "---\nclassification: [PLANNED_CHANGE\nstatus: draft\n---\n# Broken\n",
-        },
         { type: "captureProjectFileText", path: "docs/plans/broken.md", key: "brokenPlanTextBefore" },
+        { type: "type", text: "/load-plan broken" },
         { type: "enter" },
         { type: "enter" },
-        { type: "sleep", ms: 1000 },
+        { type: "waitForScreen", text: "No canonical Plan named broken.", timeoutMs: 10000 },
         { type: "waitForIdle", timeoutMs: 10000 },
         { type: "captureProjectFileText", path: "docs/plans/broken.md", key: "brokenPlanTextAfter" },
         { type: "captureProjectState", planNames: ["broken"] },
     ],
     assertions: [
         assertsGoldenCoverage("recovery:malformed-plan-front-matter", (result: GoldenScenarioResult) => {
-            assert(
-                result.screenText.includes("Plan Front Matter could not be parsed") ||
-                    result.screenText.includes("Plan not found: broken"),
-                "Expected malformed or missing Plan Front Matter to fail closed on screen.",
-            );
-            assert(
-                result.state.brokenPlanTextBefore === result.state.brokenPlanTextAfter,
-                "Malformed Plan content must remain unchanged after /load-plan failure.",
-            );
+            assertScreenIncludes(result, "No canonical Plan named broken.");
+            assertEquals(result.state.brokenPlanTextBefore, malformedPlanText);
+            assertEquals(result.state.brokenPlanTextAfter, malformedPlanText);
             const captured = projectState(result);
-            assert(
-                captured.plans?.[0]?.attrs === null,
-                "Malformed Plan must not be parsed as a mutated lifecycle Plan.",
-            );
+            assert(captured.plans?.[0]?.attrs === null, "Name lookup must not import the malformed checkout file.");
             assert(
                 (captured.registryEntries || []).length === 0,
                 "Malformed Front Matter must not write registry entries.",
@@ -830,7 +836,6 @@ export const loadPlanMalformedFrontMatterScenario = {
 };
 
 export const loadPlanValidateWithoutCustomChecksScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-validate-without-custom-checks-reaches-semantic-failure",
     composedTui: true,
     initialAgentName: "guide",
@@ -839,29 +844,20 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
     coverage: ["workflow:load-plan", "recovery:workflow-validation"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
-        {
-            path: "docs/plans/no-custom-checks.md",
-            text: "---\nplanId: no-custom-checks-plan\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Validation without custom checks\naffectedPaths: []\nstatus: draft\n---\n# Validate without custom checks\n",
-        },
     ],
+    initialPlans: [{ planName: "no-custom-checks", text: savedRecoveryPlan("Validation without custom checks") }],
     scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
     actions: [
         {
-            type: "seedActiveWorktree",
+            type: "seedPackageAttempt",
             planName: "no-custom-checks",
             status: "implemented",
-            attrs: { executionMode: "worktree" },
-        },
-        {
-            type: "setPrimaryPlanStatus",
-            planName: "no-custom-checks",
-            status: "ready_for_work",
-            clearPrimaryWorktreeEvidence: true,
         },
         { type: "type", text: "/load-plan no-custom-checks" },
         { type: "enter" },
         { type: "enter" },
         { type: "waitForScreen", text: "Status: implemented", timeoutMs: 30000 },
+        { type: "waitForScriptedInteractions" },
         { type: "waitForScreen", text: "Tests and CI passed.", timeoutMs: 90000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "captureProjectState", planNames: ["no-custom-checks"] },
@@ -870,6 +866,10 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "terminal:type:/load-plan no-custom-checks");
             assertScreenIncludes(result, "Tests and CI passed.");
+            assert(
+                result.state.validationCiRuns?.some((run) => !run.isError),
+                "Expected a successful CI run.",
+            );
             assertScreenIncludes(result, "Validation failed");
         }),
         assertsGoldenCoverage("recovery:workflow-validation", (result: GoldenScenarioResult) => {
@@ -881,7 +881,6 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
 };
 
 export const loadPlanValidateAfterLostCiRepairScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-validate-after-lost-ci-repair-reruns-ci",
     composedTui: true,
     initialAgentName: "guide",
@@ -890,33 +889,24 @@ export const loadPlanValidateAfterLostCiRepairScenario = {
     coverage: ["workflow:load-plan", "recovery:workflow-validation"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
-        {
-            path: "docs/plans/lost-ci-repair.md",
-            text: "---\nplanId: lost-ci-repair-plan\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Validation after a lost CI repair\naffectedPaths: []\nstatus: draft\n---\n# Validate after a lost CI repair\n",
-        },
     ],
+    initialPlans: [{ planName: "lost-ci-repair", text: savedRecoveryPlan("Validation after a lost CI repair") }],
     scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
     actions: [
         // The process that dispatched the CI repair ended before the repair
         // reported back, so the checkpoint still waits for that repair.
         {
-            type: "seedActiveWorktree",
+            type: "seedPackageAttempt",
             planName: "lost-ci-repair",
             status: "implemented",
-            rememberedValidationPhase: "mechanical",
             interruptedCiRepair: true,
-            attrs: { executionMode: "worktree" },
         },
-        {
-            type: "setPrimaryPlanStatus",
-            planName: "lost-ci-repair",
-            status: "ready_for_work",
-            clearPrimaryWorktreeEvidence: true,
-        },
+        { type: "captureProjectState", planNames: ["lost-ci-repair"], key: "beforeLostCiRecovery" },
         { type: "type", text: "/load-plan lost-ci-repair" },
         { type: "enter" },
         { type: "enter" },
         { type: "waitForScreen", text: "Status: implemented", timeoutMs: 30000 },
+        { type: "waitForScriptedInteractions" },
         { type: "waitForScreen", text: "Tests and CI passed.", timeoutMs: 90000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "captureProjectState", planNames: ["lost-ci-repair"] },
@@ -926,9 +916,19 @@ export const loadPlanValidateAfterLostCiRepairScenario = {
             const transcript = `${result.scrollbackText || ""}\n${result.screenText}`;
             assertEventIncludes(result, "terminal:type:/load-plan lost-ci-repair");
             assertScreenIncludes(result, "Tests and CI passed.");
+            assert(
+                result.state.validationCiRuns?.some((run) => !run.isError),
+                "Expected a successful CI run.",
+            );
             assert(!transcript.includes("The check stopped. Your work is safe. Try again."));
         }),
         assertsGoldenCoverage("recovery:workflow-validation", (result: GoldenScenarioResult) => {
+            const before = result.state.beforeLostCiRecovery as CapturedProjectState | undefined;
+            const checkpoint = before?.plans?.[0]?.controllerState?.validationCheckpoint;
+            assert(checkpoint, "Expected the saved CI repair checkpoint before recovery.");
+            assertEquals(checkpoint.state, "awaiting_repair");
+            assertEquals(checkpoint.repairKind, "ci");
+            assertEquals(checkpoint.attemptId, result.state.seededPackageAttemptId);
             const plan = projectState(result).plans?.find((entry) => entry.name === "lost-ci-repair");
             assert(plan?.attrs?.status === "implemented");
             assert(String(plan?.attrs?.failureReason || "").includes("No implementation changes detected"));
@@ -1077,7 +1077,7 @@ export const loadPlanWorkflowScenarios = [
     loadPlanWorktreeInspectResetScenario,
     loadPlanAbandonProgressScenario,
     loadPlanImplementedFollowUpRepaintsScenario,
-    loadPlanContinueUsesExecutionPlanAuthorityScenario,
+    loadPlanContinueUsesStoreAuthorityScenario,
     loadPlanMalformedFrontMatterScenario,
     loadPlanValidateWithoutCustomChecksScenario,
     loadPlanValidateAfterLostCiRepairScenario,

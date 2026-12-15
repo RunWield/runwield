@@ -104,7 +104,8 @@ test("runLocalCI streams large validation output without failing the process buf
         );
         ui.promptText = () =>
             Promise.resolve(
-                `${JSON.stringify(process.execPath)} -e "process.stdout.write('x'.repeat(1200000) + '\\n', () => setTimeout(() => console.error('tail-marker'), 50))"`,
+                // A single pipe preserves the order of the large output and the tail marker.
+                `${JSON.stringify(process.execPath)} -e "console.log('x'.repeat(1200000)); console.log('tail-marker')"`,
             );
 
         const result = await sessionMechanicalValidation.run({ hostedSession, cwd: projectRoot });

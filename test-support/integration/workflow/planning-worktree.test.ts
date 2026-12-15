@@ -25,7 +25,7 @@ import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 import { listEntries, refreshPlanningWorktreeBase, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { inspectPlanFixtureView } from "../plans/testing/plan-state-fixture.ts";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
@@ -1266,7 +1266,7 @@ testRetainedPlanning("target checkout lists and loads an untracked child from th
     const selected = await checkoutPlanLocations.inspect(repo, "epic/99-local", { loadFromTarget: true });
     assertStringIncludes(selected.plan?.markdown || "", "LOCAL UNSAVED BODY");
     assertEquals(selected.plan?.path, join(repo, "docs/plans/epic/99-local.md"));
-    const loaded = await resolvePlanWithPrimaryRecovery(repo, "epic/99-local");
+    const loaded = await resolveSavedPlan(repo, "epic/99-local");
     assertStringIncludes(loaded.plan.markdown, "LOCAL UNSAVED BODY");
     assertEquals(await listEntries(repo), []);
 });

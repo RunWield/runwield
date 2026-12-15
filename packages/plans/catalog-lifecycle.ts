@@ -43,17 +43,14 @@ export const catalogPlanLifecycle = {
             requireObservedRevision(options.expectedRevision, sourceRevision);
             const { name, definition, references, workflow } = source.metadata;
             if (references.legacyImport && !workflow?.legacySettlement) {
-                if (projects.home.isOwner(owner)) {
-                    const evidence = await readPlanImportEvidence(owner, references.legacyImport, planId);
-                    for (const attempt of evidence.attempts) {
-                        if (attempt.status === "validated" || attempt.status === "abandoned") continue;
-                        const retained = await readRetainedManagedExecution(owner, planId, attempt.id);
-                        if (!retained?.cleanupComplete && !retained?.abandonmentComplete)
-                            throw new Error(`Cannot archive ${name} before its original execution is settled.`);
-                    }
-                } else {
-                    const { retained } = await files.selectLifecycleSource(planId);
-                    if (retained) throw new Error(`Cannot archive ${name} before its original execution is settled.`);
+                const evidence = await readPlanImportEvidence(owner, references.legacyImport, planId);
+                for (const attempt of evidence.attempts) {
+                    if (attempt.status === "validated" || attempt.status === "abandoned") continue;
+                    const retained = projects.home.isOwner(owner)
+                        ? await readRetainedManagedExecution(owner, planId, attempt.id)
+                        : undefined;
+                    if (!retained?.cleanupComplete && !retained?.abandonmentComplete)
+                        throw new Error(`Cannot archive ${name} before its original execution is settled.`);
                 }
             }
             const worktreeStatus = options.abandonedWorktree ? "abandoned" : await files.archiveWorktreeStatus(source);
@@ -95,18 +92,13 @@ export const catalogPlanLifecycle = {
     },
 };
 
-/** Resolve the observed canonical or retained generation for a Project lifecycle transition. */
+/** Resolve the document generation used by a Project lifecycle decision. */
 export async function observeCatalogPlan(planId: PlanId, expectedRevision: string, archived = false) {
     const owner = currentPackageProject();
     if (!owner) throw new Error("Plan lifecycle requires its canonical Project owner.");
-    const { selected: plan, retained } = await projectPlanFiles.forOwner(owner).selectLifecycleSource(planId);
+    const plan = await projectPlanFiles.forOwner(owner).select({ planId }, undefined, true);
     const activeArchive = Boolean(plan.metadata.archive && !plan.metadata.archive.restoredAt);
     if (activeArchive !== archived) throw new PlanNotFoundError(planId);
-    // Workflow observations still carry the legacy document byte revision.
-    if (expectedRevision !== retained?.revision)
-        planStorePreconditions.checkRevision(
-            expectedRevision,
-            retained?.projectRevision ?? packageWorkflowRevision(plan),
-        );
-    return { owner, name: plan.metadata.name, retained };
+    planStorePreconditions.checkRevision(expectedRevision, packageWorkflowRevision(plan));
+    return { owner, name: plan.metadata.name };
 }

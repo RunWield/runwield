@@ -221,9 +221,13 @@ function latestProgressFacts(facts: WorkflowProgressFact[] = []): WorkflowProgre
 
 function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefinition[]): Map<string, string> {
     const states = baseStates(input, stages);
+    const live = input.liveValidationProgress;
+    const awaitingResult = live?.outcome === "running" || live?.outcome === "paused";
+    const status = clean(input.status);
     if (
-        ["verified", "user_verified", "closed_without_verification"].includes(clean(input.status)) ||
-        input.liveValidationProgress?.outcome === "verified"
+        (status === "verified" && !awaitingResult) ||
+        ["user_verified", "closed_without_verification"].includes(status) ||
+        live?.outcome === "verified"
     ) {
         for (const stage of stages) states.set(stage.id, stage.id === "repair" ? "not_required" : "completed");
         return states;
@@ -280,7 +284,7 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
         states.set("repair", "not_required");
         states.set("code_review", "running");
     }
-    const live = input.liveValidationProgress;
+    if (awaitingResult) states.set("completion", "pending");
     if (live?.kind === "mechanical" && clean(input.intent) === "QUICK_FIX") {
         states.set("execution", "completed");
         states.set(
@@ -300,10 +304,6 @@ function mergedRawStates(input: WorkflowPresentationInput, stages: StageDefiniti
             live.stage === "engineer_repair" ? (live.outcome === "paused" ? "paused" : "running") : "not_required",
         );
         if (live.stage === "manual_qa") states.set("manual_qa", "running");
-        if (live.outcome === "verified") {
-            states.set("manual_qa", "completed");
-            states.set("completion", "completed");
-        }
     } else if (live && states.has("mechanical")) {
         // Live work supersedes a saved checkpoint from before Resume was pressed.
         states.set("planning", "completed");

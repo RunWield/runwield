@@ -15,7 +15,9 @@ import {
 } from "@runwield/workflow/attached-record-store";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { getLockHostname } from "@runwield/resources/locks";
-import { pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, findById, pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { git } from "../../../../test-support/git-test-fixture.ts";
+import { toDelivery } from "./delivery-test-fixture.ts";
 import {
     type AttachedJsonObject,
     type AttachedWorkflowView,
@@ -23,14 +25,19 @@ import {
 } from "@runwield/workflow/attached-operations";
 import process from "node:process";
 
-for (const holderState of ["live", "unconfirmed", "dead", "settled"] as const) {
+for (const holderState of ["live", "unconfirmed", "dead", "settled", "dead-with-replacement"] as const) {
     test(`Core-advance status reconciliation respects a ${holderState} validation holder`, async () => {
         const fixture = await attachedValidationFixture({ attrs: { status: "verified" } });
         try {
             const location = locateAttachedWorkflows(fixture.root);
             const loaded = await loadAttachedWorkflowRecord(location, fixture.workflowId);
             assert(loaded.status === "found");
+            const original = await findById(fixture.root, fixture.id);
+            assert(original && original.planId === loaded.record.plan?.planId);
             await pruneEntry(fixture.root, fixture.id);
+            if (holderState === "dead-with-replacement") {
+                await addEntry(fixture.root, { ...original, id: "replacement" });
+            }
             const token = crypto.randomUUID();
             const claim: AttachedWorkflowRecord = {
                 ...loaded.record,
@@ -41,7 +48,7 @@ for (const holderState of ["live", "unconfirmed", "dead", "settled"] as const) {
                     operationId: "unaccepted-completion",
                     holder: {
                         token,
-                        pid: holderState === "dead" ? 2_147_483_647 : process.pid,
+                        pid: holderState.startsWith("dead") ? 2_147_483_647 : process.pid,
                         hostname: holderState === "unconfirmed" ? `${getLockHostname()}-other` : getLockHostname(),
                     },
                 },
@@ -68,6 +75,65 @@ for (const holderState of ["live", "unconfirmed", "dead", "settled"] as const) {
         }
     });
 }
+
+test("status only recovers delivery after the saved attempt is pruned and its Git proof is available", async () => {
+    const fixture = await attachedValidationFixture({ attrs: { humanReviewMode: "none" } });
+    try {
+        const base = await git(fixture.root, ["rev-parse", "main"]);
+        const waiting = await toDelivery(fixture);
+        assert(waiting.workflow.nextAction.kind === "recorder");
+        const location = locateAttachedWorkflows(fixture.root);
+        const pending = await loadAttachedWorkflowRecord(location, fixture.workflowId);
+        assert(pending.status === "found");
+        const entry = await findById(fixture.root, fixture.id);
+        assert(entry && entry.planId === pending.record.plan?.planId);
+        const completed = await fixture.call("work_record_completed", waiting.workflow, {
+            actionId: waiting.workflow.nextAction.actionId,
+            title: "Value implemented",
+            summary: "The implementation exports the new value.",
+        });
+        assert(completed.ok && completed.workflow.nextAction.kind === "delivered", JSON.stringify(completed));
+        assertEquals(await findById(fixture.root, fixture.id), null);
+        const receipt = (await fixture.plan()).attrs.publicationReceipt;
+        assert(receipt);
+        const target = `refs/heads/${receipt.targetBranch}`;
+        const published = await git(fixture.root, ["rev-parse", target]);
+        const lostReceipt = {
+            ...pending.record,
+            revision: completed.workflow.revision + 1,
+            validation: { coverage: [] },
+        };
+        assertEquals(
+            (await writeAttachedWorkflowRecord(location, lostReceipt, completed.workflow.revision)).status,
+            "written",
+        );
+        const assertNotDelivered = async () => {
+            const status = await fixture.status();
+            assertEquals(status.state, "validating");
+            assertEquals(status.revision, lostReceipt.revision);
+            assertEquals(status.nextAction.kind, "validation_recovery");
+        };
+        await addEntry(fixture.root, entry);
+        await assertNotDelivered();
+        await pruneEntry(fixture.root, fixture.id);
+        await addEntry(fixture.root, { ...entry, planId: "different-plan" });
+        await assertNotDelivered();
+        await pruneEntry(fixture.root, fixture.id);
+
+        await git(fixture.root, ["update-ref", "-d", target]);
+        await assertNotDelivered();
+        await git(fixture.root, ["update-ref", target, base]);
+        await assertNotDelivered();
+        await git(fixture.root, ["update-ref", target, published]);
+
+        const recovered = await fixture.status();
+        assertEquals(recovered.revision, lostReceipt.revision + 1);
+        assertEquals(recovered.nextAction, completed.workflow.nextAction);
+        assertEquals(recovered.closure?.reason, "delivered");
+    } finally {
+        await fixture.close();
+    }
+});
 
 for (const outcome of ["correction", "repair", "reviewed"] as const) {
     test(`a durable reviewer claim recovers after Core advanced to ${outcome} and replays the original receipt`, async () => {

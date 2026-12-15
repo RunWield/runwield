@@ -15,18 +15,11 @@ import { parseArgs } from "../../args.ts";
 import { CLI_BIN } from "@runwield/resources/cli-name";
 import { getCwd } from "@runwield/resources/home";
 import { formatArchiveRetentionNudge } from "./archive-retention-nudge.ts";
-import {
-    confirmMissingManagedProjectDirectory,
-    confirmProjectDirectory,
-    DirectoryStartupCanceled,
-} from "../../../tui/directory-warning.ts";
+import { confirmProjectDirectory, DirectoryStartupCanceled } from "../../../tui/directory-warning.ts";
 
 async function confirmArchivePlanRoot(cwd: string, name: string): Promise<void> {
     const target = await discoverPlanDocumentRoot(cwd, name);
-    const confirmed = target.missingExecutionCheckout
-        ? await confirmMissingManagedProjectDirectory(target.path)
-        : await confirmProjectDirectory(target.path);
-    if (!confirmed) throw new DirectoryStartupCanceled("Project startup canceled");
+    if (!(await confirmProjectDirectory(target.path))) throw new DirectoryStartupCanceled("Project startup canceled");
     if (!(await admitProjectWithIdentityChoice(cwd))) throw new DirectoryStartupCanceled("Project startup canceled");
 }
 

@@ -299,6 +299,43 @@ for (const early of [false, true]) {
     }
 }
 
+// Leave the saved coverage marker intact and stop before the journal can write the outcome.
+function crashBeforePublicationJournalAppend(projectRoot: string, attemptId: string) {
+    const journalPath = workflowMetrics.projects.journalPath(projectRoot);
+    return captureForegroundProcess(process.execPath, {
+        args: runtimeSourceArgs([
+            "eval",
+            `
+                import { mock } from "bun:test";
+                import fs from "node:fs";
+                import process from "node:process";
+
+                const [root, attemptId, journalPath] = process.argv.slice(2);
+                const openSync = fs.openSync;
+                mock.module("node:fs", () => ({
+                    ...fs,
+                    openSync(path, flags, mode) {
+                        if (path === journalPath && flags === "a") {
+                            console.error("Publication journal append reached");
+                            process.kill(process.pid, "SIGKILL");
+                        }
+                        return openSync(path, flags, mode);
+                    },
+                }));
+                const { openPublication } = await import("@runwield/workflow/publication-runtime");
+                const publication = openPublication(root);
+                const attempt = await publication.attempt(attemptId).load();
+                if (!attempt) throw new Error("Publication fixture is missing");
+                await publication.resume(attempt).cleanup();
+            `,
+            projectRoot,
+            attemptId,
+            journalPath,
+        ]),
+        cwd: getCwd(),
+    });
+}
+
 for (const boundary of ["before", "after"]) {
     test(`fresh-process death ${boundary} observation preserves only observed publication`, async () => {
         await withWorkflowMetricsFixture(async (metrics) => {
@@ -306,17 +343,23 @@ for (const boundary of ["before", "after"]) {
             return await withRetainedPlanFixture(metrics.projectRoot, async () => {
                 try {
                     const attempt = await fixture.confirm();
-                    const output = await captureForegroundProcess(process.execPath, {
-                        args: runtimeSourceArgs([
-                            "run",
-                            "-A",
-                            new URL("./testing/publication-outcome-process-driver.ts", import.meta.url).pathname,
-                            metrics.projectRoot,
-                            boundary,
-                        ]),
-                        cwd: getCwd(),
-                    });
-                    assert(!output.success, new TextDecoder().decode(output.stderr));
+                    const output =
+                        boundary === "before"
+                            ? await crashBeforePublicationJournalAppend(metrics.projectRoot, attempt.attemptId)
+                            : await captureForegroundProcess(process.execPath, {
+                                  args: runtimeSourceArgs([
+                                      "run",
+                                      "-A",
+                                      new URL("./testing/publication-outcome-process-driver.ts", import.meta.url)
+                                          .pathname,
+                                      metrics.projectRoot,
+                                      boundary,
+                                  ]),
+                                  cwd: getCwd(),
+                              });
+                    const stderr = new TextDecoder().decode(output.stderr);
+                    assert(!output.success, stderr);
+                    if (boundary === "before") assertStringIncludes(stderr, "Publication journal append reached");
                     assert(await findById(metrics.projectRoot, attempt.attemptId));
                     const publications = (await metrics.readMetrics()).filter(
                         (row) => row.event === "publication_confirmed",
@@ -476,11 +519,8 @@ for (const early of [false, true]) {
                         if (early) {
                             attempt = await fixture.interruptAfterCleanup(attempt);
                         }
-                        const output = await runCleanupProcess(
-                            metrics.projectRoot,
-                            attempt,
-                            `metadata-${fault}-${early ? "early" : "full"}`,
-                        );
+                        // The first sealed metadata read proves delivery in both cleanup paths.
+                        const output = await runCleanupProcess(metrics.projectRoot, attempt, `metadata-${fault}`);
                         assert(output.success, new TextDecoder().decode(output.stderr));
                         const result: CleanupProcessResult = JSON.parse(
                             new TextDecoder().decode(output.stdout).trim().split("\n").at(-1)!,
@@ -491,7 +531,7 @@ for (const early of [false, true]) {
                         );
                         assertEquals(publications.length, 1);
                         assertEquals(publications[0].planKind, "PLANNED_CHANGE");
-                        assertEquals(result.metadataReads, early ? 0 : 1);
+                        assertEquals(result.metadataReads, 1);
                         assertEquals(
                             result.injectedFaults,
                             0,

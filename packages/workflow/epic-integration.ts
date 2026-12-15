@@ -160,7 +160,7 @@ async function recordEpicPublication(documentRoot: string, epicPlanName: string,
     });
 }
 
-/** A named reload can confirm delivery without preparing the branch or the children's worktrees. */
+/** Confirm delivery on request without preparing the branch or the children's worktrees. */
 export async function confirmReviewedEpicDelivery(projectRoot: string, epicPlanName: string, attrs: PlanFrontMatter) {
     if (
         attrs.classification !== "PROJECT" ||

@@ -266,6 +266,13 @@ async function waitForValidationRetryWithSessionCancellation(
     }
 }
 
+function importedInputMissing(): ValidationRecoveryResult {
+    return retryValidationLater(
+        "imported_validation_input_missing",
+        "Validation paused because the original attempt's Plan input could not be verified. The saved checkpoint is unchanged.",
+    );
+}
+
 /** Apply native validation's operational recovery policy. */
 export const validationRecovery = {
     /** Translate a typed operational error into a bounded failure report. */
@@ -278,6 +285,7 @@ export const validationRecovery = {
     decide: decideValidationRecovery,
     /** Describe a paused phase the host can try again. */
     retryLater: retryValidationLater,
+    importedInputMissing,
     /** Wait for a live retry with cancellation through the validation host. */
     waitForRetry: waitForValidationRetryWithSessionCancellation,
 } as const;

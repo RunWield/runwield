@@ -20,12 +20,14 @@ async function remoteGit(root: string, remote: string, args: string[]) {
     return new TextDecoder().decode(result.stdout);
 }
 
-/** Prove publication from the real owner receipt, retained input and remote Git ancestry. */
+/** Prove publication from the Store receipt and remote Git ancestry. */
 export async function readGoldenPublishedPlan(root: string, name: string, remote: string, head: string) {
-    if (inspectLocalHomeStore(root).kind !== "local") {
+    const store = inspectLocalHomeStore(root);
+    if (store.kind === "retained-checkout") {
         const markdown = await remoteGit(root, remote, ["show", `${head}:docs/plans/${name}.md`]);
-        return { ...parsePlanFrontMatter(markdown), markdown };
+        return { ...parsePlanFrontMatter(markdown), markdown, attemptId: undefined };
     }
+    if (store.kind !== "local") throw new Error("Expected a Plan Store with a Git delivery receipt.");
     return await checkoutPlanAccess.withWorkflow(root, name, async () => {
         const plan = await selectedPackage(name);
         const receipt = plan.metadata.workflow?.delivery;
@@ -51,6 +53,7 @@ export async function readGoldenPublishedPlan(root: string, name: string, remote
                 sources.delivered.body,
             body: sources.delivered.body,
             attrs: { ...sources.delivered.attrs, validatedCommit: receipt.validatedCommit },
+            attemptId: receipt.source.attemptId,
         };
     });
 }

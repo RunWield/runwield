@@ -1,4 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { importPlans } from "@runwield/plans/plan-import";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { inspectPlanFixtureController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import process from "node:process";
@@ -63,11 +64,18 @@ for (const stage of stages) {
             const runtime = createSessionRuntime();
             const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: root });
             try {
-                // Arrange the on-disk state produced by an older binary. No new-layout
-                // storage APIs run until the user selects this Plan below.
+                // Arrange the on-disk state produced by an older binary before explicit import.
                 const baseCommit = await git(root, ["rev-parse", "HEAD"]);
                 const baseTree = await git(root, ["rev-parse", "HEAD^{tree}"]);
                 await git(root, ["worktree", "add", "-b", "worktree/demo", tree]);
+                // The old runner recorded the approved Plan in a tree distinct from the branch point.
+                await fsWriteFile(
+                    join(tree, planPath),
+                    (await fsReadFile(join(tree, planPath), "utf8")) + "\nApproved input.\n",
+                );
+                await git(tree, ["add", planPath]);
+                await git(tree, ["commit", "-m", "Capture approved execution input"]);
+                const executionBaselineTree = await git(tree, ["rev-parse", "HEAD^{tree}"]);
                 const planText = `---\nplanId: migration-demo\nclassification: PLANNED_CHANGE\nstatus: ${stage.status}\ntargetBranch: main\n---\n# Demo\n`;
                 await fsWriteFile(join(tree, planPath), planText);
                 await fsWriteFile(join(tree, "implementation.txt"), "implemented\n");
@@ -129,6 +137,7 @@ for (const stage of stages) {
                                 baseRef: "refs/heads/main",
                                 baseCommit,
                                 baseTree,
+                                executionBaselineTree,
                                 branch: "worktree/demo",
                                 path: tree,
                                 status: stage.status === "in_progress" ? "active" : "completed",
@@ -141,22 +150,26 @@ for (const stage of stages) {
                 await fsWriteFile(join(root, "implementation.txt"), "unrelated primary edits\n");
                 const executionHead = await git(tree, ["rev-parse", "HEAD"]);
                 const messages: string[] = [];
+                const imported = await importPlans(root, join(tree, planPath));
+                assertEquals(imported.kind, "committed");
+                const saved = await checkoutPlanDocuments.open(root).load("demo");
+                assertExists(saved);
+                assertEquals(saved.attrs.planId, "migration-demo");
+                assertEquals(saved.attrs.worktreeId, "attempt-demo");
+                assertEquals(saved.attrs.validationCheckpoint, controller.state.validationCheckpoint);
                 const { sessionId } = await runtime.createSession({ cwd: root, agentName: "router" });
 
                 if (stage.reappeared) {
-                    // Arrange an upgraded project whose old binary flushes its
-                    // saved controller again. The command must recover it itself.
-                    await inspectPlanFixtureController(root, { planId: "migration-demo", planName: "demo" });
+                    // The old binary flushes its saved controller after import.
                     const oldDirectory = join(root, ".wld", "controller", "plans");
                     await fsMkdir(oldDirectory, { recursive: true });
                     await fsWriteFile(join(oldDirectory, "migration-demo.json"), JSON.stringify(controller));
                     await fsWriteFile(join(root, ".wld", "worktrees.json"), '{"version":2,"entries":[]}');
                     await fsMkdir(join(tree, ".wld", "plan-locks"), { recursive: true });
                 }
-                // Act: select and reload through the actual command, with no migration
-                // helper or manually copied controller records in the execution phase.
+                // Open the imported Plan twice without continuing its workflow.
                 for (let i = 0; i < 2; i++) {
-                    await runLoadPlanCommand([join(root, planPath)], {
+                    await runLoadPlanCommand(["demo"], {
                         sessionRuntime: runtime,
                         sessionId,
                         uiAPI: {
@@ -176,14 +189,14 @@ for (const stage of stages) {
                         },
                     });
                 }
-                assertStringIncludes(
-                    messages.join("\n"),
-                    `Status: ${stage.status === "validated_ci" ? "implemented" : stage.status}`,
-                );
+                assertStringIncludes(messages.join("\n"), `Status: ${stage.status}`);
                 assertEquals(
                     await inspectPlanFixtureController(root, { planId: "migration-demo", planName: "demo" }),
                     controller,
                 );
+                const reloaded = await checkoutPlanDocuments.open(root).load("demo");
+                assertEquals(reloaded?.revision, saved.revision);
+                assertEquals(reloaded?.attrs.validationCheckpoint, controller.state.validationCheckpoint);
                 assertEquals(await fsReadFile(join(tree, planPath), "utf8"), planText);
                 assertEquals(await git(tree, ["rev-parse", "HEAD"]), executionHead);
                 assertEquals(await fsReadFile(join(tree, "implementation.txt"), "utf8"), "implemented\n");
@@ -271,7 +284,7 @@ for (const stage of stages) {
                 assertEquals(ciRuns, stage.ci);
                 assertEquals(reviews, stage.review);
                 assertEquals(repairs, repair ? 1 : 0);
-                assertEquals((await checkoutPlanDocuments.open(tree).load("demo"))?.attrs.status, "reviewed");
+                assertEquals((await checkoutPlanDocuments.open(root).load("demo"))?.attrs.status, "reviewed");
                 assertEquals(await git(root, ["rev-parse", "HEAD"]), baseCommit);
                 assertEquals(await fsReadFile(join(root, "implementation.txt"), "utf8"), "unrelated primary edits\n");
                 assertEquals((await findById(root, "attempt-demo"))?.path, tree);

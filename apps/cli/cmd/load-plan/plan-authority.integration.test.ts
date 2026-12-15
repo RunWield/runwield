@@ -1,9 +1,12 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlanState, seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import {
+    importCanonicalPlanFixture,
+    withRetainedPlanFixture,
+} from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { assertEquals } from "../../../../test-support/assertions.ts";
-import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
@@ -24,6 +27,7 @@ for (const action of ["hold", "review", "validate"]) {
             await git(projectRoot, ["config", "user.email", "authority@example.test"]);
             await fsWriteFile(join(projectRoot, ".gitignore"), ".wld/\n");
             await fsWriteFile(join(projectRoot, "app.ts"), "export const ready = false;\n");
+            const primaryPath = join(projectRoot, "docs/plans/demo.md");
             await withRetainedPlanFixture(projectRoot, async () => {
                 await seedPlan(projectRoot, "demo", "# Demo\n\n## Context\n\nDemo.", {
                     planId: "authority-plan",
@@ -39,6 +43,12 @@ for (const action of ["hold", "review", "validate"]) {
                 const baseTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
                 await git(projectRoot, ["worktree", "add", "-b", "worktree/demo", alternateRoot]);
                 await enterProjectRuntime(alternateRoot);
+                if (action === "validate") {
+                    await fsWriteFile(join(alternateRoot, ".gitignore"), ".wld/\n# Execution setup\n");
+                    await git(alternateRoot, ["add", ".gitignore"]);
+                    await git(alternateRoot, ["commit", "-m", "Capture approved execution input"]);
+                }
+                const executionBaselineTree = await git(alternateRoot, ["rev-parse", "HEAD^{tree}"]);
                 await addEntry(projectRoot, {
                     id: "authority-attempt",
                     planId: "authority-plan",
@@ -49,7 +59,7 @@ for (const action of ["hold", "review", "validate"]) {
                     baseRef: "refs/heads/main",
                     baseCommit,
                     baseTree,
-                    executionBaselineTree: baseTree,
+                    executionBaselineTree,
                     status: action === "validate" ? "completed" : "active",
                     createdAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),
@@ -65,10 +75,25 @@ for (const action of ["hold", "review", "validate"]) {
                     {},
                     { expectedRevision: before.revision },
                 );
-                const primaryPath = join(projectRoot, "docs/plans/demo.md");
                 if (action === "validate") {
+                    const imported = await importCanonicalPlanFixture(
+                        projectRoot,
+                        join(alternateRoot, "docs/plans/demo.md"),
+                    );
+                    assertEquals(imported.kind, "committed");
                     await fsWriteFile(primaryPath, '---\nstatus: "unfinished edit\n---\n# Demo\n');
                     await fsWriteFile(join(alternateRoot, "app.ts"), "export const ready = true;\n");
+                    await git(alternateRoot, ["add", "app.ts", "docs/plans/demo.md"]);
+                    await git(alternateRoot, ["commit", "-m", "Complete implementation"]);
+                    await fsMkdir(join(alternateRoot, ".wld"), { recursive: true });
+                    await fsWriteFile(
+                        join(alternateRoot, ".wld/settings.json"),
+                        JSON.stringify({ verification_command: "grep 'ready = true' app.ts > .wld/validated-app" }),
+                    );
+                }
+            });
+            const exercise = async () => {
+                if (action === "validate") {
                     const context = await workflowValidationContext.resolve({ projectRoot, planName: "demo" });
                     assertEquals(context.kind, "ok");
                     if (context.kind === "ok") assertEquals(context.context.executionCwd, alternateRoot);
@@ -101,12 +126,19 @@ for (const action of ["hold", "review", "validate"]) {
                             action === "hold" ? "on_hold" : "draft",
                         );
                         assertEquals((await findById(projectRoot, "authority-attempt"))?.status, "active");
+                    } else {
+                        assertEquals(
+                            await fsReadFile(join(alternateRoot, ".wld/validated-app"), "utf8"),
+                            "export const ready = true;\n",
+                        );
                     }
                     assertEquals(await fsReadFile(primaryPath, "utf8"), primaryBytes);
                 } finally {
                     runtime.closeAllSessions();
                 }
-            });
+            };
+            if (action === "validate") await exercise();
+            else await withRetainedPlanFixture(projectRoot, exercise);
         });
     });
 }

@@ -27,7 +27,7 @@ import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { confirmReviewedEpicDelivery, reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
 import { archiveEpicWithChildren } from "./plan-epic-archive.ts";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 import { readPlanExecution } from "@runwield/plans/checkout-execution";
 import {
@@ -65,7 +65,6 @@ export interface HandleEpicPlanOptions {
     runSlicerAgent: PlanSessionSurface["runSlicerAgent"];
     loadChildPlan: (childPlanName: string) => Promise<void>;
     session: PlanSessionSurface;
-    reconcilePublication?: boolean;
     savedChildren?: EpicChildPlan[];
     runAction?<T>(action: () => Promise<T>): Promise<T>;
 }
@@ -88,7 +87,6 @@ export async function handleEpicPlan({
     loadChildPlan,
     session,
     savedChildren,
-    reconcilePublication,
     runAction = (action) => action(),
 }: HandleEpicPlanOptions): Promise<
     "handled" | "archiving" | "continue" | "review" | "direct_review" | "architect_re_review"
@@ -97,32 +95,11 @@ export async function handleEpicPlan({
     projectPlanType(plan.attrs);
     const sequence = isSequencePlan(plan.attrs);
 
-    if (
-        reconcilePublication &&
+    const canReconcilePublication =
         !sequence &&
         (plan.attrs.status === "reviewed" || plan.attrs.status === "validated") &&
         plan.attrs.epicCompletionMode !== "done_enough" &&
-        plan.attrs.epicDeliveryTargetBranch &&
-        plan.attrs.validatedCommit
-    ) {
-        try {
-            await runAction(async () => {
-                const result =
-                    plan.attrs.status === "reviewed"
-                        ? await confirmReviewedEpicDelivery(projectRoot, plan.planName, plan.attrs)
-                        : await reconcileEpicDelivery(projectRoot, plan.planName);
-                const status = result?.status;
-                if (status) plan.attrs.status = status;
-                if (status === "verified") {
-                    const record = await openNativeWorkRecordRecording(projectRoot).automatic(plan.planName);
-                    if (record.status === "failed") uiAPI.appendSystemMessage(record.message, true, "RunWield");
-                }
-            });
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            uiAPI.appendSystemMessage(`Could not reconcile Epic publication: ${message}`, true, "RunWield");
-        }
-    }
+        Boolean(plan.attrs.epicDeliveryTargetBranch && plan.attrs.validatedCommit);
 
     const canonical = savedChildren !== undefined || checkoutPlanAccess.hasCanonicalAccess();
     const documents = checkoutPlanDocuments.open(projectRoot);
@@ -258,6 +235,7 @@ export async function handleEpicPlan({
     while (true) {
         /** @type {Array<{ value: string, label: string }>} */
         const epicOptions = [
+            ...(canReconcilePublication ? [{ value: "resume_publication", label: "Resume Epic publication" }] : []),
             ...pendingPublication.map((child) => ({
                 value: `publish:${child.name}`,
                 label: `Resume publication: ${child.name}`,
@@ -307,6 +285,27 @@ export async function handleEpicPlan({
 
         const answer = await uiAPI.promptSelect("What would you like to do with this Epic?", epicOptions);
         if (!answer || answer === "cancel") return "handled";
+
+        if (answer === "resume_publication" && canReconcilePublication) {
+            try {
+                await runAction(async () => {
+                    const result =
+                        plan.attrs.status === "reviewed"
+                            ? await confirmReviewedEpicDelivery(projectRoot, plan.planName, plan.attrs)
+                            : await reconcileEpicDelivery(projectRoot, plan.planName);
+                    if (result?.status === "verified") {
+                        const record = await openNativeWorkRecordRecording(projectRoot).automatic(plan.planName);
+                        if (record.status === "failed") uiAPI.appendSystemMessage(record.message, true, "RunWield");
+                    }
+                });
+                await loadChildPlan(plan.planName);
+                return "handled";
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                uiAPI.appendSystemMessage(`Could not reconcile Epic publication: ${message}`, true, "RunWield");
+                continue;
+            }
+        }
 
         const publicationChild = pendingPublication.find((child) => answer === `publish:${child.name}`);
         if (publicationChild) {
@@ -479,7 +478,7 @@ export async function handleEpicPlan({
                         try {
                             const childPlan = canonical
                                 ? await checkoutPlanDocuments.open(projectRoot).menu(child)
-                                : (await resolvePlanWithPrimaryRecovery(projectRoot, String(childPlanName))).plan;
+                                : (await resolveSavedPlan(projectRoot, String(childPlanName))).plan;
                             uiAPI.appendSystemMessage(
                                 `Planned Change: ${childPlan.planName}\n\n${buildPlanSummary(childPlan)}`,
                                 false,

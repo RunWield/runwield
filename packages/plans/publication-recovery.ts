@@ -1,4 +1,4 @@
-import { openImportedPlanRecovery, withMissingImportedExecutionRecovery } from "./imported-publication.ts";
+import { withMissingImportedExecutionRecovery } from "./imported-publication.ts";
 import {
     packageRecordingReceipt,
     verifyPackageRecordingDelivery,
@@ -6,7 +6,6 @@ import {
 } from "./publication-retry.ts";
 import { recordedPublicationClaim, verifyRecordedPublication } from "./recorded-publication.ts";
 
-export type { ImportedPlanRecovery, ImportedSettlementDocument } from "./imported-publication.ts";
 export type {
     PublicationPlanDocument,
     RecordedPublicationClaim,
@@ -19,8 +18,6 @@ export interface PlanPublicationRecovery {
     recordedClaim: typeof recordedPublicationClaim;
     /** Prove a recorded Plan completion with the applicable Git or legacy evidence. */
     inspectRecorded: typeof verifyRecordedPublication;
-    /** Bind the original execution and its settlement to the selected package. */
-    openImported: typeof openImportedPlanRecovery;
     /** Run an explicit recovery action in the scope of a missing original checkout. */
     withMissingImportedExecution: typeof withMissingImportedExecutionRecovery;
     /** Read a matching current or historical receipt for a retained recording source. */
@@ -34,7 +31,6 @@ export interface PlanPublicationRecovery {
 export const planPublicationRecovery: PlanPublicationRecovery = {
     recordedClaim: recordedPublicationClaim,
     inspectRecorded: verifyRecordedPublication,
-    openImported: openImportedPlanRecovery,
     withMissingImportedExecution: withMissingImportedExecutionRecovery,
     recordingReceipt: packageRecordingReceipt,
     verifyRecordingDelivery: verifyPackageRecordingDelivery,

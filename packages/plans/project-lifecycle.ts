@@ -196,18 +196,15 @@ function projectPlanLifecycle(
         return await run(async (cwd) => {
             planStorePreconditions.requireRevision(request.expectedRevision);
 
-            const { owner, name, retained } = await observeCatalogPlan(planId, request.expectedRevision);
-            return await recordProjectPlanEvent(
-                {
-                    cwd,
-                    planName: name,
-                    expectedPlanId: planId,
-                    event: request.event,
-                    expectedRevision: retained?.revision ?? request.expectedRevision,
-                    details: basicEventDetails(request.details),
-                },
-                retained && { owner, document: retained },
-            );
+            const { name } = await observeCatalogPlan(planId, request.expectedRevision);
+            return await recordProjectPlanEvent({
+                cwd,
+                planName: name,
+                expectedPlanId: planId,
+                event: request.event,
+                expectedRevision: request.expectedRevision,
+                details: basicEventDetails(request.details),
+            });
         });
     }
     return {

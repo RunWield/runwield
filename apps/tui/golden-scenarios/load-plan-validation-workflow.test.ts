@@ -1,7 +1,7 @@
 import { assertEquals } from "../../../test-support/assertions.ts";
 import { test } from "node:test";
 import {
-    loadPlanContinueUsesExecutionPlanAuthorityScenario,
+    loadPlanContinueUsesStoreAuthorityScenario,
     loadPlanImplementedFollowUpRepaintsScenario,
     loadPlanResetReviewArchiveScenario,
     loadPlanValidateAfterLostCiRepairScenario,
@@ -11,7 +11,7 @@ import {
 const scenarios = {
     loadPlanImplementedFollowUpRepaintsScenario,
     loadPlanResetReviewArchiveScenario,
-    loadPlanContinueUsesExecutionPlanAuthorityScenario,
+    loadPlanContinueUsesStoreAuthorityScenario,
     loadPlanValidateWithoutCustomChecksScenario,
     loadPlanValidateAfterLostCiRepairScenario,
 };

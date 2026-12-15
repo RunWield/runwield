@@ -22,7 +22,7 @@ import {
 import { executeReadyPlanWithRepair } from "@runwield/session-runtime/plan-execution";
 import { retainedWorktreeReference } from "./plan-recovery-discard.ts";
 import { transitionFailureError } from "./transition-failure.ts";
-import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
+import { assertRecoveryWorktreeBinding, type RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { RecoveryActionContext, RecoveryActionOutcome } from "./plan-recovery-actions.ts";
 
 type RecoveryExecutionContext = Pick<
@@ -144,7 +144,7 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
             buildPlanRecoveryUserMessage({
                 kind: "worktree_cleanup_result",
                 failed: true,
-                detail: "The primary checkout does not have the recorded Plan.",
+                detail: "The saved Plan no longer matches the recorded identity.",
             }),
             true,
             "RunWield",
@@ -196,7 +196,9 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
                     if (location.plan?.revision !== displayedRevision || location.plan.attrs.planId !== planId)
                         throw new Error(changedPlanMessage);
                 }
+                const canonicalPlan = await assertRecoveryWorktreeBinding(projectRoot, planId, worktreeContext);
                 let original = await attempt.read();
+                if (canonicalPlan && !original) throw new Error("The recorded worktree is unavailable.");
                 if (!original?.planId) {
                     const recovered = await attempt.recover();
                     if (recovered.kind === "recovered" || recovered.kind === "unchanged") original = recovered.worktree;
@@ -223,6 +225,8 @@ async function recreateRecoveryWorktree(context: RecoveryActionContext): Promise
                     originalPath: worktreeContext.path || original.path,
                     originalBranch: worktreeContext.branch || original.branch,
                     originalBaseCommit: original.baseCommit,
+                    originalCheckoutId: worktreeContext.checkoutId,
+                    canonicalPlan,
                     replacementAttemptId,
                     baseCommit: original.baseCommit,
                     baseBranch: recreateBaseBranch,

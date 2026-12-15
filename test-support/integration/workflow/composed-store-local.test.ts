@@ -8,6 +8,11 @@ import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { importPlans } from "@runwield/plans/plan-import";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { updatePlanPackageMetadata } from "@runwield/plans/package-storage";
+import { projects } from "@runwield/projects";
+import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
+import { read as readPackage } from "../plans/testing/plan-package-fixture.ts";
+import { seedPlanController } from "../plans/testing/plan-state-fixture.ts";
 
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import {
@@ -24,6 +29,45 @@ import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { readReviewPagePayload } from "../../browser-review/scripted-review-browser.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Composed migration\n" });
+
+test("execution admission transfers a no-attempt import that predates canonical controller generations", async () => {
+    const root = await realpath(await repository.checkout());
+    try {
+        const planId = "old-import";
+        const path = join(root, "docs/plans", `${planId}.md`);
+        await mkdir(join(root, "docs/plans"), { recursive: true });
+        const source = `---\nplanId: ${planId}\nclassification: PLANNED_CHANGE\nstatus: draft\n---\n# Old import\n`;
+        await writeFile(path, source);
+        await enterProjectRuntime(root);
+        const checkout = projects.checkout.inspect(root);
+        ok(checkout.kind === "existing");
+        const { identity } = checkout;
+        await seedPlanController(root, { planId, planName: planId }, { validationCiAttempts: 1 });
+        equal((await importPlans(root, path)).kind, "committed");
+        const { metadata } = await readPackage(identity, planId);
+        const importRecordId = metadata.references.legacyImport?.recordId;
+        ok(importRecordId);
+        const older = await updatePlanPackageMetadata(identity, planId, metadata.revision, {
+            controller: {},
+            workflow: { ...metadata.workflow, controller: undefined, legacyContinuation: undefined },
+        });
+        await seedPlanController(root, { planId, planName: planId }, { validationCiAttempts: 2 });
+
+        const documents = checkoutPlanDocuments.open(root);
+        equal((await documents.evidenceById(planId)).attrs.validationCiAttempts, undefined);
+        await checkoutPlanAccess.withExecution(root, planId, async () => {
+            equal((await documents.evidenceById(planId)).attrs.validationCiAttempts, 2);
+        });
+        const transferred = await readPackage(identity, planId);
+        equal(transferred.metadata.revision, older.revision + 1);
+        deepEqual(transferred.metadata.workflow?.legacyContinuation, { importRecordId, controllerTransferred: true });
+        equal(await readFile(path, "utf8"), source);
+        await checkoutPlanAccess.withExecution(root, planId, async () => {});
+        deepEqual(await readPackage(identity, planId), transferred);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
 
 test("imported Epic sibling edits survive execution and another host resumes the exact saved workflow", async () => {
     const root = await realpath(await repository.checkout());
@@ -94,7 +138,28 @@ test("imported Epic sibling edits survive execution and another host resumes the
         });
         equal(approved.status, 200, await approved.text());
         const ready = await runOperation("status", root, { workflowId: submitted.workflow.workflowId });
-        ok(ready.ok);
+        ok(ready.ok && ready.workflow.nextAction.kind === "plan_ready", JSON.stringify(ready));
+        const saved = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), ready.workflow.workflowId);
+        ok(saved.status === "found" && saved.record.review?.approvalRevision);
+        const documents = checkoutPlanDocuments.open(root);
+        const approvedRevision = saved.record.review.approvalRevision;
+        equal((await documents.evidenceById("first-id")).revision, approvedRevision);
+        const checkout = projects.checkout.inspect(root);
+        ok(checkout.kind === "existing");
+        const approvedPackage = await readPackage(checkout.identity, "first-id");
+        const approvedWorkflow = approvedPackage.metadata.workflow;
+        ok(approvedWorkflow?.controller && approvedWorkflow.legacyContinuation);
+        equal(approvedWorkflow.legacyContinuation.attemptId, undefined);
+        equal(approvedWorkflow.attempt, undefined);
+        await checkoutPlanAccess.withExecution(
+            root,
+            "family/first",
+            async () => {
+                equal((await documents.evidenceById("first-id")).revision, approvedRevision);
+            },
+            "first-id",
+        );
+        deepEqual(await readPackage(checkout.identity, "first-id"), approvedPackage);
         const started = await runOperation("start_execution", root, executionInput(ready.workflow, "composed-start"));
         ok(started.ok && started.workflow.nextAction.kind === "implementation", JSON.stringify(started));
         const active = started.workflow;

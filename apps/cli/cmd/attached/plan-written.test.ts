@@ -1,12 +1,11 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { importUnfinishedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { compactStatus } from "./presentation.ts";
 import { stat as fsStat, mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
@@ -140,24 +139,27 @@ test("a fresh process retrieves the durable pending review before a browser is o
     });
 });
 
-test("plan_written persists policy in the selected unfinished import and records its review revision", async () => {
+test("plan_written saves policy and review revisions in the unfinished import without editing its checkout", async () => {
     await withProject(async (projectRoot) => {
         const { planning } = await reachPlanning(projectRoot);
         const fixture = await importUnfinishedPlanFixture(projectRoot, "dark-mode-toggle");
-        const before = await fsReadFile(fixture.packagePath, "utf8");
+        const retained = await fsReadFile(fixture.checkoutPath);
+        const documents = checkoutPlanDocuments.open(projectRoot);
+        const before = await documents.evidenceById(fixture.planId);
+        assertEquals(before.attrs.collaborationRecommendation, "autonomous");
         const submitted = await submit(projectRoot, { ...planning, collaborationRecommendation: "pair" });
         assert(submitted.ok, JSON.stringify(submitted));
         assertEquals(submitted.workflow.plan, { planId: fixture.planId, planName: "dark-mode-toggle" });
-        const retained = await fsReadFile(fixture.checkoutPath, "utf8");
-        assertEquals(parsePlanFrontMatter(retained).attrs.collaborationRecommendation, "pair");
-        assertStringIncludes(retained, "Use the retained checkout requirements.");
-        assertEquals(await fsReadFile(fixture.packagePath, "utf8"), before);
+        const plan = await documents.evidenceById(fixture.planId);
+        assertEquals(plan.path, join(dirname(fixture.packagePath), "context.md"));
+        assertEquals(plan.attrs.collaborationRecommendation, "pair");
+        assertEquals(plan.body, before.body);
+        assert(plan.revision !== before.revision);
         const loaded = await loadAttachedWorkflowRecord(locateAttachedWorkflows(projectRoot), planning.workflowId);
-        assert(loaded.status === "found");
-        const plan = await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle");
-        assert(plan);
-        assertEquals(loaded.record.review?.planRevision, plan.revision);
-        assertEquals(loaded.record.review?.controllerRevision, plan.controllerRevision);
+        assert(loaded.status === "found" && loaded.record.review);
+        assertEquals(loaded.record.review.planRevision, plan.revision);
+        assertEquals(loaded.record.review.controllerRevision, plan.controllerRevision);
+        assertEquals(await fsReadFile(fixture.checkoutPath), retained);
     });
 });
 
@@ -293,7 +295,8 @@ test("concurrent Plan submissions change only the winning Plan", async () => {
 });
 
 test("Connect plan_written uses the explicitly admitted home Plan and preserves identity across fresh calls", async () => {
-    const { packageFixture, create } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
+    const { packageFixture, create } =
+        await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const f = await packageFixture();
     try {

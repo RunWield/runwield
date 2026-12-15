@@ -1,3 +1,4 @@
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
@@ -17,15 +18,8 @@ import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { tmpdir } from "node:os";
 import { retainLocalPlanAccess } from "@runwield/plans/checkout-access-host";
-import { currentPackageSelection } from "@runwield/plans/project-workflow-scope";
 import { plans } from "@runwield/plans";
-import {
-    recordPlanEvent,
-    seedPlan,
-    seedPlanState,
-    seedPlanController,
-    inspectPlanFixtureController,
-} from "../plans/testing/plan-state-fixture.ts";
+import { recordPlanEvent, seedPlan, seedPlanState, seedPlanController } from "../plans/testing/plan-state-fixture.ts";
 
 import { listFixturePlanHistory, readFixtureMilestone } from "../plans/testing/plan-query-fixture.ts";
 import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -47,7 +41,7 @@ import { importPlanPackages } from "@runwield/plans/testing/plan-import";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 import { openProjectPlanStore } from "@runwield/plans/store";
-import { hasRetainedCheckoutSource, withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
+import { withRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 import type { ValidationCheckpoint } from "@runwield/plans/controller-state";
 import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 
@@ -439,7 +433,7 @@ test("a held native package lock makes lifecycle wait until its live owner relea
     }
 });
 
-test("an imported dirty unfinished attempt keeps its legacy controller, checkout and checkpoint", async () => {
+test("an imported Plan keeps its package text and resumes the exact dirty attempt and checkpoint", async () => {
     const f = await packageFixture();
     try {
         const source = join(f.root, "docs/plans/legacy.md");
@@ -486,54 +480,55 @@ test("an imported dirty unfinished attempt keeps its legacy controller, checkout
         equal((await importPlanPackages(f.identity, source)).kind, "committed");
         const p = await read(f.identity, "legacy-id");
         const selection = { identity: f.identity, planId: "legacy-id", expectedRevision: p.metadata.revision };
+        const original = (await inspectWorktreeRegistry(f.root)).entries;
+        equal(original.length, 1);
         const prepared = await checkoutWorkflowPreparation.prepareWorkflow(
             f.root,
             "legacy",
             retainLocalPlanAccess(selection),
         );
         equal(prepared.registryRoot, f.root);
-        equal(prepared.plan?.attrs.worktreeId, "legacy-attempt");
-        equal(prepared.plan?.path, join(path, "docs/plans/legacy.md"));
-        deepEqual(
-            (await inspectPlanFixtureController(f.root, { planId: "legacy-id", planName: "legacy" }))?.state
-                .validationCheckpoint,
-            checkpoint,
-        );
-        await withPackageWorkflow(f.root, selection, () => {
-            equal(currentPackageSelection(), undefined);
-            equal(hasRetainedCheckoutSource(f.root), true);
-            return Promise.resolve();
-        });
-        equal((await inspectWorktreeRegistry(f.root)).entries.length, 1);
-        equal(await fs.readFile(join(path, "dirty-code.txt"), "utf8"), "unfinished work\n");
-        equal((await read(f.identity, "legacy-id")).metadata.workflow?.attempt, undefined);
-        await fs.writeFile(join(path, "docs/plans/legacy.md"), markdown + "Changed retained authority\n");
-        const continued = await checkoutWorkflowPreparation.prepareWorkflow(
+        const packagePath = join(p.path, "context.md");
+        equal(prepared.plan?.path, packagePath);
+        ok(prepared.plan?.body.includes("# Legacy requirements"));
+
+        const executionSource = join(path, "docs/plans/legacy.md");
+        await fs.writeFile(executionSource, markdown.replace("implemented", "reviewed") + "Changed checkout text\n");
+        await fs.rm(source);
+        await checkoutPlanAccess.withExecution(
             f.root,
             "legacy",
-            retainLocalPlanAccess(selection),
+            async () => {
+                const attempt = await checkoutPlanAccess.readImportedExecutionAttempt("legacy");
+                equal(attempt?.id, "legacy-attempt");
+                equal(attempt?.path, path);
+                equal(attempt?.branch, "legacy");
+                equal(attempt?.baseBranch, "main");
+                equal(attempt?.baseRef, "main");
+                equal(attempt?.baseCommit, commit);
+                const plan = await checkoutPlanDocuments.open(path).byId("legacy-id");
+                equal(plan.path, packagePath);
+                deepEqual(plan.attrs.validationCheckpoint, checkpoint);
+            },
+            "legacy-id",
         );
-        equal(continued.plan?.path, join(path, "docs/plans/legacy.md"));
-        ok(continued.plan?.markdown.includes("Changed retained authority"));
-        const beforePassiveRead = await fs.readFile(
-            join((await read(f.identity, "legacy-id")).path, "plan.wld.json"),
-            "utf8",
-        );
-        await withRetainedCheckoutSource(f.identity, async () => {
-            const live = await checkoutPlanDocuments.open(path).load("legacy");
-            ok(live);
-            await seedPlanState(path, "legacy", { status: "reviewed" }, live.attrs, {
-                expectedRevision: live.revision,
-            });
-        });
-        equal((await checkoutPlanDocuments.open(f.root).load("legacy"))?.attrs.status, "reviewed");
-        ok((await checkoutPlanDocuments.open(f.root).load("legacy"))?.body.includes("Changed retained authority"));
-        equal(
-            await fs.readFile(join((await read(f.identity, "legacy-id")).path, "plan.wld.json"), "utf8"),
-            beforePassiveRead,
-        );
-        equal((await read(f.identity, "legacy-id")).metadata.workflow?.legacySettlement, undefined);
-        equal((await inspectWorktreeRegistry(f.root)).entries.length, 1);
+        equal(await fs.readFile(join(path, "dirty-code.txt"), "utf8"), "unfinished work\n");
+        const metadataPath = join(p.path, "plan.wld.json");
+        const beforePassiveRead = await fs.readFile(metadataPath);
+        for (const cwd of [f.root, path]) {
+            const plan = await checkoutPlanDocuments.open(cwd).byId("legacy-id");
+            equal(plan.path, packagePath);
+            equal(plan.attrs.status, "implemented");
+            equal(plan.body, prepared.plan?.body);
+            deepEqual(plan.attrs.validationCheckpoint, checkpoint);
+        }
+        deepEqual(await fs.readFile(metadataPath), beforePassiveRead);
+        const workflow = (await read(f.identity, "legacy-id")).metadata.workflow;
+        equal(workflow?.legacyContinuation?.attemptId, "legacy-attempt");
+        equal(workflow?.legacyContinuation?.controllerTransferred, true);
+        equal(workflow?.attempt, undefined);
+        equal(workflow?.legacySettlement, undefined);
+        deepEqual((await inspectWorktreeRegistry(f.root)).entries, original);
     } finally {
         await f.cleanup();
     }

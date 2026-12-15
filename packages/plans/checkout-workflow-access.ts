@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
-import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { projects, type ProjectId } from "@runwield/projects";
+import { readPublicationRegistryEntry } from "@runwield/project-runtime/publication-registry";
+import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
 import { isPlanId } from "@runwield/plan-storage-format";
 import { loadPlanStrict } from "./checkout-plan-read.ts";
 import { inspectLocalHomeStore, readLocalHomeStore } from "./local-plan-owner.ts";
@@ -24,6 +25,7 @@ import {
     type PackageWorkflowSelection,
 } from "./project-workflow-scope.ts";
 import { packageWorkflowLocks, selectedPackage } from "./lifecycle-metadata.ts";
+import { assertImportedPublicationAttempt, readImportedAttempt } from "./imported-publication.ts";
 import { planPublicationRecovery } from "./publication-recovery.ts";
 import type { PackageWorkflowInput } from "./store.ts";
 
@@ -50,7 +52,7 @@ function capturePlanAccess(): PlanAccess | undefined {
     return selection ? retainLocalPlanAccess(selection) : undefined;
 }
 
-/** Whether the admitted source uses canonical package publication rather than retained checkout documents. */
+/** Whether a versioned Plan package is selected. */
 function hasCanonicalPlanAccess(): boolean {
     return Boolean(capturePlanAccess());
 }
@@ -110,7 +112,31 @@ async function withPlanAccess<T>(
     planName?: string,
 ): Promise<T> {
     const selection = await resolveSavedPlanAccess(cwd, access, planName);
-    return await withPackageWorkflow(cwd, selection, run, planName);
+    const { runSelected } = await preparePackageWorkflow(cwd, selection, planName);
+    return await runSelected(run);
+}
+
+/** Enter execution only after resolving the saved Plan. */
+async function withPlanExecution<T>(cwd: string, name: string, run: () => Promise<T>, planId?: string): Promise<T> {
+    const current = currentPackageSelection();
+    const selection = await selectLocalPlanWorkflow(
+        cwd,
+        planId ?? current?.planId ?? name,
+        Boolean(planId ?? current?.planId),
+    );
+    if (!selection) return await readLocalHomeStore(cwd, run, run);
+    if (current?.planId === selection.planId && samePackageWorkflowOwner(current.identity, selection.identity)) {
+        const plan = await readPlanPackage(selection.identity, { planId: selection.planId });
+        if (plan.kind !== "loaded") throw new Error(plan.message);
+        if (
+            !plan.metadata.references.legacyImport ||
+            plan.metadata.workflow?.legacySettlement ||
+            plan.metadata.workflow?.attempt
+        )
+            return await run();
+        return await withPackageWorkflow(cwd, { ...current, expectedRevision: plan.metadata.revision }, run, name);
+    }
+    return await withPackageWorkflow(cwd, selection, run, name);
 }
 
 async function resumePlanAttempt<T>(
@@ -206,7 +232,31 @@ async function withRecordedPlanAttempt<T>(
 ): Promise<T> {
     const current = await readPlanPackage(selection.identity, { planId: selection.planId });
     if (current.kind !== "loaded") throw new Error(current.message);
-    if (current.metadata.workflow?.attempt?.attemptId !== attemptId)
+    const native = current.metadata.workflow?.attempt;
+    if (!native) {
+        const reference = current.metadata.references.legacyImport;
+        const planId = current.metadata.planId;
+        if (!reference || current.metadata.workflow?.legacySettlement || !isPlanId(planId))
+            throw new PlanAccessMismatchError("Recorded Plan execution attempt binding changed.");
+        const evidence = await readPlanImportEvidence(selection.identity, reference, planId);
+        if (
+            evidence.repositoryId !== selection.identity.repositoryId ||
+            !evidence.attempts.some(
+                (entry) =>
+                    entry.planId === planId &&
+                    entry.id === attemptId &&
+                    !["abandoned", "validated"].includes(entry.status),
+            )
+        )
+            throw new PlanAccessMismatchError("Recorded Plan execution attempt binding changed.");
+        return await withPackageWorkflow(
+            cwd,
+            { ...selection, expectedRevision: current.metadata.revision },
+            run,
+            planName,
+        );
+    }
+    if (native.attemptId !== attemptId)
         throw new PlanAccessMismatchError("Recorded Plan execution attempt binding changed.");
     return await withPackageWorkflow(
         cwd,
@@ -234,26 +284,27 @@ async function withLocalPlanWorkflow<T>(cwd: string, name: string, run: () => Pr
         (planId === undefined || current.expectedName === name)
     )
         return await run();
-    return selection
-        ? await withPackageWorkflow(cwd, selection, run, planId === undefined ? undefined : name)
-        : await readLocalHomeStore(cwd, run, run);
+    if (!selection) return await readLocalHomeStore(cwd, run, run);
+    const { runSelected } = await preparePackageWorkflow(cwd, selection, planId === undefined ? undefined : name);
+    return await runSelected(run);
 }
 
 /** Resume a missing retained checkout only through the imported attempt's recorded owner. */
 async function continueMissingPlanExecution(
     cwd: string,
-    reference: string,
-    run: () => Promise<void>,
+    planId: string,
+    confirm: (attempt: WorktreeRegistryEntry) => Promise<boolean>,
 ): Promise<boolean> {
     const owner = inspectLocalHomeStore(cwd);
     if (owner.kind !== "local") return false;
-    const selection = await selectLocalPlanWorkflow(cwd, reference);
-    const plan = await readPlanPackage(owner.identity, { planId: selection!.planId });
+    const selection = await selectLocalPlanWorkflow(cwd, planId, true);
+    if (!selection) return false;
+    const plan = await readPlanPackage(owner.identity, { planId: selection.planId });
     if (plan.kind !== "loaded") throw new Error(plan.message);
     return await planPublicationRecovery.withMissingImportedExecution(
         projects.home.requireCheckout(owner.identity),
         plan,
-        run,
+        confirm,
     );
 }
 
@@ -283,16 +334,57 @@ function capturePlanReadContext({ preserveSelection = true } = {}) {
             );
         const selected = await readPlanPackage(inspected.identity, { planId: admitted.planId });
         if (selected.kind !== "loaded") throw new Error(selected.message);
-        return await withPackageWorkflow(
-            cwd,
-            {
-                ...admitted,
-                identity: inspected.identity,
-                expectedRevision: selected.metadata.revision,
-            },
-            run,
-        );
+        const { runSelected } = await preparePackageWorkflow(cwd, {
+            ...admitted,
+            identity: inspected.identity,
+            expectedRevision: selected.metadata.revision,
+        });
+        return await runSelected(run);
     };
+}
+
+/** Return the admitted original attempt to execution consumers, never to document readers. */
+async function readImportedExecutionAttempt(planName: string) {
+    const selection = currentPackageSelection();
+    if (!selection || projects.home.isOwner(selection.identity)) return null;
+    const plan = await selectedPackage(planName);
+    if (!plan.metadata.workflow?.legacyContinuation?.controllerTransferred) return null;
+    return await readImportedAttempt(selection.identity, plan);
+}
+
+async function readRecoveryAttempt(projectRoot: string, planId: string | undefined) {
+    const store = inspectLocalHomeStore(projectRoot);
+    if (store.kind === "retained-checkout") return undefined;
+    if (store.kind !== "local") return null;
+    if (!planId) return null;
+    const owner = store.identity;
+    const saved = await readPlanPackage(owner, { planId });
+    if (saved.kind !== "loaded") throw new Error(saved.message);
+    const workflow = saved.metadata.workflow;
+    if (workflow?.attempt) {
+        if (workflow.attempt.executionMode === "non_git_in_place") return null;
+        if (workflow.attempt.repositoryId !== owner.repositoryId)
+            throw new Error("Recovery requires the recorded execution repository.");
+        return await projectPlanFiles.forOwner(owner).observeAttempt(saved, workflow.attempt);
+    }
+    if (projects.home.isOwner(owner)) return null;
+    const settlement = workflow?.legacySettlement;
+    const delivery = workflow?.delivery?.source;
+    const cleanupAttempt =
+        settlement?.outcome === "published"
+            ? settlement.attemptId
+            : delivery?.repositoryId === owner.repositoryId
+              ? delivery.attemptId
+              : undefined;
+    if (cleanupAttempt) {
+        const entry = await readPublicationRegistryEntry(owner.checkoutRoot, cleanupAttempt);
+        if (!entry) return null;
+        if (entry.planId !== planId) throw new Error("The publication attempt belongs to a different Plan.");
+        if (settlement?.outcome === "published")
+            await assertImportedPublicationAttempt(owner, saved, cleanupAttempt, true);
+        return entry;
+    }
+    return await readImportedAttempt(owner, saved);
 }
 
 /** Read the reservation without entering the workflow, creating locks, or recovering attempts. */
@@ -301,13 +393,16 @@ async function readPlanExecutionAttemptId(cwd: string, planId: string): Promise<
     if (store.kind !== "local") return undefined;
     const plan = await readPlanPackage(store.identity, { planId });
     if (plan.kind !== "loaded") throw new Error(plan.message);
-    return plan.metadata.workflow?.attempt?.attemptId;
+    return (
+        plan.metadata.workflow?.attempt?.attemptId ??
+        (!plan.metadata.workflow?.legacySettlement ? plan.metadata.workflow?.legacyContinuation?.attemptId : undefined)
+    );
 }
 
 export interface PlanExecutionContext {
     packageSelection: PlanAccess;
     packageAttemptId: string;
-    packageInput: PackageWorkflowInput;
+    packageInput?: PackageWorkflowInput;
 }
 
 /** Capture a reserved attempt as one coherent continuation value. */
@@ -317,13 +412,39 @@ async function capturePlanExecutionContext(planName: string): Promise<PlanExecut
     return await packageWorkflowLocks([planName], async () => {
         const plan = await selectedPackage(planName);
         const attempt = plan.metadata.workflow?.attempt;
-        if (!attempt) throw new Error("Execution attempt has not been reserved.");
+        const legacy = plan.metadata.workflow?.legacySettlement
+            ? undefined
+            : plan.metadata.workflow?.legacyContinuation?.attemptId;
+        const attemptId = attempt?.attemptId ?? legacy;
+        if (!attemptId) throw new Error("Execution attempt has not been reserved.");
         return {
             packageSelection: retainLocalPlanAccess({ ...selection, expectedRevision: plan.metadata.revision }),
-            packageAttemptId: attempt.attemptId,
-            packageInput: structuredClone(attempt.input),
+            packageAttemptId: attemptId,
+            ...(attempt && { packageInput: structuredClone(attempt.input) }),
         };
     });
+}
+
+/** Open immutable execution input under its saved Plan owner without preparing code. */
+async function withSavedExecutionInput<T>(
+    cwd: string,
+    access: PlanAccess,
+    attemptId: string,
+    run: () => Promise<T>,
+    planName: string,
+): Promise<T> {
+    const selection = await resolveSavedPlanAccess(cwd, access, planName, attemptId);
+    const plan = await readPlanPackage(selection.identity, { planId: selection.planId });
+    if (plan.kind !== "loaded") throw new Error(plan.message);
+    if (plan.metadata.workflow?.attempt?.attemptId !== attemptId)
+        throw new PlanAccessMismatchError("Saved execution has no matching frozen input.");
+    const { runSelected } = await preparePackageWorkflow(
+        cwd,
+        { ...selection, expectedRevision: plan.metadata.revision },
+        planName,
+        attemptId,
+    );
+    return await runSelected(run);
 }
 
 /** Read an admitted document without refreshing its revision or entering execution. */
@@ -371,7 +492,6 @@ async function readRetainedInPlaceDocument(
 
 export interface PlanDocumentTarget {
     path: string;
-    missingExecutionCheckout?: boolean;
 }
 
 /** Discover the selected document directory before the host asks to enter it. */
@@ -386,25 +506,10 @@ async function discoverDocumentRoot(projectRoot: string, planArg: string): Promi
                 entry.metadata.planId === planArg ||
                 resolve(entry.path, "context.md") === resolve(projectRoot, planArg),
         );
-        if (!known && planArg.endsWith(".md")) return { path: dirname(resolve(projectRoot, planArg)) };
-        const selection = currentPackageSelection() || (await selectLocalPlanWorkflow(projectRoot, planArg));
-        const plan = await readPlanPackage(store.identity, { planId: selection!.planId });
-        if (plan.kind !== "loaded") throw new Error(plan.message);
-        const reference = plan.metadata.references.legacyImport;
-        if (reference && !plan.metadata.workflow?.legacySettlement) {
-            const retained = await readPlanImportEvidence(store.identity, reference);
-            const unfinished = retained.attempts.filter((entry) => !["validated", "abandoned"].includes(entry.status));
-            if (unfinished.length > 1) throw new Error("Imported execution ownership is ambiguous.");
-            const prior = unfinished[0] || retained.attempts.at(-1);
-            if (prior)
-                return {
-                    path: prior.path,
-                    missingExecutionCheckout: !(await executionWorktreePathExists(prior.path)),
-                };
-        }
+        if (known) return { path: known.path };
+        if (planArg.endsWith(".md")) return { path: dirname(resolve(projectRoot, planArg)) };
         return { path: projectRoot };
     }
-    if (currentPackageSelection()) return { path: projectRoot };
     return undefined;
 }
 
@@ -428,14 +533,18 @@ export const checkoutPlanAccess = {
     selectsPlan,
     controllerRoot,
     withWorkflow: withLocalPlanWorkflow,
+    withExecution: withPlanExecution,
     requiresWorkflow: requiresPlanWorkflow,
     captureExecutionContext: capturePlanExecutionContext,
     readExecutionAttemptId: readPlanExecutionAttemptId,
+    readRecoveryAttempt,
+    readImportedExecutionAttempt,
     resumeAttempt: resumePlanAttempt,
     continueMissingExecution: continueMissingPlanExecution,
     withReadScope: withPlanReadScope,
     captureReadContext: capturePlanReadContext,
     readAdmittedDocument,
+    withSavedExecutionInput,
     readRetainedInPlaceDocument,
     discoverDocumentRoot,
 } as const;

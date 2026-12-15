@@ -38,7 +38,7 @@ import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layou
 import { resetPlanExecutionMetadata } from "@runwield/plans/checkout-recovery";
 import type { UiAPI } from "../../../tui/api.ts";
 import type { PlanSessionSurface } from "./plan-session-types.ts";
-import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
+import { assertRecoveryWorktreeBinding, type RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 import type { RecoveryFlowPlan, UnresolvedTransitionRecord } from "./plan-recovery-flow.ts";
 
 export type RecoveryActionOutcome =
@@ -55,6 +55,7 @@ export interface RecoveryActionContext {
     loadedWorktreeId?: string | null;
     worktreeContext: RecoveryWorktreeContext | null;
     unresolvedRecords: UnresolvedTransitionRecord[];
+    observeRecoveryWorktree(): Promise<RecoveryWorktreeContext | null>;
     refreshRecoveryWorktree(): Promise<RecoveryWorktreeContext | null>;
     recordRecoveryResult(action: string, result: string, details?: RecoveryMetricDetails): Promise<void>;
 }
@@ -84,6 +85,7 @@ export async function stopLostRecoveryPlan(context: RecoveryActionContext): Prom
         recover: async ({ beforePlan, registerRollback }) => {
             const id = context.worktreeContext?.id;
             if (id && beforePlan?.attrs.planId) {
+                await assertRecoveryWorktreeBinding(projectRoot, beforePlan.attrs.planId, context.worktreeContext);
                 const retirement = await retireLostCheckout(projectRoot, {
                     id,
                     planId: beforePlan.attrs.planId,
@@ -234,7 +236,7 @@ export async function userVerifyRecoveryPlan(context: RecoveryActionContext): Pr
 }
 
 export async function inspectRecoveryPlan(context: RecoveryActionContext): Promise<RecoveryActionOutcome> {
-    context.worktreeContext = await context.refreshRecoveryWorktree();
+    context.worktreeContext = await context.observeRecoveryWorktree();
     await appendRecoveryReport(context.projectRoot, context.plan, context.uiAPI, context.worktreeContext);
     await context.recordRecoveryResult("inspect", "reported", {
         hasWorktree: hasWorktreeContext(context.worktreeContext),

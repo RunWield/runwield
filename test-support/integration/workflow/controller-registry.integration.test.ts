@@ -211,9 +211,13 @@ test("execution Plan and controller survive stale primary metadata, a fresh read
             });
             assert(process.success, new TextDecoder().decode(process.stderr));
             const fresh = JSON.parse(new TextDecoder().decode(process.stdout));
+            assertEquals(fresh.path, plan.path);
             assertEquals(fresh.status, "implemented");
             assertEquals(fresh.primaryStatus, "ready_for_work");
             assertEquals(fresh.worktreeId, "attempt-demo");
+            assertEquals(fresh.worktreeStatus, "completed");
+            assertEquals(fresh.checkpoint.attemptId, "attempt-demo");
+            assertEquals(fresh.checkpoint.state, "awaiting_repair");
             assertEquals(fresh.checkpoint.repairGeneration, "repair-demo");
             assertEquals(fresh.validationCiAttempts, 2);
             // A document save carrying an old in-memory view cannot reset the controller.

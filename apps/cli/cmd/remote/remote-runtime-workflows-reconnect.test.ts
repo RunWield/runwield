@@ -3,6 +3,8 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
+import { addEntry, pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { openPublication } from "@runwield/workflow/publication-runtime";
 import { appendExecutionWorkflowSnapshot, recordNormalizedWorkflowContext } from "@runwield/session-runtime/transcript";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import { createValidationProgress, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
@@ -12,7 +14,10 @@ import { dirname, join } from "node:path";
 import { kill } from "node:process";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
-import { recordPlanEvent, seedPlanController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import {
+    recordPlanEvent,
+    seedPlanController,
+} from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { git } from "../../../../test-support/integration/workflow/validation-test-helpers.ts";
@@ -231,25 +236,98 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
 
         const resumed = await f.start();
         await resumed.read();
+        const replacement = "replacement-git-attempt";
+        await onExecutionHost(() =>
+            addEntry(f.remoteProject, {
+                id: replacement,
+                planId,
+                planName,
+                path: checkout,
+                branch: replacement,
+                baseBranch: "main",
+                baseRef: targetRef,
+                baseCommit: originalTarget,
+                status: "validated",
+                createdAt: verifiedAt,
+                updatedAt: verifiedAt,
+                publication: {
+                    version: 1,
+                    revision: 1,
+                    phase: "publication_verified",
+                    planId,
+                    planName,
+                    attemptId: replacement,
+                    targetBranch: "main",
+                    executionBranch: replacement,
+                    executionCwd: checkout,
+                    publicationRoot: openPublication(f.remoteProject).attempt(replacement).stagingRoot(),
+                    validatedCommit: target,
+                    targetHeadAtSeal: originalTarget,
+                    artifactCommit: originalTarget,
+                    planPaths: [`docs/plans/${planName}.md`],
+                    targetBaseCommit: originalTarget,
+                    integrationCommit: target,
+                    publicationMode: "remote",
+                    upstreamRemote: "origin",
+                    upstreamBranch: "main",
+                    publishedCommit: target,
+                    verifiedAt,
+                    createdAt: verifiedAt,
+                    updatedAt: verifiedAt,
+                },
+            }),
+        );
         for (const savedAttemptId of [undefined, "unrelated-git-attempt"]) {
-            await writeSavedDeliveryContext(f, id, execution, { ...execution, worktreeId: savedAttemptId });
+            await writeSavedDeliveryContext(f, id, execution, { ...execution, worktreeId: savedAttemptId }, "running");
             const transcript = (await f.control.list(id))[0].contents;
             await resumed.send({ kind: "resume-command", sessionId: id });
             const withoutProof = await resumed.read();
             assertEquals(withoutProof.savedId, id, JSON.stringify(withoutProof));
-            assertEquals(withoutProof.workflowContext?.validationProgress?.outcome, "verified");
+            assertEquals(withoutProof.workflowContext?.status, "verified");
+            assertEquals(withoutProof.workflowContext?.validationProgress?.outcome, "paused");
             assert(withoutProof.activeWorkflow, "An unproven attempt must keep its execution owner");
             assertEquals(withoutProof.activeWorkflow.worktreeId, savedAttemptId);
             assertEquals(withoutProof.activeWorkflow.triageMeta.planId, execution.triageMeta.planId);
             assertEquals((await f.control.list(id))[0].contents, transcript);
             assertEquals(await git(upstream, ["rev-parse", targetRef]), target);
         }
+        const replacementExecution = { ...execution, worktreeId: replacement };
+        await writeSavedDeliveryContext(f, id, replacementExecution, replacementExecution, "running");
+        const registeredTranscript = (await f.control.list(id))[0].contents;
+        await resumed.send({ kind: "resume-command", sessionId: id });
+        const registered = await resumed.read();
+        assertEquals(registered.savedId, id, JSON.stringify(registered));
+        assertEquals(registered.workflowContext?.validationProgress?.outcome, "verified");
+        assertEquals(registered.activeWorkflow?.worktreeId, replacement);
+        assertEquals((await f.control.list(id))[0].contents, registeredTranscript);
+        // A saved verified phase is historical. Rewinding the isolated target removes current proof.
+        await git(upstream, ["update-ref", targetRef, originalTarget, target]);
+        try {
+            await resumed.send({ kind: "resume-command", sessionId: id });
+            const rewound = await resumed.read();
+            assertEquals(rewound.savedId, id, JSON.stringify(rewound));
+            assertEquals(rewound.workflowContext?.validationProgress?.outcome, "paused");
+            assertEquals(rewound.activeWorkflow?.worktreeId, replacement);
+            assertEquals((await f.control.list(id))[0].contents, registeredTranscript);
+        } finally {
+            await git(upstream, ["update-ref", targetRef, target, originalTarget]);
+        }
+        await onExecutionHost(() => pruneEntry(f.remoteProject, replacement));
 
-        await writeSavedDeliveryContext(f, id, execution, execution);
+        await writeSavedDeliveryContext(f, id, execution, execution, null);
+        const legacyTranscript = (await f.control.list(id))[0].contents;
+        await resumed.send({ kind: "resume-command", sessionId: id });
+        const legacy = await resumed.read();
+        assertEquals(legacy.savedId, id, JSON.stringify(legacy));
+        assertEquals(legacy.workflowContext?.status, "verified");
+        assertEquals((await f.control.list(id))[0].contents, legacyTranscript);
+
+        await writeSavedDeliveryContext(f, id, execution, execution, "running");
         const saved = (await f.control.list(id))[0].contents;
         await resumed.send({ kind: "resume-command", sessionId: id });
         const settled = await resumed.read();
         assertEquals(settled.savedId, id, JSON.stringify(settled));
+        assertEquals(settled.workflowContext?.validationProgress?.outcome, "verified");
         assertEquals(settled.activeWorkflow, null, JSON.stringify(settled));
         assertEquals((await f.control.list(id))[0].contents, saved);
 
@@ -540,6 +618,7 @@ async function writeSavedDeliveryContext(
     sessionId: string,
     published: ActiveExecutionWorkflow | null,
     active: ActiveExecutionWorkflow | null,
+    outcome: "running" | "verified" | null = "verified",
 ) {
     const operation = await fixture.control.begin(sessionId);
     const owner = getRemoteSessionOwner(operation);
@@ -555,8 +634,10 @@ async function writeSavedDeliveryContext(
         recordNormalizedWorkflowContext(manager, {
             planId: published.triageMeta.planId,
             planName: published.planName,
-            status: "verified",
-            validationProgress: createValidationProgress({ outcome: "verified", stage: "terminal" }),
+            status: outcome === "verified" ? "verified" : "implemented",
+            validationProgress: outcome
+                ? createValidationProgress({ outcome, stage: outcome === "verified" ? "terminal" : "merge" })
+                : undefined,
         });
     }
     appendExecutionWorkflowSnapshot(manager, active);

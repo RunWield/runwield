@@ -34,8 +34,8 @@ erDiagram
 - **Identity:** `Project`, `Session`, `Plan`, `Work Record`, and `Ticket Reference` are durable user- or project-facing
   entities. A `Plan` also carries a durable `planId`; an Epic is a `PROJECT` Plan, and a child `PLANNED_CHANGE` Plan
   points to its Epic through `parentPlan`.
-- **Ownership:** The repository owns Plans, PRDs, ADRs, Work Records, and source code. Workspace registers Projects and
-  projects artifacts into browser surfaces, but Workspace labels and cards are not authoritative project knowledge.
+- **Ownership:** The personal Project store owns Plans and Work Records. The repository owns its PRDs, ADRs, and
+  code. Workspace registers Projects and displays these artifacts without owning them.
 - **Lifecycle:** Plans participate in Plan Lifecycle. PRDs, ADRs, Work Records, Memories, and Ticket References inform
   planning and navigation but do not participate in Plan Lifecycle. Mnemoteca stores project and global Memories locally.
 - **Work Record cardinality:** A `Plan` accumulates zero or more `Work Records` over its lifetime, which is why this
@@ -122,8 +122,8 @@ erDiagram
 - **Identity:** An Execution Worktree has local filesystem, branch, baseline, and registry identity, but the Plan
   remains the durable workflow identity. A Publication Candidate is the exact locally validated revision intended for
   delivery.
-- **Ownership:** The Plan file owns recovery pointers in front matter. The worktree registry owns local operational
-  records under a lock. Git owns branches, commits, merges, and target-ref proof.
+- **Ownership:** The Plan package holds lifecycle facts and execution references. The original registry owns checkout
+  and attempt facts. Git supplies branch, commit, merge, and delivery proof.
 - **Lifecycle:** Mechanical Validation is the no-Plan `QUICK_FIX` path. Workflow Validation is the Plan path and can use
   semantic review, repair loops, optional human code review, and delivery.
 - **Source-of-truth caveats:** `Review Issue Ledger`, Review Issues, Review Advisories, validation command output, and
@@ -134,7 +134,7 @@ erDiagram
 
 | Entity or concept          | Stable identity                           | Source of truth or storage                                       | Lifecycle authority                              | Projection/cache notes                                                               |
 | -------------------------- | ----------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Workspace                  | Workspace registration record             | Workspace state outside repo-local Plan truth                    | Workspace application                            | Browser surfaces project repository artifacts; not canonical for Plans or code.      |
+| Workspace                  | Workspace registration record             | Workspace state separate from Core artifacts                     | Workspace application                            | Displays store Plans and Work Records and repository artifacts.                      |
 | Project                    | Trusted repository or directory path      | User registration plus repository/directory                      | User and Workspace registration                  | Adapter project labels are projections.                                              |
 | Session                    | Durable user-facing Session thread        | `~/.wld/sessions/<encoded-project-root>/` transcript storage     | SessionRuntime and Pi SessionManager             | Runtime and ACP IDs are scoped handles, not canonical project artifact IDs.          |
 | Session Transcript         | Pi Session Manager ID and ordered entries | `~/.wld/sessions/`                                               | Pi SessionManager guarded by RunWield load rules | Private history; not Work Record or shared project memory.                           |
@@ -146,11 +146,11 @@ erDiagram
 | User Request               | Submitted natural-language request        | Session transcript                                               | Active Session/Router turn                       | May materialize into a Plan, operation, answer, or no-plan quick fix.                |
 | Triage Report              | Current-turn structured Router result     | Session transcript/tool result and workflow context marker       | Router and Agent Handler                         | Classification snapshot; later artifacts carry durable state.                        |
 | Routing Intent             | Canonical enum value                      | Triage Report and Plan front matter when materialized            | Router/workflow normalization                    | Selects the workflow and responsible Agent.                                          |
-| Plan                       | `docs/plans/**/*.md` path and `planId`    | Repository Markdown with YAML Front Matter                       | Plan store and Plan Lifecycle                    | Workspace Plan Board cards are projections over Plan files.                          |
-| Epic                       | PROJECT Plan identity                     | Repository Plan Markdown                                         | Plan Lifecycle and Slicer                        | Container for decomposition; not directly executed.                                  |
-| Child PLANNED_CHANGE Plan  | Child Plan identity plus `parentPlan`     | Repository Plan Markdown                                         | Plan Lifecycle                                   | Executes and validates independently from its Epic.                                  |
-| Plan Status                | `status` front matter                     | Plan Markdown                                                    | Plan Lifecycle                                   | Board movement must record lifecycle events, not edit status directly.               |
-| Plan Event                 | Named lifecycle fact                      | Plan write path/front matter history where represented           | Plan Lifecycle callers                           | Events drive status; Workflow Decisions do not.                                      |
+| Plan                       | `planId` in the admitted Project          | Personal package: editable Markdown and `plan.wld.json`          | Plan Store and Plan Lifecycle                    | Imported and new Plans use the same live package.                                    |
+| Epic                       | PROJECT Plan ID                           | Personal Plan package                                            | Plan Lifecycle and Slicer                        | Container for decomposition; not directly executed.                                  |
+| Child PLANNED_CHANGE Plan  | Child and parent Plan IDs                 | Personal Plan package                                            | Plan Lifecycle                                   | Executes and validates independently from its Epic.                                  |
+| Plan Status                | Saved status field                        | Package metadata                                                 | Plan Lifecycle                                   | Board moves use named events.                                                        |
+| Plan Event                 | Named lifecycle fact                      | Package event and metadata writes                                | Plan Lifecycle callers                           | Events drive status.                                                                 |
 | Plan Workflow Lease        | Project and Plan claim                    | Durable workflow coordination storage where implemented          | Workflow coordination layer                      | Distinct from Session Control and worktree registry locks.                           |
 | Feedback and Revision      | Review-loop occurrence                    | Plan review interaction/transcript and rewritten Plan            | Plannotator plus Planner/Architect               | Feedback drives revisions; final Plan remains canonical.                             |
 | Readiness Gate             | Approval-to-ready lifecycle step          | Plan Lifecycle transition evidence                               | Plan Lifecycle                                   | `PLANNED_CHANGE` reaches Ready For Work; PROJECT reaches Ready For Decomposition.    |

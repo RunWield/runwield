@@ -18,7 +18,7 @@ import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.
 import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { getHomeDir } from "@runwield/resources/home";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { createGitPort } from "@runwield/project-runtime/git-port";
 import { createValidationProgress } from "@runwield/workflow/state";
@@ -107,7 +107,7 @@ for (const targetChoice of [
             if (targetChoice === "changed-after-opt-out") {
                 await checkoutEpicDecomposition.materializeDrafts(root, "epic-a", [descriptor]);
             }
-            const opened = await resolvePlanWithPrimaryRecovery(root, name);
+            const opened = await resolveSavedPlan(root, name);
             assert(opened.plan);
             assertEquals(opened.plan.attrs.targetBranch, usesDefault ? undefined : targetBranch);
             assertEquals(opened.plan.attrs.inheritEpicTargetBranch, false);

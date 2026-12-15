@@ -536,7 +536,7 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
     });
 }
 
-test("remote reconnect reconciles confirmed legacy completion from remote Plan evidence without rewriting it", async () => {
+test("legacy remote reconnect does not infer completion from Plan status alone", async () => {
     await withRetainedRemoteRuntimeFixture(async (f) => {
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved history.")));
         const client = await f.start();
@@ -557,7 +557,7 @@ test("remote reconnect reconciles confirmed legacy completion from remote Plan e
         await resumed.send({ kind: "load", sessionId: ready.savedId });
         const loaded = await resumed.read();
         assertEquals(loaded.ok, true, loaded.error);
-        assertEquals(loaded.workflowContext?.status, "verified");
+        assertEquals(loaded.workflowContext?.status, "implemented");
         assertEquals((await f.control.list(ready.savedId))[0].contents, before);
         assertEquals(f.modelRequests.length, 1);
         await resumed.close();

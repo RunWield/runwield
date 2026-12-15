@@ -35,15 +35,42 @@ export interface RecordedWorktreeReattachment {
     token: string;
     sourceCommit: string;
     sourceRef: string;
-    sourceKind: ReattachWorktree["sourceKind"];
+    sourceKind: ReattachWorktree["sourceKind"] | "attempt";
     checkoutId?: string;
 }
+
+type WorktreeReattachmentRequest =
+    | ReattachWorktree
+    | (Omit<ReattachWorktree, "sourceKind"> & {
+          sourceKind: "attempt";
+          expected: WorktreeRegistryEntry;
+      });
 
 const executionStatuses = new Set(["in_progress", "failed", "implemented", "validated_ci", "reviewed", "validated"]);
 const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 /** The retained host found the rescue source; Runtime verifies it and owns the reattachment. */
 export async function recoverDetachedCheckout(checkout: ProjectIdentity, request: ReattachWorktree) {
+    return await reattachCheckout(checkout, request);
+}
+
+/** Recreate only the exact checkout and branch bound to a saved Plan attempt. */
+export async function recoverRecordedCheckout(checkout: ProjectIdentity, expected: WorktreeRegistryEntry) {
+    if (!expected.planId) throw new Error("Reattachment requires a saved Plan ID.");
+    return await reattachCheckout(checkout, {
+        attemptId: expected.id,
+        planId: expected.planId,
+        planName: expected.planName,
+        path: expected.path,
+        branch: expected.branch,
+        baseCommit: expected.baseCommit,
+        sourceRef: `refs/heads/${expected.branch}`,
+        sourceKind: "attempt",
+        expected,
+    });
+}
+
+async function reattachCheckout(checkout: ProjectIdentity, request: WorktreeReattachmentRequest) {
     const binding = bindWorktree(checkout, request.attemptId);
     return await binding.mutate(async (root) => {
         let entry = await readBoundEntry(root, binding);
@@ -53,6 +80,12 @@ export async function recoverDetachedCheckout(checkout: ProjectIdentity, request
             entry.path !== request.path ||
             entry.branch !== request.branch ||
             entry.baseCommit !== request.baseCommit ||
+            (request.sourceKind === "attempt" &&
+                (entry.checkoutId !== request.expected.checkoutId ||
+                    entry.baseBranch !== request.expected.baseBranch ||
+                    entry.baseRef !== request.expected.baseRef ||
+                    entry.baseTree !== request.expected.baseTree ||
+                    entry.implementationCommit !== request.expected.implementationCommit)) ||
             entry.creationContext ||
             entry.publication ||
             entry.integration ||
@@ -65,19 +98,20 @@ export async function recoverDetachedCheckout(checkout: ProjectIdentity, request
             const { sourceRef, sourceKind } = request;
             if (!/^refs\/(?:heads|remotes)\//.test(sourceRef))
                 throw new Error("The rescue branch changed before reattachment.");
-            if (sourceKind === "recorded" && sourceRef !== `refs/heads/${entry.branch}`)
+            if (sourceKind !== "rescue" && sourceRef !== `refs/heads/${entry.branch}`)
                 throw new Error("The recovered commit does not belong to the recorded worktree branch.");
             const observedSource = (
                 await git(root, ["rev-parse", "--verify", "--end-of-options", `${sourceRef}^{commit}`])
             ).trimEnd();
             const sourceCommit = request.sourceCommit ?? observedSource;
-            if (observedSource !== sourceCommit || (!request.sourceCommit && sourceKind !== "recorded"))
+            if (observedSource !== sourceCommit || (!request.sourceCommit && sourceKind === "rescue"))
                 throw new Error("The rescue branch changed before reattachment.");
             await verifyRescueSource(root, entry, { sourceCommit, sourceKind });
             entry = (await updateEntry(root, entry.id, {
                 reattachment: { token: crypto.randomUUID(), sourceCommit, sourceRef, sourceKind },
             }))!;
         } else if (
+            (request.sourceKind === "attempt" && entry.reattachment.sourceKind !== "attempt") ||
             (request.sourceCommit && entry.reattachment.sourceCommit !== request.sourceCommit) ||
             (!request.sourceCommit && entry.reattachment.sourceRef !== request.sourceRef)
         ) {
@@ -161,6 +195,19 @@ async function verifyRescueSource(
             .some((part) => !part || part === "." || part === ".." || part.includes("\\") || part.includes("\0"))
     )
         throw new Error("Reattachment requires the saved Plan and Git commit identities.");
+    if (source.sourceKind === "attempt") {
+        const { baseCommit, baseTree, implementationCommit } = entry;
+        if (
+            (baseTree && (await git(root, ["rev-parse", `${baseCommit}^{tree}`])).trimEnd() !== baseTree) ||
+            (await gitResult(root, ["merge-base", "--is-ancestor", baseCommit, source.sourceCommit])).code ||
+            (implementationCommit &&
+                (!commitPattern.test(implementationCommit) ||
+                    (await gitResult(root, ["merge-base", "--is-ancestor", implementationCommit, source.sourceCommit]))
+                        .code))
+        )
+            throw new Error("The recorded branch no longer contains the execution base or implementation commit.");
+        return;
+    }
     const relativePath = `docs/plans/${entry.planName}.md`;
     const mode = await git(root, ["--literal-pathspecs", "ls-tree", source.sourceCommit, "--", relativePath]);
     if (!/^100[0-7]{3} blob /.test(mode))

@@ -53,8 +53,8 @@ The internal import contract extends version-1 metadata with named Sequence, Tic
 closure and archive facts. Original bytes and remaining historical fields are immutable provenance, including retired
 objective-check fields. Typed import references resolve retained controller/checkpoint and repository-attempt evidence;
 they do not create another mutable lifecycle authority. Existing version-1 packages remain valid without these optional
-fields. Explicit internal lifecycle admission rechecks the retained binding before execution. Unfinished imported attempts
-continue through their original legacy owner; retained provenance is never promoted into mutable controller truth.
+fields. Explicit internal lifecycle admission rechecks the retained binding before execution. Unfinished imported attempts keep their original execution owner. The accepted activation below defines the
+controller transfer. Retained provenance does not become mutable controller state.
 
 A batch intent reserves IDs and retains complete selected inputs before any package is visible. The same persistence
 owner stages and publishes every new member under the catalog lock and ordered Plan-ID locks. One persistent batch
@@ -89,22 +89,29 @@ Ordinary local and manual-SSH entry now selects one personal home Project format
 Project-level authority is independent of selected workflow authority: passive catalogs can inspect an empty Project,
 while selected actions still check Plan ID, metadata revision, repository and personal owner. Request boundaries
 reconstruct that authority rather than inheriting another request’s selection. A missing or denied home store cannot
-fall back to checkout documents. Import and recorded legacy-attempt continuation are the only checkout parsing scopes.
+fall back to checkout documents. Every live read and write uses the canonical package, including for an imported
+Plan before, during, and after execution. Saved-Plan loads, planning and review do not look for prose in worktrees or
+Git snapshots. A missing or foreign code checkout cannot block a valid package read or body edit.
 
-Explicit file/folder import preserves source bytes and IDs. New authoring separates Markdown from typed Core-owned
+Explicit file/folder import uses the selected bytes and preserves source provenance and IDs. It does not substitute
+registered or committed documents. Reimport preserves current package edits and names. New authoring separates Markdown from typed Core-owned
 metadata. Archive and restore change package metadata without moving prose into repository history. Independent delivery
 copy settings keep Plans off by default and Work Records on; a repository-folder import may record a one-time Plan-copy
 choice. Settings and overrides stay in their existing checkout locations.
 
-An unfinished imported attempt retains its original execution and validation owner. The existing recovery/publication
-proof must settle it before a durable package settlement releases the old binding. Publication cleanup must complete;
-abandonment must be deliberate. This avoids both duplicate execution and indefinite dependence on the old checkout
-once settlement succeeds. Managed-remote ownership activation is explicitly not accepted by this local cutover.
+An unfinished imported attempt keeps its original execution owner, attempt ID, and checkpoint. Deliberate execution
+preparation verifies the original binding and current controller and publication evidence. It can refuse execution
+without preventing Plan access. New imports initialize validated package controller evidence in the recoverable import
+commit. For existing packages, one recoverable owner transaction transfers the full verified controller under the
+package and original controller and attempt locks. A durable receipt covers even an empty generation. Scalar fields
+and referenced controller fields change together so retries preserve clears. Passive reads do not transfer state.
+Historical import evidence cannot replace current controller state or establish approval or publication.
 
-An ordinary Project body edit can use the same verified original execution owner. The displayed revision binds the
-observed document to its source. The owner rechecks the binding and revision under the original Plan lock before
-replacing the Markdown body. A Git snapshot can supply a passive read while the checkout is missing. The snapshot
-carries a separate revision and has no write target. Checkout recovery remains an explicit workflow operation.
+Proven publication with completed cleanup or deliberate abandonment is still required to settle an imported attempt.
+Settlement changes canonical metadata, uses retained execution inputs, and never copies checkout prose back. Frozen
+inputs describe the version used for the attempt. Optional delivery copies are one-way outputs. This decision keeps
+[managed SSH's existing initiating owner](017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
+and does not accept the broader proposals below.
 
 The preceding implementation history describes the incremental prerequisites. Its internal-only/public-activation
 limits are superseded for local/manual-SSH use by this section. The mounted personal store is described below;
@@ -128,7 +135,7 @@ Historical documents and private execution inputs have separate lifetimes. Autom
 ### Plan persistence boundary
 
 The Plan store is a deep module with a public command/query interface at `@runwield/plans/store`. Its private
-implementation owns source selection, identity checks, lock ordering, revision checks, durable package and retained-copy
+implementation owns package lookup, identity checks, lock ordering, revision checks, durable package and retained-copy
 writes, import continuation, and immutable input capture. Lifecycle policy remains in
 `packages/plans/lifecycle.ts`; the owner applies those rules to locked authoritative data and persists the result.
 This separates policy from storage without creating two writers.

@@ -373,7 +373,7 @@ test("fresh network-denied host turns validate real work without a Session or hi
         );
         assertEquals(reviewed.attrs.humanReviewedAt ?? null, null);
         assertEquals(reviewed.attrs.publicationReceipt ?? null, null);
-        assertEquals(reviewed.attrs.worktreeStatus, "completed");
+        assertEquals((await findById(fixture.root, fixture.id))?.status, "completed");
         assertEquals(
             (await fixture.lifecycle()).filter(
                 (event) =>

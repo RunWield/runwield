@@ -2,7 +2,7 @@ import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-p
 import { StalePlanWriteError } from "@runwield/plans/store";
 import { projects } from "@runwield/projects";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { StaleControllerWriteError } from "@runwield/plans/store-errors";
+import { PlanAccessMismatchError, StaleControllerWriteError } from "@runwield/plans/store-errors";
 import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { validationHostEvidence } from "./validation-host-evidence.ts";
 import {
@@ -160,14 +160,33 @@ function pausedResult(
 /** Reconcile canonical Plan state, claim one owner, run, and durably settle. */
 export async function runValidationAttempt(args: RunValidationAttemptArgs): Promise<WorkflowValidationResult> {
     if (args.runtime.kind === "host") assertHostValidationLive(args.runtime.signal);
-    if (checkoutPlanAccess.requiresWorkflow(args.projectRoot))
-        return await checkoutPlanAccess.withWorkflow(
+    try {
+        return await checkoutPlanAccess.withExecution(
             args.projectRoot,
             args.planName,
-            () => runValidationAttempt(args),
+            () => runSelectedValidationAttempt(args),
             args.expectedPlanId,
         );
-    await checkoutWorkflowPreparation.prepareValidationInput(args.projectRoot, args.planName);
+    } catch (error) {
+        if (!(error instanceof PlanAccessMismatchError)) throw error;
+        await logValidationFailure(error, "validation admission");
+        return operationalFailureResult(args, error);
+    }
+}
+
+async function runSelectedValidationAttempt(args: RunValidationAttemptArgs): Promise<WorkflowValidationResult> {
+    const input = await checkoutWorkflowPreparation.prepareValidationInput(args.projectRoot, args.planName);
+    if (input.kind === "missing") {
+        const recovery = validationRecovery.importedInputMissing();
+        return {
+            kind: "paused",
+            planName: args.planName,
+            projectRoot: args.projectRoot,
+            reason: recovery.message,
+            recovery,
+            retainTaskCompletionClaim: true,
+        };
+    }
     const runtime = args.runtime;
     const liveness: ValidationAttemptLiveness =
         runtime.kind === "host"
@@ -180,6 +199,7 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
         { ...args, projectRoot: projects.checkout.primaryRoot(args.projectRoot) },
         liveness,
         0,
+        input.kind === "frozen" ? input.markdown : undefined,
     );
 }
 
@@ -187,6 +207,7 @@ async function continueValidationAttempt(
     args: RunValidationAttemptArgs,
     liveness: ValidationAttemptLiveness,
     retry: number,
+    frozenImportedPlan: string | undefined,
 ): Promise<WorkflowValidationResult> {
     validationAttempt.assertLive(liveness);
     let claim: ValidationAttemptClaim | undefined;
@@ -232,7 +253,8 @@ async function continueValidationAttempt(
         const engineArgs: ValidationLoopArgs = {
             ...composition,
             planName: args.planName,
-            planContent: claim.planContent,
+            planContent: frozenImportedPlan ?? claim.planContent,
+            frozenImportedPlan,
             triageMeta: claim.triageMeta,
             continuationPhase: claim.checkpoint.nextPhase,
             validationCheckpoint: claim.checkpoint,
@@ -366,7 +388,7 @@ async function continueValidationAttempt(
             retry < 2 &&
             (error instanceof StalePlanWriteError || error instanceof StaleControllerWriteError)
         ) {
-            return await continueValidationAttempt(args, liveness, retry + 1);
+            return await continueValidationAttempt(args, liveness, retry + 1, frozenImportedPlan);
         }
         return result;
     }

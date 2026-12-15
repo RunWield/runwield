@@ -1,13 +1,13 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
+import { importCanonicalPlanFixture, withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import { test } from "node:test";
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
 import { getPlanRevisionForText } from "@runwield/plans/format";
 
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { executePlanAction } from "@runwield/workflow/plan-actions";
@@ -96,18 +96,20 @@ test("lifecycle action prepares before checking revisions, then preserves the bo
 });
 
 for (const argument of ["demo", planId]) {
-    test(`selected load prepares legacy runtime and controller without a preceding catalog (${argument})`, async () => {
-        const root = await fixture.checkout();
+    test(`saved load leaves controller and runtime evidence untouched (${argument})`, async () => {
+        const root = await realpath(await fixture.checkout());
         try {
-            await withRetainedPlanFixture(root, async () => {
-                await seedLegacyRuntime(root);
-                const selected = await resolvePlanWithPrimaryRecovery(root, argument);
-                strictEqual(selected.plan.attrs.executionReport, "Original workflow evidence");
-                strictEqual(selected.plan.readAvailability?.kind, "ready");
-                strictEqual(selected.plan.body, body);
-                strictEqual(selected.plan.attrs.createdAt, "2020-01-01T00:00:00.000Z");
-                strictEqual(await readFile(join(root, "docs/plans/demo.md"), "utf8"), markdown);
-            });
+            const path = join(root, "docs/plans/demo.md");
+            strictEqual((await importCanonicalPlanFixture(root, path)).kind, "committed");
+            await seedLegacyRuntime(root);
+            const directory = join(getRunWieldRuntimeDir(root), "debug");
+            await rm(path);
+            const selected = await resolveSavedPlan(root, argument);
+            strictEqual(selected.plan.attrs.planId, planId);
+            strictEqual(selected.plan.body, body);
+            strictEqual(selected.plan.attrs.createdAt, "2020-01-01T00:00:00.000Z");
+            strictEqual(await readFile(join(directory, "legacy.txt"), "utf8"), "Retain legacy evidence\n");
+            await rejects(stat(path), { code: "ENOENT" });
         } finally {
             await rm(root, { recursive: true, force: true });
         }

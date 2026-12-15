@@ -17,6 +17,7 @@ import { checkoutPlanPublication } from "./checkout-publication.ts";
 import { prepareWorktreeRegistry } from "./checkout-worktree-registry.ts";
 import { isAdmittedSequenceExecutionInput } from "./sequence-review.ts";
 import type { FrozenPlanExecutionDocuments, PlanExecutionReservation } from "./execution.ts";
+import { readImportedExecutionPlan, type ImportedValidationInput } from "./imported-publication.ts";
 import { isProjectPlan, isSequencePlan, mergeFrontMatterText, parsePlanFrontMatter } from "./format.ts";
 import {
     loadPackageWorkflowPlan,
@@ -209,7 +210,11 @@ async function releaseSettledPackageAttempt(planName: string): Promise<void> {
         const plan = await selectedPackage(planName);
         const binding = plan.metadata.workflow?.attempt;
         const entry = await projectPlanFiles.forOwner(currentPackageProject()!).observeAttempt(plan, binding);
-        if (entry?.status === "abandoned") await updatePackageWorkflowMetadata(planName, {});
+        if (entry?.status === "abandoned")
+            await updatePackageWorkflowMetadata(planName, {}, undefined, {
+                ...plan.metadata.workflow,
+                attempt: undefined,
+            });
     });
 }
 
@@ -236,6 +241,10 @@ async function reservePlanExecution(planName: string, request: PlanExecutionRese
         )
             throw new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
         const plan = await selectedPackage(planName);
+        if (plan.metadata.workflow?.legacyContinuation?.attemptId && !plan.metadata.workflow.legacySettlement)
+            throw new Error(
+                "Continue the imported execution in its recorded attempt; a new execution cannot replace it.",
+            );
         const attemptId =
             plan.metadata.workflow?.attempt?.attemptId ||
             request.suggestedAttemptId ||
@@ -251,8 +260,14 @@ async function readFrozenPlanExecutionDocuments(
 ): Promise<FrozenPlanExecutionDocuments | undefined> {
     const selection = currentPackageSelection();
     if (!selection) return undefined;
-    if (!input) throw new Error("Execution retained input is missing.");
     const selected = await selectedPackage(planName);
+    if (
+        !input &&
+        selected.metadata.workflow?.legacyContinuation?.attemptId &&
+        !selected.metadata.workflow.legacySettlement
+    )
+        throw new Error("The imported attempt has no retained execution document for this action.");
+    if (!input) throw new Error("Execution retained input is missing.");
     const reserved = selected.metadata.workflow?.attempt?.input;
     if (!reserved || JSON.stringify(reserved) !== JSON.stringify(input))
         throw new Error("Execution retained input does not match the recorded attempt.");
@@ -352,10 +367,21 @@ async function withPlanExecutionAdmission<T>(cwd: string, planName: string, run:
     );
 }
 
-async function preparePlanValidationInput(cwd: string, planName: string): Promise<void> {
+async function readImportedValidationInput(planName: string): Promise<ImportedValidationInput> {
     const selection = currentPackageSelection();
-    if (!selection) return;
-    await packageWorkflowLocks([planName], async () => {
+    if (!selection) return { kind: "other" };
+    const plan = await selectedPackage(planName);
+    const workflow = plan.metadata.workflow;
+    if (workflow?.attempt || workflow?.legacySettlement || !plan.metadata.references.legacyImport)
+        return { kind: "other" };
+    if (projects.home.isOwner(selection.identity)) return { kind: "missing" };
+    return await readImportedExecutionPlan(selection.identity, plan);
+}
+
+async function preparePlanValidationInput(cwd: string, planName: string): Promise<ImportedValidationInput> {
+    const selection = currentPackageSelection();
+    if (!selection) return { kind: "other" };
+    return await packageWorkflowLocks([planName], async () => {
         const plan = await selectedPackage(planName);
         const binding = plan.metadata.workflow?.attempt;
         if (binding && binding.repositoryRoot !== (await realpath(projects.checkout.primaryRoot(cwd))))
@@ -366,6 +392,7 @@ async function preparePlanValidationInput(cwd: string, planName: string): Promis
             !(await checkoutPlanPublication.recoverRecordingPreparation(planName))
         )
             await projectPlanFiles.forOwner(selection.identity).assertReviewInput(planName, selection, binding.input);
+        return await readImportedValidationInput(planName);
     });
 }
 
@@ -428,6 +455,8 @@ export const checkoutWorkflowPreparation = {
     reserveExecution: reservePlanExecution,
     /** Read the recorded attempt's frozen documents. Returns undefined for retained checkout execution. */
     readFrozenExecutionDocuments: readFrozenPlanExecutionDocuments,
+    /** Read the original imported review input without changing checkpoint state. */
+    readImportedValidationInput,
     /** Check the recorded attempt and recover interrupted recording preparation before validation. */
     prepareValidationInput: preparePlanValidationInput,
 } as const;

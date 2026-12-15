@@ -23,7 +23,7 @@ import { formatCommitHeadsUp } from "@runwield/session-runtime/plan-execution";
 import { buildPlanSummary } from "@runwield/workflow/plan-summary";
 import { formatEpicProgressSummary } from "./plan-epic-children.ts";
 import { confirmWorktreeAction, hasWorktreeContext } from "./plan-recovery-worktree.ts";
-import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
+import { assertRecoveryWorktreeBinding, resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { cleanupConfirmedCheckoutWorktree, settleDiscardedRecoveryAttempt } from "./plan-recovery-discard.ts";
 import { inspectCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 import { detachPlanExecution } from "@runwield/plans/checkout-recovery";
@@ -436,6 +436,8 @@ export async function resetHeldPlanToDraft({ projectRoot, plan, uiAPI }: ResetHe
                     ...cleanup,
                 });
             }
+            if (action === "reset_keep" && worktreeContext)
+                await assertRecoveryWorktreeBinding(projectRoot, plan.attrs.planId, worktreeContext);
             await settleDiscardedRecoveryAttempt(
                 projectRoot,
                 plan.planName,

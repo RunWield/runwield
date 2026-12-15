@@ -57,7 +57,15 @@ const observedRename = (from: fs.PathLike, to: fs.PathLike) => {
             request.acceptedIndividualReview?.submission.operationId
     )
         exit("dispatched-before-review-settlement");
+    const transferBoundary =
+        request.boundary === "before-controller-transfer" || request.boundary === "after-controller-transfer";
+    const publishesTransfer =
+        transferBoundary &&
+        String(to).endsWith("/plan.wld.json") &&
+        JSON.parse(fs.readFileSync(from, "utf8")).workflow?.legacyContinuation?.controllerTransferred;
+    if (publishesTransfer) exit("before-controller-transfer");
     originalRename(from, to);
+    if (publishesTransfer) exit("after-controller-transfer");
     const path = String(to);
     if (request.acceptedIndividualReview?.retained) {
         const planPath = join(request.identity.checkoutRoot, "docs/plans/one.md");
@@ -189,12 +197,23 @@ let pausedImport = false;
 async function waitForBarrier() {
     if (request.barrier) while (!fs.existsSync(request.barrier)) await new Promise((resolve) => setTimeout(resolve, 5));
 }
+function observeCheckoutDocumentLookup(path: string) {
+    if (path.replaceAll("\\", "/").includes("/docs/plans")) exit("checkout-document-lookup");
+}
+const originalLstat = promises.lstat;
+Object.defineProperty(promises, "lstat", {
+    value: (...args: Parameters<typeof promises.lstat>) => {
+        observeCheckoutDocumentLookup(String(args[0]));
+        return originalLstat(...args);
+    },
+});
 const originalReadFile = promises.readFile;
 let changedEvidence = false;
 Object.defineProperty(promises, "readFile", {
     value: async (...args: Parameters<typeof promises.readFile>) => {
-        const result = await originalReadFile(...args);
         const source = String(args[0]);
+        observeCheckoutDocumentLookup(source);
+        const result = await originalReadFile(...args);
         if (source.startsWith(plansDirectory + sep) && basename(source) === "context.md") {
             if (observeImportReader && readsWorkflowLocation && catalogReadAttempts && !firstCatalogReadHeld)
                 throw new Error("Workflow location read Plan bytes outside its catalog snapshot.");
@@ -316,8 +335,14 @@ Object.defineProperty(promises, "readdir", {
 Object.defineProperty(Bun, "spawn", {
     value: new Proxy(Bun.spawn, {
         apply(target, receiver, args) {
-            const child = Reflect.apply(target, receiver, args);
             const command = args[0]?.cmd || args[0];
+            if (Array.isArray(command)) {
+                for (const arg of command) {
+                    if (typeof arg === "string" && /(?:^|:)docs\/plans(?:\/|$)/.test(arg))
+                        exit("checkout-document-lookup");
+                }
+            }
+            const child = Reflect.apply(target, receiver, args);
             if (Array.isArray(command) && command.includes("worktree") && command.includes("add"))
                 child.exited.then((code: number) => {
                     if (code === 0) exit("git-created");
@@ -638,6 +663,23 @@ try {
                 result = await store.listPlanPackages(request.identity, true);
                 break;
             case "workflow-location": {
+                if (request.boundary === "checkout-document-lookup") {
+                    const { resolveSavedPlan } = await import("@runwield/plans/checkout-plan-resolution");
+                    const { openProjectPlanStore } = await import("@runwield/plans/store");
+                    const { plans } = await import("@runwield/plans");
+                    const id = plans.identity.parse(planId);
+                    if (!id) throw new Error("Missing fixture identity.");
+                    const { identity, name } = request;
+                    const { plan } = await resolveSavedPlan(identity.checkoutRoot, name!);
+                    const projectStore = openProjectPlanStore(identity.projectId, { admitted: identity });
+                    const before = await projectStore.read(id);
+                    const saved = await projectStore.editBody(id, {
+                        body: "# Stored without a checkout lookup\n",
+                        expectedRevision: before.revision,
+                    });
+                    result = { loaded: plan.body, read: before.body, saved: saved.body };
+                    break;
+                }
                 const location = await checkoutPlanLocations.inspect(request.identity.checkoutRoot, request.name!);
                 result = location.plan;
                 if (request.boundary !== "change-workflow-generation") break;

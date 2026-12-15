@@ -391,6 +391,7 @@ export type GoldenAction =
     | GoldenCommitProjectPathsAction
     | GoldenRemoteAvailabilityAction
     | GoldenSeedActiveWorktreeAction
+    | GoldenSeedPackageAttemptAction
     | GoldenSetPrimaryPlanStatusAction
     | GoldenCaptureProjectStateAction
     | GoldenRuntimeInteractionAction
@@ -527,8 +528,15 @@ export interface GoldenProviderOptions {
     models?: GoldenScenario["models"];
     tokensPerSecond?: number;
 }
-import { inspectPlanFixtureController, seedPlan } from "../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import {
+    inspectPlanFixtureController,
+    seedPlan,
+} from "../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { captureGoldenDeliveryEvidence, readGoldenPublishedPlan } from "./published-plan-fixture.ts";
+import {
+    seedGoldenPackageAttempt,
+    type GoldenSeedPackageAttemptAction,
+} from "../../../test-support/integration/workflow/testing/golden-package-attempt-fixture.ts";
 import { withRetainedPlanFixture } from "../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { tmpdir } from "node:os";
@@ -1369,7 +1377,8 @@ async function runComposedTuiScenarioInScope(
             const attrs = parsePlanFrontMatter(fixture.text).attrs;
             await seedPlan(getCwd(), fixture.planName, fixture.text, { ...attrs, status: "draft" });
             if (attrs.status === "ready_for_work") {
-                const { recordPlanEvent } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
+                const { recordPlanEvent } =
+                    await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                 await recordPlanEvent({
                     cwd: getCwd(),
                     planName: fixture.planName,
@@ -2723,13 +2732,21 @@ async function runComposedTuiScenarioInScope(
                     await fsChmod(hookPath, 0o755);
                     events.push(`project:failing-pre-commit-hook-installed:${planName}`);
                     await writeHeartbeat();
+                } else if (typed.type === "seedPackageAttempt") {
+                    if (scenario.retainedCheckoutInput)
+                        throw new Error("A saved package attempt needs the Plan Store.");
+                    state.seededPackageAttemptId = await seedGoldenPackageAttempt(getCwd(), typed, runGoldenGit);
+                    events.push(`project:worktree-seeded:${typed.planName}:${typed.status}`);
+                    await writeHeartbeat();
                 } else if (typed.type === "seedActiveWorktree") {
                     const planName = String(typed.planName || "");
                     const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot seed worktree for missing Plan ${planName}`);
-                    const { createTestWorktreeAttempt } = await import("../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts");
+                    const { createTestWorktreeAttempt } =
+                        await import("../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts");
                     const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
-                    const { seedPlanState } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
+                    const { seedPlanState } =
+                        await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                     const entry = await createTestWorktreeAttempt({
                         projectRoot: getCwd(),
                         planName,
@@ -2859,7 +2876,8 @@ async function runComposedTuiScenarioInScope(
                         throw new Error(`Cannot set invalid primary Plan status: ${status}`);
                     const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot update missing primary Plan ${planName}`);
-                    const { seedPlanState } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
+                    const { seedPlanState } =
+                        await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
                     const clearWorktreeEvidence = typed.clearWorktreeEvidence === true;
                     const clearPrimaryWorktreeEvidence =
                         clearWorktreeEvidence || typed.clearPrimaryWorktreeEvidence === true;
@@ -2915,7 +2933,10 @@ async function runComposedTuiScenarioInScope(
                         capturedProjectState = await withProjectRuntimeReadScope(async () => {
                             const registry = await readScenarioRegistryForPoll(getCwd());
                             if (!registry) return null;
-                            const branch = await runGoldenGit(["branch", "--show-current"], getCwd()).catch(() => "");
+                            const retained = scenario.retainedCheckoutInput;
+                            const branch = retained
+                                ? await runGoldenGit(["branch", "--show-current"], getCwd()).catch(() => "")
+                                : "";
                             const remote = branch
                                 ? await runGoldenGit(["config", "--get", `branch.${branch}.remote`], getCwd()).catch(
                                       () => "origin",
@@ -2926,6 +2947,15 @@ async function runComposedTuiScenarioInScope(
                                 : "";
                             const plans = [];
                             for (const planName of planNames) {
+                                if (!retained) {
+                                    const plan = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                                    plans.push({
+                                        name: planName,
+                                        attrs: plan?.attrs ?? null,
+                                        controllerState: plan ? pickControllerState(plan.attrs) : null,
+                                    });
+                                    continue;
+                                }
                                 const primaryPlan = primaryPlanNames.has(planName)
                                     ? await checkoutPlanDocuments.open(getCwd()).load(planName)
                                     : null;
@@ -2966,10 +2996,7 @@ async function runComposedTuiScenarioInScope(
                                 plans.push({
                                     name: planName,
                                     attrs,
-                                    controllerState:
-                                        inspectLocalHomeStore(getCwd()).kind === "local" && attrs
-                                            ? pickControllerState(attrs)
-                                            : controller?.state || null,
+                                    controllerState: controller?.state || null,
                                 });
                             }
                             const { listWorkRecords } = await import("@runwield/plans/work-record-store");
@@ -3151,17 +3178,24 @@ async function runComposedTuiScenarioInScope(
                     const expectedStatuses = new Set((Array.isArray(typed.statuses) ? typed.statuses : []).map(String));
                     const timeoutMs = typed.timeoutMs || scenario.timeoutMs || 3000;
                     const planPath = `docs/plans/${planName}.md`;
-                    const localBranch = await runGoldenGit(["branch", "--show-current"], getCwd()).catch(() => "");
+                    const retained = scenario.retainedCheckoutInput;
+                    const localBranch = retained
+                        ? await runGoldenGit(["branch", "--show-current"], getCwd()).catch(() => "")
+                        : "";
                     const remoteName = localBranch
                         ? await runGoldenGit(["config", "--get", `branch.${localBranch}.remote`], getCwd()).catch(
                               () => "origin",
                           )
                         : "origin";
-                    const remotePath = await runGoldenGit(["remote", "get-url", remoteName], getCwd()).catch(() => "");
+                    const remotePath = retained
+                        ? await runGoldenGit(["remote", "get-url", remoteName], getCwd()).catch(() => "")
+                        : "";
                     const startedAt = performance.now();
                     let latestStatus = "";
                     let matchedStatus = false;
                     let nextHeartbeatAt = startedAt;
+                    // Each retained status sample inspects Git while publication also needs Git.
+                    const pollMs = retained ? 250 : 20;
                     while (!matchedStatus) {
                         if (performance.now() - startedAt > timeoutMs) {
                             throw new Error(
@@ -3170,17 +3204,17 @@ async function runComposedTuiScenarioInScope(
                                 )}; latest=${latestStatus || "unreadable"}`,
                             );
                         }
-                        const localPlan = await checkoutPlanDocuments
-                            .open(getCwd())
-                            .load(planName)
-                            .catch(() => null);
-                        const registry = await readScenarioRegistryForPoll(getCwd());
-                        if (!registry) {
+                        const documents = checkoutPlanDocuments.open(getCwd());
+                        const localPlan = retained
+                            ? await documents.load(planName).catch(() => null)
+                            : await documents.load(planName);
+                        const registry = retained ? await readScenarioRegistryForPoll(getCwd()) : null;
+                        if (retained && !registry) {
                             await terminal.flush();
-                            await new Promise((resolve) => setTimeout(resolve, 20));
+                            await new Promise((resolve) => setTimeout(resolve, pollMs));
                             continue;
                         }
-                        const entry = registry.entries.find((candidate) => candidate.planName === planName);
+                        const entry = registry?.entries.find((candidate) => candidate.planName === planName);
                         const executionPlan = entry?.path
                             ? await checkoutPlanDocuments
                                   .open(entry.path)
@@ -3199,12 +3233,14 @@ async function runComposedTuiScenarioInScope(
                         const candidateAttrs = [executionPlan?.attrs, remotePlan?.attrs, localPlan?.attrs].filter(
                             (attrs) => attrs != null,
                         );
-                        lastPlanObservation = {
-                            executionStatus: String(executionPlan?.attrs.status || "unreadable"),
-                            remoteStatus: String(remotePlan?.attrs.status || "unreadable"),
-                            localStatus: String(localPlan?.attrs.status || "unreadable"),
-                            registryStatus: String(entry?.status || "absent"),
-                        };
+                        lastPlanObservation = retained
+                            ? {
+                                  executionStatus: String(executionPlan?.attrs.status || "unreadable"),
+                                  remoteStatus: String(remotePlan?.attrs.status || "unreadable"),
+                                  localStatus: String(localPlan?.attrs.status || "unreadable"),
+                                  registryStatus: String(entry?.status || "absent"),
+                              }
+                            : { storeStatus: String(localPlan?.attrs.status || "unreadable") };
                         if (performance.now() >= nextHeartbeatAt) {
                             nextHeartbeatAt = performance.now() + 2000;
                             await writeHeartbeat();
@@ -3230,7 +3266,7 @@ async function runComposedTuiScenarioInScope(
                                   )
                                   .join("/");
                         await terminal.flush();
-                        await new Promise((resolve) => setTimeout(resolve, 20));
+                        if (!matchedStatus) await new Promise((resolve) => setTimeout(resolve, pollMs));
                     }
                     events.push(`project:plan-status:${planName}:${latestStatus}`);
                 } else if (typed.type === "waitForExecutionPlanStatus") {
@@ -3502,6 +3538,7 @@ async function runComposedTuiScenarioInScope(
                         remoteHead,
                         remotePlanStatus: remotePlan.attrs.status,
                         remotePlanAttrs,
+                        deliveryAttemptId: remotePlan.attemptId,
                         deliveryEvidence: typed.includeDeliveryEvidence
                             ? await captureGoldenDeliveryEvidence(
                                   getCwd(),

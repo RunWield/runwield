@@ -415,12 +415,16 @@ extend the [Codex qualification evidence](#codex-acceptance) or claim an unobser
 
 **Local canonical access:** Ordinary local/manual-SSH entry uses Core’s personal Project store, including an empty
 store. New authoring submits Markdown prose and typed definition facts; hosts do not write protected metadata or rely
-on checkout Plan copies. Read and review operations revalidate their own Project/action/revision authority. Restricted
+on checkout Plan copies. Read and review operations check their Project, action, and revision against the personal package.
+An imported Plan with an unfinished attempt uses the same live documents as a newly authored Plan. Restricted
 hosts continue through authorized Plan and Work Record operations without requiring arbitrary home-directory access.
-Managed-remote ownership activation remains deferred; its current admitted contract is preserved.
+When managed SSH access is admitted, the initiating owner keeps the Plan Store. Losing the connection never
+selects the execution account’s personal store.
 
 **Acceptance:** A Plan imported or authored through one local surface is the same ID and current revision when read
-from another. Unimported checkout documents remain invisible and stale action evidence cannot authorize a save.
+from another, even when the execution checkout is missing. Unimported checkout documents remain invisible
+and stale action evidence cannot authorize a save. A deliberate execution action must verify the recorded
+attempt separately.
 
 **Internally admitted package path:** Connect reads the same home Plan identity through Core's `read_plan` tool.
 Workers receive explicit instructions to read the current action's Plan before acting, including validation workers.
@@ -432,8 +436,9 @@ access. Search hydrates canonical records and reports stale index candidates and
 Bounded UTF-8 pages include a document revision; continuation requires that revision and rejects changed input. Reads
 and rejected requests do not advance workflow or modify canonical documents. The external host authorizes the MCP
 call; Core supplies the text from its own authorized store. If the host denies tools and no authorized route remains,
-the worker stops dependent work. Core does not grant host roots or create repository copies or links. Public default
-package admission is current for ordinary local and manual-SSH launches; managed-remote ownership activation remains target scope.
+the worker stops dependent work. Core does not grant host roots or create repository copies or links. A saved
+execution action uses its recorded frozen inputs when available. A live read cannot replace those inputs or
+establish execution readiness.
 
 **Acceptance:** A restricted host unable to read canonical home files can read the selected Plan and searchable Work
 Records through the real Core MCP carrier. Invalid paths, stale action identities, unavailable record IDs and stale
@@ -925,13 +930,12 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 - **Saved planning context:** Given process loss before Triage or planning completes, `/wld:plan-review` restores
   the pending action. `get_instructions` returns the saved explicit request and, for the Planner, the saved Triage
   outcome. A new conversation does not need the old conversation's text.
-- **Existing-Plan planning handoff:** Given a user-selected draft Epic child on its target branch and a dirty invoking
-  checkout, native activation or continuation binds that exact Plan identity. Before Planner edits, an explicit Core
-  planning operation prepares a source checkout on the target branch. The Planner reads the canonical Plan with
-  `read_plan` and submits its edits with `plan_written`. A child stored only in Git requires explicit import. Retrying the same action
-  reuses preparation and preserves unrelated invoking-checkout changes. Passive status, instruction, and document reads
-  do not create planning worktrees. Preparation failures stop dependent work for repair and native retry; they do not
-  authorize manual worktrees, proxy instructions, or implementation of another child.
+- **Existing-Plan planning handoff:** Given a user-selected draft Epic child in the Plan Store and a dirty invoking
+  checkout, native activation or continuation binds that exact Plan identity. The Planner reads the saved package
+  with `read_plan` and submits its edits with `plan_written`. A child stored only in Git requires explicit import.
+  When the action needs isolated source code, deliberate preparation checks the target branch and preserves unrelated
+  invoking-checkout changes. Status, instruction, and document reads do not create planning worktrees. Preparation
+  failures stop dependent work; they do not authorize a manual worktree or implementation of another child.
 - **Saved delivery recovery:** Given process loss during Code Review, recording, artifact sealing, publication, or
   cleanup, a fresh Claude conversation uses `status` and `/wld:validate` to resume from shared durable evidence.
   Accepted sections and decisions are not repeated. Plans, work, Work Records, and recovery evidence remain available;

@@ -278,9 +278,7 @@ async function checkCleanupRestart(
                     assertStringIncludes(messages.join("\n"), "Cleanup stopped for demo");
                     assertStringIncludes(
                         messages.join("\n"),
-                        targetChange === "rewritten"
-                            ? "Published Work Record source cannot be proven on its target"
-                            : "Published Work Record upstream is unavailable",
+                        "Could not confirm that main still contains the published commits. Your files are kept.",
                     );
                     assertEquals(messages.join("\n").includes("Fix this Git issue"), false);
                 } else {

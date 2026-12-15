@@ -185,6 +185,7 @@ export function epicArtifactDocument(
 export async function readActiveArtifactPackage(identity: ProjectStoreIdentity, planId: PlanId) {
     if (!plans.identity.isValid(planId)) throw new Error("Plan artifact access requires a durable Plan ID.");
     const plan = await readPlanPackage(identity, { planId });
+    if (plan.kind === "missing") throw new PlanNotFoundError(planId);
     if (plan.kind !== "loaded") throw new Error(plan.message);
     if (plan.metadata.archive && !plan.metadata.archive.restoredAt) throw new PlanNotFoundError(planId);
     return plan;

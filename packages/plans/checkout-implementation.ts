@@ -16,6 +16,9 @@ import { acceptsImplementationRevision } from "./implementation-revision.ts";
 import { projectPlanFiles } from "./project-plan-files.ts";
 import { currentPackageSelection, withPackageExecutionJournal } from "./project-workflow-scope.ts";
 import type { PackageWorkflowInput } from "./store.ts";
+import { selectedPackage } from "./lifecycle-metadata.ts";
+import { readImportedExecutionPlan } from "./imported-publication.ts";
+import { projects } from "@runwield/projects";
 
 /** Identifies the saved execution and its admitted Plan access. */
 export interface CheckoutImplementationExecution {
@@ -103,9 +106,22 @@ async function holdImplementationAttempt<T>(
             [{ kind: "plan", id: planName }, ...(attemptId ? [{ kind: "attempt" as const, id: attemptId }] : [])],
             async () => {
                 const selection = currentPackageSelection();
-                if (selection) {
-                    if (!input) throw new Error("Implementation retained input is missing.");
+                if (selection && input) {
                     await projectPlanFiles.forOwner(selection.identity).assertReviewInput(planName, selection, input);
+                } else if (selection) {
+                    const { identity } = selection;
+                    const plan = await selectedPackage(planName);
+                    const workflow = plan.metadata.workflow;
+                    const original = workflow?.legacyContinuation;
+                    if (
+                        !attemptId ||
+                        original?.attemptId !== attemptId ||
+                        !original.controllerTransferred ||
+                        workflow?.attempt ||
+                        projects.home.isOwner(identity) ||
+                        (await readImportedExecutionPlan(identity, plan)).kind !== "frozen"
+                    )
+                        throw new Error("Implementation retained input is missing.");
                 }
                 return await complete();
             },

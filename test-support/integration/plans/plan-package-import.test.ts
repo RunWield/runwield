@@ -203,6 +203,7 @@ test("duplicate IDs, case collisions, traversal and symlink escapes are explicit
         ok(!("message" in duplicate), JSON.stringify(duplicate));
         deepEqual(duplicate.importedPlanIds, []);
         deepEqual(duplicate.skipped?.map(({ path }) => path).sort(), [one, two].sort());
+        ok(duplicate.skipped?.every(({ reason }) => reason.includes("different names")));
         equal((await listPlanPackages(f.identity)).packages.length, 0);
         equal((await importPlanPackages(f.identity, `${f.root}/docs/../docs/plans/one.md`)).kind, "invalid");
         const link = join(f.root, "link.md");

@@ -3,7 +3,12 @@ import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { projects } from "@runwield/projects";
+import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
+import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
+import { recoverDetachedCheckout } from "@runwield/project-runtime/retained-worktrees";
 import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
+import { create, readReservedContext } from "../plans/testing/plan-package-fixture.ts";
 import { recordPlanEvent } from "../plans/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
 import {
@@ -27,11 +32,12 @@ import { dirname, join } from "node:path";
 import { updatePlanCollaborationMetadata } from "@runwield/plans/testing/checkout-plan-mutations";
 
 import { runLoadPlanCommand } from "../../../apps/cli/cmd/load-plan/index.ts";
-import { resolvePlanWithPrimaryRecovery } from "@runwield/plans/checkout-plan-resolution";
+import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
+import { resolveSavedPlan } from "@runwield/plans/checkout-plan-resolution";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { defineGitFixture, git } from "../../git-test-fixture.ts";
+import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
 import { COLLABORATION_LOCK_BYPASS } from "@runwield/plans/collaboration-lock";
 import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
@@ -92,170 +98,199 @@ function makeLoadUi(selections: Array<string | null>) {
 }
 
 const journeyFixture = defineGitFixture(async (repo) => {
-    return await withRetainedPlanFixture(repo, async () => {
-        await writePlan(
-            repo,
-            "epic",
-            {
-                planId: "plan-epic",
-                classification: "PROJECT",
-                complexity: "HIGH",
-                status: "ready_for_work",
-                targetBranch: "epic-target",
-                affectedPaths: [],
-                createdAt: "2026-01-01T00:00:00.000Z",
-            },
-            "# Epic\n",
-        );
-        await git(repo, ["add", "."]);
-        await git(repo, ["commit", "-m", "primary epic only"]);
-        await git(repo, ["switch", "-c", "epic-target"]);
-        await writePlan(
-            repo,
-            "epic/01-done",
-            {
-                planId: "plan-child-01",
-                classification: "PLANNED_CHANGE",
-                complexity: "MEDIUM",
-                status: "validated",
-                parentPlan: "epic",
-                order: 1,
-                targetBranch: "epic-target",
-                affectedPaths: [],
-                createdAt: "2026-01-01T00:00:00.000Z",
-            },
-            "# Done child\n",
-        );
-        await writePlan(
-            repo,
-            "epic/02-next",
-            {
-                planId: "plan-child-02",
-                classification: "PLANNED_CHANGE",
-                complexity: "MEDIUM",
-                status: "ready_for_work",
-                parentPlan: "epic",
-                order: 2,
-                dependencies: ["01-done"],
-                targetBranch: "epic-target",
-                affectedPaths: ["next.js"],
-                createdAt: "2026-01-01T00:00:00.000Z",
-            },
-            "# Next child\n\nTARGET NEXT BODY\n",
-        );
-        await fsWriteFile(join(repo, "target-only.js"), "target only\n");
-        await git(repo, ["add", "."]);
-        await git(repo, ["commit", "-m", "target child family"]);
-        await git(repo, ["switch", "main"]);
-    });
+    await ensureRunWieldOwnedGitignoreBlock(repo);
+    await writePlan(
+        repo,
+        "epic",
+        {
+            planId: "plan-epic",
+            classification: "PROJECT",
+            complexity: "HIGH",
+            status: "ready_for_work",
+            targetBranch: "epic-target",
+            affectedPaths: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        "# Epic\n",
+    );
+    await git(repo, ["add", "."]);
+    await git(repo, ["commit", "-m", "primary epic only"]);
+    await git(repo, ["switch", "-c", "epic-target"]);
+    await writePlan(
+        repo,
+        "epic/01-done",
+        {
+            planId: "plan-child-01",
+            classification: "PLANNED_CHANGE",
+            complexity: "MEDIUM",
+            status: "validated",
+            parentPlan: "epic",
+            order: 1,
+            targetBranch: "epic-target",
+            affectedPaths: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        "# Done child\n",
+    );
+    await writePlan(
+        repo,
+        "epic/02-next",
+        {
+            planId: "plan-child-02",
+            classification: "PLANNED_CHANGE",
+            complexity: "MEDIUM",
+            status: "ready_for_work",
+            parentPlan: "epic",
+            order: 2,
+            dependencies: ["01-done"],
+            targetBranch: "epic-target",
+            affectedPaths: ["next.js"],
+            createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        "# Next child\n\nTARGET NEXT BODY\n",
+    );
+    await fsWriteFile(join(repo, "target-only.js"), "target only\n");
+    await git(repo, ["add", "."]);
+    await git(repo, ["commit", "-m", "target child family"]);
+    await git(repo, ["switch", "main"]);
 });
 
-test("Epic next-child loading uses its existing default branch when the Epic has no recorded target", async () => {
+const nextChild = "epic/02-next";
+const nextChildId = "plan-child-02";
+const savedScope = "# Saved child\n\nImplement the saved package scope.\n";
+
+interface SavedEpicFixtureOptions {
+    targetBranch?: string;
+    approveChild?: boolean;
+}
+
+async function saveEpicFamily(repo: string, { targetBranch, approveChild }: SavedEpicFixtureOptions = {}) {
+    const admitted = await projects.checkout.admit(repo);
+    assert(admitted.kind === "existing");
+    const { identity } = admitted;
+    await create(identity, {
+        planId: "plan-epic",
+        name: "epic",
+        definition: { classification: "PROJECT", type: "epic", status: "ready_for_work", targetBranch },
+    });
+    for (const [name, planId, order, status] of [
+        ["epic/01-done", "plan-child-01", 1, "user_verified"],
+        [nextChild, nextChildId, 2, approveChild ? "draft" : "ready_for_work"],
+    ] as const) {
+        await create(identity, {
+            planId,
+            name,
+            parentPlanId: "plan-epic",
+            documents: { "context.md": savedScope, "validation.md": "# Checks\n" },
+            definition: {
+                classification: "PLANNED_CHANGE",
+                status,
+                order,
+                affectedPaths: ["saved-package.js"],
+                executionAgent: "engineer",
+                collaborationRecommendation: "autonomous",
+            },
+        });
+    }
+    if (approveChild) {
+        await withPackageWorkflow(repo, { identity, planId: nextChildId, expectedRevision: 1 }, async () => {
+            await recordPlanEvent({ cwd: repo, planName: nextChild, event: "review_approved", currentStatus: "draft" });
+            await recordPlanEvent({
+                cwd: repo,
+                planName: nextChild,
+                event: "readiness_passed",
+                currentStatus: "approved",
+            });
+        });
+    }
+    return identity;
+}
+
+async function checkoutState(repo: string) {
+    return {
+        refs: await git(repo, ["show-ref"]),
+        worktrees: await git(repo, ["worktree", "list", "--porcelain"]),
+        entries: await listEntries(repo),
+    };
+}
+
+test("The Epic picker keeps the saved child order and name when its default code branch renames a copy", async () => {
     await withRuntimeCommandFixture("epic-default-branch-load-", async () => {
         const repo = await journeyFixture.checkout();
-        return await withRetainedPlanFixture(repo, async () => {
-            await git(repo, ["branch", "-m", "epic-target", "epic/epic"]);
-            const epicPath = join(repo, "docs/plans/epic.md");
-            await fsWriteFile(
-                epicPath,
-                (await fsReadFile(epicPath, "utf8")).replace('targetBranch: "epic-target"\n', ""),
-            );
-            for (const name of ["01-done", "02-next"]) {
-                const source = await git(repo, ["show", `epic/epic:docs/plans/epic/${name}.md`]);
-                await fsMkdir(join(repo, "docs/plans/epic"), { recursive: true });
-                await fsWriteFile(
-                    join(repo, `docs/plans/epic/${name}.md`),
-                    source.replaceAll("epic-target", "epic/epic"),
-                );
-            }
-            await git(repo, ["add", "."]);
-            await git(repo, ["commit", "-m", "stale primary family without Epic target"]);
-            await git(repo, ["switch", "epic/epic"]);
-            await fsWriteFile(
-                epicPath,
-                (await fsReadFile(epicPath, "utf8")).replace('targetBranch: "epic-target"\n', ""),
-            );
-            const nextPath = join(repo, "docs/plans/epic/02-next.md");
-            await fsWriteFile(nextPath, (await fsReadFile(nextPath, "utf8")).replaceAll("epic-target", "epic/epic"));
-            await git(repo, ["mv", "docs/plans/epic/02-next.md", "docs/plans/epic/03-next.md"]);
-            await git(repo, ["add", "."]);
-            await git(repo, ["commit", "-m", "renumber next child on existing Epic branch"]);
-            await git(repo, ["switch", "main"]);
-            const runtime = createSessionRuntime();
-            const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-            const ui = makeLoadUi(["pick_child", "__next_child__", "cancel"]);
-            const promptSelect = ui.uiAPI.promptSelect;
-            ui.uiAPI.promptSelect = (title, options) => {
-                if (title === "Load child Plan:") {
-                    assertEquals(
-                        options.map((option) => option.value),
-                        ["__next_child__", "epic/01-done", "epic/03-next"],
-                    );
-                }
-                return promptSelect(title, options);
-            };
-            const branchHead = await git(repo, ["rev-parse", "epic/epic"]);
-            try {
-                await runLoadPlanCommand(["epic"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: ui.uiAPI,
-                    editor: ui.editor,
-                });
-                assertStringIncludes(ui.messages.join("\n"), "Plan loaded: epic/03-next");
+        await saveEpicFamily(repo);
+        await git(repo, ["branch", "-m", "epic-target", "epic/epic"]);
+        await git(repo, ["switch", "epic/epic"]);
+        await git(repo, ["mv", "docs/plans/epic/02-next.md", "docs/plans/epic/03-next.md"]);
+        await git(repo, ["commit", "-m", "renumber child copy on the Epic branch"]);
+        await git(repo, ["switch", "main"]);
+
+        const before = await checkoutState(repo);
+        const runtime = createSessionRuntime();
+        const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
+        const ui = makeLoadUi(["pick_child", "__next_child__", "cancel"]);
+        const promptSelect = ui.uiAPI.promptSelect;
+        ui.uiAPI.promptSelect = (title, options) => {
+            if (title === "Load child Plan:") {
                 assertEquals(
-                    ui.messages.some((message) => message.includes("does not exist on target")),
-                    false,
+                    options.map((option) => option.value),
+                    ["__next_child__", "epic/01-done", nextChild],
                 );
-                assertEquals(await git(repo, ["rev-parse", "epic/epic"]), branchHead);
-            } finally {
-                runtime.closeAllSessions();
             }
-        });
+            return promptSelect(title, options);
+        };
+        try {
+            await runLoadPlanCommand(["epic"], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            assertStringIncludes(ui.messages.join("\n"), `Plan loaded: ${nextChild}`);
+            const { plan } = await resolveSavedPlan(repo, nextChild);
+            assertEquals(plan.attrs.order, 2);
+            assertEquals(plan.body, savedScope);
+            assertEquals(await checkoutEpicBranches.resolveChildExecutionTarget(repo, "epic"), "epic/epic");
+            assertEquals(await checkoutState(repo), before);
+        } finally {
+            runtime.closeAllSessions();
+        }
     });
 });
 
-test("Starting an anonymous Epic child session creates a durable identity and reuses its planning worktree", async () => {
-    await withRuntimeCommandFixture("epic-child-identity-load-", async () => {
-        const repo = await journeyFixture.checkout();
-        return await withRetainedPlanFixture(repo, async () => {
-            await git(repo, ["switch", "epic-target"]);
-            const childPath = join(repo, "docs/plans/epic/02-next.md");
-            await fsWriteFile(
-                childPath,
-                (await fsReadFile(childPath, "utf8")).replace('planId: "plan-child-02"\n', ""),
-            );
-            await git(repo, ["add", "."]);
-            await git(repo, ["commit", "-m", "child saved without identity"]);
-            await git(repo, ["switch", "main"]);
-            const branchHead = await git(repo, ["rev-parse", "epic-target"]);
-            const runtime = createSessionRuntime();
-            const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-            const ui = makeLoadUi(["pick_child", "__next_child__", "cancel"]);
-            try {
-                await runLoadPlanCommand(["epic"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: ui.uiAPI,
-                    editor: ui.editor,
-                });
-                assertStringIncludes(ui.messages.join("\n"), "Plan loaded: epic/02-next");
-                const unstarted = await resolvePlanWithPrimaryRecovery(repo, "epic/02-next");
-                assertEquals(Boolean(unstarted.plan?.attrs.planId), false);
-                assertEquals(await listEntries(repo), []);
-                const first = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
-                assert(first.plan?.attrs.planId);
-                assertStringIncludes(first.plan.markdown, "TARGET NEXT BODY");
-                const second = await resolvePlanWithPrimaryRecovery(repo, "epic/02-next");
-                assertEquals(second.plan?.attrs.planId, first.plan.attrs.planId);
-                assertEquals(second.plan?.path, first.plan.path);
-                assertEquals((await listEntries(repo)).length, 1);
-                assertEquals(await git(repo, ["rev-parse", "epic-target"]), branchHead);
-                assertEquals(await checkoutPlanDocuments.open(repo).load("epic/02-next"), null);
-            } finally {
-                runtime.closeAllSessions();
-            }
-        });
+test("Starting an anonymous retained Epic child session assigns one identity and reuses its planning worktree", async () => {
+    const repo = await journeyFixture.checkout();
+    await withRetainedPlanFixture(repo, async () => {
+        await git(repo, ["switch", "epic-target"]);
+        const childPath = join(repo, "docs/plans/epic/02-next.md");
+        await fsWriteFile(childPath, (await fsReadFile(childPath, "utf8")).replace('planId: "plan-child-02"\n', ""));
+        await git(repo, ["add", "."]);
+        await git(repo, ["commit", "-m", "child saved without identity"]);
+        await git(repo, ["switch", "main"]);
+        const branchHead = await git(repo, ["rev-parse", "epic-target"]);
+        const inspect = () => checkoutPlanLocations.inspect(repo, nextChild, { loadFromTarget: true });
+        const unstarted = await inspect();
+        assert(unstarted.plan);
+        assertEquals(unstarted.plan.attrs.planId, undefined);
+        assertEquals(unstarted.planningNotStarted, true);
+        assertEquals(await listEntries(repo), []);
+
+        const first = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: nextChild });
+        assert(first.plan?.attrs.planId);
+        assertStringIncludes(first.plan.markdown, "TARGET NEXT BODY");
+        const [entry] = await listEntries(repo);
+        assert(entry);
+        const loaded = await inspect();
+        assertEquals(loaded.plan?.attrs.planId, first.plan.attrs.planId);
+        assertEquals(loaded.plan?.path, first.plan.path);
+        const resumed = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: nextChild });
+        assertEquals(resumed.documentRoot, entry.path);
+        assertEquals(resumed.plan?.attrs.planId, first.plan.attrs.planId);
+        assertEquals(
+            (await listEntries(repo)).map(({ id }) => id),
+            [entry.id],
+        );
+        assertEquals(await git(repo, ["rev-parse", "epic-target"]), branchHead);
+        assertEquals(await checkoutPlanDocuments.open(repo).load(nextChild), null);
     });
 });
 
@@ -381,75 +416,75 @@ test("Epic child selection excludes a saved planning name removed from the Epic 
     });
 });
 
-test("Epic child loading rejects a primary-only name removed from the target", async () => {
+test("Saved Plan lookup rejects a child that exists only in the primary checkout", async () => {
     const repo = await journeyFixture.checkout();
-    return await withRetainedPlanFixture(repo, async () => {
+    await saveEpicFamily(repo, { targetBranch: "epic-target" });
+    const name = "epic/02-obsolete";
+    const path = join(repo, "docs/plans", `${name}.md`);
+    await writePlan(
+        repo,
+        name,
+        {
+            planId: "obsolete-child",
+            classification: "PLANNED_CHANGE",
+            status: "ready_for_work",
+            parentPlan: "epic",
+            targetBranch: "epic-target",
+        },
+        "# Stale primary child\n",
+    );
+    const before = await fsReadFile(path, "utf8");
+    const checkout = await checkoutState(repo);
+    await assertRejects(() => resolveSavedPlan(repo, name), Error, `No canonical Plan named ${name}`);
+    assertEquals(await fsReadFile(path, "utf8"), before);
+    assertEquals(await checkoutState(repo), checkout);
+});
+
+test("Epic child preview shows package scope without publishing stale primary children", async () => {
+    await withRuntimeCommandFixture("epic-stale-primary-load-", async () => {
+        const repo = await journeyFixture.checkout();
+        await saveEpicFamily(repo, { targetBranch: "epic-target" });
+        const obsolete = "epic/02-obsolete";
         await writePlan(
             repo,
-            "epic/02-obsolete",
+            obsolete,
             {
                 planId: "obsolete-child",
                 classification: "PLANNED_CHANGE",
-                complexity: "MEDIUM",
                 status: "ready_for_work",
                 parentPlan: "epic",
                 targetBranch: "epic-target",
-                affectedPaths: [],
             },
-            "# Stale primary child\n",
+            "# Removed child\n",
         );
-        await assertRejects(
-            () => resolvePlanWithPrimaryRecovery(repo, "epic/02-obsolete"),
-            Error,
-            "does not exist on target",
-        );
-        assertStringIncludes(
-            await fsReadFile(join(repo, "docs/plans/epic/02-obsolete.md"), "utf8"),
-            "Stale primary child",
-        );
-    });
-});
-
-test("Loading an Epic does not publish stale primary children back to its branch", async () => {
-    await withRuntimeCommandFixture("epic-stale-primary-load-", async () => {
-        const repo = await journeyFixture.checkout();
-        return await withRetainedPlanFixture(repo, async () => {
-            await writePlan(
-                repo,
-                "epic/02-obsolete",
-                {
-                    planId: "obsolete-child",
-                    classification: "PLANNED_CHANGE",
-                    complexity: "MEDIUM",
-                    status: "ready_for_work",
-                    parentPlan: "epic",
-                    targetBranch: "epic-target",
-                    affectedPaths: [],
-                },
-                "# Removed child\n",
-            );
-            const targetChild = await git(repo, ["show", "epic-target:docs/plans/epic/02-next.md"]);
-            await fsWriteFile(join(repo, "docs/plans/epic/02-next.md"), targetChild.replace("next.js", "stale.js"));
-            const head = await git(repo, ["rev-parse", "epic-target"]);
-            const runtime = createSessionRuntime();
-            const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-            const ui = makeLoadUi(["pick_child", "epic/02-next", "view", "back", null, "cancel"]);
-            try {
-                await runLoadPlanCommand(["epic"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: ui.uiAPI,
-                    editor: ui.editor,
-                });
-                assertStringIncludes(ui.messages.join("\n"), "Planned Change: epic/02-next");
-                assertStringIncludes(ui.messages.join("\n"), "next.js");
-                assertEquals(await git(repo, ["rev-parse", "epic-target"]), head);
-                const children = await findTargetBranchPlansByParent(repo, "epic-target", "epic");
-                assertEquals(children.map((child) => child.name).sort(), ["epic/01-done", "epic/02-next"]);
-            } finally {
-                runtime.closeAllSessions();
-            }
-        });
+        const targetPath = "docs/plans/epic/02-next.md";
+        const targetBytes = await git(repo, ["show", `epic-target:${targetPath}`]);
+        const primaryBytes = targetBytes.replace('"next.js"', '"stale.js"');
+        await fsWriteFile(join(repo, targetPath), primaryBytes);
+        const before = await checkoutState(repo);
+        const runtime = createSessionRuntime();
+        const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
+        const ui = makeLoadUi(["pick_child", nextChild, "view", "back", null, "cancel"]);
+        try {
+            await runLoadPlanCommand(["epic"], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            const preview = ui.messages.join("\n");
+            assertStringIncludes(preview, `Planned Change: ${nextChild}`);
+            assertStringIncludes(preview, "saved-package.js");
+            assertEquals(preview.includes("stale.js"), false);
+            assertEquals(preview.includes("next.js"), false);
+            assertEquals(await checkoutState(repo), before);
+            assertEquals(await git(repo, ["show", `epic-target:${targetPath}`]), targetBytes);
+            assertEquals(await fsReadFile(join(repo, targetPath), "utf8"), primaryBytes);
+            const children = await findTargetBranchPlansByParent(repo, "epic-target", "epic");
+            assertEquals(children.map((child) => child.name).sort(), ["epic/01-done", nextChild]);
+        } finally {
+            runtime.closeAllSessions();
+        }
     });
 });
 
@@ -543,31 +578,30 @@ test("Epic dependency preparation verifies a legacy unstamped child in a confirm
     }
 });
 
-test("Epic branch manual load and cancel creates no child worktree", async () => {
+test("Loading and canceling a saved Epic child leaves the Session and Git checkout unchanged", async () => {
     await withRuntimeCommandFixture("epic-branch-manual-load-", async () => {
         const repo = await journeyFixture.checkout();
-        return await withRetainedPlanFixture(repo, async () => {
-            const runtime = createSessionRuntime();
-            const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-            const ui = makeLoadUi(["cancel"]);
-            try {
-                await runLoadPlanCommand(["epic/02-next"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: ui.uiAPI,
-                    editor: ui.editor,
-                });
-                const loaded = await checkoutPlanLocations.inspect(repo, "epic/02-next");
-                const snapshot = runtime.getSessionSnapshot(sessionId);
-
-                assertStringIncludes(ui.messages.join("\n"), "Plan loaded: epic/02-next");
-                assertEquals(loaded.documentRoot, repo);
-                assertEquals(snapshot?.cwd, await fsRealpath(repo));
-                assertEquals(await listEntries(repo), []);
-            } finally {
-                runtime.closeAllSessions();
-            }
-        });
+        await saveEpicFamily(repo, { targetBranch: "epic-target" });
+        const before = await checkoutState(repo);
+        const runtime = createSessionRuntime();
+        const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
+        const ui = makeLoadUi(["cancel"]);
+        try {
+            await runLoadPlanCommand([nextChild], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            const { plan } = await resolveSavedPlan(repo, nextChild);
+            assertStringIncludes(ui.messages.join("\n"), `Plan loaded: ${nextChild}`);
+            assertEquals(plan.attrs.planId, nextChildId);
+            assertEquals(plan.body, savedScope);
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, await fsRealpath(repo));
+            assertEquals(await checkoutState(repo), before);
+        } finally {
+            runtime.closeAllSessions();
+        }
     });
 });
 
@@ -927,46 +961,58 @@ test("Epic child lookups and session-less writes leave all Git documents and wor
     });
 });
 
-for (const action of ["view", "hold", "user_verify"]) {
-    test(`Epic child load and ${action} creates nothing`, async () => {
+for (const [action, status] of [
+    ["view", "ready_for_work"],
+    ["hold", "on_hold"],
+    ["user_verify", "user_verified"],
+] as const) {
+    test(`Saved Epic child ${action} leaves Git refs, worktrees, and Session cwd unchanged`, async () => {
         await withRuntimeCommandFixture("epic-child-navigation-", async () => {
             const repo = await journeyFixture.checkout();
-            return await withRetainedPlanFixture(repo, async () => {
-                const runtime = createSessionRuntime();
-                const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-                const ui = makeLoadUi(action === "hold" ? ["hold", "confirm"] : [action, "cancel"]);
-                if (action === "user_verify") ui.uiAPI.promptText = () => Promise.resolve("Checked by user");
-                const before = await git(repo, ["show-ref"]);
-                try {
-                    await runLoadPlanCommand(["epic/02-next"], {
-                        sessionRuntime: runtime,
-                        sessionId,
-                        uiAPI: ui.uiAPI,
-                        editor: ui.editor,
-                    });
-                    if (action !== "view")
-                        assertStringIncludes(ui.messages.join("\n"), "Start planning epic/02-next first");
-                    assertEquals(await listEntries(repo), []);
-                    assertEquals(await git(repo, ["show-ref"]), before);
-                    assertEquals((await git(repo, ["worktree", "list", "--porcelain"])).split("worktree ").length, 2);
-                } finally {
-                    await runtime.closeAllSessionsWhenIdle();
+            await saveEpicFamily(repo, { targetBranch: "epic-target" });
+            const runtime = createSessionRuntime();
+            const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
+            const ui = makeLoadUi(action === "hold" ? ["hold", "confirm"] : [action, "cancel"]);
+            if (action === "user_verify") ui.uiAPI.promptText = () => Promise.resolve("Checked by user");
+            const before = await checkoutState(repo);
+            try {
+                await runLoadPlanCommand([nextChild], {
+                    sessionRuntime: runtime,
+                    sessionId,
+                    uiAPI: ui.uiAPI,
+                    editor: ui.editor,
+                });
+                const message = ui.messages.join("\n");
+                assertStringIncludes(message, `Plan loaded: ${nextChild}`);
+                const { plan } = await resolveSavedPlan(repo, nextChild);
+                assertEquals(plan.attrs.status, status);
+                assertEquals(plan.body, savedScope);
+                if (action === "view") assertStringIncludes(message, "saved-package.js");
+                if (action === "hold") assertEquals(plan.attrs.heldFromStatus, "ready_for_work");
+                if (action === "user_verify") {
+                    assertStringIncludes(message, "RunWield Workflow Validation was not claimed");
+                    assertEquals(plan.attrs.userVerificationNote, "Checked by user");
+                    assert(plan.attrs.userVerifiedAt);
+                    assertEquals(plan.attrs.verifiedAt, undefined);
+                    assertEquals(plan.attrs.deliveryEvidence, undefined);
                 }
-            });
+                assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, await fsRealpath(repo));
+                assertEquals(await checkoutState(repo), before);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+            }
         });
     });
 }
 
-async function advanceRemoteEpic(repo: string, status: string) {
+async function advanceRemoteEpic(repo: string, status: string, body = "TARGET NEXT BODY") {
     const remote = await fsMkdtemp(join(tmpdir(), "epic-session-remote-"));
     await git(remote, ["init", "--bare", "--initial-branch=main"]);
     await git(repo, ["remote", "add", "origin", remote]);
     await git(repo, ["push", "origin", "main", "epic-target"]);
     const publisher = await fsMkdtemp(join(tmpdir(), "epic-publisher-"));
     await git(repo, ["clone", "--no-local", remote, publisher]);
-    await git(publisher, ["config", "user.email", "fixture@runwield.test"]);
-    await git(publisher, ["config", "user.name", "RunWield Fixture"]);
-    await git(publisher, ["config", "commit.gpgsign", "false"]);
+    await configureFixtureIdentity(publisher);
 
     await git(publisher, ["fetch", "origin", "epic-target"]);
     await git(publisher, ["switch", "epic-target"]);
@@ -974,7 +1020,9 @@ async function advanceRemoteEpic(repo: string, status: string) {
     const path = join(publisher, "docs/plans/epic/02-next.md");
     await fsWriteFile(
         path,
-        (await fsReadFile(path, "utf8")).replace('status: "ready_for_work"', `status: "${status}"`),
+        (await fsReadFile(path, "utf8"))
+            .replace('status: "ready_for_work"', `status: "${status}"`)
+            .replace("TARGET NEXT BODY", body),
     );
     await fsWriteFile(join(publisher, "published.js"), "latest published code\n");
     await git(publisher, ["add", "."]);
@@ -983,12 +1031,12 @@ async function advanceRemoteEpic(repo: string, status: string) {
     return await git(publisher, ["rev-parse", "HEAD"]);
 }
 
-for (const action of ["resume", "planner_re_review", "review", "proceed"]) {
-    test(`Epic child ${action} starts its session from the newest remote head`, async () => {
+for (const action of ["resume", "planner_re_review", "review"] as const) {
+    test(`Explicit retained child preparation for ${action} uses the newest remote code`, async () => {
         await withRuntimeCommandFixture("epic-session-start-", async ({ setModelMessages }) => {
             const repo = await journeyFixture.checkout();
-            return await withRetainedPlanFixture(repo, async () => {
-                // The locally known child state supplies the menu; only session start fetches the new head.
+            await withRetainedPlanFixture(repo, async () => {
+                const status = action === "resume" ? "draft" : "ready_for_work";
                 if (action === "resume") {
                     await git(repo, ["switch", "epic-target"]);
                     const path = join(repo, "docs/plans/epic/02-next.md");
@@ -1000,32 +1048,63 @@ for (const action of ["resume", "planner_re_review", "review", "proceed"]) {
                     await git(repo, ["commit", "-m", "draft next child"]);
                     await git(repo, ["switch", "main"]);
                 }
-                const head = await advanceRemoteEpic(repo, action === "resume" ? "draft" : "ready_for_work");
+                const head = await advanceRemoteEpic(repo, status);
+                const before = await checkoutState(repo);
+                const unstarted = await checkoutPlanLocations.inspect(repo, nextChild, { loadFromTarget: true });
+                assertEquals(unstarted.plan?.attrs.status, status);
+                assertEquals(unstarted.planningNotStarted, true);
+                assertEquals(await checkoutState(repo), before);
+
                 setModelMessages([fauxAssistantMessage(fauxText("Planning session started."))]);
                 const runtime = createSessionRuntime();
                 const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-                runtime.setInteractionAdapter(sessionId, { requestInteraction: () => ({ outcome: "canceled" }) });
-                const ui = makeLoadUi([action]);
+                let reviewOpened = false;
+                runtime.setInteractionAdapter(sessionId, {
+                    requestInteraction: () => {
+                        reviewOpened = true;
+                        return { outcome: "canceled" };
+                    },
+                });
                 try {
-                    await runLoadPlanCommand(["epic/02-next"], {
-                        sessionRuntime: runtime,
-                        sessionId,
-                        uiAPI: ui.uiAPI,
-                        editor: ui.editor,
-                    });
+                    if (action === "review") {
+                        await runtime.reviewSavedPlan(sessionId, nextChildId);
+                        assertEquals(reviewOpened, true);
+                    } else {
+                        const prepared = await checkoutPlanning.prepareSession({
+                            projectRoot: repo,
+                            planName: nextChild,
+                        });
+                        const plan = prepared.plan;
+                        assert(plan);
+                        if (action === "planner_re_review") {
+                            const observed = await checkoutPlanLifecycle.observe(repo, {
+                                ...plan,
+                                planName: nextChild,
+                            });
+                            plan.attrs = await checkoutPlanLifecycle.applyObservedEventAndRead(
+                                repo,
+                                observed,
+                                "review_reopened",
+                            );
+                        }
+                        await runtime.runPlanningAgent(sessionId, {
+                            agentName: "planner",
+                            initialRequest: `Continue planning ${nextChild}.`,
+                            intent: action === "resume" ? "resume" : "review",
+                            planName: nextChild,
+                            triageMeta: plan.attrs,
+                            cwd: prepared.documentRoot,
+                        });
+                    }
                     const entries = await listEntries(repo);
                     assertEquals(entries.length, 1);
-                    assertEquals(entries[0].baseCommit, head);
-                    assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, entries[0].path);
-                    assertEquals(
-                        await fsReadFile(join(entries[0].path, "published.js"), "utf8"),
-                        "latest published code\n",
-                    );
-                    if (action === "planner_re_review")
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(entries[0].path).load("epic/02-next"))?.attrs.status,
-                            "draft",
-                        );
+                    const [entry] = entries;
+                    assertEquals(entry.baseCommit, head);
+                    assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, entry.path);
+                    assertEquals(await fsReadFile(join(entry.path, "published.js"), "utf8"), "latest published code\n");
+                    const saved = await checkoutPlanDocuments.open(entry.path).load(nextChild);
+                    assertEquals(saved?.attrs.planId, nextChildId);
+                    assertEquals(saved?.attrs.status, action === "review" ? "ready_for_work" : "draft");
                 } finally {
                     await runtime.closeAllSessionsWhenIdle();
                 }
@@ -1033,6 +1112,46 @@ for (const action of ["resume", "planner_re_review", "review", "proceed"]) {
         });
     });
 }
+
+test("Proceed starts an Epic child from the newest remote code and freezes the saved package scope", async () => {
+    await withRuntimeCommandFixture("epic-session-execute-", async ({ setModelMessages }) => {
+        const repo = await journeyFixture.checkout();
+        const identity = await saveEpicFamily(repo, { targetBranch: "epic-target", approveChild: true });
+        const head = await advanceRemoteEpic(repo, "draft", "CONFLICTING REMOTE SCOPE");
+        const before = await checkoutState(repo);
+        const runtime = createSessionRuntime();
+        const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
+        const ui = makeLoadUi(["proceed"]);
+        const promptSelect = ui.uiAPI.promptSelect;
+        ui.uiAPI.promptSelect = async (title, options) => {
+            if (title === "What would you like to do?") assertEquals(await checkoutState(repo), before);
+            return await promptSelect(title, options);
+        };
+        setModelMessages([fauxAssistantMessage(fauxText("Execution session started."))]);
+        try {
+            await runLoadPlanCommand([nextChild], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            const entries = await listEntries(repo);
+            assertEquals(entries.length, 1, ui.messages.join("\n"));
+            const [entry] = entries;
+            assertEquals(entry.baseCommit, head);
+            assertEquals(entry.status, "active");
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, entry.path);
+            assertEquals(await fsReadFile(join(entry.path, "published.js"), "utf8"), "latest published code\n");
+            assertStringIncludes(
+                await fsReadFile(join(entry.path, "docs/plans/epic/02-next.md"), "utf8"),
+                "CONFLICTING REMOTE SCOPE",
+            );
+            assertEquals((await readReservedContext(identity, nextChildId)).context, savedScope);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
 
 for (const status of ["approved", "ready_for_work"] as const) {
     test(`${status} Sequence child execution creates and promotes a worktree from the newest remote head`, async () => {
@@ -1230,64 +1349,78 @@ test("execution sends Engineer the fetched child scope instead of the primary sn
     });
 });
 
-test("load-plan can cancel missing checkout recovery then continue from the saved execution branch", async () => {
-    await withRuntimeCommandFixture("epic-lost-checkout-", async ({ setModelMessages }) => {
+test("Cancel leaves a missing Epic checkout untouched; explicit recovery restores its recorded commit", async () => {
+    await withRuntimeCommandFixture("epic-lost-checkout-", async () => {
         const repo = await journeyFixture.checkout();
-        return await withRetainedPlanFixture(repo, async () => {
-            const hostedSession = new HostedSession({ id: "lost-checkout", cwd: repo, sessionManager: null });
-            await startActiveExecutionWorkflow({
-                planName: "epic/02-next",
-                triageMeta: {},
-                currentStatus: "ready_for_work",
-                host: sessionExecutionPreparationHost(hostedSession),
-            });
-            const workflow = hostedSession.getActiveExecutionWorkflow();
-            assert(workflow?.executionCwd);
-            await fsWriteFile(join(workflow.executionCwd, "saved-work.js"), "saved execution work\n");
-            await git(workflow.executionCwd, ["add", "."]);
-            await git(workflow.executionCwd, ["commit", "-m", "save execution work"]);
-            await fsRm(workflow.executionCwd, { recursive: true });
-            const runtime = createSessionRuntime();
-            const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
-            try {
-                const cancelled = makeLoadUi(["cancel"]);
-                await runLoadPlanCommand(["epic/02-next"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: cancelled.uiAPI,
-                    editor: cancelled.editor,
-                });
-                assertStringIncludes(cancelled.messages.join("\n"), "Plan loaded: epic/02-next");
-                assertEquals(
-                    await fsStat(workflow.executionCwd)
-                        .then(() => true)
-                        .catch(() => false),
-                    false,
-                );
-                setModelMessages([fauxAssistantMessage(fauxText("Saved execution resumed."))]);
-                const resumed = makeLoadUi(["continue"]);
-                await runLoadPlanCommand(["epic/02-next"], {
-                    sessionRuntime: runtime,
-                    sessionId,
-                    uiAPI: resumed.uiAPI,
-                    editor: resumed.editor,
-                });
-                assertEquals(
-                    await fsStat(workflow.executionCwd)
-                        .then(() => true)
-                        .catch(() => false),
-                    true,
-                );
-                assertEquals((await listEntries(repo))[0].id, workflow.worktreeId);
-                assertEquals(
-                    (await checkoutPlanDocuments.open(workflow.executionCwd).load("epic/02-next"))?.attrs.status,
-                    "in_progress",
-                );
-            } finally {
-                await runtime.closeAllSessionsWhenIdle();
-                hostedSession.dispose();
-            }
+        const identity = await saveEpicFamily(repo, { targetBranch: "epic-target", approveChild: true });
+        const { plan } = await resolveSavedPlan(repo, nextChild);
+        const workflow = await startActiveExecutionWorkflow({
+            cwd: repo,
+            planName: nextChild,
+            triageMeta: plan.attrs,
+            currentStatus: "ready_for_work",
         });
+        const [entry] = await listEntries(repo);
+        assert(entry?.planId && entry.id === workflow.worktreeId);
+        await fsWriteFile(join(entry.path, "saved-work.js"), "saved execution work\n");
+        await git(entry.path, ["add", "saved-work.js"]);
+        await git(entry.path, ["commit", "-m", "save execution work"]);
+        const commit = await git(entry.path, ["rev-parse", "HEAD"]);
+        await fsRm(entry.path, { recursive: true });
+
+        const before = await checkoutState(repo);
+        const saved = (await resolveSavedPlan(repo, nextChild)).plan;
+        const runtime = createSessionRuntime();
+        const { sessionId } = await runtime.createSession({ cwd: repo, agentName: "router" });
+        const ui = makeLoadUi(["cancel"]);
+        const promptSelect = ui.uiAPI.promptSelect;
+        let recoveryOffered = false;
+        ui.uiAPI.promptSelect = (title, options) => {
+            recoveryOffered ||=
+                title.startsWith("Plan recovery (") && options.some(({ value }) => value === "continue");
+            return promptSelect(title, options);
+        };
+        try {
+            await runLoadPlanCommand([nextChild], {
+                sessionRuntime: runtime,
+                sessionId,
+                uiAPI: ui.uiAPI,
+                editor: ui.editor,
+            });
+            assertStringIncludes(ui.messages.join("\n"), `Plan loaded: ${nextChild}`);
+            assertEquals(recoveryOffered, true);
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.cwd, await fsRealpath(repo));
+            await assertRejects(() => fsStat(entry.path), Error, "ENOENT");
+            assertEquals(await checkoutState(repo), before);
+
+            await recoverDetachedCheckout(identity, {
+                attemptId: entry.id,
+                planId: entry.planId,
+                planName: nextChild,
+                path: entry.path,
+                branch: entry.branch,
+                baseCommit: entry.baseCommit,
+                sourceRef: `refs/heads/${entry.branch}`,
+                sourceCommit: commit,
+                sourceKind: "recorded",
+            });
+            const recovered = await listEntries(repo);
+            assertEquals(
+                recovered.map(({ id }) => id),
+                [entry.id],
+            );
+            assertEquals(recovered[0].baseCommit, entry.baseCommit);
+            assertEquals(recovered[0].branch, entry.branch);
+            assertEquals(await git(entry.path, ["rev-parse", "HEAD"]), commit);
+            assertEquals(await fsReadFile(join(entry.path, "saved-work.js"), "utf8"), "saved execution work\n");
+            const current = (await resolveSavedPlan(repo, nextChild)).plan;
+            assertEquals(current.revision, saved.revision);
+            assertEquals(current.attrs.worktreeId, entry.id);
+            assertEquals(current.attrs.status, "in_progress");
+            assertEquals(current.body, savedScope);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
     });
 });
 
@@ -1320,7 +1453,7 @@ test("Epic child session start does not replace published scope with a stale par
     });
 });
 
-test("anonymous Sequence child keeps its prepared identity when importing the reviewed parent document", async () => {
+test("Anonymous retained Sequence child keeps its identity when prepared from the reviewed parent scope", async () => {
     const repo = await journeyFixture.checkout();
     return await withRetainedPlanFixture(repo, async () => {
         await git(repo, ["switch", "epic-target"]);
@@ -1355,8 +1488,9 @@ test("anonymous Sequence child keeps its prepared identity when importing the re
         assertStringIncludes(prepared.plan.markdown, "REVIEWED SEQUENCE SCOPE");
         const child = (await listEntries(repo)).find((entry) => entry.planName === "epic/02-next");
         assertEquals(prepared.plan.attrs.planId, child?.planId);
-        const loaded = await resolvePlanWithPrimaryRecovery(repo, "epic/02-next");
-        assertEquals(loaded.plan.attrs.planId, prepared.plan.attrs.planId);
+        const loaded = await checkoutPlanLocations.inspect(repo, nextChild, { loadFromTarget: true });
+        assertEquals(loaded.plan?.attrs.planId, prepared.plan.attrs.planId);
+        assertStringIncludes(loaded.plan?.markdown || "", "REVIEWED SEQUENCE SCOPE");
         const resumed = await checkoutPlanning.prepareSession({ projectRoot: repo, planName: "epic/02-next" });
         assertEquals(resumed.documentRoot, prepared.documentRoot);
         assertEquals(resumed.plan?.attrs.planId, prepared.plan.attrs.planId);

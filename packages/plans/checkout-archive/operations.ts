@@ -310,12 +310,7 @@ async function moveCatalogPlan(
     options: ArchiveProjectPlan,
 ): Promise<ProjectPlanLifecycleResult> {
     const { expectedRevision } = options;
-    const { owner, name, retained } = await observeCatalogPlan(planId, expectedRevision, action === "restore");
-    if (retained) {
-        if (isRecoverableWorktreeStatus(retained.attrs.worktreeStatus))
-            throw new Error(`Cannot archive ${name}: worktreeStatus ${retained.attrs.worktreeStatus} is recoverable.`);
-        throw new Error(`Cannot archive ${name} before its original execution is settled.`);
-    }
+    const { owner, name } = await observeCatalogPlan(planId, expectedRevision, action === "restore");
     const move = () =>
         action === "archive"
             ? catalogPlanLifecycle.archive(owner, planId, options)

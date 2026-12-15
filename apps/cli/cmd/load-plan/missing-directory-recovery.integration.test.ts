@@ -19,7 +19,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../../../t
 import { join } from "node:path";
 
 import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
-import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
+import { addEntry, findById, getWorktreeRegistryPath, updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
@@ -58,6 +58,9 @@ async function registerMissingExecution(root: string, path: string, importCanoni
     if (importCanonical) {
         await git(root, ["worktree", "add", path, "worktree/missing"]);
         await enterProjectRuntime(path);
+        const execution = projects.checkout.inspect(path);
+        assert(execution.kind === "existing");
+        await updateEntry(root, "missing-directory-attempt", { checkoutId: execution.identity.checkoutId });
         mkdirSync(join(root, "docs/plans"), { recursive: true });
         const source = join(root, "docs/plans/missing.md");
         writeFileSync(source, readFileSync(join(path, "docs/plans/missing.md")));
@@ -146,53 +149,80 @@ for (const continueWork of [false, true]) {
                 throw new Error("Stop at external Agent boundary");
             });
             const root = await fixture.checkout();
-            return await withRetainedPlanFixture(root, async () => {
-                const container = realpathSync(mkdtempSync(join(tmpdir(), "directory-warning-")));
-                const path = join(container, "absent-parent/execution");
-                const runtime = createSessionRuntime();
-                const messages: string[] = [];
-                const prompts: string[] = [];
-                try {
-                    await registerMissingExecution(root, path);
-                    const { sessionId } = await runtime.createSession({ cwd: root, agentName: "router" });
-                    await runLoadPlanCommand(["missing"], {
-                        sessionRuntime: runtime,
-                        sessionId,
-                        uiAPI: {
-                            abortActivePrompt: () => {},
-                            appendSystemMessage: (message) => messages.push(message),
-                            appendAgentMessageStart: () => ({ appendText: () => {} }),
-                            requestRender: () => {},
-                            promptSelect: (prompt) => {
-                                prompts.push(prompt);
-                                return Promise.resolve(continueWork ? "follow_up" : null);
-                            },
-                            promptText: () => Promise.resolve(null),
-                            showModelSelector: () => {},
+            const container = realpathSync(mkdtempSync(join(tmpdir(), "directory-warning-")));
+            const path = join(container, "absent-parent/execution");
+            const runtime = createSessionRuntime();
+            const messages: string[] = [];
+            const prompts: string[] = [];
+            try {
+                await withRetainedPlanFixture(root, async () => {
+                    await registerMissingExecution(root, path, true);
+                    await git(root, ["switch", "worktree/missing"]);
+                    await git(root, ["rm", "docs/plans/missing.md"]);
+                    await git(root, ["commit", "-m", "continue without delivery copy"]);
+                    await git(root, ["switch", "main"]);
+                });
+                const original = await findById(root, "missing-directory-attempt");
+                assert(original?.checkoutId);
+                const owner = projects.checkout.inspect(root);
+                assert(owner.kind === "existing");
+                const beforePackage = await readPlanPackage(owner.identity, { name: "missing" });
+                const { sessionId } = await runtime.createSession({ cwd: root, agentName: "router" });
+                await runLoadPlanCommand(["missing"], {
+                    sessionRuntime: runtime,
+                    sessionId,
+                    uiAPI: {
+                        abortActivePrompt: () => {},
+                        appendSystemMessage: (message) => messages.push(message),
+                        appendAgentMessageStart: () => ({ appendText: () => {} }),
+                        requestRender: () => {},
+                        promptSelect: (prompt) => {
+                            prompts.push(prompt);
+                            return Promise.resolve(
+                                prompts.length === 1 ? (continueWork ? "follow_up" : "inspect") : null,
+                            );
                         },
-                    });
-                    if (continueWork) {
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(path).load("missing"))?.attrs.planId,
-                            "missing-directory-plan",
-                            messages.join("\n"),
-                        );
-                        assertEquals(await git(path, ["branch", "--show-current"]), "worktree/missing");
-                    } else {
-                        assertEquals(existsSync(path), false, messages.join("\n"));
-                    }
-                    assertEquals(messages.join("\n").includes("is back on branch"), false);
-                    assert(
-                        prompts.some((prompt) => prompt.includes("Plan recovery")),
-                        prompts.join("\n"),
+                        promptText: () => Promise.resolve(null),
+                        showModelSelector: () => {},
+                    },
+                });
+                if (continueWork) {
+                    assert(existsSync(path), messages.join("\n"));
+                    assertEquals(
+                        (await checkoutPlanDocuments.open(path).load("missing"))?.attrs.planId,
+                        "missing-directory-plan",
+                        messages.join("\n"),
                     );
-                } finally {
-                    await runtime.closeAllSessionsWhenIdle();
-                    await git(root, ["worktree", "remove", "--force", path]).catch(() => {});
-                    rmSync(container, { recursive: true });
-                    rmSync(root, { recursive: true });
+                    assertEquals(await git(path, ["branch", "--show-current"]), "worktree/missing");
+                    assertEquals(existsSync(join(path, "docs/plans/missing.md")), false);
+                    const restored = await findById(root, original.id);
+                    assert(restored?.checkoutId && restored.checkoutId !== original.checkoutId);
+                    await checkoutPlanAccess.withExecution(root, "missing", async () => {
+                        assertEquals(
+                            (await checkoutPlanAccess.readImportedExecutionAttempt("missing"))?.id,
+                            original.id,
+                        );
+                    });
+                } else {
+                    assertEquals(existsSync(path), false, messages.join("\n"));
+                    assert(
+                        messages.some((message) => message.includes(`Worktree path: ${path}`)),
+                        messages.join("\n"),
+                    );
+                    assertEquals(await readPlanPackage(owner.identity, { name: "missing" }), beforePackage);
+                    assertEquals(await findById(root, original.id), original);
                 }
-            });
+                assertEquals(messages.join("\n").includes("is back on branch"), false);
+                assert(
+                    prompts.some((prompt) => prompt.includes("Plan recovery")),
+                    prompts.join("\n"),
+                );
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                await git(root, ["worktree", "remove", "--force", path]).catch(() => {});
+                rmSync(container, { recursive: true });
+                rmSync(root, { recursive: true });
+            }
         });
     });
 }
@@ -245,6 +275,38 @@ function writeText(path: string, text: string): void {
     writeFileSync(path, text);
 }
 
+test("imported recovery keeps an unrelated commit on the recorded branch without attaching it", async () => {
+    await withRuntimeCommandFixture("missing-unrelated-branch-", async () => {
+        const root = await fixture.checkout();
+        const container = realpathSync(mkdtempSync(join(tmpdir(), "missing-unrelated-branch-")));
+        const path = join(container, "execution");
+        try {
+            await withRetainedPlanFixture(root, () => registerMissingExecution(root, path, true));
+            const tree = await git(root, ["rev-parse", "HEAD^{tree}"]);
+            const unrelated = await git(root, ["commit-tree", tree, "-m", "unrelated root commit"]);
+            await git(root, ["update-ref", "refs/heads/worktree/missing", unrelated]);
+            const registry = readText(getWorktreeRegistryPath(root));
+            const registration = await git(root, ["worktree", "list", "--porcelain"]);
+
+            await assertRejects(
+                () =>
+                    checkoutPlanAccess.continueMissingExecution(root, "missing-directory-plan", () =>
+                        Promise.resolve(true),
+                    ),
+                Error,
+                "no longer contains the execution base",
+            );
+            assertEquals(existsSync(path), false);
+            assertEquals(readText(getWorktreeRegistryPath(root)), registry);
+            assertEquals(await git(root, ["worktree", "list", "--porcelain"]), registration);
+            assertEquals(await git(root, ["rev-parse", "refs/heads/worktree/missing"]), unrelated);
+        } finally {
+            rmSync(root, { recursive: true });
+            rmSync(container, { recursive: true });
+        }
+    });
+});
+
 test("missing imported recovery rejects every changed attempt owner without writes", async () => {
     await withRuntimeCommandFixture("missing-owner-guard-", async () => {
         const root = await fixture.checkout();
@@ -264,6 +326,7 @@ test("missing imported recovery rejects every changed attempt owner without writ
                 { branch: "another-branch" },
                 { baseBranch: "another-target" },
                 { baseCommit: "0".repeat(40) },
+                { checkoutId: crypto.randomUUID() },
             ]) {
                 writeText(
                     getWorktreeRegistryPath(root),
@@ -273,9 +336,9 @@ test("missing imported recovery rejects every changed attempt owner without writ
                 let ran = false;
                 await assertRejects(
                     () =>
-                        checkoutPlanAccess.continueMissingExecution(root, "missing", () => {
+                        checkoutPlanAccess.continueMissingExecution(root, selected.metadata.planId, () => {
                             ran = true;
-                            return Promise.resolve();
+                            return Promise.resolve(true);
                         }),
                     Error,
                     "Imported execution owner changed",

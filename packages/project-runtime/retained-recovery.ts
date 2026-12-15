@@ -159,7 +159,7 @@ export async function cleanupRetainedCheckout(
         const entry = await resolveLegacyEntry(root, evidence, id, "abandoned", true);
         // An inferred base can identify the old checkout; only a recorded base
         // can prove that an unmerged branch never moved.
-        const cleaned = await discardConfirmedWorktree(root, entry, undefined, evidence.baseCommit || null);
+        const cleaned = await discardConfirmedWorktree(root, entry, { noWorkBase: evidence.baseCommit || null });
         if (
             cleaned.worktree === "removed" &&
             cleaned.branch === "retained" &&

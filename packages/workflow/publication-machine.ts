@@ -18,7 +18,7 @@ import {
 } from "@runwield/plans/publication-copies";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { inspectCommitAtRef, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
+import { inspectCommitAtRef, inspectLocalBranch, inspectRemoteBranch } from "@runwield/project-runtime/publication-git";
 import { resolvePublicationUpstream as resolveRemoteTarget } from "@runwield/project-runtime/git-upstream";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import { workRecordIndex } from "@runwield/plans/work-record-index";
@@ -30,7 +30,7 @@ import {
     prunePublicationRegistryEntry,
     updatePublication,
 } from "@runwield/project-runtime/publication-registry";
-import { openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { executionWorktreePathExists, openHostCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
 
 import { preparePublishedDeliveryEvidence } from "./delivery-evidence.ts";
 import { assertHostValidationLive, type VerifiedHostValidationResult } from "./host-contract.ts";
@@ -368,6 +368,7 @@ export async function readPublicationForResume(
     if (
         !entry ||
         !current ||
+        current.attemptId !== entry.id ||
         entry.planId !== current.planId ||
         entry.planName !== current.planName ||
         entry.branch !== current.executionBranch ||
@@ -595,6 +596,21 @@ export async function reconcileStoredPublication(
     return current;
 }
 
+/** Observe current delivery without advancing a saved phase or treating the phase as proof. */
+export async function confirmStoredPublication(projectRoot: string, record: PublicationAttempt): Promise<boolean> {
+    if (record.revalidation) return false;
+    if (record.phase === "publication_verified" || record.phase === "cleanup_complete") {
+        const evidence = await publishedEvidence(projectRoot, record);
+        return (
+            evidence !== null &&
+            evidence.publishedCommit === record.publishedCommit &&
+            evidence.publicationMode === record.publicationMode
+        );
+    }
+    const observed = await reconcileStoredPublication(projectRoot, record, { apply: false });
+    return observed.phase === "publication_verified";
+}
+
 export type PublicationCleanupResult = {
     complete: boolean;
     attempt: PublicationAttempt;
@@ -815,6 +831,7 @@ export async function tryCleanupConfirmedPublication(
         cleanup.attempt,
     );
     if (cleanup.complete && registered && sealedArtifactsWritten) {
+        await checkoutPlanPublication.settleImported(cleanup.attempt);
         await prunePublicationRegistryEntry(projectRoot, cleanup.attempt.attemptId);
     }
     return { kind: "cleanup", workRecord: sources.workRecordOwner?.attrs.workRecord };
@@ -832,7 +849,10 @@ export async function cleanupStoredPublication(
     registered = true,
 ): Promise<PublicationCleanupResult> {
     const cleanup = await finishPublicationCleanup(projectRoot, initial, workRecordMnemotecaPort, registered);
-    if (cleanup.complete && registered) await prunePublicationRegistryEntry(projectRoot, cleanup.attempt.attemptId);
+    if (cleanup.complete && registered) {
+        await checkoutPlanPublication.settleImported(cleanup.attempt);
+        await prunePublicationRegistryEntry(projectRoot, cleanup.attempt.attemptId);
+    }
     return cleanup;
 }
 
@@ -842,13 +862,33 @@ async function finishPublicationCleanup(
     workRecordMnemotecaPort: WorkRecordMnemotecaPort,
     registered: boolean,
 ): Promise<PublicationCleanupResult> {
+    await checkoutPlanPublication.assertCleanupOwner(projectRoot, initial, registered);
+    if (
+        checkoutPlanAccess.hasCanonicalAccess() &&
+        initial.publicationRoot !== publicationRootForAttempt(projectRoot, initial.attemptId)
+    )
+        throw new Error("Publication staging does not match the recorded attempt.");
     // Reconciliation validates before inspecting Git or changing any receipt.
     let attempt = await reconcileStoredPublication(projectRoot, initial);
     let preservedFiles = registered ? await existingPublicationSavedFiles(attempt.executionCwd) : undefined;
+    if (attempt.phase !== "publication_verified" && attempt.phase !== "cleanup_complete")
+        throw new Error(`Publication cleanup requires verified publication, found ${attempt.phase}.`);
+    if (!(await confirmStoredPublication(projectRoot, attempt))) {
+        const [worktreeKept, branch] = await Promise.all([
+            executionWorktreePathExists(attempt.executionCwd),
+            inspectLocalBranch(projectRoot, attempt.executionBranch),
+        ]);
+        return {
+            complete: false,
+            attempt,
+            worktreeKept,
+            branchKept: branch.kind !== "absent",
+            details: [`Could not confirm that ${attempt.targetBranch} still contains the published commits.`],
+            preservedFiles,
+        };
+    }
     let completion: RetainedPublicationCompletion = null;
-    if (attempt.packageInput && ["publication_verified", "cleanup_complete"].includes(attempt.phase)) {
-        if (!(await publishedEvidence(projectRoot, attempt)))
-            throw new Error("Package delivery cannot be confirmed on its target.");
+    if (attempt.packageInput) {
         const planKind = await checkoutPlanPublication.settle(projectRoot, attempt);
         if (registered && planKind) {
             await observeConfirmedPublication(projectRoot, attempt, planKind, (deadline) =>
@@ -867,7 +907,7 @@ async function finishPublicationCleanup(
             };
     }
     let planKinds = new Map<string, string>();
-    if (!attempt.packageInput && (attempt.phase === "publication_verified" || attempt.phase === "cleanup_complete")) {
+    if (!attempt.packageInput) {
         // Index availability must not hide delivery already proven by Git.
         completion = await retainPublicationCompletion(projectRoot, attempt);
         try {
@@ -892,25 +932,6 @@ async function finishPublicationCleanup(
             await observeConfirmedPublication(projectRoot, attempt, planKinds.get(attempt.planId), () => completion);
         return { complete: true, attempt, worktreeKept: false, branchKept: false, details: [], preservedFiles };
     }
-    if (attempt.phase !== "publication_verified") {
-        throw new Error(`Publication cleanup requires verified publication, found ${attempt.phase}.`);
-    }
-    const stillPublished = await publishedEvidence(projectRoot, attempt);
-    if (!stillPublished) {
-        const worktreeKept = await fsStat(attempt.executionCwd)
-            .then((value) => value.isDirectory())
-            .catch(() => false);
-        const branchKept =
-            (await git(projectRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${attempt.executionBranch}`]))
-                .code === 0;
-        return {
-            complete: false,
-            attempt,
-            worktreeKept,
-            branchKept,
-            details: [`Could not confirm that ${attempt.targetBranch} still contains the published commits.`],
-        };
-    }
     if (completion?.shouldObserve)
         await observeConfirmedPublication(projectRoot, attempt, planKinds.get(attempt.planId), () => completion);
     const details: string[] = [];
@@ -918,7 +939,8 @@ async function finishPublicationCleanup(
     const cleaned = await worktrees.forAttempt(attempt.attemptId).cleanup({
         kind: "publication",
         planId: attempt.planId,
-        publishedCommit: stillPublished.publishedCommit || attempt.publishedCommit || "",
+        canonicalPlan: checkoutPlanAccess.hasCanonicalAccess(),
+        publishedCommit: attempt.publishedCommit || "",
         targetBranch: attempt.targetBranch,
     });
     const worktreeKept = cleaned.worktree !== "removed";

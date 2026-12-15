@@ -73,6 +73,8 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                     activeWorkflow?.packageInput,
                 );
                 if (frozen) return frozen.planBody;
+                // Old Sessions can predate import. A recorded attempt does not make the live package its input.
+                if (activeWorkflow && checkoutPlanAccess.requiresWorkflow(executionCwd)) return "";
                 const plan = await checkoutPlanDocuments.open(executionCwd).load(planName);
                 return plan ? workflowPrompts.engineerPlanBody(plan.markdown) : "";
             };
@@ -119,16 +121,17 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
                 }
             } else {
                 const attemptId = activeWorkflow.packageAttemptId ?? activeWorkflow.worktreeId;
-                if (attemptId) {
-                    planBody = await checkoutPlanAccess.resumeAttempt(
-                        executionCwd,
+                const ownerCwd = activeWorkflow?.projectRoot || hostedSession?.cwd || executionCwd;
+                if (attemptId && activeWorkflow?.packageInput) {
+                    planBody = await checkoutPlanAccess.withSavedExecutionInput(
+                        ownerCwd,
                         access,
                         attemptId,
                         readBody,
                         planName,
                     );
-                } else if (!activeWorkflow.packageInput) {
-                    const markdown = await checkoutPlanAccess.readAdmittedDocument(executionCwd, access, planName);
+                } else if (!attemptId && !activeWorkflow.packageInput) {
+                    const markdown = await checkoutPlanAccess.readAdmittedDocument(ownerCwd, access, planName);
                     planBody = workflowPrompts.engineerPlanBody(markdown);
                 }
             }

@@ -5,6 +5,7 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
+import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
@@ -16,6 +17,7 @@ type ManagedSessionFixtureOptions = {
     dbPath?: string;
     assistantMessages?: string[];
     workflowContext?: WorkflowContext;
+    executionWorkflow?: ActiveExecutionWorkflow;
 };
 type RecordedModelRequest = {
     messages: string;
@@ -71,6 +73,7 @@ async function writeManagedTranscript(
     piSessionId: string,
     assistantMessages: string[] = [],
     workflowContext?: WorkflowContext,
+    executionWorkflow?: ActiveExecutionWorkflow,
 ): Promise<string> {
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
@@ -99,6 +102,17 @@ async function writeManagedTranscript(
                       timestamp,
                       customType: "runwield.workflow_context",
                       data: workflowContext,
+                  },
+              ]
+            : []),
+        ...(executionWorkflow
+            ? [
+                  {
+                      type: "custom",
+                      id: "entry-execution",
+                      timestamp,
+                      customType: "runwield.execution_workflow",
+                      data: { version: 1, workflow: executionWorkflow },
                   },
               ]
             : []),
@@ -140,6 +154,7 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
         piSessionId,
         options.assistantMessages,
         options.workflowContext,
+        options.executionWorkflow,
     );
     const session = await store.ensureSessionCatalogRecord({
         projectId: project.projectId,

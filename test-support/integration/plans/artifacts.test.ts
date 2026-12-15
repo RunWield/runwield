@@ -1,7 +1,7 @@
 import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { PlanNotFoundError, StalePlanWriteError } from "@runwield/plans/store";
-import { seedPlan } from "./testing/plan-state-fixture.ts";
+import { seedPlan, seedPlanAttemptReference } from "./testing/plan-state-fixture.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { moveCheckoutEpicArtifacts } from "@runwield/plans/artifact-files";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
 import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
-import { packageFixture } from "./testing/plan-package-fixture.ts";
+import { packageFixture, read } from "./testing/plan-package-fixture.ts";
 import { plans } from "@runwield/plans";
 import { withRetainedPlanFixture } from "./testing/retained-plan-fixture.ts";
 
@@ -191,54 +191,70 @@ test("project-bound artifact access uses the Epic ID and its current revision", 
     }
 });
 
-test("retained artifact revisions reject edits from a stale checkout read", async () => {
-    await withEpicFixture(async (root) => {
-        const id = plans.identity.parse((await checkoutPlanDocuments.open(root).load("epic"))?.attrs.planId)!;
-        const { artifacts } = checkoutPlanStore.open(root)!;
-        const saved = await artifacts.save(id, "integration-report.md", "\ufeff# First report\n");
-        assertEquals((await artifacts.read(id, "integration-report.md"))?.body, saved.body);
-        const physicalPath = join(root, "docs", "plans", "epic", "integration-report.md");
-        await fsWriteFile(physicalPath, "# User edit\n");
+test("artifact revisions ignore an edit to a conflicting checkout report", async () => {
+    const fixture = await packageFixture();
+    try {
+        const store = checkoutPlanStore.open(fixture.root)!;
+        const epic = await store.create({
+            planName: "epic",
+            contextMarkdown: "# Epic",
+            definition: { classification: "PROJECT" },
+        });
+        const { artifacts } = store;
+        const saved = await artifacts.save(epic.planId, "integration-report.md", "\ufeff# First report\n");
+        const checkout = join(fixture.root, "docs/plans/epic");
+        await fsMkdir(checkout, { recursive: true });
+        const physicalPath = join(checkout, "integration-report.md");
+        await fsWriteFile(physicalPath, "# Checkout edit\n");
+        assertEquals(await artifacts.read(epic.planId, "integration-report.md"), saved);
+        const updated = await artifacts.save(epic.planId, "integration-report.md", "# Store edit\n", saved.revision);
         await assertRejects(
-            () => artifacts.save(id, "integration-report.md", "# Stale report", saved.revision),
+            () => artifacts.save(epic.planId, "integration-report.md", "# Stale report", saved.revision),
             StalePlanWriteError,
         );
-        assertEquals((await artifacts.read(id, "integration-report.md"))?.body, "# User edit\n");
-    }, "retained.epic");
+        assertEquals(await artifacts.read(epic.planId, "integration-report.md"), updated);
+        assertEquals(await fsReadFile(physicalPath, "utf8"), "# Checkout edit\n");
+    } finally {
+        await fixture.cleanup();
+    }
 });
 
-test("bound retained Manual QA uses exact Plan IDs and leaves absent artifacts untouched on lookup", async () => {
+test("bound Manual QA uses exact Plan IDs and leaves absent artifacts untouched on lookup", async () => {
+    const fixture = await packageFixture();
     const epicId = plans.identity.parse("retained.epic")!;
     const childId = plans.identity.parse("01-retained.child")!;
     const childAlias = plans.identity.parse("retained.child")!;
-    await withEpicFixture(
-        async (root) => {
-            const { artifacts } = checkoutPlanStore.open(root)!;
-            const relativePath = `plans/${epicId}/manual-qa.md`;
-            assertEquals(await artifacts.findManualQaSection(epicId, childId), { exists: false, relativePath });
-            await assertRejects(() => artifacts.findManualQaSection(epicId, childAlias), PlanNotFoundError);
-            await assertRejects(
-                () => fsReadFile(join(root, "docs", "plans", "epic", "manual-qa.md"), "utf8"),
-                Error,
-                "ENOENT",
-            );
-            const section = {
-                childHeading: "01 — One",
-                checklistMarkdown: "Manual verification steps for epic/01-one\n\n- [ ] Verify",
-            };
-            assertEquals(await artifacts.appendManualQaSection(epicId, childId, section), {
-                status: "recorded",
-                relativePath,
-            });
-            assertEquals(await artifacts.findManualQaSection(epicId, childId), { exists: true, relativePath });
-            assertEquals(await artifacts.appendManualQaSection(epicId, childId, section), {
-                status: "already_present",
-                relativePath,
-            });
-        },
-        epicId,
-        childId,
-    );
+    try {
+        const { root, identity } = fixture;
+        await seedPlan(root, "epic", "# Epic", { planId: epicId, classification: "PROJECT" });
+        await seedPlan(root, "epic/01-one", "# One", {
+            planId: childId,
+            classification: "PLANNED_CHANGE",
+            parentPlan: "epic",
+        });
+        await seedPlanAttemptReference(root, "epic/01-one", "recorded-attempt");
+        const { artifacts } = checkoutPlanStore.open(root)!;
+        const relativePath = `plans/${epicId}/manual-qa.md`;
+        const before = await read(identity, epicId);
+        assertEquals(await artifacts.findManualQaSection(epicId, childId), { exists: false, relativePath });
+        await assertRejects(() => artifacts.findManualQaSection(epicId, childAlias), PlanNotFoundError);
+        assertEquals(await read(identity, epicId), before);
+        const section = {
+            childHeading: "01 — One",
+            checklistMarkdown: "Manual verification steps for epic/01-one\n\n- [ ] Verify",
+        };
+        assertEquals(await artifacts.appendManualQaSection(epicId, childId, section), {
+            status: "recorded",
+            relativePath,
+        });
+        assertEquals(await artifacts.findManualQaSection(epicId, childId), { exists: true, relativePath });
+        assertEquals(await artifacts.appendManualQaSection(epicId, childId, section), {
+            status: "already_present",
+            relativePath,
+        });
+    } finally {
+        await fixture.cleanup();
+    }
 });
 
 test("retained QA does not write to an Epic that reused the selected name", async () => {

@@ -5,7 +5,7 @@ import {
     restoreRetainedCheckout,
     type RetainedWorktreeReference,
 } from "@runwield/project-runtime/retained-recovery";
-import type { RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
+import { assertRecoveryWorktreeBinding, type RecoveryWorktreeContext } from "@runwield/plans/checkout-recovery-source";
 
 /** Preserve the attempt identity after confirmed discard, including retained rescue branches. */
 export async function settleDiscardedRecoveryAttempt(
@@ -71,11 +71,12 @@ export async function cleanupConfirmedCheckoutWorktree(
     context: RecoveryWorktreeContext,
     decision: ConfirmedDiscard & { planName: string },
 ): Promise<WorktreeCleanupResult> {
+    const canonicalPlan = await assertRecoveryWorktreeBinding(projectRoot, decision.planId, context);
     if (context.id) {
         const worktrees = await openHostCheckoutWorktrees(projectRoot);
         const attempt = worktrees.forAttempt(context.id);
         let entry = await attempt.read();
-        if (!entry?.planId) {
+        if (!canonicalPlan && !entry?.planId) {
             const recovery = await attempt.recover();
             if (recovery.kind === "recovered" || recovery.kind === "unchanged") entry = recovery.worktree;
             if (recovery.kind === "blocked") throw new Error(recovery.reason);
@@ -89,10 +90,17 @@ export async function cleanupConfirmedCheckoutWorktree(
                 throw new Error("The confirmed worktree reservation changed before cleanup.");
             return await attempt.cleanup({
                 ...decision,
-                expected: { path: entry.path, branch: entry.branch, baseCommit: entry.baseCommit },
+                canonicalPlan,
+                expected: {
+                    path: entry.path,
+                    branch: entry.branch,
+                    baseCommit: entry.baseCommit,
+                    checkoutId: context.checkoutId,
+                },
             });
         }
     }
+    if (canonicalPlan) throw new Error("The recorded worktree is unavailable.");
     return await cleanupRetainedCheckout(
         projectRoot,
         retainedWorktreeReference(context, decision.planName, decision.planId),

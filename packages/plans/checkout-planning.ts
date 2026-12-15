@@ -37,8 +37,12 @@ async function prepareSession({
     planName,
     expectedRevision,
 }: SessionPlanningRequest): Promise<CheckoutPlanLocation> {
-    if (checkoutPlanAccess.hasCanonicalAccess())
-        return await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
+    const saved = await checkoutPlanLocations.inspect(projectRoot, planName);
+    if (saved.access) {
+        if (expectedRevision && saved.plan?.revision !== expectedRevision)
+            throw new Error("Plan revision changed after approval. Open the saved Plan before starting execution.");
+        return saved;
+    }
     await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, planName);
     await recoverMissingExecutionCheckoutForPlanning(projectRoot, planName);
     let location = await checkoutPlanLocations.inspect(projectRoot, planName);

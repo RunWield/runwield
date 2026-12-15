@@ -9,9 +9,11 @@ import { realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
  */
 
 import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
+import { confirmMissingManagedProjectDirectory } from "../../../tui/directory-warning.ts";
 import { checkoutPlanning } from "@runwield/plans/checkout-planning";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
-import { createGitPort } from "@runwield/project-runtime/git-port";
+import { inspectLocalBranch } from "@runwield/project-runtime/publication-git";
 import {
     buildPlanRecoveryUserMessage,
     buildValidationUserMessage,
@@ -150,11 +152,12 @@ export async function handlePlanRecovery(
         loadedWorktreeId,
         worktreeContext: null,
         unresolvedRecords: opts.unresolvedRecords ?? [],
+        observeRecoveryWorktree: () => resolveRecoveryWorktree(projectRoot, plan),
         refreshRecoveryWorktree: () => Promise.resolve(null),
         recordRecoveryResult: async () => {},
     };
     context.refreshRecoveryWorktree = async () => {
-        const resolved = await resolveRecoveryWorktree(projectRoot, plan);
+        const resolved = await context.observeRecoveryWorktree();
         plan.attrs = await persistRecoveredWorktreeMetadata(resolved?.path || projectRoot, plan, resolved);
         context.worktreeContext = resolved;
         return resolved;
@@ -182,6 +185,7 @@ export async function handlePlanRecovery(
         const executionRecovery = await transitionRecovery.reconcile(context.worktreeContext.path, {
             planName: plan.planName,
             evidenceProjectRoot: projectRoot,
+            apply: !checkoutPlanAccess.hasCanonicalAccess(),
         });
         const settledIds = new Set(executionRecovery.closed.map((record) => record.transitionId));
         context.unresolvedRecords = context.unresolvedRecords
@@ -200,7 +204,7 @@ export async function handlePlanRecovery(
             );
         }
     }
-    if (!context.worktreeContext) {
+    if (!context.worktreeContext && !checkoutPlanAccess.hasCanonicalAccess()) {
         const publication = await planPublicationRecovery.inspectRecorded(projectRoot, plan.attrs, plan);
         if (publication.published) {
             uiAPI.appendSystemMessage(
@@ -227,7 +231,7 @@ export async function handlePlanRecovery(
     let physicallyLostCache: boolean | null = null;
     const getGitProbe = async () => (gitProbeCache ??= await opts.ports.probeGitRepository(projectRoot));
     const getPhysicallyLost = async () =>
-        (physicallyLostCache ??= await isAttemptPhysicallyLost(projectRoot, context.worktreeContext, plan));
+        (physicallyLostCache ??= await isAttemptPhysicallyLost(projectRoot, context.worktreeContext));
     const invalidateRecoveryFacts = () => {
         gitProbeCache = null;
         physicallyLostCache = null;
@@ -268,47 +272,26 @@ export async function handlePlanRecovery(
 async function isAttemptPhysicallyLost(
     projectRoot: string,
     worktree: RecoveryWorktreeContext | null,
-    plan: RecoveryFlowPlan,
 ): Promise<boolean> {
     if (!worktree?.id || !worktree.path || !worktree.branch) return false;
-    const pathExists = await fsStat(worktree.path)
-        .then((info) => info.isDirectory())
-        .catch(() => false);
-    if (pathExists) return false;
-    const branchExists = await createGitPort()
-        .branchHead(projectRoot, worktree.branch)
-        .then(() => true)
-        .catch(() => false);
-    if (branchExists) return false;
-    if (
-        worktree.baseCommit &&
-        (await checkoutPlanLocations.readMissingExecutionPlan(projectRoot, {
-            branch: worktree.branch,
-            baseCommit: worktree.baseCommit,
-            planName: plan.planName,
-            planId: plan.attrs.planId,
-        }))
-    )
+    try {
+        await fsStat(worktree.path);
         return false;
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return false;
+    }
+    if ((await inspectLocalBranch(projectRoot, worktree.branch)).kind !== "absent") return false;
     const command = captureForegroundProcess("git", { cwd: projectRoot, args: ["worktree", "list", "--porcelain"] });
     const output = await command.catch(() => null);
-    if (!output || !output.success) return true;
+    if (!output || !output.success || !output.stdout.length) return false;
     const parentPath = dirname(worktree.path);
     const expectedPath = normalize(join(await fsRealpath(parentPath).catch(() => parentPath), basename(worktree.path)));
     const records = new TextDecoder().decode(output.stdout).trim().split(/\n\n+/);
     const record = records.find((value) =>
         value.split("\n").some((line) => line.startsWith("worktree ") && normalize(line.slice(9)) === expectedPath),
     );
-    const head = record
-        ?.split("\n")
-        .find((line) => line.startsWith("HEAD "))
-        ?.slice(5);
-    if (!head) return true;
-    const proof = await captureForegroundProcess("git", {
-        cwd: projectRoot,
-        args: ["rev-parse", "--verify", `${head}^{commit}`],
-    }).catch(() => null);
-    return !proof?.success;
+    // A registered checkout can still have a recoverable Git HEAD, even with no branch or directory.
+    return !record;
 }
 
 async function promptRecoveryAction(
@@ -420,13 +403,31 @@ async function dispatchRecoveryAction(
     if (
         ["continue", "validate", "follow_up", "review"].includes(action) &&
         context.worktreeContext?.path &&
-        !(await executionWorktreePathExists(context.worktreeContext.path))
+        (context.worktreeContext.reattachmentPending ||
+            !(await executionWorktreePathExists(context.worktreeContext.path)))
     ) {
-        const prepared = await checkoutPlanning.prepareSession({
-            projectRoot: context.projectRoot,
-            planName: context.plan.planName,
-        });
-        if (prepared.plan) Object.assign(context.plan, prepared.plan);
+        const { projectRoot, plan, uiAPI } = context;
+        if (checkoutPlanAccess.hasCanonicalAccess() && action !== "review") {
+            try {
+                if (!plan.attrs.planId) throw new Error("Reattachment requires a saved Plan ID.");
+                const restored = await checkoutPlanAccess.continueMissingExecution(
+                    projectRoot,
+                    plan.attrs.planId,
+                    (attempt) => confirmMissingManagedProjectDirectory(attempt.path),
+                );
+                if (!restored) return { kind: "handled" };
+            } catch (error) {
+                uiAPI.appendSystemMessage(
+                    `Could not restore the recorded execution checkout: ${error instanceof Error ? error.message : String(error)}`,
+                    true,
+                    "RunWield",
+                );
+                return { kind: "menu" };
+            }
+        } else if (!checkoutPlanAccess.hasCanonicalAccess()) {
+            const prepared = await checkoutPlanning.prepareSession({ projectRoot, planName: plan.planName });
+            if (prepared.plan) Object.assign(plan, prepared.plan);
+        }
     }
     // Session claiming lives in the action handlers, not here: each continuation
     // action calls `session.activateForPlan` right before its workflow work

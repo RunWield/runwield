@@ -68,6 +68,8 @@ export interface CodeReviewConversationState {
  * and locks stay direct imports per the ownership heuristic.
  */
 export interface ValidationLoopArgs extends ValidationPhaseInput<LiveValidationInteractionMetadata> {
+    /** Verified input for an imported attempt. Phase reloads update metadata only. */
+    frozenImportedPlan?: string;
     /** Presentation continuity across repair and CI; never validation authority. */
     codeReviewConversation?: CodeReviewConversationState;
     finalAgentName?: string;
@@ -76,7 +78,13 @@ export interface ValidationLoopArgs extends ValidationPhaseInput<LiveValidationI
 /** Operations supplied by the host after Workflow selects the canonical Plan. */
 export type ValidationLoopPorts = Omit<
     ValidationLoopArgs,
-    "planName" | "planContent" | "triageMeta" | "continuationPhase" | "validationCheckpoint" | "hostTurn"
+    | "planName"
+    | "planContent"
+    | "triageMeta"
+    | "continuationPhase"
+    | "validationCheckpoint"
+    | "hostTurn"
+    | "frozenImportedPlan"
 >;
 
 /** The resolved execution facts a phase runs against. */

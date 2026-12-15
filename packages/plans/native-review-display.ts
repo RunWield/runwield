@@ -23,7 +23,7 @@ import {
 } from "./live-review.ts";
 import { presentSequenceMember, retainedPlanReviewVersions, reviewOwner } from "./retained-review-versions.ts";
 import type { PlanIdentityPrecondition } from "./checkout-plan-writes.ts";
-import { currentRetainedCheckoutSource, withRetainedCheckoutSource } from "./retained-checkout.ts";
+import { currentRetainedCheckoutSource, requireRetainedCheckout } from "./retained-checkout.ts";
 import {
     individualReviewDocumentRevision,
     sequenceReviewDocumentRevision,
@@ -420,9 +420,15 @@ export function checkedVersion(projectId: ProjectId, cwd: string, planId: PlanId
 }
 
 export async function inReviewCheckout<Result>(version: SerializedPlanReviewVersion, useSource: () => Promise<Result>) {
-    return version.retainedCheckout
-        ? await withRetainedCheckoutSource(version.retainedCheckout, useSource)
-        : await useSource();
+    if (version.retainedCheckout) {
+        // A saved review cannot activate retained checkout access.
+        if (!currentRetainedCheckoutSource())
+            throw new SupersededPlanReviewError(
+                "The saved review used checkout documents. Open a new review from the Plan Store.",
+            );
+        requireRetainedCheckout(version.retainedCheckout.checkoutRoot, version.retainedCheckout);
+    }
+    return await useSource();
 }
 
 /** Acknowledge a Sequence answer only when its complete displayed input can still be reviewed together. */

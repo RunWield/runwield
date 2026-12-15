@@ -50,12 +50,19 @@ export interface WorktreeRegistryEntry {
     creationContext?: WorktreeProjectContext;
     creationLockToken?: string;
     checkoutId?: string;
+    /** Recorded only when Runtime proves and admits a recovered Git registration. */
+    checkoutReattachments?: WorktreeCheckoutReattachment[];
     reattachment?: RecordedWorktreeReattachment;
     checkpoints?: Record<string, WorktreeCheckpointReceipt>;
     promotedFromPlanning?: true;
     integration?: RecordedWorktreeIntegration;
     replacement?: RecordedWorktreeReplacement;
     userVerifiedRevision?: string;
+}
+
+export interface WorktreeCheckoutReattachment {
+    fromCheckoutId: string | null;
+    toCheckoutId: string;
 }
 
 interface RegistryMigrationIssue {
@@ -106,6 +113,26 @@ function validSavedIntegration(value: RecordedWorktreeIntegration): boolean {
         (value.integratedCommit === undefined ||
             (typeof value.integratedCommit === "string" && exactCommit.test(value.integratedCommit))),
     );
+}
+
+function validSavedCheckoutReattachments(
+    history: WorktreeCheckoutReattachment[],
+    checkoutId: string | undefined,
+): boolean {
+    if (!Array.isArray(history) || !history.length) return false;
+    let previous: string | undefined;
+    for (const link of history) {
+        if (
+            !link ||
+            (link.fromCheckoutId !== null && (typeof link.fromCheckoutId !== "string" || !link.fromCheckoutId)) ||
+            (previous !== undefined && previous !== link.fromCheckoutId) ||
+            typeof link.toCheckoutId !== "string" ||
+            !link.toCheckoutId
+        )
+            return false;
+        previous = link.toCheckoutId;
+    }
+    return previous === checkoutId;
 }
 
 function validSavedReplacement(value: RecordedWorktreeReplacement): boolean {
@@ -235,6 +262,8 @@ export async function inspectWorktreeRegistryAtPath(registryPath: string): Promi
         }
         if (
             (entry.integration !== undefined && !validSavedIntegration(entry.integration)) ||
+            (entry.checkoutReattachments !== undefined &&
+                !validSavedCheckoutReattachments(entry.checkoutReattachments, entry.checkoutId)) ||
             (entry.replacement !== undefined && !validSavedReplacement(entry.replacement)) ||
             (entry.userVerifiedRevision !== undefined &&
                 (typeof entry.userVerifiedRevision !== "string" || !entry.userVerifiedRevision))
