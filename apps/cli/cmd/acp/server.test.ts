@@ -1,5 +1,8 @@
+import { manifestPath } from "@runwield/session-files";
+import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import type { FileSessionManifest } from "@runwield/session-runtime/persistence";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { InterviewResultDetails } from "@runwield/tools";
@@ -12,19 +15,12 @@ import type {
 } from "@agentclientprotocol/sdk/unstable";
 import type { Message, ProviderStreams, TranscriptContext } from "@earendil-works/pi-ai";
 import type { RuntimeValidationProgress } from "@runwield/session-runtime/events";
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
-import {
-    mkdir as fsMkdir,
-    readdir as fsReaddir,
-    readFile as fsReadFile,
-    rm as fsRm,
-    writeFile as fsWriteFile,
-} from "node:fs/promises";
+import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 /**
  * @module acp/server.test
@@ -479,27 +475,8 @@ async function createSession(handle: TestServerHandle, cwd: string) {
     };
 }
 
-async function findManifestPath(directory: string, runwieldSessionId: string): Promise<string | null> {
-    for await (const entry of await fsReaddir(directory, { withFileTypes: true })) {
-        const path = join(directory, entry.name);
-        if (entry.isDirectory()) {
-            const found = await findManifestPath(path, runwieldSessionId);
-            if (found) return found;
-            continue;
-        }
-        if (entry.name !== "manifest.json") continue;
-        const manifest: FileSessionManifest = JSON.parse(await fsReadFile(path, "utf8"));
-        if (manifest.runwieldSessionId === runwieldSessionId) return path;
-    }
-    return null;
-}
-
-async function forceActivationToRequireHydration(
-    store: ReturnType<typeof openFileSessionStore>,
-    runwieldSessionId: string,
-) {
-    const path = await findManifestPath(store.path, runwieldSessionId);
-    assert(path, `manifest not found for ${runwieldSessionId}`);
+async function forceActivationToRequireHydration(cwd: string, runwieldSessionId: string) {
+    const path = manifestPath(getRunWieldSessionDir(cwd), runwieldSessionId);
     const manifest: FileSessionManifest = JSON.parse(await fsReadFile(path, "utf8"));
     manifest.activation!.state = "idle";
     await fsWriteFile(path, `${JSON.stringify(manifest, null, 4)}\n`);
@@ -534,7 +511,7 @@ async function createIdleUngeneratedPersistedSession(cwd: string) {
             },
         });
         store.releaseUnchangedActivation(acquired.proof);
-        await forceActivationToRequireHydration(store, acquired.session.runwieldSessionId);
+        await forceActivationToRequireHydration(cwd, acquired.session.runwieldSessionId);
         return { piSessionId, transcriptPath };
     } finally {
         await Promise.resolve((manager as DisposableFixtureManager).dispose?.());
@@ -1550,11 +1527,9 @@ test("ACP /plan-review reports when this Session has no saved review", async () 
 test("ACP /plan-review returns the live Plan Review URL while the original prompt remains pending", async () => {
     await withRuntimeCommandFixture("runwield-acp-live-plan-review-", async (fixture) => {
         await setCustomSetting("workflowMetrics", true, "project", fixture.projectRoot);
-        await seedPlan(fixture.projectRoot, "acp-review", "# ACP review\n\nReview this Plan.\n", {
-            classification: "PLANNED_CHANGE",
-            status: "draft",
-            summary: "Review this Plan",
-            affectedPaths: [],
+        await openPlanStore(await projects.open(fixture.projectRoot)).plans.write({
+            name: "acp-review",
+            body: "# ACP review\n\nReview this Plan.\n",
         });
         let modelTurns = 0;
         fixture.setModelResponseFactory(() => {
@@ -3460,12 +3435,9 @@ async function chatPrompt(handle: TestServerHandle, sessionId: string, text: str
 
 async function saveChatMenuPlans(projectRoot: string) {
     for (const name of ["alpha", "beta"]) {
-        await seedPlan(projectRoot, name, `# ${name}\n\n## Objective\n\nTest ${name}.\n`, {
-            classification: "PLANNED_CHANGE",
-            status: "draft",
-            summary: `Test ${name}`,
-            affectedPaths: [],
-            planId: crypto.randomUUID(),
+        await openPlanStore(await projects.open(projectRoot)).plans.write({
+            name,
+            body: `# ${name}\n\n## Objective\n\nTest ${name}.\n`,
         });
     }
 }
@@ -3473,15 +3445,16 @@ async function saveChatMenuPlans(projectRoot: string) {
 test("ACP no-form load-plan rejects invalid replies and continues through sequential menus", async () => {
     await withRuntimeCommandFixture("acp-load-plan-chat-", async (fixture) => {
         await saveChatMenuPlans(fixture.projectRoot);
-        const beta = await checkoutPlanDocuments.open(fixture.projectRoot).load("beta");
+        const { plans } = openPlanStore(await projects.open(fixture.projectRoot));
+        const beta = await plans.get("beta");
         assert(beta);
-        const before = await fsReadFile(beta.path, "utf8");
+        const before = (await plans.get(beta.id)).body;
         const handle = startTestServer();
         try {
             const { sessionId } = await createSession(handle, fixture.projectRoot);
             const opened = await chatPrompt(handle, sessionId, "/load-plan");
             const text = joinedAgentText(opened.messages);
-            assertStringIncludes(text, "Load plan:");
+            assertStringIncludes(text, "Load Plan");
             assertStringIncludes(text, "1.");
             assertStringIncludes(text, "alpha");
             assertStringIncludes(text, "2.");
@@ -3491,7 +3464,7 @@ test("ACP no-form load-plan rejects invalid replies and continues through sequen
             for (const reply of ["9", "banana", "/agent", "/agent\nextra", "/"]) {
                 const invalid = await chatPrompt(handle, sessionId, reply);
                 assertStringIncludes(joinedAgentText(invalid.messages), "did not match");
-                assertStringIncludes(joinedAgentText(invalid.messages), "Load plan:");
+                assertStringIncludes(joinedAgentText(invalid.messages), "Load Plan");
                 assertEquals(
                     invalid.messages.filter(
                         (message) => message.params?.update?.sessionUpdate === "agent_message_chunk",
@@ -3500,13 +3473,12 @@ test("ACP no-form load-plan rejects invalid replies and continues through sequen
                 );
             }
             const loaded = await chatPrompt(handle, sessionId, "2");
-            assertStringIncludes(joinedAgentText(loaded.messages), "Plan loaded: beta");
-            assertStringIncludes(joinedAgentText(loaded.messages), "Resume planning");
-            const details = await chatPrompt(handle, sessionId, "View plan details");
+            assertStringIncludes(joinedAgentText(loaded.messages), "Work on beta");
+            assertStringIncludes(joinedAgentText(loaded.messages), "Review Plan");
+            const details = await chatPrompt(handle, sessionId, "View Plan");
             assertStringIncludes(joinedAgentText(details.messages), "Test beta");
-            assertStringIncludes(joinedAgentText(details.messages), "What would you like to do?");
-            await chatPrompt(handle, sessionId, "Cancel");
-            assertEquals(await fsReadFile(beta.path, "utf8"), before);
+
+            assertEquals((await plans.get(beta.id)).body, before);
             fixture.setModelResponse("Normal follow-up works.");
             assertStringIncludes(
                 joinedAgentText((await chatPrompt(handle, sessionId, "Hello")).messages),
@@ -3577,11 +3549,11 @@ test("ACP load-plans accepts numeric replies with OpenAB sender context", async 
             });
             const result = await readThroughResponse(handle, id);
             await chatPrompt(handle, sessionId, "Cancel");
-            assertStringIncludes(joinedAgentText(opened.messages), "Load plan:");
+            assertStringIncludes(joinedAgentText(opened.messages), "Load Plan");
             for (const invalid of rejected) {
                 assertStringIncludes(joinedAgentText(invalid.messages), "did not match");
             }
-            assertStringIncludes(joinedAgentText(result.messages), "Plan loaded: beta");
+            assertStringIncludes(joinedAgentText(result.messages), "Work on beta");
         } finally {
             await closeTestServer(handle);
         }
@@ -3710,7 +3682,7 @@ test("ACP forms take priority over chat for load-plan", async () => {
                 }
             }
             assert(form);
-            assertEquals(form.params!.message, "Load plan:");
+            assertEquals(form.params!.message, "Load Plan");
             await sendMessage(handle, { jsonrpc: "2.0", id: form.id, result: { action: "cancel" } });
             assertEquals((await readThroughResponse(handle, "load")).response.result?.stopReason, "end_turn");
         } finally {
@@ -3741,14 +3713,19 @@ test("ACP load-plan started Planner interview uses the same chat operation", asy
         let handle = startTestServer();
         try {
             const { sessionId } = await createSession(handle, fixture.projectRoot);
+
             await chatPrompt(handle, sessionId, "/load-plan");
+
             await chatPrompt(handle, sessionId, "1");
+
             const question = await chatPrompt(handle, sessionId, "Resume planning");
             assertStringIncludes(joinedAgentText(question.messages), "Which direction?");
             assert(!joinedAgentText(question.messages).includes("127.0.0.1"));
+
             const answer = await chatPrompt(handle, sessionId, "1");
             assertStringIncludes(joinedAgentText(answer.messages), "Planning answer received.");
             assertStringIncludes(JSON.stringify(answer.messages), '"blue"');
+
             const sessionInfo = joinedAgentText((await chatPrompt(handle, sessionId, "/session")).messages);
             const originalId = sessionInfo.match(/ID:.*?([0-9a-f]{8}-[0-9a-f-]{27,})/)?.[1];
             assert(originalId, sessionInfo);
@@ -3771,13 +3748,18 @@ test("ACP load-plan started Planner interview uses the same chat operation", asy
                     ),
                 () => fauxAssistantMessage(fauxText("Adopted answer received.")),
             ]);
+
             await chatPrompt(handle, newSession.sessionId, "/load-plan");
+
             const chosen = await chatPrompt(handle, newSession.sessionId, "1");
-            assertStringIncludes(joinedAgentText(chosen.messages), "Continue alpha in its planning Session?");
-            const adopted = await chatPrompt(handle, newSession.sessionId, "switch");
-            assertStringIncludes(joinedAgentText(adopted.messages), "What would you like to do?");
-            const adoptedQuestion = await chatPrompt(handle, newSession.sessionId, "Resume planning");
+            assertStringIncludes(joinedAgentText(chosen.messages), "Work on alpha");
+
+            const adopted = await chatPrompt(handle, newSession.sessionId, "Resume planning");
+            assertStringIncludes(joinedAgentText(adopted.messages), "Continue alpha in its planning Session?");
+
+            const adoptedQuestion = await chatPrompt(handle, newSession.sessionId, "switch");
             assertStringIncludes(joinedAgentText(adoptedQuestion.messages), "Adopted Session question?");
+
             const adoptedAnswer = await chatPrompt(handle, newSession.sessionId, "1");
             assertStringIncludes(joinedAgentText(adoptedAnswer.messages), "Adopted answer received.");
             assertStringIncludes(

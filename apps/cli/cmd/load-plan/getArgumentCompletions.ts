@@ -12,6 +12,7 @@ export async function getLoadPlanCompletions(argumentPrefix: string, cwd = getCw
         for (const { name } of entries) counts.set(name, (counts.get(name) ?? 0) + 1);
         if (counts.get(argumentPrefix) === 1 || entries.some(({ id }) => id === argumentPrefix)) return [];
         return entries
+            .toSorted((a, b) => a.name.localeCompare(b.name))
             .filter(({ name, id }) => name.startsWith(argumentPrefix) || id.startsWith(argumentPrefix))
             .map(({ id, name, parentId }) => ({
                 value: counts.get(name) === 1 && name.startsWith(argumentPrefix) ? name : id,

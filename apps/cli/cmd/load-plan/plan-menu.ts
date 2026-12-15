@@ -27,7 +27,7 @@ type LifecycleAction = Pick<
 >;
 
 interface PlanWorkflows {
-    review(plan: Plan): Promise<void>;
+    review(plan: Plan, intent: "review" | "resume"): Promise<void>;
     execute(plan: Plan, evidence: PlanActionEvidence): Promise<void>;
     validate(plan: Plan): Promise<void>;
     integrate(plan: Plan): Promise<void>;
@@ -118,6 +118,7 @@ function menuOptions(plan: Plan, children: Entry[]): SelectOption[] {
     const { status } = plan.state;
     if (plan.archived || isComplete(status) || status === "closed_without_verification") return options;
 
+    if (status === "draft") options.push({ value: "plan", label: "Resume planning" });
     if (status === "on_hold") {
         options.push({ value: "resume", label: "Resume Plan" });
     } else {
@@ -157,7 +158,7 @@ export async function runSavedPlanMenu(
     workflows: PlanWorkflows,
 ) {
     const { plans } = openPlanStore(project);
-    const entries = await plans.list();
+    const entries = (await plans.list()).toSorted((a, b) => a.name.localeCompare(b.name));
     if (!ref) {
         const topLevel = entries.filter((entry) => !entry.parentId);
         if (!topLevel.length) {
@@ -207,8 +208,10 @@ export async function runSavedPlanMenu(
             if (details.length) ui.appendSystemMessage(details.join("\n"), false, "RunWield");
             return;
         }
+        case "plan":
+            return workflows.review(plan, "resume");
         case "review":
-            return workflows.review(plan);
+            return workflows.review(plan, "review");
         case "edit":
             await withWriter(plans, plan, ui, async (writer) => {
                 const current = await plans.get(plan.id);

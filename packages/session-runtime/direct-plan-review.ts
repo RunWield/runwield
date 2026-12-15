@@ -46,6 +46,7 @@ export interface DirectReviewPresentation {
 }
 
 export interface DirectReviewOptions {
+    intent?: "review" | "resume";
     projectRoot: string;
     plan: Plan;
     agentName: string;
@@ -90,6 +91,7 @@ export function getDirectPlanReviewEligibility(plan: Plan): DirectPlanReviewElig
 export async function reviewLoadedPlanDirectly({
     projectRoot,
     plan: selected,
+    intent = "review",
     agentName,
     activatePlanningAgent = true,
     deferExecution = false,
@@ -102,6 +104,17 @@ export async function reviewLoadedPlanDirectly({
     const plan = await plans.get(selected.id);
     const eligibility = getDirectPlanReviewEligibility(plan);
     if (!eligibility.eligible) throw new Error(eligibility.message);
+    if (intent === "resume") {
+        if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+        const outcome = await session.runPlanningAgent({
+            agentName,
+            planName: plan.name,
+            triageMeta: planTriage(plan),
+            initialRequest: `Continue planning the saved Plan ${plan.name} (ID ${plan.id}). Read the current draft and ask what the user wants to change before editing.\n\n${plan.body}`,
+            intent: "resume",
+        });
+        return finishPlanning(outcome, plans, session, uiAPI, deferExecution);
+    }
     const children = await sequenceChildren(plans, plan);
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
@@ -121,7 +134,11 @@ export async function reviewLoadedPlanDirectly({
                     const review = await requestRecoverablePlanReview({
                         requestReview: async () => {
                             snapshot = await capturePlanReview(plans, plan.id);
-                            return session.reviewPlan(reviewRequest(snapshot, agentName, projectRoot));
+                            return session.reviewPlan({
+                                ...reviewRequest(snapshot, agentName, projectRoot),
+                                refreshPlanReview: async () =>
+                                    reviewRequest(await capturePlanReview(plans, plan.id), agentName, projectRoot),
+                            });
                         },
                         requestRetry: async () => {
                             const selected = await uiAPI.promptSelect("Review the Plan again?", [
@@ -140,6 +157,11 @@ export async function reviewLoadedPlanDirectly({
                         return;
                     }
                     try {
+                        const revision = review.response.documentRevision;
+                        if (revision && revision !== snapshot.version.documentRevision) {
+                            const current = await capturePlanReview(plans, plan.id);
+                            if (current.version.documentRevision === revision) snapshot = current;
+                        }
                         const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
                         answer = review.response;
                         if (answer.approved) {
@@ -179,6 +201,16 @@ export async function reviewLoadedPlanDirectly({
             intent: "review",
         });
     }
+    return finishPlanning(outcome, plans, session, uiAPI, deferExecution);
+}
+
+async function finishPlanning(
+    outcome: PlanWrittenEventPayload,
+    plans: ReturnType<typeof openPlanStore>["plans"],
+    session: DirectReviewSession,
+    uiAPI: DirectReviewPresentation,
+    deferExecution: boolean,
+): Promise<DirectPlanReviewResult> {
     if (outcome.outcome === "approved_decompose") {
         await session.runSlicerAgent({
             planName: outcome.planName,

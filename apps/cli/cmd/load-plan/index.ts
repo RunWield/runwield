@@ -53,39 +53,67 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
         const project = await admitProjectWithIdentityChoice(snapshot.cwd);
         if (!project) return;
         const ui = uiAPI;
-        const activateForPlan = async (name: string) => {
+        const activateForPlan = async (selectedId: string, name: string) => {
             setTerminalTitleForName(name);
-            await runtime.renameSession(id, name);
+            await runtime.renameSession(selectedId, name);
         };
 
         await runSavedPlanMenu(project, ref, ui, {
-            review: async (plan) => {
+            review: async (plan, intent) => {
+                let selectedId = id;
+                if (intent === "resume" && options.replaceRuntimeSession) {
+                    const candidates = await runtime.listPlanAssociatedSessions(project.root, plan.id);
+                    const current = candidates.some(
+                        (item) => item.runwieldSessionId === snapshot.managed?.runwieldSessionId,
+                    );
+                    const prior = candidates.find((item) => !item.archivedAt && item.safePlanningResume);
+                    if (!current && prior) {
+                        const choice = await ui.promptSelect(`Continue ${plan.name} in its planning Session?`, [
+                            { value: "switch", label: "Switch to the planning Session" },
+                            { value: "stay", label: "Use this Session" },
+                            { value: "cancel", label: "Cancel" },
+                        ]);
+                        if (choice === "switch") {
+                            if (!(await runtime.verifyPlanAssociatedSession(prior)).ok)
+                                throw new Error("The saved planning Session is no longer available.");
+                            const resumed = await runtime.resumeSession({
+                                cwd: project.root,
+                                sessionId: prior.runwieldSessionId,
+                            });
+                            selectedId = resumed.sessionId;
+                            options.replaceRuntimeSession(selectedId);
+                        } else if (choice !== "stay") return;
+                    }
+                }
                 const agents = agentRegistry.ids.primary;
-                const previousAgent = runtime.getEffectiveAgentName(id);
+                const previousAgent = runtime.getEffectiveAgentName(selectedId);
                 let keepPlanAgentActive = false;
                 try {
                     const result = await reviewLoadedPlanDirectly({
+                        intent,
                         projectRoot: project.root,
                         plan,
                         agentName: plan.type === "change" ? agents.PLANNER : agents.ARCHITECT,
                         uiAPI: ui,
                         session: {
-                            managedRunwieldSessionId: snapshot.managed?.runwieldSessionId,
+                            managedRunwieldSessionId:
+                                runtime.getSessionSnapshot(selectedId)?.managed?.runwieldSessionId,
                             switchAgent: async (agentName) => {
-                                await runtime.switchAgent(id, { agentName });
+                                await runtime.switchAgent(selectedId, { agentName });
                             },
-                            activateForPlan,
-                            executeApprovedPlan: (input) => runtime.executeApprovedPlan(id, input),
-                            executePlan: (input) => runtime.executePlan(id, input),
-                            runPlanningAgent: (input) => runtime.runPlanningAgent(id, input),
-                            runSlicerAgent: (input) => runtime.runSlicerAgent(id, input),
-                            reviewPlan: (request) => requestSessionPlanReview(runtime, id, project.root, request),
+                            activateForPlan: (name) => activateForPlan(selectedId, name),
+                            executeApprovedPlan: (input) => runtime.executeApprovedPlan(selectedId, input),
+                            executePlan: (input) => runtime.executePlan(selectedId, input),
+                            runPlanningAgent: (input) => runtime.runPlanningAgent(selectedId, input),
+                            runSlicerAgent: (input) => runtime.runSlicerAgent(selectedId, input),
+                            reviewPlan: (request) =>
+                                requestSessionPlanReview(runtime, selectedId, project.root, request),
                         },
                     });
                     keepPlanAgentActive = result.keepPlanAgentActive;
                 } finally {
-                    if (!keepPlanAgentActive && previousAgent !== runtime.getEffectiveAgentName(id)) {
-                        await runtime.switchAgent(id, { agentName: previousAgent || agents.ROUTER });
+                    if (!keepPlanAgentActive && previousAgent !== runtime.getEffectiveAgentName(selectedId)) {
+                        await runtime.switchAgent(selectedId, { agentName: previousAgent || agents.ROUTER });
                     }
                 }
             },
