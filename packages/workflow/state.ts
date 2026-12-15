@@ -9,7 +9,7 @@ export type {
     ValidationCheckpointState,
     ValidationReviewState,
 } from "./validation-checkpoint.ts";
-import { normalizeWorkKind, type TriageOutcome, type WorkKind } from "@runwield/tools";
+import { toolRegistry, type TriageOutcome, type WorkKind } from "@runwield/tools";
 import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
 
@@ -299,7 +299,8 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
     } catch {
         // Damaged validation data does not prevent opening or editing the Plan.
     }
-    const kind = typeof workKind === "string" ? normalizeWorkKind(workKind) : undefined;
+    const kind =
+        typeof workKind === "string" ? toolRegistry.get("triage_report").normalizeWorkKind(workKind) : undefined;
     return {
         ...fallback,
         planId: plan.id,

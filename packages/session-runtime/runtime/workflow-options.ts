@@ -3,7 +3,7 @@
  * The option shapes Session runtime workflow operations accept.
  */
 
-import { normalizeRoutingIntent } from "@runwield/tools";
+import { toolRegistry } from "@runwield/tools";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/workflow/state";
@@ -144,7 +144,7 @@ export function nativePlanningTriage(input?: RuntimeTriageInput): TriageMeta | u
             input.executionAgent === "engineer" || input.executionAgent === "frontend-engineer"
                 ? input.executionAgent
                 : undefined,
-        routingIntent: normalizeRoutingIntent(input.routingIntent) ?? undefined,
+        routingIntent: toolRegistry.get("triage_report").normalizeRoutingIntent(input.routingIntent) ?? undefined,
         planId: input.planId ?? undefined,
         parentPlan: input.parentPlan ?? undefined,
         revision: "revision" in input ? (input.revision ?? undefined) : undefined,

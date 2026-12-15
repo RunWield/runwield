@@ -328,6 +328,16 @@ for (const backend of ["filesystem", "memory"]) {
         await plans.rename(other.id, "different");
         expect((await plans.restore(plan.id)).name).toBe(plan.name);
     });
+    test(backend + " prunes an archived prerequisite and dependent in a single confirmed batch", async () => {
+        const { plans } = await open();
+        const a = await plans.write({ name: "A", body: "text" });
+        const b = await plans.write({ name: "B", body: "text", dependencies: [a.id] });
+        await plans.archive(a.id);
+        await plans.archive(b.id);
+        const expected = await plans.previewPrune(0);
+        expect((await plans.prune(0, { expected })).sort()).toEqual([a.id, b.id].sort());
+        expect(await plans.list(true)).toEqual([]);
+    });
     test(backend + " pruning leaves active Plans and their prerequisites intact", async () => {
         const { plans } = await open();
         const a = await plans.write({ name: "A", body: "text" });

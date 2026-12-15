@@ -541,6 +541,7 @@
     "packages/workflow-presentation/session-sidebar.test.ts",
     "packages/workflow-presentation/validation-progress-presentation.test.ts",
     "packages/workflow-presentation/workflow-presentation.test.ts",
+    "packages/workflow/attached/record-store.test.ts",
     "packages/workflow/command-observations.test.ts",
     "packages/workflow/delivery-report.test.ts",
     "packages/workflow/execution-plan-source.test.ts",

@@ -172,11 +172,16 @@ export function management(
             const ids = (plans: PruneCandidate[]) => familyContents(plans.flatMap((p) => p.family));
             if (options && ids(options.expected) !== ids(eligible))
                 throw new Error("Archive changed. Review pruning again.");
-            const removed: string[] = [];
+            const removed = new Set<string>();
             for (const plan of eligible) {
-                removed.push(...(await removeLocked(plan.id, { cascade: false }, plan.family)));
+                // Earlier deletions detach their dependents in the same archive.
+                const family = plan.family.map((member) => ({
+                    ...member,
+                    dependencies: member.dependencies.filter((id) => !removed.has(id)),
+                }));
+                for (const id of await removeLocked(plan.id, { cascade: false }, family)) removed.add(id);
             }
-            return removed;
+            return [...removed];
         });
     }
     return {

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { projects, type ProjectStorageLocator } from "@runwield/projects";
+import { projects } from "@runwield/projects";
+import type { PlanWriter } from "@runwield/plan-store";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { Dirent } from "node:fs";
 import { writeJsonAtomically } from "@runwield/resources/fs";
-import { realpathSync, readdirSync, readFileSync } from "node:fs";
 import {
     readdir as fsReaddir,
     writeFile as fsWriteFile,
@@ -11,9 +11,7 @@ import {
     mkdir as fsMkdir,
     stat as fsStat,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { getHomeDir } from "@runwield/resources/home";
-import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
+import { basename, dirname, join } from "node:path";
 import {
     readLockFileSnapshot,
     removeLockFileIfSnapshotMatches,
@@ -32,6 +30,7 @@ import {
     type AttachedPendingConsent,
     type AttachedPlanReference,
     type AttachedReviewRound,
+    type AttachedReviewOutcome,
     type AttachedSequenceView,
     type AttachedWorkflowClosure,
     type AttachedWorkflowState,
@@ -43,13 +42,7 @@ import process from "node:process";
 import { encodeAttachedRecord, readAttachedRecord } from "./record-encoding.ts";
 /**
  * @module @runwield/workflow/attached-record-store
- * Durable Attached Workflow Records under `~/.wld/attached/`.
- *
- * A record describes one host request, like a Session, so it lives in the user's home
- * keyed by the primary checkout root, not in Project Runtime State. Reading or writing
- * a record never touches the repository. Without a home directory, Attached operations
- * reject and ask the user to set HOME. There is no repository fallback.
- *
+ * The Project holds workflow records, validation receipts and per-workflow locks.
  * Every write holds a per-workflow lock file, checks the expected revision, and
  * replaces the file atomically. A lock left by a dead process is reclaimed.
  */
@@ -68,8 +61,19 @@ interface StoredAttachedReviewRound extends AttachedReviewRound {
 }
 
 /** A private reference to the displayed answer at its Plan owner. */
+interface ReviewedDocument {
+    planId: string;
+    beforeHash: string;
+    afterHash: string;
+    approvedHash: string | null;
+    body?: string;
+}
+
 export interface AttachedReviewSubmission extends ReviewAnswerReference {
-    imagePaths?: string[];
+    outcome?: AttachedReviewOutcome;
+    documents?: ReviewedDocument[];
+    deviationReason?: string;
+    runPlanId?: string;
 }
 
 /** A lock that names no checkable holder is a crash leftover once it is this old. */
@@ -88,7 +92,8 @@ export interface AttachedWorkflowRecord {
     schemaVersion: 1;
     workflowId: string;
     revision: number;
-    /** Original primary checkout binding; a surviving alias keeps the same storage and locks. */
+    projectId?: string;
+    /** Original checkout path for the host request. */
     projectRoot: string;
     request: { text: string; hostRequestId: string };
     evidence: RecordedEvidence;
@@ -102,6 +107,7 @@ export interface AttachedWorkflowRecord {
     planningActionId?: string;
     review: StoredAttachedReviewRound | null;
     execution: AttachedExecution | null;
+    executionWriter?: PlanWriter;
     pendingConsent: AttachedPendingConsent | null;
     closure: AttachedWorkflowClosure | null;
     createdAt: string;
@@ -151,13 +157,10 @@ export function checkAttachedOperation(
 }
 
 export interface AttachedWorkflowLocation {
-    bindings?: ProjectStorageLocator[];
-    foreignStorageRoot?: boolean;
-    repositoryId?: string;
+    projectId: string;
     projectRoot: string;
     workflowsDir: string;
-    /** `~/.wld/attached`. A home directory is required. */
-    homeBaseDir: string;
+    projectsDir: string;
 }
 
 export type LoadedAttachedWorkflow =
@@ -168,93 +171,14 @@ export type LoadedAttachedWorkflow =
 export type AttachedRecordWriteResult =
     { status: "written" } | { status: "conflict"; current: AttachedWorkflowRecord | null } | { status: "busy" };
 
-function canonicalPath(path: string): string {
-    try {
-        return realpathSync(path);
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return resolve(path);
-        throw error;
-    }
-}
-
 export function locateAttachedWorkflows(projectRoot: string): AttachedWorkflowLocation {
-    const homeDir = getHomeDir();
-    if (!homeDir) throw new Error("home_unavailable: Set HOME to use Attached workflows.");
-    const primaryRoot = canonicalPath(projects.primaryRoot(canonicalPath(projectRoot)));
-    const homeBaseDir = join(homeDir, RUNWIELD_DIR_NAME, ATTACHED_DIR_NAME);
-    const bindings = projects.storage.inspect(primaryRoot);
-    const identity = projects.checkout.inspect(primaryRoot, { context: projects.storage.launchContext() });
-    const location: AttachedWorkflowLocation = {
-        bindings,
-        foreignStorageRoot: !bindings.length && projects.storage.isRootClaimed(primaryRoot),
-        repositoryId: identity.kind === "existing" ? identity.identity.repositoryId : undefined,
-        projectRoot: primaryRoot,
-        workflowsDir:
-            bindings[0]?.attachedDirectory ??
-            join(homeBaseDir, projects.directory.sessionKey(primaryRoot), WORKFLOWS_DIR_NAME),
-        homeBaseDir,
+    const project = projects.openSync(projectRoot);
+    return {
+        projectId: project.id,
+        projectRoot: project.root,
+        workflowsDir: join(project.path, ATTACHED_DIR_NAME, WORKFLOWS_DIR_NAME),
+        projectsDir: dirname(project.path),
     };
-    if (location.bindings?.length || location.foreignStorageRoot) return location;
-    return findAliasedLocation(location) ?? location;
-}
-
-/**
- * A retained old-path alias proves that the saved binding still names this checkout.
- * Keep its record directory, root spelling, operation identities, locks and holder receipts
- * together. Reads do not migrate records or create a competing namespace.
- */
-function findAliasedLocation(location: AttachedWorkflowLocation): AttachedWorkflowLocation | null {
-    let selected: AttachedWorkflowLocation | null = null;
-    for (const directory of directoryEntries(location.homeBaseDir)) {
-        if (!directory.isDirectory()) continue;
-        const workflowsDir = join(location.homeBaseDir, directory.name, WORKFLOWS_DIR_NAME);
-        for (const file of directoryEntries(workflowsDir)) {
-            if (!file.isFile() || !file.name.endsWith(".json")) continue;
-            let record: AttachedWorkflowRecord;
-            try {
-                record = JSON.parse(readFileSync(join(workflowsDir, file.name), "utf8"));
-            } catch (error) {
-                // A malformed record in an unrelated project cannot claim this project.
-                // Reading that record itself still reports its original parse error.
-                if (error instanceof SyntaxError || (error instanceof Error && isMissingPath(error))) continue;
-                throw error;
-            }
-            if (
-                !record ||
-                record.schemaVersion !== 1 ||
-                typeof record.projectRoot !== "string" ||
-                projects.directory.sessionKey(record.projectRoot) !== directory.name
-            )
-                continue;
-            let savedRoot: string;
-            try {
-                savedRoot = realpathSync(record.projectRoot);
-            } catch (error) {
-                if (error instanceof Error && isMissingPath(error)) continue;
-                throw error;
-            }
-            if (savedRoot !== location.projectRoot) continue;
-            if (selected && selected.workflowsDir !== workflowsDir) {
-                throw new Error("project_alias_conflict: Multiple Attached record directories claim this checkout.");
-            }
-            selected = { ...location, projectRoot: record.projectRoot, workflowsDir };
-            break;
-        }
-    }
-    return selected;
-}
-
-function isMissingPath(error: Error): boolean {
-    return "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
-}
-
-function directoryEntries(path: string): Dirent[] {
-    try {
-        return readdirSync(path, { withFileTypes: true });
-    } catch (error) {
-        if (error instanceof Error && isMissingPath(error)) return [];
-        throw error;
-    }
 }
 
 function recordPath(workflowsDir: string, workflowId: string): string {
@@ -283,14 +207,14 @@ async function findMovedRecord(
 ): Promise<AttachedWorkflowRecord | null> {
     let entries: Dirent[];
     try {
-        entries = await Array.fromAsync(await fsReaddir(location.homeBaseDir, { withFileTypes: true }));
+        entries = await Array.fromAsync(await fsReaddir(location.projectsDir, { withFileTypes: true }));
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
         throw error;
     }
     for (const entry of entries) {
         if (!entry.isDirectory()) continue;
-        const workflowsDir = join(location.homeBaseDir, entry.name, WORKFLOWS_DIR_NAME);
+        const workflowsDir = join(location.projectsDir, entry.name, ATTACHED_DIR_NAME, WORKFLOWS_DIR_NAME);
         if (workflowsDir === location.workflowsDir) continue;
         const record = await readRecordAt(recordPath(workflowsDir, workflowId));
         if (record) return record;
@@ -303,36 +227,9 @@ export function attachedWorkflowBelongsToLocation(
     location: AttachedWorkflowLocation,
     record: AttachedWorkflowRecord,
 ): boolean {
-    if (!location.bindings?.length) return !location.foreignStorageRoot && record.projectRoot === location.projectRoot;
-    const requestBelongs = location.bindings.some((binding) =>
-        (binding.historicalRoots ?? [binding.attachedRoot]).includes(record.projectRoot),
-    );
-    if (!requestBelongs || !record.execution) return requestBelongs;
-    // Preparation records the actual execution repository independently of the request's origin.
-    const executionRoot = record.execution.projectRoot ?? record.projectRoot;
-    return location.bindings.some(
-        (binding) =>
-            (binding.historicalRoots ?? [binding.attachedRoot]).includes(executionRoot) &&
-            binding.repositoryId === location.repositoryId,
-    );
-}
-
-function recordMatchesStorage(
-    location: AttachedWorkflowLocation,
-    record: AttachedWorkflowRecord,
-    directory: string,
-): boolean {
-    if (!location.bindings?.length)
-        return (
-            !location.foreignStorageRoot &&
-            record.projectRoot === location.projectRoot &&
-            directory === location.workflowsDir
-        );
-    return location.bindings.some(
-        (binding) =>
-            binding.attachedDirectory === directory &&
-            (binding.historicalRoots ?? [binding.attachedRoot]).includes(record.projectRoot),
-    );
+    if (record.projectId ? record.projectId !== location.projectId : record.projectRoot !== location.projectRoot)
+        return false;
+    return !record.execution || (record.execution.projectRoot ?? record.projectRoot) === location.projectRoot;
 }
 
 export function currentAttachedProjectRoot(record: AttachedWorkflowRecord): string {
@@ -345,32 +242,14 @@ function projectRecord(location: AttachedWorkflowLocation, record: AttachedWorkf
         : record;
 }
 
-function workflowDirectories(location: AttachedWorkflowLocation): string[] {
-    return [...new Set([location.workflowsDir, ...(location.bindings ?? []).map((item) => item.attachedDirectory)])];
-}
-
-async function boundRecordPath(location: AttachedWorkflowLocation, workflowId: string): Promise<string> {
-    let found: string | null = null;
-    for (const directory of workflowDirectories(location)) {
-        const path = recordPath(directory, workflowId);
-        const record = await readRecordAt(path);
-        if (!record) continue;
-        if (!recordMatchesStorage(location, record, directory)) continue;
-        if (found && found !== path) throw new Error("Conflicting Attached Workflow identity claims");
-        found = path;
-    }
-    return found ?? recordPath(location.workflowsDir, workflowId);
-}
-
-/** Read the original record through a verified locator; foreign hits retain the moved refusal. */
 export async function loadAttachedWorkflowRecord(
     location: AttachedWorkflowLocation,
     workflowId: string,
 ): Promise<LoadedAttachedWorkflow> {
-    const path = await boundRecordPath(location, workflowId);
+    const path = recordPath(location.workflowsDir, workflowId);
     const record = await readRecordAt(path);
     if (record) {
-        const bound = recordMatchesStorage(location, record, dirname(path));
+        const bound = attachedWorkflowBelongsToLocation(location, record);
         return { status: bound ? "found" : "moved", record: projectRecord(location, record) };
     }
     const moved = await findMovedRecord(location, workflowId);
@@ -381,24 +260,23 @@ export async function loadLatestAttachedWorkflowRecord(
     location: AttachedWorkflowLocation,
 ): Promise<AttachedWorkflowRecord | null> {
     let latest: AttachedWorkflowRecord | null = null;
-    for (const directory of workflowDirectories(location)) {
-        try {
-            for (const entry of await fsReaddir(directory, { withFileTypes: true })) {
-                if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-                const record = await readRecordAt(join(directory, entry.name));
-                if (
-                    record &&
-                    recordMatchesStorage(location, record, directory) &&
-                    record.state !== "closed" &&
-                    (!latest ||
-                        record.updatedAt > latest.updatedAt ||
-                        (record.updatedAt === latest.updatedAt && record.workflowId > latest.workflowId))
-                )
-                    latest = projectRecord(location, record);
-            }
-        } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    const directory = location.workflowsDir;
+    try {
+        for (const entry of await fsReaddir(directory, { withFileTypes: true })) {
+            if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+            const record = await readRecordAt(join(directory, entry.name));
+            if (
+                record &&
+                attachedWorkflowBelongsToLocation(location, record) &&
+                record.state !== "closed" &&
+                (!latest ||
+                    record.updatedAt > latest.updatedAt ||
+                    (record.updatedAt === latest.updatedAt && record.workflowId > latest.workflowId))
+            )
+                latest = projectRecord(location, record);
         }
+    } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
     return latest;
 }
@@ -549,7 +427,7 @@ export async function transactAttachedWorkflowRecord<Result>(
         checkpoint: (record: AttachedWorkflowRecord) => Promise<void>,
     ) => Promise<AttachedRecordDecision<Result>>,
 ): Promise<{ status: "committed"; result: Result } | { status: "busy" }> {
-    const path = await boundRecordPath(location, workflowId);
+    const path = recordPath(location.workflowsDir, workflowId);
     await fsMkdir(dirname(path), { recursive: true });
     const lockPath = join(dirname(path), `${workflowId}.lock`);
     const token = await acquireLock(lockPath);
@@ -558,7 +436,7 @@ export async function transactAttachedWorkflowRecord<Result>(
         const stored = await readRecordAt(path);
         const checkpoint = async (record: AttachedWorkflowRecord) => {
             await removeAbandonedTemporaryFiles(path);
-            await atomicWrite(path, record);
+            await atomicWrite(path, { ...record, projectId: location.projectId });
         };
         const decision = await decide(stored ? projectRecord(location, stored) : null, checkpoint);
         if (decision.next) await checkpoint(decision.next);
@@ -581,7 +459,7 @@ export interface AttachedValidationCheckpoint {
     holder?: AttachedValidationHolder;
     reason?: string;
     resultKind?: "paused" | "failed";
-    recovery?: import("@runwield/plans/controller-state").ValidationRecoveryResult;
+    recovery?: import("../validation-checkpoint.ts").ValidationRecoveryResult;
 }
 
 export interface AttachedValidationHolder {

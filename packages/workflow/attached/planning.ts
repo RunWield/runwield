@@ -1,48 +1,37 @@
-import { checkoutPlanLocations, type CheckoutPlanLocation } from "@runwield/plans/checkout-plan-locations";
-import {
-    canonicalizeStoredPlanName,
-    isHiddenPlanName,
-    assertNotReservedEpicArtifactPlanName,
-} from "@runwield/plans/format";
-import { effectiveDeliveryBranch } from "../publication.ts";
-import { checkoutPlanning } from "@runwield/plans/checkout-planning";
+import { openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import type { ExistingPlanningPlan } from "./operations.ts";
 
 interface ResolvedPlanningSelection {
-    plan: Pick<ExistingPlanningPlan, "planName" | "planId">;
-    location: CheckoutPlanLocation;
+    plan: ExistingPlanningPlan;
+    location: Plan;
 }
 
-/** Validate explicit selection without preparing or modifying its document. */
+/** A name alone cannot identify a Plan a host selected before a rename or deletion. */
 export async function resolvePlanningSelection(
     projectRoot: string,
     selection: ExistingPlanningPlan,
 ): Promise<ResolvedPlanningSelection> {
-    const planName = canonicalizeStoredPlanName(selection.planName).name;
-    assertNotReservedEpicArtifactPlanName(planName);
-    if (isHiddenPlanName(planName)) throw new Error(`Plan is archived or hidden: ${planName}`);
-    const location = await checkoutPlanLocations.inspect(projectRoot, planName, { loadFromTarget: true });
-    if (!location.plan || location.plan.attrs.planId !== selection.planId) {
+    const project = projects.inspect(projectRoot);
+    if (!project) throw new Error("This Project has no saved Plans.");
+    const { planName, planId, targetBranch } = selection;
+    const location = await openPlanStore(project).plans.get(planId);
+    if (location.id !== planId || location.name !== planName || location.archived) {
         throw new Error(`The selected Plan ${planName} is missing or has a different Plan ID. Nothing was changed.`);
     }
-    if (selection.targetBranch && effectiveDeliveryBranch(location.plan.attrs) !== selection.targetBranch) {
+    const settings = location.initialSettings;
+    if (targetBranch && (settings.deliveryBranch || settings.targetBranch) !== targetBranch) {
         throw new Error(`The selected Plan ${planName} has a different target branch. Nothing was changed.`);
     }
-    if (
-        !["draft", "feedback", "approved", "ready_for_work"].includes(location.plan.attrs.status || "") ||
-        location.plan.attrs.classification === "PROJECT"
-    ) {
+    if (!["draft", "approved", "ready_for_work"].includes(location.state.status) || location.type !== "change") {
         throw new Error(`The selected Plan ${planName} is not available for FEATURE planning.`);
     }
-    return { plan: { planName, planId: selection.planId }, location };
+    return { plan: selection, location };
 }
 
-/** The same planning boundary used by Core sessions, with explicit identity checks on both sides. */
 export async function prepareAttachedPlanning(projectRoot: string, selected: ResolvedPlanningSelection) {
-    await checkoutPlanning.prepareSelected({
-        projectRoot,
-        planName: selected.plan.planName,
-        location: selected.location,
-    });
-    return selected.plan;
+    const current = await resolvePlanningSelection(projectRoot, selected.plan);
+    if (planRevision(current.location) !== planRevision(selected.location))
+        throw new Error("The selected Plan changed. Select it again.");
+    return { planName: current.plan.planName, planId: current.plan.planId };
 }

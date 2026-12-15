@@ -1,4 +1,21 @@
-import type { PlanAuthoringDefinition } from "@runwield/plans/store";
+import type { WorkRecord } from "@runwield/plan-store";
+import type {
+    ValidationCheckpointPhase,
+    ValidationCheckpointState,
+    ValidationRecoveryResult,
+} from "../validation-checkpoint.ts";
+import type { ValidationInteractionResponse } from "../host-contract.ts";
+
+export interface PlanAuthoringDefinition {
+    summary?: string;
+    affectedPaths?: string[];
+    targetBranch?: string;
+    frontend?: boolean;
+    devServerCommand?: string;
+    devServerUrl?: string;
+    devServerHmr?: boolean;
+}
+
 /**
  * @module @runwield/workflow/attached-operations
  * The bounded operation contract between an External Agent Host carrier and the
@@ -330,8 +347,8 @@ export interface AttachedPlanningAction extends PendingHostAction {
 }
 
 export interface AttachedValidationProgress {
-    phase: import("@runwield/plans/controller-state").ValidationCheckpointPhase;
-    checkpointState: import("@runwield/plans/controller-state").ValidationCheckpointState;
+    phase: ValidationCheckpointPhase;
+    checkpointState: ValidationCheckpointState;
     updatedAt: string;
 }
 
@@ -373,7 +390,7 @@ export type AttachedNextAction = (
           guidance: string;
           retryWith?: "status";
           resultKind?: "paused" | "failed";
-          recovery?: import("@runwield/plans/controller-state").ValidationRecoveryResult;
+          recovery?: ValidationRecoveryResult;
       }
     | {
           kind: "code_review";
@@ -391,7 +408,7 @@ export type AttachedNextAction = (
           planName: string;
           guidance: string;
           completionMode?: import("@runwield/workflow/host-contract").HostDeliveryMode;
-          workRecord?: import("@runwield/plans").PlanFrontMatter["workRecord"];
+          workRecord?: WorkRecord;
       }
     | {
           kind: "return_to_host";
@@ -427,7 +444,7 @@ export type AttachedWorkflowClosure =
     | {
           reason: "delivered";
           completionMode?: import("@runwield/workflow/host-contract").HostDeliveryMode;
-          workRecord?: import("@runwield/plans").PlanFrontMatter["workRecord"];
+          workRecord?: WorkRecord;
       };
 
 export interface ProjectMovedRecovery {
@@ -1174,7 +1191,7 @@ export interface AttachedValidationPayload {
     sections?: string;
     actionId?: string;
     outcome?: import("@runwield/tools").ReviewCompleteParams;
-    answer?: import("@runwield/plans/controller-state").ValidationInteractionResponse;
+    answer?: ValidationInteractionResponse;
     command?: string;
     scope?: string;
     path?: string;
@@ -1263,7 +1280,7 @@ export function parseValidationInput(
                         outcome: readText(answer, "outcome", "payload.answer.outcome", 200),
                         value:
                             typeof answer.value === "string" || typeof answer.value === "boolean"
-                                ? answer.value
+                                ? String(answer.value)
                                 : undefined,
                         valueLabel: readOptionalText(answer, "valueLabel", "payload.answer.valueLabel", 200),
                         message: readOptionalText(answer, "message", "payload.answer.message", 4096),
