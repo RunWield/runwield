@@ -5,13 +5,14 @@ import { isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { executionGit } from "./execution-git.ts";
 import { executionGitWithSignal, fetchLandingRef, gitContains } from "./publication-receipt.ts";
+import { remoteBranchExists, type PublicationRemote } from "./publication-target.ts";
 
 export interface StagedPublicationInput {
     project: Project;
     planId: string;
     landingBranch: string;
     sourceCommit: string;
-    remote?: { name: string; ref: string };
+    remote?: PublicationRemote;
     signal?: AbortSignal;
     assertCurrent(): Promise<void>;
 }
@@ -65,14 +66,38 @@ async function publishLocal(input: StagedPublicationInput, targetRef: string, ta
     }
 }
 
+async function publishRemote(
+    input: StagedPublicationInput,
+    remote: PublicationRemote,
+    commit: string,
+    observedTip: string,
+) {
+    const { project, signal, planId } = input;
+    await input.assertCurrent();
+    await executionGitWithSignal(
+        project.root,
+        signal,
+        "push",
+        `--force-with-lease=${remote.ref}:${observedTip}`,
+        "--",
+        remote.name,
+        `${commit}:${remote.ref}`,
+    );
+    return fetchLandingRef(project, planId, remote, signal);
+}
+
 /** Stage the source in the Plan's own checkout, then confirm the landing branch contains the result. */
 export async function publishExecutionWorktreeIsolated(input: StagedPublicationInput): Promise<string> {
     const { project, planId, landingBranch, sourceCommit, remote, signal } = input;
-    const targetRef = remote ? await fetchLandingRef(project, planId, remote, signal) : `refs/heads/${landingBranch}`;
-    await executionGit(project.root, "check-ref-format", targetRef);
+    const localRef = `refs/heads/${landingBranch}`;
+    if (remote) {
+        if (!remote.ref.startsWith("refs/heads/")) throw new Error("Publication requires a remote branch ref.");
+        await executionGit(project.root, "remote", "get-url", "--", remote.name);
+    }
+    await executionGit(project.root, "check-ref-format", remote?.ref ?? localRef);
     const commonDir = await executionGit(project.root, "rev-parse", "--path-format=absolute", "--git-common-dir");
     const targetKey = createHash("sha256")
-        .update(`${remote?.name ?? ""}:${remote?.ref ?? targetRef}`)
+        .update(`${remote?.name ?? ""}:${remote?.ref ?? localRef}`)
         .digest("hex")
         .slice(0, 24);
     const lock = openNativeFileLock(join(commonDir, `runwield-publish-${targetKey}.lock`));
@@ -80,6 +105,8 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
         await lock.lock(true);
         signal?.throwIfAborted();
         await input.assertCurrent();
+        const createRemote = Boolean(remote && !(await remoteBranchExists(project.root, remote, signal)));
+        const targetRef = remote && !createRemote ? await fetchLandingRef(project, planId, remote, signal) : localRef;
         const targetHead = await executionGit(
             project.root,
             "rev-parse",
@@ -90,6 +117,12 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
         const stage = stagingPath(project, planId);
         const exists = await stagingExists(project, planId);
         if (await gitContains(project.root, sourceCommit, targetHead)) {
+            if (remote && createRemote) {
+                const published = await publishRemote(input, remote, targetHead, "");
+                if (!(await gitContains(project.root, targetHead, published)))
+                    throw new Error("The upstream branch does not contain the published commit.");
+                return targetHead;
+            }
             if (!exists) return sourceCommit;
             const head = await executionGit(stage, "rev-parse", "HEAD");
             return (await gitContains(stage, sourceCommit, head)) && (await gitContains(stage, head, targetHead))
@@ -125,14 +158,10 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             throw new Error(
                 `The landing branch or reviewed source changed. The publication checkout is preserved at ${stage}.`,
             );
-        if (remote) {
-            await input.assertCurrent();
-            await executionGitWithSignal(project.root, signal, "push", "--", remote.name, `${commit}:${remote.ref}`);
-            await fetchLandingRef(project, planId, remote, signal);
-        } else {
-            await publishLocal(input, targetRef, targetHead, commit);
-        }
-        if (!(await gitContains(project.root, commit, targetRef)))
+        let publishedRef = targetRef;
+        if (remote) publishedRef = await publishRemote(input, remote, commit, createRemote ? "" : targetHead);
+        else await publishLocal(input, targetRef, targetHead, commit);
+        if (!(await gitContains(project.root, commit, publishedRef)))
             throw new Error("The landing branch does not contain the published commit.");
         return commit;
     } finally {

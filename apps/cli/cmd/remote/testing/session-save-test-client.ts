@@ -420,9 +420,8 @@ try {
             }),
         );
     } else if (input.mode === "sequence-handoff") {
-        const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
-        const { planReviewDocumentRevision } = await import("@runwield/plans/retained-plan-review");
-        const { checkoutPlanApproval } = await import("@runwield/plans/checkout-plan-review");
+        const { createPlanWrittenTool, recoverSequencePlanningOutcome } =
+            await import("@runwield/session-runtime/host/plan-submission");
         const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
         const { SessionManager } = await import("@earendil-works/pi-coding-agent");
         const cwd = input.cwd;
@@ -446,7 +445,7 @@ try {
         await author.execute(
             "author-child",
             {
-                planName: "sequence/first",
+                planName: "first",
                 contextMarkdown: "# First child",
                 parentPlan: "sequence",
                 order: 1,
@@ -470,7 +469,7 @@ try {
                 return {
                     outcome: "accepted",
                     _meta: {
-                        documentRevision: planReviewDocumentRevision(version),
+                        documentRevision: version.documentRevision,
                         sequenceDecision: {
                             approved: true,
                             approvalAction: "run",
@@ -493,27 +492,22 @@ try {
         const abandoned = workflowEvents(original).claim({ kinds: ["plan_written"], owningSession: null });
         if (!abandoned || approved.details?.outcome !== "approved_execute")
             throw new Error("Sequence was not approved.");
-        const fresh = new HostedSession({
-            id: "fresh-after-remote",
-            cwd,
-            sessionManager: SessionManager.inMemory(cwd),
-        });
+        const recoveredTranscript = SessionManager.inMemory(cwd, undefined, [
+            manager.getHeader()!,
+            ...manager.getEntries(),
+        ]);
+        const fresh = new HostedSession({ id: "fresh-after-remote", cwd, sessionManager: recoveredTranscript });
         fresh.setRootAgentSession({ dispose() {} });
         fresh.beginTurn("recover");
         fresh.setInteractionAdapter({
             requestInteraction(request) {
-                if (request.type !== "select") throw new Error("Retry unexpectedly asked for another approval.");
+                if (request.type !== "select") throw new Error("The saved approval should not need another review.");
                 return { outcome: "selected", value: "proceed" };
             },
         });
-        const recovered = await submit(fresh, "fresh");
-        const event = workflowEvents(fresh).claim({ kinds: ["plan_written"], owningSession: null });
-        if (!event || recovered.details?.outcome !== "approved_execute")
-            throw new Error("Fresh Session received no handoff.");
-        const approval = (event.payload as import("@runwield/workflow/events").PlanWrittenEventPayload).approval;
-        if (!approval?.sequenceReview) throw new Error("The handoff did not identify its approval.");
-        const evidence = await checkoutPlanApproval.readExecutionEvidence(cwd, "sequence/first", approval);
-        if (!evidence) throw new Error("The fresh Session lost its approved input.");
+        const recovered = await recoverSequencePlanningOutcome(fresh, "sequence", cwd, "planner");
+        const evidence = recovered?.outcome === "approved_execute" && recovered.approval;
+        if (!evidence) throw new Error("The saved Session lost its approved execution request.");
         const workflow = await openCheckoutWorkflow({ cwd, planName: evidence.planName, planId: evidence.planId });
         const attempt = await workflow.startOrResume({
             hostedSession: fresh,
@@ -521,8 +515,8 @@ try {
             executionCheckout: cwd,
             expectedRevision: evidence.revision,
             reviewOperationId: evidence.reviewOperationId,
-            sequenceReview: evidence.sequenceReview,
         });
+        await attempt.release();
         bridge.request("checkpoint");
         console.log(
             JSON.stringify({

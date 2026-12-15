@@ -231,8 +231,6 @@ export function createPlanWrittenTool({
                     }
                     if (params.plans && plan.type !== "sequence")
                         return textResult("Submit a list of child Plans only when reviewing a Sequence.");
-                    if (params.verificationCommand)
-                        await rememberPlannedVerificationCommand(project.root, params.verificationCommand);
                     const children = params.plans
                         ? await orderedChildren(plans, plan, params.plans)
                         : await sequenceChildren(plans, plan);
@@ -264,6 +262,9 @@ export function createPlanWrittenTool({
                         const meta = planTriage(plan, triageMeta);
                         hostedSession.setWorkflowPlanName(plan.name);
                         hostedSession.setWorkflowExecutionContext({ planName: plan.name, triageMeta: meta });
+                        capability?.assertLive();
+                        if (params.verificationCommand)
+                            await rememberPlannedVerificationCommand(project.root, params.verificationCommand);
                         const details = {
                             planName: plan.name,
                             planId: plan.id,
@@ -288,6 +289,13 @@ export function createPlanWrittenTool({
                                             prompt: `Review plan "${plan.name}"`,
                                             _meta: {
                                                 ...review,
+                                                refreshPlanReview: async () =>
+                                                    reviewRequest(
+                                                        await capturePlanReview(plans, plan.id),
+                                                        agentName,
+                                                        project.root,
+                                                        meta,
+                                                    ),
                                                 onSurfaceReady: (surface) => {
                                                     const reviewUrl =
                                                         typeof surface === "string" ? surface : surface.url;
@@ -339,6 +347,14 @@ export function createPlanWrittenTool({
                             capability?.assertLive();
                             signal?.throwIfAborted();
                             try {
+                                if (
+                                    answer.documentRevision &&
+                                    answer.documentRevision !== snapshot.version.documentRevision
+                                ) {
+                                    const current = await capturePlanReview(plans, plan.id);
+                                    if (current.version.documentRevision === answer.documentRevision)
+                                        snapshot = current;
+                                }
                                 const accepted = await saveReviewDecision(plans, snapshot, answer, writers);
                                 if (approved) {
                                     if (!answer.committedPlanReview) {

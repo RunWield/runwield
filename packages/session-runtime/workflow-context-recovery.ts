@@ -4,10 +4,29 @@ import {
     type ActiveExecutionWorkflow,
 } from "@runwield/workflow/state";
 import type { WorkflowContext } from "./workflow-context-session.ts";
-import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
-import { projects } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { projects, type Project } from "@runwield/projects";
+import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { isComplete } from "@runwield/plan-lifecycle";
+import { verifyPublication } from "@runwield/workflow/publication";
+
+async function publicationConfirmed(project: Project, plan: Plan) {
+    return (
+        plan.state.status === "user_verified" ||
+        (plan.state.status === "verified" && (await verifyPublication(project, plan.state.publication)))
+    );
+}
+
+async function readDelivery(cwd: string, id: string) {
+    try {
+        const project = projects.inspect(cwd);
+        if (!project) return;
+        const plan = await openPlanStore(project).plans.get(id);
+        if (plan.id !== id) return;
+        return { plan, confirmed: await publicationConfirmed(project, plan) };
+    } catch {
+        return;
+    }
+}
 
 // Legacy transcripts lack accepted progress. Reconcile only confirmed same-Plan delivery,
 // including after a metadata-only activation; neither Plan nor transcript is rewritten.
@@ -16,10 +35,8 @@ export async function reconcileLegacyCompletion(
     context: WorkflowContext | null,
 ): Promise<WorkflowContext | null> {
     if (!context?.planId || context.validationProgress || context.status === "verified") return context;
-    const result = await loadPlanActionEvidence(cwd, context.planId);
-    return result.kind === "success" && isComplete(result.evidence.status)
-        ? { ...context, status: result.evidence.status, planName: result.evidence.planName }
-        : context;
+    const result = await readDelivery(cwd, context.planId);
+    return result?.confirmed ? { ...context, status: result.plan.state.status, planName: result.plan.name } : context;
 }
 
 /** Reconnect projects remote authority into memory. It never resumes a workflow or writes its evidence. */
@@ -30,13 +47,12 @@ export async function reconcileRemoteWorkflow(
     if (!context?.planId || !context.validationProgress || context.validationProgress.outcome === "verified")
         return await reconcileLegacyCompletion(cwd, context);
     if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
-    const observation = await loadPlanActionEvidence(cwd, context.planId);
-    const status = observation.kind === "success" ? observation.evidence.status : context.status;
-    const complete = observation.kind === "success" && isComplete(observation.evidence.status);
+    const delivery = await readDelivery(cwd, context.planId);
+    const status = delivery?.plan.state.status ?? context.status;
     return {
         ...context,
         status,
-        validationProgress: complete
+        validationProgress: delivery?.confirmed
             ? completeValidationProgress(
                   context.validationProgress,
                   true,
@@ -70,7 +86,8 @@ export async function confirmExecutionDelivery(cwd: string, projectId: string, w
         const project = projects.inspect(cwd);
         if (project?.id !== projectId) return false;
         const plan = await openPlanStore(project).plans.get(planId);
-        return plan.id === planId && plan.state.executionId === attemptId && isComplete(plan.state.status);
+        if (plan.id !== planId || plan.state.executionId !== attemptId || !isComplete(plan.state.status)) return false;
+        return await publicationConfirmed(project, plan);
     } catch {
         return false;
     }

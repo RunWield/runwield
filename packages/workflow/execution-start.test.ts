@@ -10,6 +10,7 @@ import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
 import { finishPlanPublication, publishValidatedPlan } from "./publication.ts";
+import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 
@@ -298,7 +299,7 @@ describe("execution with the Plan Store", () => {
         await plans.unlock(three.writer!);
     });
 
-    test("publishes remotely only through an explicit destination", async () => {
+    test("honors an explicit upstream publication destination", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const remote = await mkdtemp(join(tmpdir(), "runwield-publication-remote-"));
         directories.push(remote);
@@ -330,5 +331,73 @@ describe("execution with the Plan Store", () => {
         expect(git(remote, "show", "main:source.txt")).toBe("pushed");
         expect(git(cwd, "rev-parse", "HEAD")).toBe(original);
         expect((await finishPlanPublication(project, writer!, executionId!, hash)).state.status).toBe("verified");
+    });
+
+    test("publishes a new Plan branch to the base branch's configured upstream", async () => {
+        const { cwd, project, plans } = await fixture(true);
+        const remote = await mkdtemp(join(tmpdir(), "runwield-publication-remote-"));
+        directories.push(remote);
+        git(remote, "init", "--bare", "-q", "-b", "main");
+        git(cwd, "remote", "add", "upstream", remote);
+        git(cwd, "push", "-qu", "upstream", "main");
+        const base = git(cwd, "rev-parse", "HEAD");
+        const plan = await plans.write({
+            name: "review-branch",
+            body: "Update the source.",
+            initialSettings: { classification: "PLANNED_CHANGE", targetBranch: "main" },
+        });
+        const hash = approvalHash(plan.body);
+        await plans.approve(plan.id, hash);
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        const { executionCwd, executionId, writer } = attempt.state;
+        await writeFile(join(executionCwd!, "source.txt"), "publish for review\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        const published = await publishValidatedPlan(project, writer!, executionId!, hash, {
+            expectedTree: await captureWorktreeTree(executionCwd!),
+        });
+        const branch = "plan/review-branch";
+        expect(published.state.publication).toEqual({
+            status: "published",
+            landingBranch: branch,
+            commit: git(remote, "rev-parse", branch),
+            remote: { name: "upstream", ref: `refs/heads/${branch}` },
+        });
+        expect(git(remote, "show", `${branch}:source.txt`)).toBe("publish for review");
+        expect(git(remote, "rev-parse", "main")).toBe(base);
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(base);
+        expect((await finishPlanPublication(project, writer!, executionId!, hash)).state.status).toBe("verified");
+    });
+
+    test("keeps an upstream branch that changes after publication reads its tip", async () => {
+        const { cwd, project } = await fixture(true);
+        const remote = await mkdtemp(join(tmpdir(), "runwield-publication-remote-"));
+        directories.push(remote);
+        git(remote, "init", "--bare", "-q", "-b", "main");
+        git(cwd, "remote", "add", "upstream", remote);
+        git(cwd, "push", "-qu", "upstream", "main");
+        const base = git(cwd, "rev-parse", "HEAD");
+        const external = git(cwd, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "Advance upstream");
+        git(cwd, "push", "-q", "upstream", `${external}:refs/heads/external`);
+        await writeFile(join(cwd, "source.txt"), "publish my change\n");
+        git(cwd, "add", "source.txt");
+        const source = git(cwd, "commit-tree", git(cwd, "write-tree"), "-p", base, "-m", "Prepare source");
+        let checks = 0;
+        await expect(
+            publishExecutionWorktreeIsolated({
+                project,
+                planId: crypto.randomUUID(),
+                landingBranch: "main",
+                sourceCommit: source,
+                remote: { name: "upstream", ref: "refs/heads/main" },
+                async assertCurrent() {
+                    checks++;
+                    if (checks === 2) git(remote, "update-ref", "refs/heads/main", external, base);
+                },
+            }),
+        ).rejects.toThrow("stale info");
+        expect(git(remote, "rev-parse", "main")).toBe(external);
     });
 });

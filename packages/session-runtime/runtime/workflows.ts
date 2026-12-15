@@ -146,8 +146,8 @@ export class RuntimeWorkflows {
         const managed = session.getManagedMetadata?.();
         if (!managed) return await this.events.runBusyOperation(session.id, operation);
         const currentCapability = this.managedOperations.currentCapability(session.id);
-        if (currentCapability) {
-            if (this.managedOperations.isCurrentContext(session.id, currentCapability)) {
+        if (this.managedOperations.hasOperation(session.id)) {
+            if (currentCapability && this.managedOperations.isCurrentContext(session.id, currentCapability)) {
                 return await this.events.runBusyOperation(session.id, operation);
             }
             await this.managedOperations.awaitSettlement(session.id);

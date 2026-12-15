@@ -7,6 +7,7 @@ import { git } from "../../../../test-support/git-test-fixture.ts";
 import { assertRemoteStorageAbsent, withRemoteWorkflowFixture } from "./testing/remote-runtime-test-fixture.ts";
 import {
     ciRuns,
+    deliveryStore,
     executeDelivery,
     planDelivery,
     prepareDelivery,
@@ -25,11 +26,12 @@ test("remote planning, forwarded browser review and Unix socket approval, isolat
         const id = await planDelivery(f, client);
         assertEquals(f.browserRequests.length, 1);
         assertEquals(new URL(f.browserRequests[0]).origin, f.review.origin);
-        assertEquals(f.store.listSessionArtifacts(id)[0]?.kind, "plan");
-        assertEquals(f.store.listSessionPlanAssociations(id)[0]?.planId, "remote-delivery-plan");
+        const store = deliveryStore(f);
+        const plan = await store.plans.get("remote-delivery");
+        assertEquals(f.store.listSessionPlanAssociations(id)[0]?.planId, plan.id);
         const workflow = await executeDelivery(f, client);
         assert(workflow.executionCwd !== f.remoteProject);
-        assert(workflow.executionCwd?.includes(f.remoteHome));
+        assert(workflow.executionCwd?.includes(f.resources));
         const model = scriptReviewAndRecord(f, 2);
         await client.send({ kind: "workflow-validate" });
         const validated = await readWorkflowResult(client);
@@ -43,21 +45,24 @@ test("remote planning, forwarded browser review and Unix socket approval, isolat
             "The real in-memory Manual QA agent must finish through the laptop model bridge",
         );
         assertEquals(await ciRuns(f), 3);
-        const deliveredBranch = workflow.triageMeta?.deliveryBranch || "main";
+        const final = (await store.plans.get(plan.id)).state;
+        assertEquals(final.status, "verified");
+        assertEquals(final.validation.status, "passed");
+        const { publication } = final;
+        assert(publication.status === "published");
+        const deliveredBranch = publication.landingBranch;
         assertEquals(await git(upstream, ["show", `${deliveredBranch}:sentinel.txt`]), "remote delivered");
-        const tree = await git(upstream, ["ls-tree", "-r", "--name-only", deliveredBranch]);
-        assert(tree.includes("docs/work-records/"), tree);
+        const records = await store.workRecords.list();
+        assertEquals(records.length, 1);
+        assertEquals((await store.workRecords.get(records[0].id)).planIds, [plan.id]);
         const segments = f.store.listSessionTranscriptSegments(id);
         assertEquals(
             segments.map((segment) => segment.kind),
             ["planning", "execution", "semantic_repair", "semantic_repair"],
         );
         const saved = (await f.control.list(id))[0].contents || "";
-        assert(saved.includes('"status":"fix_confirmed"'));
-        assert(saved.includes('"label":"AI Code Review","outcome":"Passed"'));
-        assert(saved.includes('"label":"Work Record","outcome":"Created"'));
         assert(saved.includes("runwield.manual_qa_checklist"));
-        assertEquals(f.store.listSessionArtifacts(id).filter((artifact) => artifact.kind === "plan").length, 1);
+        assert(saved.includes("Read the remote delivered sentinel."));
         assertEquals(await readFile(join(f.projectRoot, "sentinel.txt"), "utf8"), "laptop initial\n");
         await client.close();
         assertEquals(

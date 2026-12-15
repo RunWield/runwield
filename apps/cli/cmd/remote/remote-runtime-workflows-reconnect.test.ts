@@ -1,19 +1,17 @@
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { projects } from "@runwield/projects";
+import { approvalHash } from "@runwield/plan-store";
 import { appendExecutionWorkflowSnapshot, recordNormalizedWorkflowContext } from "@runwield/session-runtime/transcript";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
 import { createValidationProgress, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { ok as assert } from "node:assert/strict";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { kill } from "node:process";
-import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { assertEquals } from "../../../../test-support/assertions.ts";
 import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
-import { recordPlanEvent, seedPlanController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { git } from "../../../../test-support/git-test-fixture.ts";
 import {
@@ -25,6 +23,9 @@ import {
 import {
     ciRuns,
     executeDelivery,
+    deliveryStore,
+    finishFixturePlan,
+    writeFixturePlan,
     planDelivery,
     prepareDelivery,
     readWorkflowResult,
@@ -73,22 +74,12 @@ for (const evidenceAvailable of [true, false]) {
             f.policy.before = undefined;
             const hiddenEvidence: Array<{ from: string; to: string }> = [];
             if (!evidenceAvailable) {
-                // Simulate inaccessible canonical delivery evidence, not a saved negative outcome.
+                const project = projects.inspect(f.remoteProject);
+                assert(project);
                 hiddenEvidence.push({
-                    from: join(f.remoteProject, "docs/plans/remote-delivery.md"),
-                    to: join(f.remoteHome, "lost-plan.md"),
+                    from: join(project.path, "plans", "remote-delivery"),
+                    to: join(f.remoteHome, "unavailable-plan"),
                 });
-                const runtimeRoot = join(f.remoteHome, ".wld", "projects");
-                for (const entry of await snapshotProjectTree(runtimeRoot)) {
-                    if (
-                        entry.kind === "file" &&
-                        (entry.path.endsWith("worktrees.json") || entry.path.includes("/controller/plans/"))
-                    )
-                        hiddenEvidence.push({
-                            from: join(runtimeRoot, entry.path),
-                            to: join(f.remoteHome, `unavailable-${encodeURIComponent(entry.path)}`),
-                        });
-                }
             }
             for (const item of hiddenEvidence) await rename(item.from, item.to);
             // Cleanup can finish before the terminal Session save. Keep Git registration intact for this crash window.
@@ -97,7 +88,7 @@ for (const evidenceAvailable of [true, false]) {
             const refs = await git(upstream, ["show-ref"]);
             const ci = await ciRuns(f);
             const models = f.modelRequests.length;
-            const evidenceBefore = await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome);
+            const evidenceBefore = await readOnlyEvidenceSnapshot(f);
             const resumed = await f.start();
             await resumed.read();
             await resumed.send({ kind: "resume-command", sessionId: id });
@@ -107,7 +98,7 @@ for (const evidenceAvailable of [true, false]) {
             await resumed.send({ kind: "local-recovery" });
             const local = await resumed.read();
             assertEquals(
-                ["publication_verified", "cleanup_complete"].includes(local.publicationPhase || ""),
+                local.publicationPhase === "published",
                 loaded.workflowContext?.validationProgress?.outcome === "verified",
                 "Remote reconnect must agree with local publication recovery for the same evidence",
             );
@@ -135,7 +126,7 @@ for (const evidenceAvailable of [true, false]) {
                 "Reconnect cannot repeat push",
             );
             assertEquals(
-                await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome),
+                await readOnlyEvidenceSnapshot(f),
                 evidenceBefore,
                 "Reconnect cannot rewrite remote Plan, transition, publication, or Git evidence",
             );
@@ -167,19 +158,37 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
         const targetRef = "refs/heads/main";
         const originalTarget = await git(upstream, ["rev-parse", targetRef]);
         const planName = "remote-delivery";
-        const planId = "remote-delivery-plan";
+        const { plans } = deliveryStore(f);
+        const draft = await plans.get(planName);
+        const { id: planId } = await plans.approve(draft.id, approvalHash(draft.body));
         const checkout = join(f.remoteHome, "published-execution");
         const worktreeId = "published-git-attempt";
         await git(f.remoteProject, ["worktree", "add", "-b", worktreeId, checkout]);
-        await mkdir(join(checkout, "docs/plans"), { recursive: true });
-        const planMarkdown = await readFile(join(f.remoteProject, "docs/plans/remote-delivery.md"), "utf8");
-        await writeFile(join(checkout, "docs/plans/remote-delivery.md"), planMarkdown);
         await writeFile(join(checkout, "sentinel.txt"), "remote implemented\n");
-        await git(checkout, ["add", "docs/plans/remote-delivery.md", "sentinel.txt"]);
-        await git(checkout, ["commit", "-m", "Publish the execution and Plan"]);
+        await git(checkout, ["add", "sentinel.txt"]);
+        await git(checkout, ["commit", "-m", "Publish the execution"]);
         const target = await git(checkout, ["rev-parse", "HEAD"]);
         await git(checkout, ["push", "origin", `HEAD:${targetRef}`]);
         assertEquals(await git(upstream, ["show", `${targetRef}:sentinel.txt`]), "remote implemented");
+        const originalTree = await git(f.remoteProject, ["rev-parse", `${originalTarget}^{tree}`]);
+        const delivered = await finishFixturePlan(
+            f.remoteProject,
+            planId,
+            {
+                mode: "worktree",
+                baselineTree: originalTree,
+                baseBranch: "main",
+                baseCommit: originalTarget,
+                landingBranch: "main",
+                implementationCommit: target,
+            },
+            {
+                status: "published",
+                landingBranch: "main",
+                commit: target,
+                remote: { name: "origin", ref: targetRef },
+            },
+        );
         const execution: ActiveExecutionWorkflow = {
             planName,
             triageMeta: { planId, classification: "PLANNED_CHANGE" },
@@ -189,33 +198,9 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
             executionCwd: checkout,
             executionMode: "worktree",
             worktreeId,
+            executionId: delivered.state.executionId,
         };
         await git(f.remoteProject, ["worktree", "remove", checkout]);
-        const onExecutionHost = <T>(run: () => Promise<T>) =>
-            projects.launch.withContext(
-                {
-                    executionAccountHome: f.remoteHome,
-                    personalOwner: { kind: "managed-remote", identity: f.homeDir },
-                },
-                () => withRetainedPlanFixture(f.remoteProject, run),
-            );
-        const verifiedAt = new Date().toISOString();
-        await onExecutionHost(() =>
-            seedPlanController(
-                f.remoteProject,
-                { planId, planName },
-                {
-                    executionMode: "worktree",
-                    verifiedAt,
-                    publicationReceipt: { validatedCommit: target, publishedCommit: target, targetBranch: "main" },
-                    publicationObservation: {
-                        attemptId: worktreeId,
-                        eventId: "published-git-fixture",
-                        coverage: "complete",
-                    },
-                },
-            ),
-        );
 
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved Git execution history.")));
         const client = await f.start();
@@ -232,15 +217,17 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
         const resumed = await f.start();
         await resumed.read();
         for (const savedAttemptId of [undefined, "unrelated-git-attempt"]) {
-            await writeSavedDeliveryContext(f, id, execution, { ...execution, worktreeId: savedAttemptId });
+            await writeSavedDeliveryContext(f, id, execution, {
+                ...execution,
+                worktreeId: savedAttemptId,
+                executionId: savedAttemptId,
+            });
             const transcript = (await f.control.list(id))[0].contents;
             await resumed.send({ kind: "resume-command", sessionId: id });
             const withoutProof = await resumed.read();
             assertEquals(withoutProof.savedId, id, JSON.stringify(withoutProof));
             assertEquals(withoutProof.workflowContext?.validationProgress?.outcome, "verified");
-            assert(withoutProof.activeWorkflow, "An unproven attempt must keep its execution owner");
-            assertEquals(withoutProof.activeWorkflow.worktreeId, savedAttemptId);
-            assertEquals(withoutProof.activeWorkflow.triageMeta.planId, execution.triageMeta.planId);
+            assertEquals(withoutProof.activeWorkflow, null, "An old snapshot cannot claim a Plan execution.");
             assertEquals((await f.control.list(id))[0].contents, transcript);
             assertEquals(await git(upstream, ["rev-parse", targetRef]), target);
         }
@@ -253,185 +240,44 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
         assertEquals(settled.activeWorkflow, null, JSON.stringify(settled));
         assertEquals((await f.control.list(id))[0].contents, saved);
 
-        const scriptOrdinaryTurn = () =>
-            f.setModelMessages([
-                fauxAssistantMessage(fauxToolCall("write", { path: "turn-root.txt", content: "ordinary turn\n" })),
-                fauxAssistantMessage(fauxText("Checked the active project.")),
-            ]);
-        scriptOrdinaryTurn();
-        await resumed.send({ kind: "turn", text: "Write turn-root.txt in the current project." });
-        const ordinary = await resumed.read();
-        assertEquals(ordinary.ok, true, ordinary.error);
-        assertEquals(ordinary.activeWorkflow, null);
-        assertEquals(await readFile(join(f.remoteProject, "turn-root.txt"), "utf8"), "ordinary turn\n");
-        assertEquals(f.modelRequests.length, models + 2);
-
-        let executionSessionId: string | undefined;
-        // Rewind between the prompt's synchronization and its owner admission. Its
-        // hydrated Agent must use the checkout even after the idle view released it.
-        await git(f.remoteProject, ["worktree", "add", checkout, worktreeId]);
-        let synchronized = false;
-        let rewound = false;
-        f.policy.handle = (request, path, response) => {
-            if (path === "/session/control" && request.kind === "list") synchronized = true;
-            return Promise.resolve(response);
-        };
-        f.policy.before = async (request, path) => {
-            if (path === "/session/control" && request.kind === "begin" && synchronized && !rewound) {
-                await git(upstream, ["update-ref", targetRef, originalTarget, target]);
-                rewound = true;
-            }
-            return undefined;
-        };
+        await git(upstream, ["update-ref", targetRef, originalTarget, target]);
         try {
-            scriptOrdinaryTurn();
-            await resumed.send({ kind: "turn", text: "Write turn-root.txt in the execution checkout." });
-            const activeTurn = await resumed.read();
-            assert(rewound, "Rewind the published target after synchronization and before hydration");
-            assertEquals(activeTurn.ok, true, activeTurn.error);
-            assertEquals(activeTurn.activeWorkflow?.worktreeId, worktreeId);
-            assertEquals(activeTurn.activeAgent, "plan-engineer");
-            executionSessionId = activeTurn.sessionId;
-            assert(executionSessionId);
-            const written = await readFile(join(checkout, "turn-root.txt"), "utf8").catch(() => null);
-            if (!written) {
-                const transcript = (await f.control.list(id))[0].contents;
-                throw new Error(transcript?.split("\n").slice(-14).join("\n"));
-            }
-            assertEquals(written, "ordinary turn\n");
-            assertEquals(f.modelRequests.length, models + 4);
-        } finally {
-            f.policy.before = undefined;
-            f.policy.handle = undefined;
-            await git(f.remoteProject, ["worktree", "remove", "--force", checkout]);
-        }
-        await git(upstream, ["update-ref", targetRef, target, originalTarget]);
-        try {
-            f.setModelMessages([
-                fauxAssistantMessage(fauxToolCall("write", { path: "after-delivery.txt", content: "project root\n" })),
-                fauxAssistantMessage(fauxText("Continued the conversation.")),
-            ]);
-            await resumed.send({ kind: "continue-turn", text: "Write after-delivery.txt in the current project." });
-            const continued = await resumed.read();
-            assertEquals(continued.sessionId, executionSessionId);
-            assertEquals(continued.ok, true, continued.error);
-            assertEquals(continued.activeWorkflow, null);
-            assertEquals(continued.activeAgent, "remote-runtime");
-            assertEquals(await readFile(join(f.remoteProject, "after-delivery.txt"), "utf8"), "project root\n");
-
-            const prompts = join(f.remoteProject, ".wld", "prompts");
-            await mkdir(prompts, { recursive: true });
-            await writeFile(
-                join(prompts, "after-publication.md"),
-                "---\nagent: remote-runtime\n---\nRead the delivered change from the admitted primary checkout.\n",
-            );
-            let namedInput = "";
-            f.setModelResponseFactory((context) => {
-                namedInput = JSON.stringify(context.messages.findLast(({ role }) => role === "user"));
-                return fauxAssistantMessage(fauxText("Confirmed the delivery."));
-            });
-            await resumed.send({ kind: "continue-turn", text: "/after-publication keep the delivery context" });
-            const named = await resumed.read();
-            assertEquals(named.sessionId, executionSessionId);
-            assertEquals(named.savedId, id);
-            assertEquals(named.ok, true, named.error);
-            assertEquals(named.activeWorkflow, null);
-            assertEquals(named.activeAgent, "remote-runtime");
-            assertStringIncludes(namedInput, "Read the delivered change from the admitted primary checkout.");
-            assertStringIncludes(namedInput, "keep the delivery context");
-        } finally {
-            await git(upstream, ["update-ref", targetRef, originalTarget, target]);
-        }
-        try {
-            // Run another real execution turn while the same target is rewound, then
-            // end it explicitly while its checkout is still present and writable.
-            await git(f.remoteProject, ["worktree", "add", checkout, worktreeId]);
-            try {
-                scriptOrdinaryTurn();
-                await resumed.send({ kind: "continue-turn", text: "Write turn-root.txt before clearing execution." });
-                const running = await resumed.read();
-                assertEquals(running.sessionId, executionSessionId);
-                assertEquals(running.ok, true, running.error);
-                assertEquals(running.activeWorkflow?.worktreeId, worktreeId);
-                assertEquals(running.activeAgent, "plan-engineer");
-                assertEquals(await readFile(join(checkout, "turn-root.txt"), "utf8"), "ordinary turn\n");
-
-                await writeSavedDeliveryContext(f, id, execution, null);
-                f.setModelMessages([
-                    fauxAssistantMessage(fauxToolCall("write", { path: "after-clear.txt", content: "project only\n" })),
-                    fauxAssistantMessage(fauxText("Continued after the clear.")),
-                ]);
-                await resumed.send({ kind: "continue-turn", text: "Write after-clear.txt in the current project." });
-                const cleared = await resumed.read();
-                assertEquals(cleared.sessionId, executionSessionId);
-                assertEquals(cleared.ok, true, cleared.error);
-                assertEquals(cleared.activeWorkflow, null);
-                assertEquals(cleared.activeAgent, "remote-runtime");
-                assertEquals(await readFile(join(f.remoteProject, "after-clear.txt"), "utf8"), "project only\n");
-                assertEquals(await readFile(join(checkout, "after-clear.txt"), "utf8").catch(() => null), null);
-            } finally {
-                await git(f.remoteProject, ["worktree", "remove", "--force", checkout]);
-            }
-
-            await writeSavedDeliveryContext(f, id, execution, execution);
-            const afterTurn = (await f.control.list(id))[0].contents;
+            const before = (await f.control.list(id))[0].contents;
             await resumed.send({ kind: "resume-command", sessionId: id });
-            const stale = await resumed.read();
-            assertEquals(stale.savedId, id);
-            assertEquals(stale.activeWorkflow?.worktreeId, execution.worktreeId);
-            assertEquals(stale.activeWorkflow?.triageMeta.planId, execution.triageMeta.planId);
-            assertEquals((await f.control.list(id))[0].contents, afterTurn);
-            await assertNewerClearWins(f, resumed, id, execution);
+            const restored = await resumed.read();
+            assertEquals(restored.savedId, id);
+            assertEquals(restored.activeWorkflow, null, "A settled Plan cannot resume from an old Session snapshot.");
+            assertEquals((await f.control.list(id))[0].contents, before);
+            assertEquals(await git(upstream, ["rev-parse", targetRef]), originalTarget);
         } finally {
-            if (rewound) await git(upstream, ["update-ref", targetRef, target, originalTarget]);
+            await git(upstream, ["update-ref", targetRef, target, originalTarget]);
         }
 
-        await onExecutionHost(() =>
-            recordPlanEvent({
-                cwd: f.remoteProject,
-                planName: execution.planName,
-                event: "review_reopened",
-                currentStatus: "verified",
-            }),
+        const nextPlan = await writeFixturePlan(
+            f.remoteProject,
+            {
+                name: "remote-delivery-followup",
+                body: "Follow up on the delivered change.",
+                initialSettings: { classification: "PLANNED_CHANGE", targetBranch: "main" },
+            },
+            true,
         );
-        await writeSavedDeliveryContext(f, id, execution, execution);
-        const reopenedTranscript = (await f.control.list(id))[0].contents;
-        await resumed.send({ kind: "resume-command", sessionId: id });
-        const reopened = await resumed.read();
-        assertEquals(reopened.savedId, id);
-        assertEquals(reopened.activeWorkflow?.worktreeId, execution.worktreeId);
-        assertEquals(reopened.activeWorkflow?.triageMeta.planId, execution.triageMeta.planId);
-        assertEquals((await f.control.list(id))[0].contents, reopenedTranscript);
-
-        const current = await onExecutionHost(async () => {
-            const cwd = f.remoteProject;
-            const { planName } = execution;
-            await recordPlanEvent({ cwd, planName, event: "review_approved", currentStatus: "draft" });
-            await recordPlanEvent({ cwd, planName, event: "readiness_passed", currentStatus: "approved" });
-            const plan = await checkoutPlanDocuments.open(cwd).load(planName);
-            assert(plan);
-            return await startActiveExecutionWorkflow({
-                cwd,
-                planName,
-                currentStatus: "ready_for_work",
-                triageMeta: plan.attrs,
-            });
-        });
+        const current = await startActiveExecutionWorkflow({ cwd: f.remoteProject, planId: nextPlan.id });
         assert(current.worktreeId && current.worktreeId !== execution.worktreeId);
         assert(current.executionCwd && current.executionCwd !== execution.executionCwd);
         await writeSavedDeliveryContext(f, id, execution, current);
         const executingTranscript = (await f.control.list(id))[0].contents;
-        const executingEvidence = await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome);
+        const executingEvidence = await readOnlyEvidenceSnapshot(f);
         await resumed.send({ kind: "resume-command", sessionId: id });
         const executing = await resumed.read();
         assertEquals(executing.savedId, id);
         assertEquals(executing.activeWorkflow?.worktreeId, current.worktreeId);
         assertEquals(executing.activeWorkflow?.executionCwd, current.executionCwd);
         assertEquals((await f.control.list(id))[0].contents, executingTranscript);
-        assertEquals(await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome), executingEvidence);
+        assertEquals(await readOnlyEvidenceSnapshot(f), executingEvidence);
         assertEquals(await git(upstream, ["show-ref"]), refs);
         assertEquals(await ciRuns(f), ci);
-        assertEquals(f.modelRequests.length, models + 11);
+        assertEquals(f.modelRequests.length, models);
         await resumed.close();
         await assertRemoteStorageAbsent(f);
     });
@@ -469,70 +315,6 @@ test("SSH preserves the selected directory and Agent when a Session never owned 
         await client.close();
     });
 });
-
-async function assertNewerClearWins(
-    fixture: RuntimeFixture,
-    client: Awaited<ReturnType<RuntimeFixture["start"]>>,
-    sessionId: string,
-    execution: ActiveExecutionWorkflow,
-) {
-    const binary = join(dirname(fixture.remoteCommandLog), "bin", "git");
-    const script = await readFile(binary, "utf8");
-    const entered = join(fixture.remoteHome, "old-proof-started");
-    const release = join(fixture.remoteHome, "old-proof-release");
-    await writeFile(
-        binary,
-        `#!/bin/sh
-if [ "$1" = "ls-remote" ] && [ ! -e '${entered}' ]; then
-    touch '${entered}'
-    while [ ! -e '${release}' ]; do sleep 0.01; done
-fi
-${script.slice(script.indexOf("\n") + 1)}`,
-    );
-    try {
-        // Both transcripts supersede the in-memory owner, and the older one is held
-        // while it is checking Git. Neither can publish partial state.
-        await writeSavedDeliveryContext(fixture, sessionId, execution, null);
-        await client.send({ kind: "sync-start" });
-        assertEquals((await client.read()).kind, "sync-started");
-        const initialClear = await client.read();
-        assertEquals(initialClear.kind, "sync");
-        assertEquals(initialClear.activeWorkflow, null);
-
-        await writeSavedDeliveryContext(fixture, sessionId, execution, execution);
-        const olderGeneration = (await fixture.control.list(sessionId))[0].generation;
-        await client.send({ kind: "sync-start" });
-        assertEquals((await client.read()).kind, "sync-started");
-        await within(
-            (async () => {
-                while (!(await readFile(entered).catch(() => null)))
-                    await new Promise((resolve) => setTimeout(resolve, 10));
-            })(),
-        );
-
-        await writeSavedDeliveryContext(fixture, sessionId, execution, null);
-        const latest = (await fixture.control.list(sessionId))[0];
-        assert((latest.generation ?? -1) > (olderGeneration ?? -1));
-        await client.send({ kind: "sync-start" });
-        const duringOldSync = await client.read();
-        assertEquals(duringOldSync.kind, "sync-started");
-        assertEquals(duringOldSync.activeWorkflow, null);
-        const cleared = await client.read();
-        assertEquals(cleared.kind, "sync");
-        assertEquals(cleared.ok, true, cleared.error);
-        assertEquals(cleared.activeWorkflow, null);
-
-        await writeFile(release, "");
-        const superseded = await client.read();
-        assertEquals(superseded.kind, "sync");
-        assertEquals(superseded.ok, true, superseded.error);
-        assertEquals(superseded.activeWorkflow, null);
-        assertEquals((await fixture.control.list(sessionId))[0].contents, latest.contents);
-    } finally {
-        await writeFile(release, "");
-        await writeFile(binary, script);
-    }
-}
 
 /** Retain the old delivered footer next to the latest execution snapshot using the real laptop writer. */
 async function writeSavedDeliveryContext(
@@ -625,7 +407,7 @@ test("transport loss during active validation resumes with uncertainty, without 
         }
         const refs = await git(upstream, ["show-ref"]);
         const models = f.modelRequests.length;
-        const evidenceBefore = await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome);
+        const evidenceBefore = await readOnlyEvidenceSnapshot(f);
         const resumed = await f.start();
         await resumed.read();
         await resumed.send({ kind: "resume-command", sessionId: id });
@@ -644,23 +426,25 @@ test("transport loss during active validation resumes with uncertainty, without 
         assertEquals(await git(upstream, ["show-ref"]), refs);
         const commands = await readFile(f.remoteCommandLog, "utf8");
         assertEquals(commands.split("\n").filter((line) => line.startsWith("push ")).length, 0);
-        assertEquals(await readOnlyEvidenceSnapshot(f.remoteProject, f.remoteHome), evidenceBefore);
+        assertEquals(await readOnlyEvidenceSnapshot(f), evidenceBefore);
         await resumed.send({ kind: "local-validation-recovery" });
         const local = await resumed.read();
         assertEquals(local.result?.kind, loaded.workflowContext?.validationProgress?.outcome, JSON.stringify(local));
-        const checkpoint = local.priorValidationCheckpoint;
-        assert(checkpoint, JSON.stringify(local));
-        assertEquals(checkpoint.state, "running");
-        assertEquals(checkpoint.nextPhase, "mechanical");
-        assertEquals(local.validationCheckpoint?.state, "paused");
-        assertEquals(local.validationCheckpoint?.nextPhase, checkpoint.nextPhase);
-        assertEquals(local.validationCheckpoint?.generation, checkpoint.generation);
-        assertEquals(local.validationCheckpoint?.attemptId, checkpoint.attemptId);
+        assert(local.result?.reason?.includes("Confirm takeover"), JSON.stringify(local));
+        assertEquals(local.priorValidationCheckpoint, local.validationCheckpoint);
         assertEquals(await ciRuns(f), 1, "Local recovery cancels before external CI effects");
         assertEquals(f.modelRequests.length, models);
-        await resumed.send({ kind: "workflow-validate" });
+        const beforeRetry = f.controls.length;
+        await resumed.send({ kind: "workflow-validate", confirmPlanTakeover: true });
         const continued = await readWorkflowResult(resumed);
-        assertEquals(continued.result?.kind, "verified", JSON.stringify(continued));
+        assertEquals(
+            continued.result?.kind,
+            "verified",
+            JSON.stringify({
+                result: continued.result,
+                controls: f.controls.slice(beforeRetry).map(({ request }) => request.kind),
+            }),
+        );
         assertEquals(await ciRuns(f), 2, "Only the user-selected retry can rerun interrupted CI");
         const published = await readFile(f.remoteCommandLog, "utf8");
         assertEquals(published.split("\n").filter((line) => line.startsWith("push ")).length, 1);
@@ -673,16 +457,11 @@ test("transport loss during active validation resumes with uncertainty, without 
     });
 });
 
-async function readOnlyEvidenceSnapshot(project: string, home: string) {
-    const trees = [];
-    for (const root of [project, join(home, ".wld", "projects"), join(home, ".wld/worktrees")]) {
-        trees.push({
-            root,
-            entries: await snapshotProjectTree(root).catch((error: NodeJS.ErrnoException) => {
-                if (error.code !== "ENOENT") throw error;
-                return [];
-            }),
-        });
-    }
-    return trees;
+async function readOnlyEvidenceSnapshot(f: RuntimeFixture) {
+    const project = projects.inspect(f.remoteProject);
+    assert(project);
+    return await Promise.all([
+        snapshotProjectTree(f.remoteProject),
+        snapshotProjectTree(project.path, ["sessions", ".plan-store/locks"]),
+    ]);
 }

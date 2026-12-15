@@ -2,7 +2,8 @@ import { ok as assert } from "node:assert/strict";
 import { mkdir, readFile, writeFile, readdir, readlink, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { projects } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, type WritePlan } from "@runwield/plan-store";
+import type { PlanExecution, PlanPublication } from "@runwield/plan-lifecycle";
 import {
     fauxAssistantMessage,
     fauxText,
@@ -33,6 +34,35 @@ export function deliveryStore(f: RuntimeFixture) {
     const project = projects.inspect(f.remoteProject);
     assert(project, "The laptop can open the Project through its mounted store");
     return openPlanStore(project);
+}
+
+export async function writeFixturePlan(root: string, draft: WritePlan, approve = false) {
+    const { plans } = openPlanStore(await projects.open(root));
+    const plan = await plans.write(draft);
+    return approve ? await plans.approve(plan.id, approvalHash(plan.body)) : plan;
+}
+
+export async function finishFixturePlan(
+    root: string,
+    planId: string,
+    execution: PlanExecution = { mode: "non_git_in_place" },
+    publication: PlanPublication = { status: "in_place" },
+) {
+    const { plans } = openPlanStore(await projects.open(root));
+    const writer = await plans.lock(planId, "fixture");
+    try {
+        await plans.start(writer, undefined, execution);
+        await plans.advance(writer, {
+            type: "implement",
+            commit: execution.mode === "worktree" ? execution.implementationCommit : undefined,
+        });
+        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer, { type: "set_status", status: "reviewed" });
+        await plans.advance(writer, { type: "publication", outcome: publication });
+        return await plans.advance(writer, { type: "verify", at: new Date().toISOString() });
+    } finally {
+        await plans.unlock(writer);
+    }
 }
 
 export async function prepareDelivery(f: RuntimeFixture) {

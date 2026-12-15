@@ -153,11 +153,10 @@ export class RuntimeManagedOperations {
     }
 
     async awaitSettlement(sessionId: string) {
-        while (this.currentManagedOperations.has(sessionId)) {
-            await this.currentManagedOperationSettlements.get(sessionId)?.catch(() => undefined);
-            if (this.currentManagedOperations.has(sessionId)) {
-                await new Promise((resolve) => setTimeout(resolve, 10));
-            }
+        while (this.hasOperation(sessionId)) {
+            const settlement = this.currentManagedOperationSettlements.get(sessionId);
+            if (settlement) await settlement.catch(() => undefined);
+            else await new Promise((resolve) => setTimeout(resolve, 10));
         }
     }
 
@@ -370,9 +369,10 @@ export class RuntimeManagedOperations {
         if (!session) return { ok: false, error: "not_found" };
         const managed = session.getManagedMetadata?.();
         const currentCapability = this.currentManagedOperations.get(sessionId) || null;
-        if (currentCapability) {
+        if (currentCapability || this.currentManagedOperationSettlements.has(sessionId)) {
             const context = this.activeManagedOperation.getStore();
             if (
+                currentCapability &&
                 context?.runtime === this &&
                 context.sessionId === sessionId &&
                 context.capability === currentCapability

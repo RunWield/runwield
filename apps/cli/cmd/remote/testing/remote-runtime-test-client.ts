@@ -1,5 +1,6 @@
 import { projectGit, projects } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { planTriage } from "@runwield/workflow/state";
 import { reviewAnswerReference } from "@runwield/session-runtime/plan-review";
 /** Separate remote process: all Session, tool and save behavior is production code. */
@@ -49,6 +50,7 @@ import { configureRemoteReviewHost } from "@runwield/browser-review/server/revie
 import { configureGuideRunner } from "@runwield/browser-review/routes/api/review-agent-handlers";
 import { runRemoteGuideCommand } from "../guide-runner.ts";
 import { createRemoteBrowserPort } from "../browser-bridge.ts";
+import { runRemoteProjectIdentity } from "../entry.ts";
 
 export interface RuntimeReviewConfiguration {
     socketPath: string;
@@ -104,6 +106,7 @@ export interface RuntimeClientCommand {
         | "snapshots"
         | "image-preflight-turn";
     text?: string;
+    confirmPlanTakeover?: boolean;
     agentName?: string;
     planId?: string;
     planName?: string;
@@ -172,11 +175,17 @@ export interface RuntimeClientReport {
     workflowSystemStatuses?: WorkflowSystemStatus[];
     turnEndResults?: string[];
     publicationPhase?: string | null;
+    publicationBranch?: string;
+    workRecordCount?: number;
     priorValidationCheckpoint?: string;
     validationCheckpoint?: string;
 }
 if (process.argv[2] === "--runtime-identity") {
     console.log(process.versions.bun || "");
+    process.exit(0);
+}
+if (process.argv[2] === "--remote-project-identity") {
+    await runRemoteProjectIdentity();
     process.exit(0);
 }
 const lines = processLines(stdinStream());
@@ -204,7 +213,7 @@ const runtime = new SessionRuntime({
     ownerInstanceId: crypto.randomUUID(),
 });
 const project = await projects.open(input.cwd);
-const { plans } = openPlanStore(project);
+const { plans, workRecords } = openPlanStore(project);
 let { sessionId } = await runtime.createSession({ cwd: input.cwd, agentName: "remote-runtime" });
 let workflowSystemStatuses: WorkflowSystemStatus[] = [];
 let workflowTurnEndResults: string[] = [];
@@ -319,8 +328,19 @@ async function runCommands() {
                     local.dispose();
                 }
             } else if (command.kind === "local-recovery") {
-                const plan = await plans.get("remote-delivery");
-                console.log(JSON.stringify({ kind: command.kind, publicationPhase: plan.state.publication.status }));
+                const entry = (await plans.list()).find(({ name }) => name === "remote-delivery");
+                const plan = entry && (await plans.get(entry.id));
+                const publication = plan && plan.state.publication;
+                const records = await workRecords.list();
+                const fromPlan = await Promise.all(records.map(({ id }) => workRecords.get(id)));
+                console.log(
+                    JSON.stringify({
+                        kind: command.kind,
+                        publicationPhase: publication?.status,
+                        publicationBranch: publication?.status === "published" ? publication.landingBranch : undefined,
+                        workRecordCount: plan ? fromPlan.filter(({ planIds }) => planIds.includes(plan.id)).length : 0,
+                    }),
+                );
             } else if (command.kind === "workflow-plan" || command.kind === "workflow-plan-start") {
                 runtime.setInteractionAdapter(sessionId, {
                     supportsInteraction: (type) => type === "plan_review",
@@ -374,6 +394,12 @@ async function runCommands() {
                 runtime.setInteractionAdapter(sessionId, {
                     requestInteraction: (request) => {
                         console.log(JSON.stringify({ kind: "workflow-interaction", text: JSON.stringify(request) }));
+                        if (
+                            command.confirmPlanTakeover &&
+                            request.type === "approval" &&
+                            request.prompt.includes("Take over")
+                        )
+                            return { outcome: "accepted" };
                         return { outcome: "canceled" };
                     },
                 });
@@ -519,6 +545,11 @@ async function runCommands() {
             } else if (command.kind === "seed-rollover-context") {
                 const id = runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId;
                 if (!id) throw new Error("Session identity is unavailable");
+                const plan = await plans.write({ name: "remote-rollover", body: "# Restore workflow ownership" });
+                await plans.approve(plan.id, approvalHash(plan.body));
+                const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id });
+                if (workflow.writer) await plans.unlock(workflow.writer);
+                const { writer: _writer, ...savedWorkflow } = workflow;
                 const operation = await control.begin(id);
                 let bridge: ReturnType<typeof getRemoteSessionSaveBridge>;
                 try {
@@ -531,24 +562,16 @@ async function runCommands() {
                         routingIntent: "CHANGE",
                         complexity: "LOW",
                         planName: "remote-rollover",
-                        planId: "rollover-plan",
+                        planId: plan.id,
                     });
                     recordTutorialContext(manager, {
                         version: 1,
                         guidanceEnabled: true,
                         shownExplanationIds: ["rollover"],
                         recapShown: true,
-                        planId: "rollover-plan",
+                        planId: plan.id,
                     });
-                    appendExecutionWorkflowSnapshot(manager, {
-                        planName: "remote-rollover",
-                        executionAgent: "engineer",
-                        executionStarted: true,
-                        executionMode: "non_git_in_place",
-                        projectRoot: input.cwd,
-                        executionCwd: input.cwd,
-                        triageMeta: { planId: "rollover-plan", classification: "QUICK_FIX", complexity: "LOW" },
-                    });
+                    appendExecutionWorkflowSnapshot(manager, savedWorkflow);
                     await control.checkpoint(operation);
                 } catch (error) {
                     await control.markUncertain(operation).catch(() => {});

@@ -7,7 +7,14 @@ import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { env } from "node:process";
 import { syncParentDirectory, writeJsonAtomically, replaceTextAtomically } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
-import { personalGlobalRoot, remotePersonalResourcesActive } from "@runwield/resources/personal";
+import {
+    assertPersonalResourcePathSync,
+    mountedPersonalPlanRoot,
+    personalGlobalRoot,
+    remotePersonalResourcesActive,
+    remoteProjectOwner,
+    shellPlanStoreConfigured,
+} from "@runwield/resources/personal";
 
 export type ProjectId = string;
 
@@ -79,8 +86,10 @@ function hasCode(error: Error, code: string) {
 }
 
 function savedProjectsPath() {
-    const root = personalGlobalRoot();
+    const owner = shellPlanStoreConfigured() ? remoteProjectOwner() : undefined;
+    const root = (owner && mountedPersonalPlanRoot(owner)) ?? personalGlobalRoot();
     if (!isAbsolute(root)) throw new Error("home_unavailable: Set HOME to use saved Projects.");
+    if (remotePersonalResourcesActive()) assertPersonalResourcePathSync(root, "Project store");
     return join(root, "projects");
 }
 
@@ -290,7 +299,7 @@ function openSync(folder: string, options: OpenProjectOptions = {}): Project {
 
 function saveProject(projectsPath: string, context: ProjectFolder, identity: ProjectIdentity): Project {
     const saved = readSavedProject(projectsPath, identity.id);
-    const keepSavedLocation = remotePersonalResourcesActive();
+    const keepSavedLocation = remotePersonalResourcesActive() || shellPlanStoreConfigured();
     const root = (keepSavedLocation ? saved?.root : undefined) ?? context.root;
     const savedGitUri = keepSavedLocation ? saved?.gitUri : undefined;
     const gitUri = savedGitUri ?? context.gitUri ?? saved?.gitUri ?? identity.gitUri;

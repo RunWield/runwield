@@ -167,6 +167,10 @@ async function main(): Promise<void> {
         return;
     }
 
+    const { configureShellPlanStore, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
+        await import("@runwield/resources/personal");
+    configureShellPlanStore(env[PERSONAL_PLAN_STORE_ROOT_ENV], env[PERSONAL_PLAN_STORE_OWNER_ENV]);
+
     if (normalizedArgs[0] === "mcp") {
         const { runMcpCommand } = await import("./cmd/mcp/index.ts");
         await runMcpCommand(normalizedArgs.slice(1));

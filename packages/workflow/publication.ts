@@ -3,15 +3,16 @@ import { captureWorktreeTree, type Project } from "@runwield/projects";
 import { executionGit } from "./execution-git.ts";
 import { publishExecutionWorktreeIsolated, removeCleanPublicationStage } from "./isolated-publication.ts";
 import { effectiveDeliveryBranch, verifyPublication } from "./publication-receipt.ts";
+import { publicationUpstream, type PublicationRemote } from "./publication-target.ts";
 import { executionLocation } from "./workflow-source.ts";
 
-export { effectiveDeliveryBranch } from "./publication-receipt.ts";
+export { effectiveDeliveryBranch, verifyPublication } from "./publication-receipt.ts";
 
 export interface PublicationOptions {
     signal?: AbortSignal;
     expectedTree?: string;
     expectedHead?: string;
-    remote?: { name: string; ref: string };
+    remote?: PublicationRemote;
 }
 
 async function checkedPlan(project: Project, writer: PlanWriter, executionId: string, expectedApprovalHash: string) {
@@ -51,7 +52,7 @@ export async function publishValidatedPlan(
     writer: PlanWriter,
     executionId: string,
     expectedApprovalHash: string,
-    { signal, expectedTree, expectedHead, remote }: PublicationOptions = {},
+    { signal, expectedTree, expectedHead, remote: explicitRemote }: PublicationOptions = {},
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
     if (plan.state.publication.status === "published" || plan.state.publication.status === "in_place") return plan;
@@ -72,19 +73,21 @@ export async function publishValidatedPlan(
             throw new Error("The execution branch changed after review. Validate the updated work before publishing.");
         const sourceCommit = await sealSource(location.executionCwd, plan.name, expectedTree);
         const { deliveryBranch, targetBranch } = plan.initialSettings;
-        const landingBranch =
-            remote?.ref.slice("refs/heads/".length) ??
+        const selectedBranch =
             location.landingBranch ??
             effectiveDeliveryBranch({
                 deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
                 targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,
             }) ??
             location.worktreeBaseBranch;
+        const remote =
+            explicitRemote ?? (await publicationUpstream(project.root, selectedBranch, location.worktreeBaseBranch));
+        const landingBranch = remote?.ref.slice("refs/heads/".length) ?? selectedBranch;
         const commit = await publishExecutionWorktreeIsolated({
             project,
             planId: plan.id,
             sourceCommit,
-            landingBranch,
+            landingBranch: selectedBranch,
             remote,
             signal,
             async assertCurrent() {

@@ -266,11 +266,10 @@ test("bounded remote see_image records vision requests, not verification turns",
                         report.projects.map(({ projectId }) => projectId),
                     );
                     assertEquals((await fsReaddir(join(personal, "projects", report.projects[0].projectId))).sort(), [
-                        "identity.lock",
-                        "project.wld.json",
+                        "project.json",
                     ]);
                 });
-                assertEquals(await fsReaddir(personal), ["projects"]);
+                assertEquals((await fsReaddir(personal)).sort(), ["projects", "workflow-metrics"]);
                 await assertRejects(() => fsStat(join(fixture.homeDir, ".wld", "projects")), Error, "ENOENT");
             } finally {
                 session.dispose();

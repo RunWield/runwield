@@ -25,7 +25,12 @@ test("a remote Git URI restores the laptop Project and saves the Session inside 
         await git(f.remoteProject, ["remote", "add", "origin", "git@example.invalid:team/project.git"]);
         const local = await projects.open(f.projectRoot);
         const evidence = await resolveRemoteProjectIdentity(
-            { host: "fixture-host", cwd: f.remoteProject, remoteHome: f.remoteHome, executable: join(f.remoteHome, "wld") },
+            {
+                host: "fixture-host",
+                cwd: f.remoteProject,
+                remoteHome: f.remoteHome,
+                executable: join(f.remoteHome, "wld"),
+            },
             AbortSignal.timeout(5_000),
         );
         equal(evidence?.projectId, local.id);
@@ -37,7 +42,7 @@ test("a remote Git URI restores the laptop Project and saves the Session inside 
             equal((await projects.byId(local.id))?.root, f.projectRoot);
             await client.send({ kind: "turn", text: "Save to the matched Project." });
             const completed = await client.read();
-            equal(completed.ok, true, completed.error);
+            equal(completed.ok, true, completed.error ?? "The remote turn failed.");
             ok(completed.savedId);
             const segment = f.store.getCurrentSessionSegment(completed.savedId);
             equal(segment?.projectId, local.id);
@@ -157,10 +162,7 @@ for (const retainIdentity of [true, false])
                     );
                     const project = listProjectsFromDisk(baseDir)[0];
                     equal(project.projectId, admitted.id);
-                    equal(
-                        listManifests(project.sessionDirectory, true)[0].manifest.projectId,
-                        admitted.id,
-                    );
+                    equal(listManifests(project.sessionDirectory, true)[0].manifest.projectId, admitted.id);
                     await first.client.checkpoint(operation);
                     equal(await projects.byId(admitted.id), undefined);
                     equal((await first.client.list())[0].id, sessionId);

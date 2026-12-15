@@ -36,6 +36,7 @@ export async function requestLocalReviewInteraction(request, signal, options = {
             cwd: meta.cwd,
             sequenceDocuments: meta.sequenceDocuments,
             displayedVersion: meta.displayedVersion,
+            refreshPlanReview: meta.refreshPlanReview,
             planId: meta.planId,
             planName: meta.planName,
             planPath: meta.planPath,

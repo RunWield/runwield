@@ -17,6 +17,7 @@ interface SubmitPlanForReviewOptions extends Pick<
     RuntimeInteractionRequestMetadata,
     | "sequenceDocuments"
     | "displayedVersion"
+    | "refreshPlanReview"
     | "planPath"
     | "previousPlan"
     | "reviewConversation"
@@ -42,6 +43,7 @@ export async function submitPlanForReview({
     planContent,
     expectedRevision,
     displayedVersion,
+    refreshPlanReview,
     changed,
     sequenceDocuments,
     planPath,
@@ -55,6 +57,18 @@ export async function submitPlanForReview({
     browser,
 }: SubmitPlanForReviewOptions): Promise<PlanReviewResult> {
     if (signal?.aborted) return canceledBySignal();
+    let reviewedBody = planContent;
+    let reviewedChange = changed;
+    const checkDecision =
+        refreshPlanReview &&
+        (async (decision: ReviewDecision) => {
+            if (decision.exit || decision.canceled) return;
+            const current = await refreshPlanReview();
+            if (current.displayedVersion?.documentRevision !== decision.documentRevision)
+                throw new Error("The Plan changed. Reload the review and read the current text.");
+            reviewedBody = current.planContent ?? planContent;
+            reviewedChange = current.changed;
+        });
     const server = await startPlanReviewSurface<ReviewDecision>({
         cwd,
         planId,
@@ -70,6 +84,23 @@ export async function submitPlanForReview({
         browser,
         onOutput,
         onSurfaceReady,
+        onDecision: checkDecision,
+        refreshPlanReview:
+            refreshPlanReview &&
+            checkDecision &&
+            (async () => {
+                const latest = await refreshPlanReview();
+                return {
+                    plan: latest.planContent ?? planContent,
+                    planPath: latest.planPath,
+                    previousPlan: latest.previousPlan,
+                    changed: latest.changed,
+                    frontmatter: latest.triageMeta ?? {},
+                    documentRevision: latest.displayedVersion?.documentRevision ?? expectedRevision,
+                    sequenceDocuments: latest.sequenceDocuments,
+                    onDecision: checkDecision,
+                };
+            }),
         documentRevision: displayedVersion?.documentRevision ?? expectedRevision,
     });
 
@@ -89,7 +120,7 @@ export async function submitPlanForReview({
                 cancellationReason: decision.exit ? "review_exit" : "review_canceled",
             };
         }
-        if (!(changed && decision.approved === false) && !isAnsweredPlanReview(decision)) {
+        if (!(reviewedChange && decision.approved === false) && !isAnsweredPlanReview(decision)) {
             return {
                 approved: false,
                 feedback: decision.feedback ?? "",
@@ -103,7 +134,7 @@ export async function submitPlanForReview({
         keepSurfaceOpen = decision.conversationTurn === true;
         const { approved, approvalAction, conversationTurn, feedback, documentRevision, savedPath, annotations } =
             decision;
-        const plan = decision.plan === planContent ? undefined : decision.plan;
+        const plan = decision.plan === reviewedBody ? undefined : decision.plan;
         const planAttrs =
             decision.executionAgent && decision.collaborationRecommendation
                 ? {

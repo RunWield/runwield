@@ -242,7 +242,7 @@ test("remote named turn refuses when another owner advances the laptop generatio
         // A historical successor has its durable identity and lineage but no execution workflow snapshot.
         const predecessor = f.store.getCurrentSessionSegment(sessionId);
         const beforeRollover = f.store.inspectSessionActivation(sessionId).generation;
-        assert(predecessor && beforeRollover && retried.activeWorkflow?.executionCwd === linked);
+        assert(predecessor && beforeRollover);
         const project = listProjectsFromDisk(f.store.path).find(({ projectId }) => projectId === predecessor.projectId);
         assert(project);
         const piSessionId = crypto.randomUUID();

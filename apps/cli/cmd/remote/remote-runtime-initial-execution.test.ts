@@ -299,8 +299,7 @@ test("Approve and Run keeps the saved approval and clears the Agent transition w
             assert(
                 completed.workflowSystemStatuses?.some(
                     (status) =>
-                        status.message ===
-                            "Plan approval was saved. Its reviewed revision is unavailable. Open the saved Plan to continue." &&
+                        status.message === "The saved Plan changed. Review the current Plan before starting." &&
                         status.isAgentTransitioning,
                 ),
                 JSON.stringify(completed),
