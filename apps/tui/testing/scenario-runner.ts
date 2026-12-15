@@ -1,10 +1,15 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
-import { projects } from "@runwield/projects";
-import type { PlanFrontMatter } from "@runwield/plans";
+import { openRegistry, projectGit, projects } from "@runwield/projects";
+import { openPlanStore, planRevision, type PlanStatus } from "@runwield/plan-store";
+import {
+    advanceGoldenPlan,
+    goldenPlans,
+    observeGoldenWorktrees,
+    parseGoldenPlan,
+    seedGoldenPlan,
+    type GoldenWorktreeObservation,
+} from "./scenario-plans.ts";
 import type { ValidationPhaseName } from "@runwield/workflow/state";
-import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
+import type { PlanApprovalAction } from "@runwield/session-runtime/interactions";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
@@ -42,10 +47,6 @@ interface ConcurrentGoldenSession {
     composition: GoldenComposition;
     unsubscribe: () => void;
     statuses: { timestamp: string; message: string }[];
-}
-
-interface GoldenRegistrySnapshot {
-    entries?: WorktreeRegistryEntry[];
 }
 
 interface PersistedLifecycleEvent extends FindFixturePlanLifecycleResult {
@@ -265,7 +266,7 @@ export interface GoldenSeedActiveWorktreeAction {
     files?: GoldenProjectFile[];
     legacyStrandedPublication?: boolean;
     planName?: string;
-    registryStatus?: NonNullable<PlanFrontMatter["worktreeStatus"]>;
+    registryStatus?: NonNullable<GoldenWorktreeObservation["status"]>;
     rememberedValidationPhase?: ValidationPhaseName;
     /** The remembered checkpoint waits for a CI repair whose process ended. */
     interruptedCiRepair?: boolean;
@@ -425,7 +426,6 @@ export interface GoldenScenarioOptions {
 }
 
 export interface GoldenScenario {
-    retainedCheckoutInput?: boolean;
     initialPlans?: Array<{ planName: string; text: string }>;
     name: string;
     terminal?: VirtualTerminalOptions;
@@ -527,9 +527,7 @@ export interface GoldenProviderOptions {
     models?: GoldenScenario["models"];
     tokensPerSecond?: number;
 }
-import { inspectPlanFixtureController, seedPlan } from "../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { captureGoldenDeliveryEvidence, readGoldenPublishedPlan } from "./published-plan-fixture.ts";
-import { withRetainedPlanFixture } from "../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { tmpdir } from "node:os";
 import {
@@ -542,7 +540,7 @@ import {
     stat as fsStat,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { readdirSync as fsReaddirSync, readFileSync as fsReadFileSync, realpathSync as fsRealpathSync } from "node:fs";
+import { realpathSync as fsRealpathSync } from "node:fs";
 import process from "node:process";
 
 /**
@@ -556,10 +554,8 @@ import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { ok as assert } from "node:assert/strict";
 import { extractYaml } from "@runwield/parsing/front-matter";
-import { PLAN_RUNTIME_FIELDS, pickControllerState } from "@runwield/plans/controller-state";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
 
 import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
@@ -580,16 +576,14 @@ import {
 import { normalizeScreenText, VirtualTerminal } from "./virtual-terminal.ts";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { getCwd, getHomeDir } from "@runwield/resources/home";
+import { makeValidationCheckpoint } from "@runwield/workflow/state";
 import {
-    getRunWieldRuntimeDir,
-    PROJECT_INTERNAL_RUNTIME_DIR_NAME,
-    WORKTREE_REGISTRY_FILE,
-} from "@runwield/project-runtime/legacy-paths";
-import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { enterProjectRuntime, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
-import { isCurrentProjectRuntimePath } from "@runwield/project-runtime/owned-paths";
-import { PLAN_STATUSES, type PlanStatus } from "@runwield/plans/lifecycle";
-import { readScenarioRegistryForPoll } from "./scenario-registry-poll.ts";
+    capturePlanReview,
+    decodePlanReview,
+    reviewRequest,
+    saveReviewDecision,
+    withReviewWriter,
+} from "@runwield/session-runtime/plan-review";
 
 /**
  * Scenario waits poll and return the moment the condition holds, so this budget
@@ -602,7 +596,7 @@ const DEFAULT_WAIT_TIMEOUT_MS = 20_000;
 function planReviewClassification(plan: string | undefined) {
     if (typeof plan !== "string") return null;
     try {
-        const classification = parsePlanFrontMatter(plan).attrs.classification;
+        const classification = parseGoldenPlan(plan).attrs.classification;
         return classification || null;
     } catch {
         return null;
@@ -686,7 +680,7 @@ function createGoldenReviewBrowser(
             const approvalAction: PlanApprovalAction | undefined =
                 response.approvalAction === "run" ||
                 response.approvalAction === "decompose" ||
-                response.approvalAction === "later"
+                response.approvalAction === "save"
                     ? response.approvalAction
                     : undefined;
             const classification = planReviewClassification(editedPlan);
@@ -736,50 +730,13 @@ function createGoldenReviewBrowser(
     return browser;
 }
 
-/**
- * Read the lifecycle state synchronously from isolated fixture Plans at the
- * interaction-resolved boundary, before the workflow can advance it again.
- *
- * @param {string} directory
- * @param {string} expectedStatus
- * @returns {{ status?: unknown, updatedAt?: unknown, markdown?: string }}
- */
-function findFixturePlanLifecycle(directory: string, expectedStatus: string): FindFixturePlanLifecycleResult {
-    if (directory === join(getCwd(), "docs", "plans")) {
-        const owner = projects.checkout.inspect(getCwd());
-        if (owner.kind === "existing") {
-            const canonical = findFixturePlanLifecycle(
-                join(owner.identity.executionAccountHome, ".wld", "projects", owner.identity.projectId, "plans"),
-                expectedStatus,
-            );
-            if (canonical.status === expectedStatus) return canonical;
-        }
-    }
-    try {
-        for (const entry of fsReaddirSync(directory, { withFileTypes: true })) {
-            const path = join(directory, entry.name);
-            if (entry.isDirectory()) {
-                const nested = findFixturePlanLifecycle(path, expectedStatus);
-                if (nested.status === expectedStatus) return nested;
-            } else if (entry.isFile() && entry.name === "plan.wld.json") {
-                const metadata =
-                    /** @type {import('@runwield/plans/package-storage').PlanPackageMetadata} */ JSON.parse(
-                        fsReadFileSync(path, "utf8"),
-                    );
-                if (metadata.definition.status === expectedStatus)
-                    return {
-                        status: metadata.definition.status,
-                        markdown: fsReadFileSync(join(directory, "context.md"), "utf8"),
-                    };
-            } else if (entry.isFile() && entry.name.endsWith(".md")) {
-                const markdown = fsReadFileSync(path, "utf8");
-                const attrs = parsePlanFrontMatter(markdown).attrs;
-                if (attrs.status === expectedStatus)
-                    return { status: attrs.status, updatedAt: attrs.updatedAt, markdown };
-            }
-        }
-    } catch {
-        // A missing fixture directory is represented as no observed lifecycle.
+async function findFixturePlanLifecycle(root: string, expectedStatus: string): Promise<FindFixturePlanLifecycleResult> {
+    const project = projects.inspect(root);
+    if (!project) return {};
+    const { plans } = openPlanStore(project);
+    for (const { id } of await plans.list()) {
+        const plan = await plans.get(id);
+        if (plan.state.status === expectedStatus) return { status: plan.state.status, markdown: plan.body };
     }
     return {};
 }
@@ -805,7 +762,7 @@ async function snapshotProjectRoot(projectRoot: string): Promise<Record<string, 
                 if (entry.name === ".git") continue;
                 const path = join(directory, entry.name);
                 const relativePath = relative(projectRoot, path).replaceAll("\\", "/");
-                if (isCurrentProjectRuntimePath(relativePath)) continue;
+                if (relativePath === ".wld/project.json") continue;
                 if (entry.isDirectory()) {
                     snapshot[relativePath] = { kind: "dir" };
                     await visit(path);
@@ -1064,10 +1021,9 @@ export async function runGoldenScenario(
                 const decisions = typed.decisions || [];
                 const reviewSurface = new ScriptedReviewSurface(decisions);
                 const planDir = await fsMkdtemp(join(tmpdir(), "runwield-golden-plan-review-"));
-                const plansDir = join(planDir, "docs", "plans");
-                await fsMkdir(plansDir, { recursive: true });
-                const planPath = join(plansDir, "plan.md");
-                await fsWriteFile(planPath, typed.plan || "# Plan\n\nDo the thing.\n");
+                const project = await projects.open(planDir);
+                const { plans } = openPlanStore(project);
+                const plan = await seedGoldenPlan(planDir, "plan", typed.plan || "# Plan\n\nDo the thing.\n");
                 const lifecycleEvents = [];
                 try {
                     for (let reviewIndex = 0; reviewIndex < decisions.length; reviewIndex += 1) {
@@ -1076,26 +1032,38 @@ export async function runGoldenScenario(
                             complexity: "LOW",
                             summary: "Golden Plan Review contract",
                         };
+                        const snapshot = await capturePlanReview(plans, plan.id);
+                        const request = reviewRequest(snapshot, "planner", planDir, triageMeta);
                         const result = await submitPlanForReview({
+                            ...request,
                             cwd: planDir,
-                            planName: "plan",
-                            planPath,
-                            triageMeta,
-                            browser: createGoldenReviewBrowser(
-                                reviewSurface,
-                                null,
-                                { cwd: planDir, planName: "plan", planPath, triageMeta },
-                                typed.reviewedPlan,
-                            ),
+                            planId: plan.id,
+                            planContent: snapshot.documents[0].plan.body,
+                            expectedRevision: snapshot.documents[0].hash,
+                            browser: createGoldenReviewBrowser(reviewSurface, null, { ...request }, typed.reviewedPlan),
                         });
+                        if (!result.canceled && !result.conversationTurn)
+                            await withReviewWriter(
+                                plans,
+                                plan,
+                                "Golden Plan fixture",
+                                async () => false,
+                                (writer) =>
+                                    saveReviewDecision(
+                                        plans,
+                                        snapshot,
+                                        decodePlanReview({ outcome: result.approved ? "accepted" : "selected", _meta: result }),
+                                        new Map([[plan.id, writer]]),
+                                    ),
+                            );
                         const lifecycleEvent = result.approved ? "review_approved" : "review_feedback";
                         lifecycleEvents.push({ event: lifecycleEvent });
                         events.push(`interaction:PLAN_REVIEW:${result.approved ? "approved" : "feedback"}`);
                         events.push(lifecycleEvent);
                     }
                     reviewSurface.assertComplete();
-                    const parsed = parsePlanFrontMatter(await fsReadFile(planPath, "utf8"));
-                    state.planReview = { attrs: parsed.attrs, lifecycleEvents, consumed: reviewSurface.consumed };
+                    const observed = await goldenPlans(planDir).load(plan.id);
+                    state.planReview = { attrs: observed?.attrs, lifecycleEvents, consumed: reviewSurface.consumed };
                     state.screen = `${state.screen || ""}\n${lifecycleEvents.map((event) => event.event).join("\n")}`;
                 } finally {
                     await fsRm(planDir, { recursive: true }).catch(() => {});
@@ -1316,7 +1284,7 @@ async function captureNativeFailureEvidence(projectRoot: string, home: string) {
     const [status, planDiff, registry, externalCalls, unsupportedCalls] = await Promise.all([
         git(["status", "--porcelain=v1", "--untracked-files=all"]),
         git(["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", "docs/plans"]),
-        tail(join(getRunWieldRuntimeDir(projectRoot), PROJECT_INTERNAL_RUNTIME_DIR_NAME, WORKTREE_REGISTRY_FILE)),
+        observeGoldenWorktrees(projectRoot).catch((error: Error) => ({ error: error.message })),
         tail(join(dirname(home), "bin", "calls.log")),
         tail(join(dirname(home), "bin", "unexpected.log")),
     ]);
@@ -1332,8 +1300,6 @@ async function runComposedTuiScenario(
     scenario: GoldenScenario,
     options: GoldenScenarioOptions,
 ): Promise<GoldenScenarioResult> {
-    if (scenario.retainedCheckoutInput)
-        return await withRetainedPlanFixture(getCwd(), () => runComposedTuiScenarioInScope(scenario, options));
     return await runComposedTuiScenarioInScope(scenario, options);
 }
 
@@ -1366,23 +1332,7 @@ async function runComposedTuiScenarioInScope(
             await fsWriteFile(path, String(/** @type {any} */ fixture.text || ""));
         }
         for (const fixture of scenario.initialPlans || []) {
-            const attrs = parsePlanFrontMatter(fixture.text).attrs;
-            await seedPlan(getCwd(), fixture.planName, fixture.text, { ...attrs, status: "draft" });
-            if (attrs.status === "ready_for_work") {
-                const { recordPlanEvent } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
-                await recordPlanEvent({
-                    cwd: getCwd(),
-                    planName: fixture.planName,
-                    event: "review_approved",
-                    currentStatus: "draft",
-                });
-                await recordPlanEvent({
-                    cwd: getCwd(),
-                    planName: fixture.planName,
-                    event: "readiness_passed",
-                    currentStatus: "approved",
-                });
-            }
+            await seedGoldenPlan(getCwd(), fixture.planName, fixture.text);
         }
         // Committed baseline state, as opposed to `initialProjectFiles`, which stay
         // dirty in the primary checkout. Publication runs in an isolated clone and
@@ -1446,7 +1396,7 @@ async function runComposedTuiScenarioInScope(
         }
         // Runtime entry is startup state, not a scenario mutation. Complete it
         // before concurrent UI reads begin and before the project baseline is saved.
-        await enterProjectRuntime(getCwd());
+        await projects.open(getCwd());
         const projectSnapshotBefore = await snapshotProjectRoot(getCwd());
         const fauxProvider =
             scenario.modelSetup === "none" || scenario.modelSetup === "provider-without-models"
@@ -1554,10 +1504,9 @@ async function runComposedTuiScenarioInScope(
         const observeReviewDecision = (response: ReturnType<ScriptedReviewSurface["submit"]>) => {
             if (response.conversationTurn) {
                 events.push("interaction:PLAN_REVIEW:conversation");
-                reviewDocumentBeforeConversation = findFixturePlanLifecycle(
-                    join(getCwd(), "docs", "plans"),
-                    "draft",
-                ).markdown;
+                void findFixturePlanLifecycle(getCwd(), "draft").then(({ markdown }) => {
+                    reviewDocumentBeforeConversation = markdown;
+                });
                 pendingReviewLifecycleObservations.push(response);
                 return;
             }
@@ -1587,13 +1536,6 @@ async function runComposedTuiScenarioInScope(
                   const executionCwd = activeComposition?.runtime.getSessionSnapshot(activeComposition.sessionId)
                       ?.activeExecutionWorkflow?.executionCwd;
                   if (typeof executionCwd === "string" && executionCwd) return executionCwd;
-                  if (planName) {
-                      const registryText = fsReadFileSync(getWorktreeRegistryPath(getCwd()), "utf8");
-                      const parsed: GoldenRegistrySnapshot = JSON.parse(registryText);
-                      const matches = (parsed.entries || []).filter((entry) => entry.planName === planName);
-                      const durablePath = matches.at(-1)?.path;
-                      if (durablePath) return durablePath;
-                  }
                   return getCwd();
               })
             : null;
@@ -1964,18 +1906,17 @@ async function runComposedTuiScenarioInScope(
                     if (interaction.interactionType === "plan_review") {
                         const response = pendingReviewLifecycleObservations.shift();
                         if (response?.conversationTurn) {
-                            conversationDocuments.push({
-                                before: reviewDocumentBeforeConversation,
-                                after: findFixturePlanLifecycle(join(getCwd(), "docs", "plans"), "draft").markdown,
+                            void findFixturePlanLifecycle(getCwd(), "draft").then(({ markdown }) => {
+                                conversationDocuments.push({
+                                    before: reviewDocumentBeforeConversation,
+                                    after: markdown,
+                                });
                             });
                         } else if (response) {
                             const eventName = response.approved ? "review_approved" : "review_feedback";
                             const expectedStatus = response.approved ? "approved" : "draft";
-                            const lifecycle = findFixturePlanLifecycle(join(getCwd(), "docs", "plans"), expectedStatus);
-                            persistedLifecycleEvents.push({
-                                event: eventName,
-                                status: lifecycle.status,
-                                updatedAt: lifecycle.updatedAt,
+                            void findFixturePlanLifecycle(getCwd(), expectedStatus).then((lifecycle) => {
+                                persistedLifecycleEvents.push({ event: eventName, ...lifecycle });
                             });
                         }
                     }
@@ -2154,7 +2095,7 @@ async function runComposedTuiScenarioInScope(
                     events.push(`terminal:size:${typed.columns}x${typed.rows}`);
                 } else if (typed.type === "savePlan") {
                     const text = String(typed.text || "");
-                    await seedPlan(getCwd(), String(typed.planName || "plan"), text, parsePlanFrontMatter(text).attrs);
+                    await seedGoldenPlan(getCwd(), String(typed.planName || "plan"), text);
                     events.push(`project:plan-saved:${typed.planName || "plan"}`);
                 } else if (typed.type === "writeProjectFile") {
                     const path = join(getCwd(), typed.path || "");
@@ -2215,9 +2156,8 @@ async function runComposedTuiScenarioInScope(
                     } catch (error) {
                         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
                     }
-                    const { inspectWorktreeRegistry } = await import("@runwield/project-runtime/test-fixtures");
-                    const projectWorktreeRegistry = await inspectWorktreeRegistry(getCwd());
-                    const plan = await checkoutPlanDocuments.open(getCwd()).load("plan");
+                    const projectWorktreeRegistry = await observeGoldenWorktrees(getCwd());
+                    const plan = await goldenPlans(getCwd()).load("plan");
                     if (!plan) throw new Error("Expected the primary Plan locator for publication proof.");
                     const targetBranch = String(plan.attrs.targetBranch || plan.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2250,14 +2190,6 @@ async function runComposedTuiScenarioInScope(
                     const publishedPlan = await readGoldenPublishedPlan(getCwd(), "plan", remotePath, deliveredHead);
                     const publishedPlanText = publishedPlan.markdown;
                     const publishedDeliveryEvidence = plan.attrs.deliveryEvidence;
-                    const publishedFields = publishedPlanText.startsWith("---")
-                        ? extractYaml(publishedPlanText).attrs
-                        : {};
-                    for (const field of PLAN_RUNTIME_FIELDS) {
-                        if (Object.hasOwn(publishedFields, field)) {
-                            throw new Error(`Published Plan contains controller field ${field}`);
-                        }
-                    }
                     const validatedExecutionCommit = String(
                         publishedDeliveryEvidence?.mode === "worktree_merge"
                             ? publishedDeliveryEvidence.executionCommit
@@ -2305,7 +2237,7 @@ async function runComposedTuiScenarioInScope(
                         deliveredHead,
                         validatedExecutionCommit,
                         executionCommitPublished,
-                        publishedPlanFields: publishedFields,
+                        publishedPlanFields: Object.keys(parseGoldenPlan(publishedPlanText).attrs),
                         editorUsable,
                     };
                     if (!goldenFileExists) {
@@ -2360,7 +2292,7 @@ async function runComposedTuiScenarioInScope(
                     // Plan files itself — a harness that materialized children would be
                     // testing its own mirror of decomposition instead of the product's.
                     const epicPlanName = String(typed.planName || "epic");
-                    const epic = await checkoutPlanDocuments.open(getCwd()).load(epicPlanName);
+                    const epic = await goldenPlans(getCwd()).load(epicPlanName);
                     if (!epic) throw new Error(`Expected PROJECT Epic Plan ${epicPlanName} to exist.`);
                     if (epic.attrs.classification !== "PROJECT") {
                         throw new Error(
@@ -2376,7 +2308,7 @@ async function runComposedTuiScenarioInScope(
                     if (!slicerResult?.ok) {
                         throw new Error(`Slicer decomposition failed: ${slicerResult?.error || "unknown error"}`);
                     }
-                    const materialized = (await checkoutPlanDocuments.open(getCwd()).children(epicPlanName))
+                    const materialized = (await goldenPlans(getCwd()).children(epicPlanName))
                         .filter((child) => child.attrs.classification === "PLANNED_CHANGE")
                         .sort((left, right) => Number(left.attrs.order || 0) - Number(right.attrs.order || 0));
                     if (materialized.length < 2) {
@@ -2400,8 +2332,8 @@ async function runComposedTuiScenarioInScope(
                     // lifecycle, so the assertions describe what the product did rather
                     // than what the harness arranged.
                     const epicPlanName = String(typed.planName || "epic");
-                    const localParent = await checkoutPlanDocuments.open(getCwd()).load(epicPlanName);
-                    const localChildren = (await checkoutPlanDocuments.open(getCwd()).children(epicPlanName))
+                    const localParent = await goldenPlans(getCwd()).load(epicPlanName);
+                    const localChildren = (await goldenPlans(getCwd()).children(epicPlanName))
                         .filter((child) => child.attrs.classification === "PLANNED_CHANGE")
                         .sort((left, right) => Number(left.attrs.order || 0) - Number(right.attrs.order || 0));
                     const branch = await runGoldenGit(["branch", "--show-current"], getCwd());
@@ -2430,7 +2362,7 @@ async function runComposedTuiScenarioInScope(
                             ["--git-dir", remotePath, "show", `${head}:docs/plans/${name}.md`],
                             getCwd(),
                         ).catch(() => "");
-                        return markdown ? parsePlanFrontMatter(markdown).attrs : null;
+                        return markdown ? parseGoldenPlan(markdown).attrs : null;
                     };
                     /** @param {string} name */
                     const loadRemotePlanAttrs = (name: string) => loadRemotePlanAttrsAt(name, remoteHead);
@@ -2443,11 +2375,7 @@ async function runComposedTuiScenarioInScope(
                             ? (await loadRemotePlanAttrs(localChildren[1].name)) || localChildren[1].attrs
                             : undefined,
                     };
-                    const registryPath = getWorktreeRegistryPath(getCwd());
-                    const registryText = await fsReadFile(registryPath, "utf8").catch(() => "");
-                    const registryEntries: WorktreeRegistryEntry[] = registryText
-                        ? JSON.parse(registryText).entries || []
-                        : [];
+                    const { entries: registryEntries } = await observeGoldenWorktrees(getCwd());
                     state.projectDurability = {
                         branch,
                         epicBranch,
@@ -2490,7 +2418,7 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "mergeReviewedEpicToFinalTarget") {
                     const projectRoot = getCwd();
                     const planName = String(typed.planName || "");
-                    const plan = await checkoutPlanDocuments.open(projectRoot).load(planName);
+                    const plan = await goldenPlans(projectRoot).load(planName);
                     const epicBranch = plan?.attrs.targetBranch;
                     const finalTarget = plan?.attrs.epicDeliveryTargetBranch;
                     const reviewedCommit = plan?.attrs.validatedCommit;
@@ -2575,7 +2503,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "deletePlanWorktreeBaseBranch") {
                     const planName = String(typed.planName || "");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot delete base branch for missing Plan ${planName}`);
                     const baseBranch = String(loaded.attrs.worktreeBaseBranch || "");
                     if (!baseBranch) throw new Error(`Plan ${planName} has no worktreeBaseBranch to delete`);
@@ -2588,7 +2516,7 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const path = String(typed.path || "");
                     if (!path) throw new Error("commitPlanWorktreeBaseBranchFile needs a path");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot edit base branch for missing Plan ${planName}`);
                     const baseBranch = String(loaded.attrs.worktreeBaseBranch || "");
                     if (!baseBranch) throw new Error(`Plan ${planName} has no worktreeBaseBranch to edit`);
@@ -2624,7 +2552,7 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const path = String(typed.path || "");
                     if (!path) throw new Error("advancePlanRemoteTarget needs a path");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot advance target for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.targetBranch || loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2652,7 +2580,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "setPlanRemotePushRejection") {
                     const planName = String(typed.planName || "");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot configure upstream for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2672,7 +2600,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "setPlanRemoteUnavailable") {
                     const planName = String(typed.planName || "");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot configure upstream for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2697,7 +2625,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "removePlanRemote") {
                     const planName = String(typed.planName || "");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot remove remote for missing Plan ${planName}`);
                     const targetBranch = String(loaded.attrs.worktreeBaseBranch || "main");
                     const remote =
@@ -2710,7 +2638,7 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "installPlanWorktreeFailingPreCommitHook") {
                     const planName = String(typed.planName || "");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const loaded = await goldenPlans(getCwd()).load(planName);
                     if (!loaded) throw new Error(`Cannot install hook for missing Plan ${planName}`);
                     const worktreePath = String(loaded.attrs.worktreePath || "");
                     if (!worktreePath) throw new Error(`Plan ${planName} has no worktreePath`);
@@ -2724,169 +2652,64 @@ async function runComposedTuiScenarioInScope(
                     events.push(`project:failing-pre-commit-hook-installed:${planName}`);
                     await writeHeartbeat();
                 } else if (typed.type === "seedActiveWorktree") {
+                    const project = projects.inspect(getCwd());
+                    assert(project, "The saved Project fixture is missing.");
+                    const { plans } = openPlanStore(project);
                     const planName = String(typed.planName || "");
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
-                    if (!loaded) throw new Error(`Cannot seed worktree for missing Plan ${planName}`);
-                    const { createTestWorktreeAttempt } = await import("../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts");
-                    const { updateEntry } = await import("@runwield/project-runtime/test-fixtures");
-                    const { seedPlanState } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
-                    const entry = await createTestWorktreeAttempt({
-                        projectRoot: getCwd(),
-                        planName,
-                        planId: String(loaded.attrs.planId || `golden:${planName}`),
-                    });
-                    let executionPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
-                    if (!executionPlan) {
-                        const executionPlanPath = join(entry.path, "docs", "plans", `${planName}.md`);
-                        await fsMkdir(dirname(executionPlanPath), { recursive: true });
-                        await fsWriteFile(executionPlanPath, loaded.markdown);
-                        executionPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
+                    const plan = await plans.get(planName);
+                    const baseBranch = String(plan.initialSettings.targetBranch || "main");
+                    const worktree = await projectGit.prepareWorktree(project, plan.id, baseBranch);
+                    const baselineTree = await runGoldenGit(["rev-parse", "HEAD^{tree}"], worktree.path);
+                    const baseCommit = await runGoldenGit(["rev-parse", "HEAD"], worktree.path);
+                    for (const file of typed.files || []) {
+                        const path = join(worktree.path, file.path);
+                        await fsMkdir(dirname(path), { recursive: true });
+                        await fsWriteFile(path, file.text);
                     }
-                    if (!executionPlan) throw new Error(`Could not seed execution Plan: ${planName}`);
-                    if (Array.isArray(typed.files)) {
-                        for (const file of typed.files) {
-                            if (!isObject(file) || typeof file.path !== "string") continue;
-                            await fsWriteFile(join(entry.path, file.path), String(file.text || ""));
+                    if (typed.files?.length) {
+                        await runGoldenGit(["add", "."], worktree.path);
+                        await runGoldenGit(["commit", "-m", `seed ${planName} worktree diff`], worktree.path);
+                    }
+                    const commit = await runGoldenGit(["rev-parse", "HEAD"], worktree.path);
+                    const status = typed.status ?? "in_progress";
+                    const saved = await advanceGoldenPlan(project, plan, status, {
+                        mode: "worktree",
+                        baselineTree,
+                        baseBranch,
+                        baseCommit,
+                        implementationCommit: commit,
+                    });
+                    if (typed.rememberedValidationPhase && saved.state.executionId) {
+                        const writer = await plans.lock(plan.id, "Golden Plan fixture");
+                        try {
+                            const checkpoint = makeValidationCheckpoint({
+                                attemptId: saved.state.executionId,
+                                generation: crypto.randomUUID(),
+                                phase: typed.rememberedValidationPhase,
+                                status: saved.state.status,
+                                state: typed.interruptedCiRepair ? "awaiting_repair" : "paused",
+                            });
+                            await plans.saveValidationCheckpoint(
+                                writer,
+                                JSON.stringify(checkpoint),
+                                planRevision(saved),
+                            );
+                        } finally {
+                            await plans.unlock(writer);
                         }
-                        await runGoldenGit(["add", "."], entry.path);
-                        await runGoldenGit(["commit", "-m", `seed ${planName} worktree diff`], entry.path);
                     }
-                    const legacyStrandedPublication = typed.legacyStrandedPublication === true;
-                    const executionCommit = legacyStrandedPublication
-                        ? await runGoldenGit(["rev-parse", "HEAD"], entry.path)
-                        : "";
-                    const status = legacyStrandedPublication
-                        ? "verified"
-                        : typeof typed.status === "string"
-                          ? typed.status
-                          : "in_progress";
-                    const rememberedValidationPhase = ["mechanical", "semantic", "delivery"].includes(
-                        typed.rememberedValidationPhase || "",
-                    )
-                        ? typed.rememberedValidationPhase
-                        : null;
-                    const rememberedStatus: PlanStatus =
-                        rememberedValidationPhase === "mechanical"
-                            ? "implemented"
-                            : rememberedValidationPhase === "semantic"
-                              ? "validated_ci"
-                              : "reviewed";
-                    const registryStatus: NonNullable<PlanFrontMatter["worktreeStatus"]> = legacyStrandedPublication
-                        ? "completed"
-                        : typed.registryStatus === "validation_failed"
-                          ? "validation_failed"
-                          : typed.registryStatus === "completed" || status === "implemented"
-                            ? "completed"
-                            : "active";
-                    if (registryStatus !== "active") {
-                        await updateEntry(getCwd(), entry.id, { status: registryStatus });
-                    }
-                    const attemptMetadata = legacyStrandedPublication
-                        ? {}
-                        : {
-                              worktreeId: entry.id,
-                              worktreePath: entry.path,
-                              worktreeBranch: entry.branch,
-                              worktreeBaseBranch: entry.baseBranch,
-                              worktreeStatus: registryStatus,
-                          };
-                    const seededPlanUpdates: Partial<PlanFrontMatter> = {
-                        status,
-                        ...attemptMetadata,
-                        ...(legacyStrandedPublication
-                            ? {
-                                  executionMode: "worktree",
-                                  verifiedAt: new Date().toISOString(),
-                                  deliveryEvidence: {
-                                      version: 1,
-                                      mode: "worktree_merge",
-                                      executionCommit,
-                                      targetBranch: entry.baseBranch,
-                                      targetHeadBeforeMerge: await runGoldenGit(
-                                          ["rev-parse", entry.baseBranch],
-                                          getCwd(),
-                                      ),
-                                  },
-                              }
-                            : {}),
-                        ...(status === "validated_ci" || status === "reviewed" ? { validationSemanticRounds: 0 } : {}),
-                        ...(status === "implemented" ? { validationCiAttempts: 0 } : {}),
-                        ...(rememberedValidationPhase
-                            ? {
-                                  validationCheckpoint: {
-                                      version: 1,
-                                      attemptId: entry.id,
-                                      generation: `golden-${planName}-remembered-phase`,
-                                      expectedStatus: rememberedStatus,
-                                      nextPhase: rememberedValidationPhase,
-                                      ...(typed.interruptedCiRepair
-                                          ? {
-                                                state: "awaiting_repair",
-                                                repairKind: "ci",
-                                                repairGeneration: `golden-${planName}-lost-ci-repair`,
-                                                ownerPid: 1,
-                                                ownerHostname: "golden-lost-host",
-                                            }
-                                          : { state: "paused" }),
-                                      updatedAt: new Date().toISOString(),
-                                  },
-                              }
-                            : {}),
-                        ...(isObject(typed.attrs) ? typed.attrs : {}),
-                    };
-                    await seedPlanState(getCwd(), planName, seededPlanUpdates, loaded.attrs, {
-                        expectedRevision: loaded.revision,
-                    });
-                    await seedPlanState(entry.path, planName, seededPlanUpdates, executionPlan.attrs, {
-                        expectedRevision: executionPlan.revision,
-                    });
-                    if (legacyStrandedPublication) {
-                        const planPath = `docs/plans/${planName}.md`;
-                        await runGoldenGit(["add", planPath], getCwd());
-                        await runGoldenGit(
-                            ["commit", "-m", `legacy metadata-only publication for ${planName}`],
-                            getCwd(),
-                        );
-                        await runGoldenGit(["push", "origin", entry.baseBranch], getCwd());
-                    }
-                    events.push(`project:worktree-seeded:${planName}`);
-                    events.push(`project:worktree-seeded:${planName}:${status}`);
+                    events.push(`project:worktree-seeded:${planName}`, `project:worktree-seeded:${planName}:${status}`);
                     await writeHeartbeat();
                 } else if (typed.type === "setPrimaryPlanStatus") {
+                    const project = projects.inspect(getCwd());
+                    assert(project, "The saved Project fixture is missing.");
+                    const { plans } = openPlanStore(project);
                     const planName = String(typed.planName || "");
+                    const plan = await plans.get(planName);
                     const status = typed.status;
-                    if (!status || !PLAN_STATUSES.includes(status))
-                        throw new Error(`Cannot set invalid primary Plan status: ${status}`);
-                    const loaded = await checkoutPlanDocuments.open(getCwd()).load(planName);
-                    if (!loaded) throw new Error(`Cannot update missing primary Plan ${planName}`);
-                    const { seedPlanState } = await import("../../../test-support/integration/plans/testing/plan-state-fixture.ts");
-                    const clearWorktreeEvidence = typed.clearWorktreeEvidence === true;
-                    const clearPrimaryWorktreeEvidence =
-                        clearWorktreeEvidence || typed.clearPrimaryWorktreeEvidence === true;
-                    await seedPlanState(
-                        getCwd(),
-                        planName,
-                        {
-                            status,
-                            ...(clearPrimaryWorktreeEvidence
-                                ? {
-                                      executionMode: null,
-                                      executionBaselineTree: null,
-                                      worktreeId: null,
-                                      worktreePath: null,
-                                      worktreeBranch: null,
-                                      worktreeBaseBranch: null,
-                                      worktreeStatus: null,
-                                  }
-                                : {}),
-                        },
-                        loaded.attrs,
-                        { expectedRevision: loaded.revision },
-                    );
-                    if (clearWorktreeEvidence && loaded.attrs.worktreeId) {
-                        const { pruneEntry } = await import("@runwield/project-runtime/test-fixtures");
-                        await pruneEntry(getCwd(), loaded.attrs.worktreeId);
-                    }
+                    if (!status) throw new Error("A Plan status is required.");
+                    await advanceGoldenPlan(project, plan, status);
+                    if (typed.clearWorktreeEvidence) await openRegistry(project).setWorktree(plan.id, undefined);
                     events.push(`project:primary-plan-status:${planName}:${status}`);
                     await writeHeartbeat();
                 } else if (typed.type === "captureGitState") {
@@ -2904,98 +2727,23 @@ async function runComposedTuiScenarioInScope(
                     await writeHeartbeat();
                 } else if (typed.type === "captureProjectState") {
                     const captureComposition = composition;
-                    const planNames = Array.isArray(typed.planNames) ? typed.planNames.map(String) : [];
-                    const primaryPlanNames = new Set(
-                        Array.isArray(typed.primaryPlanNames) ? typed.primaryPlanNames.map(String) : [],
+                    const project = projects.inspect(getCwd());
+                    assert(project, "The saved Project fixture is missing.");
+                    const { workRecords } = openPlanStore(project);
+                    const registry = await observeGoldenWorktrees(getCwd());
+                    const plans = await Promise.all(
+                        (typed.planNames || []).map(async (name) => {
+                            const observed = await goldenPlans(getCwd()).load(name);
+                            return { name, attrs: observed?.attrs, controllerState: observed?.plan.state };
+                        }),
                     );
-                    const timeoutMs = typed.timeoutMs || scenario.timeoutMs || DEFAULT_WAIT_TIMEOUT_MS;
-                    const startedAt = performance.now();
-                    let capturedProjectState;
-                    while (!capturedProjectState) {
-                        capturedProjectState = await withProjectRuntimeReadScope(async () => {
-                            const registry = await readScenarioRegistryForPoll(getCwd());
-                            if (!registry) return null;
-                            const branch = await runGoldenGit(["branch", "--show-current"], getCwd()).catch(() => "");
-                            const remote = branch
-                                ? await runGoldenGit(["config", "--get", `branch.${branch}.remote`], getCwd()).catch(
-                                      () => "origin",
-                                  )
-                                : "";
-                            const remotePath = remote
-                                ? await runGoldenGit(["remote", "get-url", remote], getCwd()).catch(() => "")
-                                : "";
-                            const plans = [];
-                            for (const planName of planNames) {
-                                const primaryPlan = primaryPlanNames.has(planName)
-                                    ? await checkoutPlanDocuments.open(getCwd()).load(planName)
-                                    : null;
-                                const entry = registry.entries.find((candidate) => candidate.planName === planName);
-                                const executionPlan = entry?.path
-                                    ? await checkoutPlanDocuments
-                                          .open(entry.path)
-                                          .load(planName)
-                                          .catch(() => null)
-                                    : null;
-                                const remotePlanText =
-                                    !executionPlan && remotePath && branch
-                                        ? await runGoldenGit(
-                                              [
-                                                  "--git-dir",
-                                                  remotePath,
-                                                  "show",
-                                                  `refs/heads/${branch}:docs/plans/${planName}.md`,
-                                              ],
-                                              getCwd(),
-                                          ).catch(() => "")
-                                        : "";
-                                const localPlan =
-                                    !executionPlan && !remotePlanText
-                                        ? await checkoutPlanDocuments
-                                              .open(getCwd())
-                                              .load(planName)
-                                              .catch(() => null)
-                                        : null;
-                                const attrs =
-                                    primaryPlan?.attrs ||
-                                    executionPlan?.attrs ||
-                                    (remotePlanText ? parsePlanFrontMatter(remotePlanText).attrs : localPlan?.attrs) ||
-                                    null;
-                                const controller = attrs
-                                    ? await inspectPlanFixtureController(getCwd(), { planName, planId: attrs.planId })
-                                    : null;
-                                plans.push({
-                                    name: planName,
-                                    attrs,
-                                    controllerState:
-                                        inspectLocalHomeStore(getCwd()).kind === "local" && attrs
-                                            ? pickControllerState(attrs)
-                                            : controller?.state || null,
-                                });
-                            }
-                            const { listWorkRecords } = await import("@runwield/plans/work-record-store");
-                            const records = await listWorkRecords(getCwd(), { createDir: false }).catch(() => []);
-                            return {
-                                runtimeSnapshot: captureComposition.runtime.getSessionSnapshot(
-                                    captureComposition.sessionId,
-                                ),
-                                plans,
-                                registryEntries: registry.entries,
-                                nonTerminalRegistryEntries: registry.entries.filter((entry) =>
-                                    ["active", "execution_failed", "validation_failed", "merge_conflict"].includes(
-                                        String(entry.status || ""),
-                                    ),
-                                ),
-                                registryIntegrityIssues: registry.integrityIssues,
-                                workRecordNames: records.map((record) => record.relativePath),
-                            };
-                        });
-                        if (capturedProjectState) break;
-                        if (performance.now() - startedAt > timeoutMs) {
-                            throw new Error("Timed out capturing Project state: workflow authority is still pending.");
-                        }
-                        await terminal.flush();
-                        await new Promise((resolve) => setTimeout(resolve, 20));
-                    }
+                    const capturedProjectState = {
+                        runtimeSnapshot: captureComposition.runtime.getSessionSnapshot(captureComposition.sessionId),
+                        plans,
+                        registryEntries: registry.entries,
+                        nonTerminalRegistryEntries: registry.entries.filter((entry) => entry.status !== "completed"),
+                        workRecordNames: (await workRecords.list()).map(({ name }) => name),
+                    };
                     state.projectState = capturedProjectState;
                     if (typed.key) state[String(typed.key)] = capturedProjectState;
                     events.push("project:state:captured");
@@ -3150,14 +2898,6 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const expectedStatuses = new Set((Array.isArray(typed.statuses) ? typed.statuses : []).map(String));
                     const timeoutMs = typed.timeoutMs || scenario.timeoutMs || 3000;
-                    const planPath = `docs/plans/${planName}.md`;
-                    const localBranch = await runGoldenGit(["branch", "--show-current"], getCwd()).catch(() => "");
-                    const remoteName = localBranch
-                        ? await runGoldenGit(["config", "--get", `branch.${localBranch}.remote`], getCwd()).catch(
-                              () => "origin",
-                          )
-                        : "origin";
-                    const remotePath = await runGoldenGit(["remote", "get-url", remoteName], getCwd()).catch(() => "");
                     const startedAt = performance.now();
                     let latestStatus = "";
                     let matchedStatus = false;
@@ -3170,65 +2910,20 @@ async function runComposedTuiScenarioInScope(
                                 )}; latest=${latestStatus || "unreadable"}`,
                             );
                         }
-                        const localPlan = await checkoutPlanDocuments
-                            .open(getCwd())
-                            .load(planName)
-                            .catch(() => null);
-                        const registry = await readScenarioRegistryForPoll(getCwd());
-                        if (!registry) {
-                            await terminal.flush();
-                            await new Promise((resolve) => setTimeout(resolve, 20));
-                            continue;
-                        }
-                        const entry = registry.entries.find((candidate) => candidate.planName === planName);
-                        const executionPlan = entry?.path
-                            ? await checkoutPlanDocuments
-                                  .open(entry.path)
-                                  .load(planName)
-                                  .catch(() => null)
-                            : null;
-                        const targetBranch = entry?.baseBranch || localBranch;
-                        const remotePlanText =
-                            remotePath && targetBranch
-                                ? await runGoldenGit(
-                                      ["--git-dir", remotePath, "show", `refs/heads/${targetBranch}:${planPath}`],
-                                      getCwd(),
-                                  ).catch(() => "")
-                                : "";
-                        const remotePlan = remotePlanText ? parsePlanFrontMatter(remotePlanText) : null;
-                        const candidateAttrs = [executionPlan?.attrs, remotePlan?.attrs, localPlan?.attrs].filter(
-                            (attrs) => attrs != null,
+                        const observed = await goldenPlans(getCwd()).load(planName);
+                        const attrs = observed?.attrs;
+                        latestStatus = attrs?.status || "";
+                        lastPlanObservation = { localStatus: latestStatus || "unreadable" };
+                        matchedStatus = Boolean(
+                            attrs &&
+                            expectedStatuses.has(latestStatus) &&
+                            (!typed.validationPhase || attrs.validationPhase === typed.validationPhase) &&
+                            (!typed.workRecordStatus || attrs.workRecord?.status === typed.workRecordStatus),
                         );
-                        lastPlanObservation = {
-                            executionStatus: String(executionPlan?.attrs.status || "unreadable"),
-                            remoteStatus: String(remotePlan?.attrs.status || "unreadable"),
-                            localStatus: String(localPlan?.attrs.status || "unreadable"),
-                            registryStatus: String(entry?.status || "absent"),
-                        };
                         if (performance.now() >= nextHeartbeatAt) {
                             nextHeartbeatAt = performance.now() + 2000;
                             await writeHeartbeat();
                         }
-                        const matching = candidateAttrs.find(
-                            (attrs) =>
-                                expectedStatuses.has(String(attrs.status || "")) &&
-                                (!typed.validationPhase || attrs.validationPhase === typed.validationPhase) &&
-                                (!typed.workRecordStatus || attrs.workRecord?.status === typed.workRecordStatus),
-                        );
-                        matchedStatus = Boolean(matching);
-                        latestStatus = matching
-                            ? String(matching.status)
-                            : candidateAttrs
-                                  .map((attrs) =>
-                                      [
-                                          attrs.status,
-                                          typed.validationPhase ? attrs.validationPhase : "",
-                                          typed.workRecordStatus ? attrs.workRecord?.status : "",
-                                      ]
-                                          .filter(Boolean)
-                                          .join(":"),
-                                  )
-                                  .join("/");
                         await terminal.flush();
                         await new Promise((resolve) => setTimeout(resolve, 20));
                     }
@@ -3247,7 +2942,7 @@ async function runComposedTuiScenarioInScope(
                                 )}; latest=${latestStatus || "unreadable"}`,
                             );
                         }
-                        const registry = await readScenarioRegistryForPoll(getCwd());
+                        const registry = await observeGoldenWorktrees(getCwd());
                         if (!registry) {
                             await terminal.flush();
                             await new Promise((resolve) => setTimeout(resolve, 20));
@@ -3255,8 +2950,7 @@ async function runComposedTuiScenarioInScope(
                         }
                         const entry = registry.entries.find((candidate) => candidate.planName === planName);
                         const executionPlan = entry?.path
-                            ? await checkoutPlanDocuments
-                                  .open(entry.path)
+                            ? await goldenPlans(entry.path)
                                   .load(planName)
                                   .catch(() => null)
                             : null;
@@ -3267,13 +2961,10 @@ async function runComposedTuiScenarioInScope(
                     events.push(`project:execution-plan-status:${planName}:${latestStatus}`);
                 } else if (typed.type === "captureExecutionPlanState") {
                     const planName = String(typed.planName || "");
-                    const registry = await (
-                        await import("@runwield/project-runtime/test-fixtures")
-                    ).inspectWorktreeRegistry(getCwd());
+                    const registry = await observeGoldenWorktrees(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
                     const executionPlan = entry?.path
-                        ? await checkoutPlanDocuments
-                              .open(entry.path)
+                        ? await goldenPlans(entry.path)
                               .load(planName)
                               .catch(() => null)
                         : null;
@@ -3319,7 +3010,7 @@ async function runComposedTuiScenarioInScope(
                                 )}; latest=${latestStatus || "missing"}`,
                             );
                         }
-                        const registry = await readScenarioRegistryForPoll(getCwd());
+                        const registry = await observeGoldenWorktrees(getCwd());
                         if (!registry) {
                             await terminal.flush();
                             await new Promise((resolve) => setTimeout(resolve, 20));
@@ -3333,12 +3024,10 @@ async function runComposedTuiScenarioInScope(
                     events.push(`publication:registry-status:${planName}:${latestStatus}`);
                 } else if (typed.type === "capturePendingPublicationState") {
                     const planName = String(typed.planName || "");
-                    const registry = await (
-                        await import("@runwield/project-runtime/test-fixtures")
-                    ).inspectWorktreeRegistry(getCwd());
+                    const registry = await observeGoldenWorktrees(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
                     if (!entry) throw new Error(`Expected pending publication entry for ${planName}`);
-                    const executionPlan = await checkoutPlanDocuments.open(entry.path).load(planName);
+                    const executionPlan = await goldenPlans(entry.path).load(planName);
                     const branchExists = await runGoldenGit(
                         ["show-ref", "--verify", `refs/heads/${entry.branch}`],
                         getCwd(),
@@ -3367,7 +3056,7 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const expectedStatuses = new Set((Array.isArray(typed.statuses) ? typed.statuses : []).map(String));
                     const timeoutMs = typed.timeoutMs || scenario.timeoutMs || 3000;
-                    const primaryPlan = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const primaryPlan = await goldenPlans(getCwd()).load(planName);
                     const targetBranch = String(
                         primaryPlan?.attrs.targetBranch || primaryPlan?.attrs.worktreeBaseBranch || "main",
                     );
@@ -3414,7 +3103,7 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "capturePublicationState") {
                     const planName = String(typed.planName || "");
                     const deliveredPath = String(typed.deliveredPath || "");
-                    const primaryPlan = await checkoutPlanDocuments.open(getCwd()).load(planName);
+                    const primaryPlan = await goldenPlans(getCwd()).load(planName);
                     const targetBranch = String(
                         primaryPlan?.attrs.targetBranch || primaryPlan?.attrs.worktreeBaseBranch || "main",
                     );
@@ -3432,9 +3121,7 @@ async function runComposedTuiScenarioInScope(
                         ["--git-dir", remotePath, "ls-tree", "-r", "--name-only", remoteHead],
                         getCwd(),
                     );
-                    const registry = await (
-                        await import("@runwield/project-runtime/test-fixtures")
-                    ).inspectWorktreeRegistry(getCwd());
+                    const registry = await observeGoldenWorktrees(getCwd());
                     const baselineFiles = state.publicationBaseline?.files || {};
                     /** @type {Record<string, string | null>} */
                     const currentFiles: Record<string, string | null> = {};
@@ -3514,15 +3201,7 @@ async function runComposedTuiScenarioInScope(
                         remotePlanFields: remotePlanText.startsWith("---")
                             ? Object.keys(extractYaml(remotePlanText).attrs)
                             : [],
-                        controllerState:
-                            inspectLocalHomeStore(getCwd()).kind === "local" && primaryPlan
-                                ? pickControllerState(primaryPlan.attrs)
-                                : (
-                                      await inspectPlanFixtureController(getCwd(), {
-                                          planName,
-                                          planId: primaryPlan?.attrs.planId,
-                                      })
-                                  )?.state,
+                        controllerState: primaryPlan?.plan.state,
                         remoteTree,
                         deliveredText: deliveredPath
                             ? await runGoldenGit(
@@ -3539,10 +3218,8 @@ async function runComposedTuiScenarioInScope(
                 } else if (typed.type === "captureLocalPublicationState") {
                     const planName = String(typed.planName || "");
                     const deliveredPath = String(typed.deliveredPath || "");
-                    const plan = await checkoutPlanDocuments.open(getCwd()).load(planName);
-                    const registry = await (
-                        await import("@runwield/project-runtime/test-fixtures")
-                    ).inspectWorktreeRegistry(getCwd());
+                    const plan = await goldenPlans(getCwd()).load(planName);
+                    const registry = await observeGoldenWorktrees(getCwd());
                     const baselineFiles = state.publicationBaseline?.files || {};
                     /** @type {Record<string, string | null>} */
                     const currentFiles: Record<string, string | null> = {};
@@ -3567,8 +3244,7 @@ async function runComposedTuiScenarioInScope(
                     const startedAt = performance.now();
                     let latestAttrs = null;
                     while (true) {
-                        const loaded = await checkoutPlanDocuments
-                            .open(getCwd())
+                        const loaded = await goldenPlans(getCwd())
                             .load(planName)
                             .catch(() => null);
                         latestAttrs = loaded?.attrs || null;
@@ -3661,11 +3337,11 @@ async function runComposedTuiScenarioInScope(
                     `Expected every real Plan Review decision to resolve; pending=${pendingReviewLifecycleObservations.length}`,
                 );
                 reviewSurface.assertComplete();
-                const reviewPlanName = (await checkoutPlanDocuments.open(getCwd()).list())[0]?.name;
+                const reviewPlanName = (await goldenPlans(getCwd()).list())[0]?.name;
                 const canonicalPlan =
-                    (await checkoutPlanDocuments.open(getCwd()).load("plan")) ||
-                    (await checkoutPlanDocuments.open(getCwd()).load("epic")) ||
-                    (reviewPlanName ? await checkoutPlanDocuments.open(getCwd()).load(reviewPlanName) : null);
+                    (await goldenPlans(getCwd()).load("plan")) ||
+                    (await goldenPlans(getCwd()).load("epic")) ||
+                    (reviewPlanName ? await goldenPlans(getCwd()).load(reviewPlanName) : null);
                 let parsedPlan =
                     canonicalPlan?.markdown ||
                     (await fsReadFile(join(getCwd(), "docs", "plans", "plan.md"), "utf8")
@@ -3682,7 +3358,7 @@ async function runComposedTuiScenarioInScope(
                     }
                 }
                 state.planReview = {
-                    attrs: canonicalPlan?.attrs || parsePlanFrontMatter(parsedPlan).attrs,
+                    attrs: canonicalPlan?.attrs || parseGoldenPlan(parsedPlan).attrs,
                     lifecycleEvents: persistedLifecycleEvents,
                     conversationDocuments,
                     consumed: reviewSurface.consumed,

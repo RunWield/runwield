@@ -4,7 +4,7 @@ import { withValidationBranches } from "./validation-workflow-tree-shared.ts";
 export const validationTreeMissingPlanScenario = withValidationBranches(
     {
         name: "load-plan-missing-plan-fails-closed",
-        retainedCheckoutInput: true, // Retained checkout validation rejection contract.
+
         composedTui: true,
         initialAgentName: "guide",
         terminal: { columns: 100, rows: 30 },
@@ -32,7 +32,7 @@ export const validationTreeMalformedFrontMatterScenario = withValidationBranches
 
 export const validationTreeResumeImplementedScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-resume-implemented-base",
         composedTui: true,
@@ -90,7 +90,7 @@ export const validationTreeResumeImplementedScenario = withValidationBranches(
 
 export const validationTreeResumeValidatedCiScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-resume-validated-ci-base",
         composedTui: true,
@@ -148,7 +148,7 @@ export const validationTreeResumeValidatedCiScenario = withValidationBranches(
 
 export const validationTreeResumeValidatedReviewerScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-resume-validated-reviewer-base",
         composedTui: true,
@@ -201,7 +201,7 @@ export const validationTreeResumeValidatedReviewerScenario = withValidationBranc
 export const validationTreeMissingExecutionContextScenario = withValidationBranches(
     {
         name: "validation-tree-missing-execution-context-base",
-        retainedCheckoutInput: true, // Retained checkout validation rejection contract.
+
         composedTui: true,
         initialAgentName: "guide",
         terminal: { columns: 100, rows: 30 },
@@ -232,7 +232,7 @@ export const validationTreeMissingExecutionContextScenario = withValidationBranc
 // already records validated_ci, so validation continues from Semantic Review.
 export const validationTreeAheadStatusScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-ahead-status-base",
         composedTui: true,
@@ -293,7 +293,7 @@ export const validationTreeAheadStatusScenario = withValidationBranches(
 export const validationTreeUnsupportedStatusScenario = withValidationBranches(
     {
         name: "validation-tree-unsupported-status-base",
-        retainedCheckoutInput: true, // Retained checkout validation rejection contract.
+
         composedTui: true,
         initialAgentName: "guide",
         terminal: { columns: 100, rows: 30 },
@@ -322,7 +322,7 @@ export const validationTreeUnsupportedStatusScenario = withValidationBranches(
 // The registry locates the execution Plan; validation then continues normally.
 export const validationTreeMismatchedWorktreeIdentityScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-mismatched-worktree-identity-base",
         composedTui: true,

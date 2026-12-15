@@ -1,13 +1,7 @@
-import { readPublishedDeliverySources } from "@runwield/plans/published-sources";
-import type { PlanFrontMatter } from "@runwield/plans";
-import { workRecords } from "@runwield/plans/work-records";
-import { inspectLocalHomeStore } from "@runwield/plans/local-plan-owner";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
-import { publicationCopiesForCheckout } from "@runwield/plans/publication-copies";
-
-import { parsePlanFrontMatter } from "@runwield/plans/format";
+import { observeGoldenPlan, type GoldenPlanMetadata } from "./scenario-plans.ts";
 
 async function remoteGit(root: string, remote: string, args: string[]) {
     const result = await captureForegroundProcess("git", { cwd: root, args: ["--git-dir", remote, ...args] });
@@ -20,56 +14,35 @@ async function remoteGit(root: string, remote: string, args: string[]) {
     return new TextDecoder().decode(result.stdout);
 }
 
-/** Prove publication from the real owner receipt, retained input and remote Git ancestry. */
 export async function readGoldenPublishedPlan(root: string, name: string, remote: string, head: string) {
-    if (inspectLocalHomeStore(root).kind !== "local") {
-        const markdown = await remoteGit(root, remote, ["show", `${head}:docs/plans/${name}.md`]);
-        return { ...parsePlanFrontMatter(markdown), markdown };
-    }
-    return await checkoutPlanAccess.withWorkflow(root, name, async () => {
-        const plan = await selectedPackage(name);
-        const receipt = plan.metadata.workflow?.delivery;
-        if (!receipt || receipt.mode === "non_git_in_place")
-            throw new Error("Expected a confirmed Git delivery receipt.");
-        await remoteGit(root, remote, ["merge-base", "--is-ancestor", receipt.publishedCommit, head]);
-        await remoteGit(root, remote, ["merge-base", "--is-ancestor", receipt.validatedCommit, head]);
-        const copies = await publicationCopiesForCheckout(root).read(receipt.source);
-        for (const copy of copies) {
-            const bytes = await remoteGit(root, remote, ["show", `${receipt.publishedCommit}:${copy.path}`]);
-            if (bytes !== copy.text) throw new Error(`Published copy differs from the sealed input: ${copy.path}`);
-        }
-        const sources = await readPublishedDeliverySources(root, {
-            phase: "publication_verified",
-            packageInput: receipt.source,
-            artifactCommit: receipt.publishedCommit,
-            planName: name,
-            planId: plan.metadata.planId,
-        });
-        return {
-            markdown:
-                copies.find((copy) => copy.kind === "plan" && copy.path === `docs/plans/${name}/context.md`)?.text ??
-                sources.delivered.body,
-            body: sources.delivered.body,
-            attrs: { ...sources.delivered.attrs, validatedCommit: receipt.validatedCommit },
-        };
-    });
+    const project = projects.inspect(root);
+    if (!project) throw new Error("The saved Project is missing.");
+    const { plans } = openPlanStore(project);
+    const plan = await plans.get(name);
+    const { publication } = plan.state;
+    if (publication.status !== "published") throw new Error("Expected a confirmed Git publication receipt.");
+    await remoteGit(root, remote, ["merge-base", "--is-ancestor", publication.commit, head]);
+    return await observeGoldenPlan(project, plan);
 }
 
-/** Read the exact execution candidate and the Work Record linked by a published Plan. */
 export async function captureGoldenDeliveryEvidence(
     root: string,
     remote: string,
     remoteHead: string,
-    plan: PlanFrontMatter,
+    plan: GoldenPlanMetadata,
     artifactPath: string,
 ) {
-    const recordPath = plan.workRecord?.path;
-    if (!plan.validatedCommit || !recordPath || !artifactPath)
-        throw new Error(`Published Plan ${plan.planId} must identify its validated artifact and Work Record.`);
-    const [validatedArtifact, recordText] = await Promise.all([
-        remoteGit(root, remote, ["show", `${plan.validatedCommit}:${artifactPath}`]),
-        remoteGit(root, remote, ["show", `${remoteHead}:${recordPath}`]),
-    ]);
-    const record = workRecords.documents.parse(recordText, { path: recordPath, relativePath: recordPath });
-    return { validatedArtifact, workRecord: { path: recordPath, attrs: record.attrs } };
+    if (!plan.validatedCommit || !plan.planId || !artifactPath)
+        throw new Error("The published Plan must identify the validated commit and artifact.");
+    const project = projects.inspect(root);
+    if (!project) throw new Error("The saved Project is missing.");
+    const { workRecords } = openPlanStore(project);
+    const validatedArtifact = await remoteGit(root, remote, ["show", `${plan.validatedCommit}:${artifactPath}`]);
+    const deliveredArtifact = await remoteGit(root, remote, ["show", `${remoteHead}:${artifactPath}`]);
+    if (validatedArtifact !== deliveredArtifact) throw new Error("The delivered artifact differs from validation.");
+    for (const { id } of [...(await workRecords.list()), ...(await workRecords.list(true))]) {
+        const record = await workRecords.get(id);
+        if (record.planIds.includes(plan.planId)) return { validatedArtifact, workRecord: record };
+    }
+    throw new Error("The published Plan has no Work Record.");
 }

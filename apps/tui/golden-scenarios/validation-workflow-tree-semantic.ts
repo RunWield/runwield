@@ -94,7 +94,7 @@ export const validationTreeSemanticRepairIncompleteScenario = withValidationBran
 
 export const validationTreeSemanticReviewerIncompletePauseScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-reviewer-incomplete-pause-base",
         composedTui: true,
@@ -143,7 +143,7 @@ export const validationTreeSemanticReviewerIncompletePauseScenario = withValidat
 
 export const validationTreeSemanticProviderErrorRetryScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-provider-error-retry-base",
         composedTui: true,
@@ -425,7 +425,7 @@ export const validationTreeNonGitDeliveryScenario = withValidationBranches(
 
 export const validationTreeSemanticNudgeMissingReviewCompleteScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-nudge-missing-review-complete-base",
         composedTui: true,
@@ -522,7 +522,7 @@ export const validationTreeSemanticNudgeMissingReviewCompleteScenario = withVali
 
 export const validationTreeSemanticNudgeMissingDiffInspectionScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-nudge-missing-diff-inspection-base",
         composedTui: true,
@@ -621,7 +621,7 @@ export const validationTreeSemanticNudgeMissingDiffInspectionScenario = withVali
 
 export const validationTreeSemanticRoundLimitStopScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-round-limit-stop-base",
         composedTui: true,
@@ -918,7 +918,7 @@ export const validationTreeSemanticRoundLimitStopScenario = withValidationBranch
 
 export const validationTreeSemanticRoundLimitStopDirectScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-round-limit-stop-direct-base",
         composedTui: true,
@@ -1193,7 +1193,7 @@ export const validationTreeSemanticRoundLimitFollowUpScenario = {
 // implementation diff. OPERATION is deliberately not a Plan classification.
 export const validationTreeEmptyDiffSkipScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-empty-diff-skip-base",
         composedTui: true,
@@ -1234,7 +1234,7 @@ export const validationTreeEmptyDiffSkipScenario = withValidationBranches(
 
 export const validationTreeSemanticRoundModeDiscoveryToVerifyScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-semantic-round-mode-discovery-to-verify-base",
         composedTui: true,
@@ -1323,7 +1323,7 @@ export const validationTreeSemanticRoundModeDiscoveryToVerifyScenario = withVali
 
 export const validationTreePlanOnlyDiffFailsScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-plan-only-diff-fails-base",
         composedTui: true,

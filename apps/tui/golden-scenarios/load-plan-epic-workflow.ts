@@ -77,7 +77,6 @@ const terminalChild = {
 };
 
 export const loadPlanEpicMenuOptionsScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-menu-options-by-status",
     composedTui: true,
     initialAgentName: "guide",
@@ -155,7 +154,6 @@ export const loadPlanEpicMenuOptionsScenario = {
 };
 
 export const loadPlanEpicSlicerScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-opens-slicer",
     composedTui: true,
     initialAgentName: "guide",
@@ -250,7 +248,6 @@ export const loadPlanEpicSlicerScenario = {
 };
 
 export const loadPlanEpicChildMenusScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-child-list-view-back-and-next",
     composedTui: true,
     initialAgentName: "guide",
@@ -307,7 +304,6 @@ export const loadPlanEpicChildMenusScenario = {
 };
 
 export const loadPlanEpicDoneEnoughArchiveScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-done-enough-and-archive",
     composedTui: true,
     initialAgentName: "guide",
@@ -353,7 +349,6 @@ export const loadPlanEpicDoneEnoughArchiveScenario = {
 };
 
 export const loadPlanEpicDirectReviewScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-direct-review-approves-and-slices",
     composedTui: true,
     initialAgentName: "guide",
@@ -422,7 +417,6 @@ export const loadPlanEpicDirectReviewScenario = {
 };
 
 export const loadPlanEpicDirectReviewFeedbackScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-direct-review-feedback-to-architect",
     composedTui: true,
     initialAgentName: "guide",
@@ -430,7 +424,7 @@ export const loadPlanEpicDirectReviewFeedbackScenario = {
     timeoutMs: 120000,
     reviewDecisions: [
         { approved: false, feedback: "Revise the Epic architecture before decomposition." },
-        { approved: true, feedback: "Revised Epic approved for later.", approvalAction: "later" },
+        { approved: true, feedback: "Revised Epic approved for later.", approvalAction: "save" },
     ],
     initialProjectFiles: [draftEpic],
     scriptedInteractions: [
@@ -476,13 +470,12 @@ export const loadPlanEpicDirectReviewFeedbackScenario = {
 };
 
 export const loadPlanEpicDirectReviewLaterScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-direct-review-approves-for-later",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
-    reviewDecisions: [{ approved: true, feedback: "Direct Epic review approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "Direct Epic review approved for later.", approvalAction: "save" }],
     initialProjectFiles: [draftEpic],
     scriptedInteractions: [
         { type: "select", promptIncludes: "What would you like to do with this Epic", value: "direct_review" },
@@ -516,13 +509,12 @@ export const loadPlanEpicDirectReviewLaterScenario = {
 };
 
 export const loadPlanEpicArchitectReviewScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-epic-architect-review-stays-separate",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
-    reviewDecisions: [{ approved: true, feedback: "Architect review approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "Architect review approved for later.", approvalAction: "save" }],
     initialProjectFiles: [draftEpic],
     scriptedInteractions: [
         { type: "select", promptIncludes: "What would you like to do with this Epic", value: "review" },
@@ -567,14 +559,14 @@ export const loadPlanEpicArchitectReviewScenario = {
 };
 
 export const loadPlanEpicArchitectReReviewScenario = {
-    retainedCheckoutInput: true,
+
     name: "load-plan-epic-send-back-discuss-approve-later-and-reload",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     initialProjectFiles: [decompositionEpic],
-    reviewDecisions: [{ approved: true, feedback: "Architecture approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "Architecture approved for later.", approvalAction: "save" }],
     scriptedInteractions: [
         { type: "select", promptIncludes: "What would you like to do with this Epic", value: "architect_re_review" },
         { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },

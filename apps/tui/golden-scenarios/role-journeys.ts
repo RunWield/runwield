@@ -1,4 +1,4 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { GoldenWorktreeObservation } from "../testing/scenario-plans.ts";
 /**
  * @module apps/tui/golden-scenarios/role-journeys
  * Composed Golden role journey scenarios.
@@ -18,7 +18,7 @@ interface RecordedRoleInteraction {
 }
 
 interface RoleProjectEvidence {
-    registryEntries?: WorktreeRegistryEntry[];
+    registryEntries?: GoldenWorktreeObservation[];
 }
 
 interface RoleGitEvidence {

@@ -48,7 +48,6 @@ const persistedPlan = {
 };
 
 export const resumePersistedSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-restores-history-agent-model-plan-and-continues",
     composedTui: true,
     initialAgentName: "guide",
@@ -133,7 +132,6 @@ export const resumePersistedSessionScenario = {
 };
 
 export const resumeQuickFixSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-retains-quick-fix-engineer-context",
     composedTui: true,
     initialAgentName: "guide",
@@ -192,7 +190,6 @@ export const resumeQuickFixSessionScenario = {
 };
 
 export const resumeCorruptSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-ignores-corrupt-session-and-keeps-shell-usable",
     composedTui: true,
     corruptSession: true,
@@ -228,7 +225,6 @@ export const resumeCorruptSessionScenario = {
 };
 
 export const resumeInterruptedSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-recovers-interrupted-session-and-continues",
     composedTui: true,
     initialAgentName: "guide",

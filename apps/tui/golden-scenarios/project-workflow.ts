@@ -1,4 +1,4 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { GoldenWorktreeObservation } from "../testing/scenario-plans.ts";
 /**
  * @module apps/tui/golden-scenarios/project-workflow
  * Composed Golden PROJECT workflow scenarios.
@@ -59,8 +59,8 @@ interface ProjectDurability {
     registryEntryCount?: number;
 }
 interface CapturedProjectState extends EpicProjectState {
-    registryEntries?: WorktreeRegistryEntry[];
-    nonTerminalRegistryEntries?: WorktreeRegistryEntry[];
+    registryEntries?: GoldenWorktreeObservation[];
+    nonTerminalRegistryEntries?: GoldenWorktreeObservation[];
     workRecordNames?: string[];
 }
 interface CapturedWorkRecord extends WorkRecordStatus {
@@ -166,7 +166,6 @@ function assertRuntimeSessionReplacementAndEpicEvidence(result: GoldenScenarioRe
 }
 
 export const projectPlanReviewScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "project-plan-review-approval-journey",
     // Real review persistence and Session settlement share CI resources with the other Golden files.
     timeoutMs: 90000,
@@ -174,7 +173,7 @@ export const projectPlanReviewScenario = {
     initialAgentName: "planner",
     terminal: { columns: 100, rows: 30 },
     coverage: ["workflow:PROJECT", "durable:plan-lifecycle"],
-    reviewDecisions: [{ approved: true, feedback: "PROJECT approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "PROJECT approved for later.", approvalAction: "save" }],
     reviewedPlan: "# Golden PROJECT\n\nGolden PROJECT revised content.\n",
     script: [
         {
@@ -213,7 +212,6 @@ export const projectPlanReviewScenario = {
 } satisfies GoldenScenario;
 
 export const twoChildProjectContinuationScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     // This scenario isolates automated delivery; human policy gates have dedicated journeys.
     globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
     name: "project-two-child-continuation-epic-evidence",
@@ -234,7 +232,7 @@ export const twoChildProjectContinuationScenario = {
     // approved for execution. The second child's review is reached only through the
     // Runtime's own Epic continuation.
     reviewDecisions: [
-        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "later" },
+        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "save" },
         { approved: true, feedback: "First child approved to run.", approvalAction: "run" },
         { approved: true, feedback: "Second child approved to run.", approvalAction: "run" },
     ],
@@ -485,7 +483,7 @@ export const twoChildProjectContinuationScenario = {
         { type: "type", text: "submit the epic project plan for architect review" },
         { type: "enter" },
         {
-            // `approvalAction: "later"` settles the Epic at ready_for_decomposition.
+            // `approvalAction: "save"` settles the Epic at ready_for_decomposition.
             // Accepting the transient `approved` here let the scenario race ahead of
             // the lifecycle and act on a status the Plan had already left.
             // Include runtime startup and durable approval under CI contention.
@@ -665,7 +663,7 @@ export const projectChildCiFailureStopScenario = {
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "false" }, null, 4)}\n` },
     ],
     reviewDecisions: [
-        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "later" },
+        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "save" },
         { approved: true, feedback: "First child approved to run.", approvalAction: "run" },
     ],
     scriptedInteractions: [

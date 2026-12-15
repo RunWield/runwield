@@ -1,4 +1,4 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { GoldenWorktreeObservation } from "../testing/scenario-plans.ts";
 import process from "node:process";
 /**
  * @module apps/tui/golden-scenarios/planned-change-workflow
@@ -9,9 +9,9 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { assertEventIncludes, assertScreenIncludes } from "../testing/scenario-runner.ts";
 import { assertRuntimeEvent, assertsGoldenCoverage } from "../testing/portfolio-assertions.ts";
-import { type PlanFrontMatter } from "@runwield/plans/format";
+import type { GoldenPlanMetadata } from "../testing/scenario-plans.ts";
 import type { TutorialContext } from "@runwield/session-runtime/events";
-import type { WorkflowControllerState } from "@runwield/plans/controller-state";
+import type { PlanState } from "@runwield/plan-store";
 import type {
     ConsumedScriptedInteraction,
     GoldenScenario,
@@ -76,7 +76,7 @@ interface CapturedWorkflowDurability {
 }
 
 interface CapturedPlanAttrs extends Pick<
-    Partial<PlanFrontMatter>,
+    Partial<GoldenPlanMetadata>,
     "executionMode" | "deliveryEvidence" | "status" | "planId"
 > {
     validationCiAttempts?: number;
@@ -88,20 +88,20 @@ interface CapturedProjectPlan {
 
 interface CapturedProjectState {
     plans?: CapturedProjectPlan[];
-    registryEntries?: WorktreeRegistryEntry[];
+    registryEntries?: GoldenWorktreeObservation[];
 }
 
 interface CapturedPublication {
     deliveredText?: string;
     remotePlanFields?: string[];
     remotePlanAttrs?: CapturedPlanAttrs;
-    controllerState?: WorkflowControllerState;
-    registryEntries?: WorktreeRegistryEntry[];
+    controllerState?: PlanState;
+    registryEntries?: GoldenWorktreeObservation[];
 }
 
 interface CapturedExecutionPlan {
     attrs?: CapturedPlanAttrs | null;
-    registryEntry?: Pick<WorktreeRegistryEntry, "status"> | null;
+    registryEntry?: Pick<GoldenWorktreeObservation, "status"> | null;
 }
 
 function countVisibleOccurrences(result: GoldenScenarioResult, text: string) {
@@ -1130,15 +1130,7 @@ export const plannedChangeValidationFailureRetryScenario: GoldenScenario = {
             );
             assert(attrs?.status === "verified", `Expected retry scenario verified after repair; got ${attrs?.status}`);
             assert(attrs?.planId, "Expected Plan identity to remain populated after validation retry.");
-            assert(
-                publication.controllerState?.validationCiAttempts === 0,
-                `Expected controller CI attempts reset after success; got ${publication.controllerState?.validationCiAttempts}`,
-            );
-            assertEquals(
-                publication.remotePlanFields?.includes("validationCiAttempts"),
-                false,
-                "retry counters must not be written into the published Plan",
-            );
+            assertEquals(publication.controllerState?.validation.status, "passed");
             assertEquals(publication.registryEntries?.length, 0, "Expected successful publication cleanup.");
         }),
     ],

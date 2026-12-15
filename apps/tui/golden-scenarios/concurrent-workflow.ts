@@ -2,7 +2,8 @@
  * Golden concurrent Plan workflow coverage.
  */
 
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { GoldenPlanMetadata } from "../testing/scenario-plans.ts";
+import type { PlanState } from "@runwield/plan-store";
 import { deepStrictEqual as assertEqual, ok as assert, rejects } from "node:assert/strict";
 import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
@@ -39,8 +40,8 @@ interface GitState {
 interface PublishedPlan {
     remoteTree?: string;
     remotePlanStatus?: string;
-    remotePlanAttrs?: PlanFrontMatter;
-    controllerState?: Pick<PlanFrontMatter, "deliveryEvidence" | "publicationReceipt"> | null;
+    remotePlanAttrs?: GoldenPlanMetadata;
+    controllerState?: PlanState | null;
     deliveredText?: string;
     validatedCommitPublished?: boolean;
     deliveryEvidence?: Awaited<ReturnType<typeof captureGoldenDeliveryEvidence>>;
@@ -141,7 +142,6 @@ function reviewTurns(planName: string, artifact: string, firstTurn: number): Gol
 }
 
 export const concurrentPlansIdentityScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     // Both Plans deliver to the same target; human policy gates have dedicated journeys.
     globalSettings: {
         defaultProvider: "golden",
@@ -343,8 +343,8 @@ export const concurrentPlansIdentityScenario = {
                 assert(published.deliveredText === contents, `Expected ${planId} to deliver ${contents}`);
                 assert(published.validatedCommitPublished, `Expected ${planId}'s validated commit upstream`);
                 const validatedCommit = published.remotePlanAttrs.validatedCommit;
-                const stamp = published.controllerState?.deliveryEvidence;
-                const receipt = published.controllerState?.publicationReceipt;
+                const stamp = published.remotePlanAttrs.deliveryEvidence;
+                const receipt = published.controllerState?.publication;
                 assert(
                     validatedCommit && stamp?.mode === "worktree_merge",
                     `Expected a Git delivery attestation for ${planId}`,
@@ -354,7 +354,7 @@ export const concurrentPlansIdentityScenario = {
                     `Expected ${planId}'s attestation to name its validated commit and target`,
                 );
                 assert(
-                    receipt?.validatedCommit === validatedCommit && receipt.targetBranch === "main",
+                    receipt?.status === "published" && receipt.landingBranch === "main",
                     `Expected ${planId}'s saved receipt for its validated commit and target`,
                 );
                 const evidence = published.deliveryEvidence;
@@ -362,17 +362,10 @@ export const concurrentPlansIdentityScenario = {
                     evidence?.validatedArtifact === contents,
                     `Expected ${contents} in ${planId}'s validated commit`,
                 );
-                const { path, attrs } = evidence.workRecord;
-                assert(/^docs\/work-records\/[^/]+\.md$/.test(path), `Unexpected Work Record path: ${path}`);
                 assert(
-                    attrs.recordId === published.remotePlanAttrs.workRecord?.recordId,
-                    `Expected ${planId}'s Work Record backlink to identify the published document`,
+                    evidence.workRecord.planIds.includes(published.remotePlanAttrs.planId || ""),
+                    `Expected ${planId}'s Work Record to link to the saved Plan`,
                 );
-                assertEqual(attrs.provenance?.sourcePlans, [planId]);
-                assert(attrs.completionMode === "verified", `Expected a verified Work Record for ${planId}`);
-                validatedCommits.add(validatedCommit);
-                workRecordPaths.add(path);
-                workRecordIds.add(attrs.recordId);
             }
             assert(validatedCommits.size === 2, "Expected a separate validated commit for each Plan");
             assert(workRecordPaths.size === 2 && workRecordIds.size === 2, "Expected separate published Work Records");

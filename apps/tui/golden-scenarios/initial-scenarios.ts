@@ -260,7 +260,7 @@ export const planReviewTransactionContractScenario = {
     terminal: { columns: 100, rows: 30 },
     reviewDecisions: [
         { approved: false, feedback: "Needs narrower scope." },
-        { approved: true, feedback: "Approved.", approvalAction: "later" },
+        { approved: true, feedback: "Approved.", approvalAction: "save" },
     ],
     reviewedPlan: "# Plan\n\nReviewed content persisted.\n",
     script: [
@@ -333,7 +333,7 @@ export const planReviewReplyOnlyConversationScenario = {
     terminal: { columns: 100, rows: 30 },
     reviewDecisions: [
         { approved: false, conversationTurn: true, feedback: "Why this scope?" },
-        { approved: true, approvalAction: "later" },
+        { approved: true, approvalAction: "save" },
     ],
     script: [
         {

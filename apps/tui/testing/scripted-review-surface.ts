@@ -114,7 +114,7 @@ export class ScriptedReviewSurface {
             conversationTurn: decision.conversationTurn === true,
             canceled: Boolean(decision.canceled),
             feedback: decision.feedback || "",
-            approvalAction: decision.approvalAction || (approved ? "later" : undefined),
+            approvalAction: decision.approvalAction || (approved ? "save" : undefined),
             executionAgent: decision.executionAgent,
             collaborationRecommendation: decision.collaborationRecommendation,
             plan: decision.plan,

@@ -19,6 +19,7 @@ interface GoldenScenarioResult {
 interface CapturedPlan {
     name?: string;
     attrs?: { status?: string; worktreeStatus?: string; planId?: string; failureReason?: string } | null;
+    controllerState?: { completion?: { note?: string } | null };
 }
 
 interface CapturedProjectState {
@@ -51,7 +52,6 @@ function recoveryOptionValues(result: GoldenScenarioResult, index = 0): Set<stri
 }
 
 export const loadPlanActionsScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-hold-user-verify-actions",
     composedTui: true,
     initialAgentName: "guide",
@@ -65,53 +65,51 @@ export const loadPlanActionsScenario = {
         },
     ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do", value: "hold" },
-        { type: "text", promptIncludes: "Optional hold reason", value: "Golden hold." },
-        { type: "select", value: "resume" },
-        { type: "select", value: "user_verify" },
+        { type: "select", promptIncludes: "Work on load-hold", value: "hold" },
+        { type: "text", promptIncludes: "Why are you putting this Plan on hold?", value: "Golden hold." },
+        { type: "select", promptIncludes: "Work on load-hold", value: "resume" },
+        { type: "select", promptIncludes: "Resume work on this Plan?", value: "resume" },
+        { type: "select", promptIncludes: "Work on load-hold", value: "verify" },
         { type: "text", value: "Golden user verification work record." },
     ],
     actions: [
         { type: "type", text: "/load-plan load-hold" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForScriptedInteractions", remaining: 3 },
-        { type: "waitForScreen", text: "Plan put on hold" },
+        { type: "waitForScriptedInteractions", remaining: 4 },
+        { type: "waitForScreen", text: "Plan is now on_hold" },
         { type: "type", text: "/load-plan load-hold" },
         { type: "enter" },
         { type: "enter" },
         { type: "waitForScriptedInteractions" },
-        { type: "waitForScreen", text: "Plan marked User Verified" },
+        { type: "waitForScreen", text: "Plan is now user_verified" },
         { type: "captureProjectState", planNames: ["load-hold"] },
     ],
     assertions: [
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "terminal:type:/load-plan load-hold");
-            assertScreenIncludes(result, "Plan put on hold");
-            assertScreenIncludes(result, "User Verification records your attestation");
+            assertScreenIncludes(result, "Plan is now on_hold");
+            assertScreenIncludes(result, "Plan is now user_verified");
         }),
         assertsGoldenCoverage("durable:plan-lifecycle", (result: GoldenScenarioResult) => {
             assert(
                 planStatus(result, "load-hold") === "user_verified",
                 "Expected /load-plan hold/resume/user_verify to persist user_verified.",
             );
-            assert(
-                (projectState(result).workRecordNames || []).some((name) => name.startsWith("docs/work-records/")),
-                "Expected /load-plan user_verify to create a Work Record.",
-            );
+            const plan = projectState(result).plans?.find(({ name }) => name === "load-hold");
+            assertEquals(plan?.controllerState?.completion?.note, "Golden user verification work record.");
         }),
     ],
 };
 
 export const loadPlanResetReviewArchiveScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-reset-review-and-archive-actions",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 150000,
     coverage: ["workflow:load-plan", "durable:plan-lifecycle"],
-    reviewDecisions: [{ approved: true, feedback: "Re-review approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "Re-review approved for later.", approvalAction: "save" }],
     script: [
         {
             id: "planner-handles-load-plan-re-review",
@@ -206,7 +204,6 @@ export const loadPlanResetReviewArchiveScenario = {
 };
 
 export const loadPlanCanceledExecutionThenPlannerReviewScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-cancel-stale-execution-then-planner-re-review",
     composedTui: true,
     initialAgentName: "guide",
@@ -226,7 +223,7 @@ export const loadPlanCanceledExecutionThenPlannerReviewScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     coverage: ["workflow:load-plan", "durable:plan-lifecycle"],
-    reviewDecisions: [{ approved: true, feedback: "Re-review approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "Re-review approved for later.", approvalAction: "save" }],
     script: [
         {
             id: "planner-reviews-after-canceled-execution",
@@ -308,7 +305,6 @@ export const loadPlanCanceledExecutionThenPlannerReviewScenario = {
 };
 
 export const loadPlanInterruptedRecoveryScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-interrupted-child-recovery-options",
     composedTui: true,
     initialAgentName: "guide",
@@ -402,7 +398,6 @@ export const loadPlanInterruptedRecoveryScenario = {
 };
 
 export const loadPlanWorktreeInspectResetScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-worktree-recovery-inspect-and-reset",
     composedTui: true,
     initialAgentName: "guide",
@@ -502,7 +497,6 @@ export const loadPlanWorktreeInspectResetScenario = {
 };
 
 export const loadPlanAbandonProgressScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-abandon-worktree-shows-progress",
     composedTui: true,
     initialAgentName: "guide",
@@ -549,7 +543,6 @@ export const loadPlanAbandonProgressScenario = {
 };
 
 export const loadPlanImplementedFollowUpRepaintsScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-implemented-follow-up-repaints-execution-session",
     composedTui: true,
     initialAgentName: "guide",
@@ -655,7 +648,6 @@ export const loadPlanImplementedFollowUpRepaintsScenario = {
 };
 
 export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     // This scenario isolates automated delivery; human policy gates have dedicated journeys.
     globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
     name: "load-plan-continue-uses-execution-plan-authority",
@@ -774,7 +766,7 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
 
 export const loadPlanMalformedFrontMatterScenario = {
     name: "load-plan-malformed-front-matter-fails-closed",
-    retainedCheckoutInput: true,
+
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
@@ -830,7 +822,6 @@ export const loadPlanMalformedFrontMatterScenario = {
 };
 
 export const loadPlanValidateWithoutCustomChecksScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-validate-without-custom-checks-reaches-semantic-failure",
     composedTui: true,
     initialAgentName: "guide",
@@ -881,7 +872,6 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
 };
 
 export const loadPlanValidateAfterLostCiRepairScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-validate-after-lost-ci-repair-reruns-ci",
     composedTui: true,
     initialAgentName: "guide",
@@ -937,33 +927,32 @@ export const loadPlanValidateAfterLostCiRepairScenario = {
 };
 
 export const loadPlanDirectReviewScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-direct-review-from-draft",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
     coverage: ["workflow:load-plan", "durable:plan-lifecycle"],
-    reviewDecisions: [{ approved: true, feedback: "Direct review approved for later.", approvalAction: "later" }],
-    initialProjectFiles: [
+    reviewDecisions: [{ approved: true, feedback: "Direct review approved for later.", approvalAction: "save" }],
+    initialPlans: [
         {
-            path: "docs/plans/direct-review.md",
+            planName: "direct-review",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Direct review\naffectedPaths: []\nstatus: draft\n---\n# Direct review\n",
         },
     ],
-    scriptedInteractions: [{ type: "select", promptIncludes: "What would you like to do", value: "review" }],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on direct-review", value: "review" }],
     actions: [
         { type: "type", text: "/load-plan direct-review" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForPlanStatus", planName: "direct-review", statuses: ["ready_for_work"], timeoutMs: 60000 },
+        { type: "waitForPlanStatus", planName: "direct-review", statuses: ["approved"], timeoutMs: 60000 },
         { type: "waitForIdle", timeoutMs: 30000 },
         { type: "captureProjectState", planNames: ["direct-review"] },
     ],
     assertions: [
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "terminal:type:/load-plan direct-review");
-            assertScreenIncludes(result, "Plan saved. Resume later with: wld load-plan direct-review");
+            assertEventIncludes(result, "interaction:PLAN_REVIEW:approved");
             assert(
                 !result.events.some((event) => event.includes("runtime:tool:start:plan_written")),
                 "Direct review must not start Planner and plan_written before opening review.",
@@ -971,15 +960,14 @@ export const loadPlanDirectReviewScenario = {
         }),
         assertsGoldenCoverage("durable:plan-lifecycle", (result: GoldenScenarioResult) => {
             assert(
-                planStatus(result, "direct-review") === "ready_for_work",
-                `Expected direct review to leave ready_for_work; got ${planStatus(result, "direct-review")}`,
+                planStatus(result, "direct-review") === "approved",
+                `Expected direct review to leave approved; got ${planStatus(result, "direct-review")}`,
             );
         }),
     ],
 };
 
 export const loadPlanDirectReviewRunScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-direct-review-approves-and-runs",
     composedTui: true,
     initialAgentName: "guide",
@@ -1033,7 +1021,6 @@ export const loadPlanDirectReviewRunScenario = {
 };
 
 export const loadPlanReadOnlyPickerScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "load-plan-picker-cancel-preserves-project",
     composedTui: true,
     initialAgentName: "guide",
@@ -1041,7 +1028,7 @@ export const loadPlanReadOnlyPickerScenario = {
     timeoutMs: 20000,
     coverage: ["workflow:load-plan"],
     initialPlans: [{ planName: "plain", text: "# Plain user-authored Plan\n" }],
-    scriptedInteractions: [{ type: "select", promptIncludes: "Load plan:", value: null }],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Load Plan", value: null }],
     actions: [
         // The harness enters runtime storage at startup. Model a subsequent user
         // edit so that another implicit runtime entry cannot hide behind that setup.
@@ -1058,7 +1045,7 @@ export const loadPlanReadOnlyPickerScenario = {
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "terminal:type:/load-plan");
             assertEquals(result.state.ignoreAfterPicker, result.state.ignoreBeforePicker);
-            assertEquals([...recoveryOptionValues(result)], ["plain"]);
+            assertEquals(recoveryOptionValues(result).size, 1);
             assertEquals(result.actor.consumed, []);
             assert(!result.screenText.includes("Error:"));
             assert(!result.screenText.includes("Plan loaded:"));

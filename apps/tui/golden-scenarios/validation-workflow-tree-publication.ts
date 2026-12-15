@@ -1,7 +1,7 @@
 import { assertEquals } from "../../../test-support/assertions.ts";
 import { ok as assert } from "node:assert/strict";
-import { PLAN_RUNTIME_FIELDS } from "@runwield/plans/controller-state";
-import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
+
+import { PROJECT_MARKER_IGNORE } from "../testing/scenario-plans.ts";
 import { withValidationBranches } from "./validation-workflow-tree-shared.ts";
 
 type PublicationState = {
@@ -80,10 +80,7 @@ function assertPublishedWithoutPrimaryMutation(result: PublicationState, deliver
     assertEquals(published.remotePlanStatus, "verified");
     assertEquals(published.remotePlanAttrs?.worktreeId, undefined);
     assert(published.remotePlanFields);
-    for (const field of PLAN_RUNTIME_FIELDS) {
-        assert(!published.remotePlanFields.includes(field), `Published Plan contains controller field ${field}`);
-    }
-    assert(!published.remotePlanFields.includes("summary"));
+    assert(!published.remoteTree?.includes("docs/plans/"), "Publication leaves Plan files in the Plan Store.");
     assertEquals(published.deliveredText, deliveredText);
     assert(String(published.remoteTree || "").includes("docs/work-records/"), "Expected a published Work Record.");
     assertEquals(published.registryEntries, []);
@@ -99,7 +96,7 @@ function isolatedPublicationScenario(
     const deliveredText = `delivered ${name}`;
     return withValidationBranches(
         {
-            retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
             name: `${name}-base`,
             composedTui: true,
@@ -267,7 +264,7 @@ const dirtyPublicationPlanName = "validation-tree-publication-dirty-checkout";
 
 export const validationTreePublicationDirtyCheckoutScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: `${dirtyPublicationPlanName}-base`,
         composedTui: true,
@@ -348,7 +345,7 @@ const restoredPrimaryPlanName = "validation-tree-publication-primary-plan-restor
 
 export const validationTreePublicationPrimaryPlanRestoredScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: `${restoredPrimaryPlanName}-base`,
         composedTui: true,
@@ -427,7 +424,7 @@ const localPublicationPlanName = "validation-tree-publication-local-only";
 
 export const validationTreePublicationLocalOnlyScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: `${localPublicationPlanName}-base`,
         composedTui: true,
@@ -457,7 +454,7 @@ export const validationTreePublicationLocalOnlyScenario = withValidationBranches
             {
                 type: "writeProjectFile",
                 path: ".gitignore",
-                text: RUNWIELD_GITIGNORE_BLOCK,
+                text: PROJECT_MARKER_IGNORE,
             },
             { type: "writeProjectFile", path: "untracked-user-note.txt", text: "preserve local note\n" },
             {
@@ -505,7 +502,7 @@ export const validationTreePublicationLocalOnlyScenario = withValidationBranches
 
 export const validationTreePublicationMissingTargetBranchScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
+
 
         name: "validation-tree-publication-missing-target-branch-base",
         composedTui: true,
