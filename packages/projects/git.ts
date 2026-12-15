@@ -1,3 +1,4 @@
+import { assertContainedPath } from "@runwield/resources/fs";
 import { execFile } from "node:child_process";
 import { mkdir, realpath, lstat } from "node:fs/promises";
 import { join, basename } from "node:path";
@@ -46,6 +47,7 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
     if (existing) return existing;
     const start = await branchHead(project.root, baseBranch);
     const path = join(project.path, "worktrees", planId);
+    await assertContainedPath(project.path, path);
     const branch = `wld/${planId}`;
     await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
     const present = await lstat(path).catch((error: Error & { code?: string }) => {
