@@ -1,6 +1,5 @@
 import { catalogedSessionDirectory } from "./cataloged-directory.ts";
 import { liveSession } from "../live/host.ts";
-import { syncSessionPlanRegistry } from "../persistence/session-plan-registry.ts";
 import type { CatalogedSession } from "@runwield/session-runtime/persistence";
 import {
     syncTranscriptFileAndParent,
@@ -496,14 +495,13 @@ export class RuntimeLifecycle {
                     transcriptPath: managedSession.transcriptPath,
                     transcriptCwd: hostedSession.cwd,
                 });
-                ownerCoordinationStore.publishGenerationAndRelease(activeProof, {
+                await ownerCoordinationStore.publishLocalSessionGeneration(activeProof, {
                     generation: 0,
                     byteLength: evidence.byteLength,
                     terminalEntryId: evidence.terminalEntryId,
                     digestHex: evidence.digestHex,
                     currentSegmentId: managedCurrentSegmentId,
                 });
-                await syncSessionPlanRegistry(ownerCoordinationStore, activeProof, 0);
                 const createdMetadata = hostedSession.getManagedMetadata();
                 if (!createdMetadata) throw new Error("Session coordination was interrupted during creation");
                 hostedSession.setManagedMetadata({

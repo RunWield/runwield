@@ -329,11 +329,13 @@ export function rootEvidence(project: FileSessionProject) {
     } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    const roots = [{
-        enteredRoot: currentRoot,
-        canonicalRoot: currentRoot,
-        rootState: current ? "current" : "historical",
-    }];
+    const roots = [
+        {
+            enteredRoot: currentRoot,
+            canonicalRoot: currentRoot,
+            rootState: current ? "current" : "historical",
+        },
+    ];
     if (project.registeredRoot !== currentRoot) {
         roots.push({
             enteredRoot: project.registeredRoot,
@@ -398,8 +400,11 @@ function mapManifestPaths(
 function resolveManifestPaths(manifest: FileSessionManifest, sessionDir: string): FileSessionManifest {
     return mapManifestPaths(
         manifest,
-        (path) => path.startsWith("./") ? resolveSessionRelativePath(path, sessionDir) : path,
-        (path) => path.startsWith("session:./") ? resolveSessionRelativePath(path.slice("session:".length), sessionDir) : path,
+        (path) => (path.startsWith("./") ? resolveSessionRelativePath(path, sessionDir) : path),
+        (path) =>
+            path.startsWith("session:./")
+                ? resolveSessionRelativePath(path.slice("session:".length), sessionDir)
+                : path,
     );
 }
 
@@ -471,6 +476,25 @@ export function listManifests(
             return [];
         return [{ path, manifest: project ? projectManifest(manifest, project) : manifest, hasPrimaryManifest }];
     });
+}
+
+export function isCatalogedPlanningTranscript(
+    directory: string,
+    projectId: string,
+    transcriptPath: string,
+    transcriptCwd: string,
+): boolean {
+    const path = sessionStoragePath(transcriptPath, directory);
+    return listManifests(directory, true).some(
+        ({ manifest }) =>
+            manifest.projectId === projectId &&
+            manifest.segments.some(
+                (segment) =>
+                    segment.kind === "planning" &&
+                    sessionStoragePath(segment.transcriptPath, directory) === path &&
+                    segment.transcriptCwd === transcriptCwd,
+            ),
+    );
 }
 
 interface LocatedManifest {

@@ -1,6 +1,7 @@
 import { projects, type Project } from "@runwield/projects";
 import { sessionStoragePath } from "@runwield/session-files";
 import {
+    isCatalogedPlanningTranscript,
     projectSessionDirectory,
     readStoredProject,
     requireStoredSessionProjectRoot,
@@ -35,7 +36,11 @@ export function admittedTranscriptCheckout(launcherCwd: string, transcriptPath: 
 
     const directory = projectSessionDirectory(project);
     const saved = readStoredProject(directory, directory);
-    if (saved?.registeredRoot === transcriptCwd) return project.root;
+    if (
+        saved?.registeredRoot === transcriptCwd ||
+        isCatalogedPlanningTranscript(directory, project.id, transcriptPath, transcriptCwd)
+    )
+        return project.root;
     return undefined;
 }
 

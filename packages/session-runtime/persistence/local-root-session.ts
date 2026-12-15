@@ -20,6 +20,7 @@ import { open, readdir, realpath, stat as fsStat, writeFile } from "node:fs/prom
 import { basename, dirname, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
 import {
     ensureProject,
+    isCatalogedPlanningTranscript,
     listManifests,
     projectSessionDirectory,
     readStoredProject,
@@ -518,7 +519,9 @@ export async function resolvePersistedRootSession(
         if (
             canonicalizeCwd(locator.headerCwd) !== canonicalCwd &&
             (!stored || !isPathInside(locator.headerCwd, stored.registeredRoot)) &&
-            (!project || existingProject(locator.headerCwd)?.id !== project.id)
+            (!project || existingProject(locator.headerCwd)?.id !== project.id) &&
+            (!stored ||
+                !isCatalogedPlanningTranscript(sessionDir, stored.projectId, locator.sessionPath, locator.headerCwd))
         ) {
             throw new Error(
                 usesManagedProjectSessionDir

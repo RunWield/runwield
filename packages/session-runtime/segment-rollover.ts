@@ -1,5 +1,4 @@
 import { dirname } from "node:path";
-import { syncSessionPlanRegistry } from "./persistence/session-plan-registry.ts";
 import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
 import { appendExecutionWorkflowSnapshot, type ExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 import type { ManagedSessionMetadata, MinimalSessionManagerLike, SessionManagerExtensions } from "./hosted-session.ts";
@@ -192,7 +191,7 @@ async function rollSessionTranscriptSegment(options: RolloverOptions): Promise<S
             transcriptCwd,
         });
         const generation = (proof.expectedGeneration ?? -1) + 1;
-        const committed = writer.commitSegmentRolloverAndPublish(proof, {
+        const committed = await writer.commitLocalSegmentRollover(proof, {
             retainActivation: active?.retainActivation,
             predecessorSegmentId: predecessor.segmentId,
             predecessorEvidence,
@@ -219,7 +218,6 @@ async function rollSessionTranscriptSegment(options: RolloverOptions): Promise<S
             },
             now: options.now,
         });
-        if (!active?.successorSessionDir) await syncSessionPlanRegistry(writer, proof, generation);
         const successor = committed.successor;
         const nextManaged = options.hostedSession.getManagedMetadata();
         if (nextManaged) {

@@ -559,8 +559,13 @@ export interface LocalFileSessionStore {
         evidence: TranscriptEvidence & { generation: number },
         options?: { now?: () => string },
     ): SessionControlSnapshot;
+    publishLocalSessionGeneration(
+        proof: FileActivationProof,
+        evidence: TranscriptEvidence & { generation: number },
+    ): Promise<SessionControlSnapshot>;
     releaseUnchangedActivation(proof: FileActivationProof, options?: { now?: () => string }): SessionControlSnapshot;
     recoverSessionControl(options: SessionRecoveryOptions): SessionControlSnapshot;
+    recoverLocalSessionControl(options: SessionRecoveryOptions): Promise<SessionControlSnapshot>;
     markSessionReconcileRequired(session: ReconcileSession, options?: ReconcileOptions): SessionControlSnapshot;
     markSessionUncertain(proof: FileActivationProof, options?: ReconcileOptions): SessionControlSnapshot;
     markSessionReconcileRequiredWithProof(
@@ -568,6 +573,7 @@ export interface LocalFileSessionStore {
         options?: ReconcileOptions,
     ): SessionControlSnapshot;
     commitSegmentRolloverAndPublish(proof: FileActivationProof, options: RolloverOptions): RolloverCommitResult;
+    commitLocalSegmentRollover(proof: FileActivationProof, options: RolloverOptions): Promise<RolloverCommitResult>;
 }
 
 /** Native host operations on the same bound store and writer context. */

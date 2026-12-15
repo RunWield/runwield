@@ -77,4 +77,3 @@ export type {
     TranscriptEvidence,
 } from "./persistence/file-session-store-types.ts";
 export { savePlanReviewImages, type PlanReviewImage } from "./persistence/session-attachments.ts";
-export { syncSessionPlanRegistry } from "./persistence/session-plan-registry.ts";

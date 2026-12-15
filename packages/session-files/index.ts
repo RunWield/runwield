@@ -31,10 +31,12 @@ interface SessionAccountPath {
 }
 
 function sessionAccountPath(path: string): SessionAccountPath | undefined {
-    const start = Math.max(...["sessions", "projects"].map((directory) => {
-        const marker = `${sep}.wld${sep}${directory}`;
-        return path.endsWith(marker) ? path.length - marker.length : path.lastIndexOf(`${marker}${sep}`);
-    }));
+    const start = Math.max(
+        ...["sessions", "projects"].map((directory) => {
+            const marker = `${sep}.wld${sep}${directory}`;
+            return path.endsWith(marker) ? path.length - marker.length : path.lastIndexOf(`${marker}${sep}`);
+        }),
+    );
     if (start < 0) return undefined;
     const { root } = parse(path);
     return { home: start < root.length ? root : path.slice(0, start), suffix: path.slice(start + 1) };
@@ -68,18 +70,26 @@ export function sessionTranscriptStoragePath(path: string, storePath: string): s
     return storagePath;
 }
 
+function validSessionPathPart(part: string): boolean {
+    return (
+        part !== "" && part !== "." && part !== ".." && !part.includes("\0") && (sep !== "\\" || !/[\\:]/.test(part))
+    );
+}
+
 /** Store paths inside the Session directory relative to the copied Project. */
 export function sessionRelativePath(path: string, sessionDir: string): string {
     const storagePath = sessionStoragePath(path, sessionDir);
     const child = relative(sessionDir, storagePath);
-    if (!child || child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child)) return path;
-    return `./${child.split(sep).join("/")}`;
+    const parts = child.split(sep);
+    if (isAbsolute(child) || !parts.every(validSessionPathPart)) return path;
+    return `./${parts.join("/")}`;
 }
 
 export function resolveSessionRelativePath(path: string, sessionDir: string): string {
     const parts = path.slice(2).split("/");
-    if (!path.startsWith("./") || parts.some((part) => !part || part === "." || part === ".." || /[\\:\0]/.test(part)))
+    if (!path.startsWith("./") || !parts.every(validSessionPathPart)) {
         throw new Error("Invalid relative Session path");
+    }
     return join(sessionDir, ...parts);
 }
 

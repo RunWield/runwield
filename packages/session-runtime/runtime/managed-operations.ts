@@ -1,5 +1,4 @@
 import { liveSession } from "../live/host.ts";
-import { syncSessionPlanRegistry } from "../persistence/session-plan-registry.ts";
 import type { FileActivationProof } from "@runwield/session-runtime/persistence";
 import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import {
@@ -282,14 +281,13 @@ export class RuntimeManagedOperations {
                 transcriptPath: managed.transcriptPath,
                 transcriptCwd: hostedSession.cwd,
             });
-            this.services.sessionStore.publishGenerationAndRelease(activeProof, {
+            await this.services.sessionStore.publishLocalSessionGeneration(activeProof, {
                 generation: 0,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
                 digestHex: evidence.digestHex,
                 currentSegmentId: managed.currentSegmentId,
             });
-            await syncSessionPlanRegistry(this.services.sessionStore, activeProof, 0);
             const managedModelState = normalizeManagedActiveModelState(
                 hostedSession.getActiveModelState?.() || {},
                 managed,
@@ -784,9 +782,10 @@ export class RuntimeManagedOperations {
                 isPathInside(transcriptPath, transcriptProjectSessionDir)
                     ? transcriptProjectSessionDir
                     : undefined;
-            const planningCheckout = generationSegment?.kind === "planning"
-                ? admittedTranscriptCheckout(hostedSession.cwd, transcriptPath, generationSegment.transcriptCwd)
-                : undefined;
+            const planningCheckout =
+                generationSegment?.kind === "planning"
+                    ? admittedTranscriptCheckout(hostedSession.cwd, transcriptPath, generationSegment.transcriptCwd)
+                    : undefined;
             const { sessionManager } = await openPersistedRootSession({
                 cwd: planningCheckout || generationSegment?.transcriptCwd || hostedSession.cwd,
                 sessionId: generationSegment?.piSessionId || managed.piSessionId,
@@ -916,14 +915,13 @@ export class RuntimeManagedOperations {
                 transcriptPath,
                 transcriptCwd: generationSegment?.transcriptCwd ?? hostedSession.cwd,
             });
-            this.services.sessionStore.publishGenerationAndRelease(activeProof, {
+            await this.services.sessionStore.publishLocalSessionGeneration(activeProof, {
                 generation: nextGeneration,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
                 digestHex: evidence.digestHex,
                 currentSegmentId: nextManaged.currentSegmentId,
             });
-            await syncSessionPlanRegistry(this.services.sessionStore, activeProof, nextGeneration);
             hostedSession.setManagedMetadata(nextManaged);
             await this.sync.synchronizeManagedSession(sessionId, { emitEvents: false });
             return result;

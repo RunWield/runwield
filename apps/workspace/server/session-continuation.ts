@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import {
     RetainedPlanReviewWriteInterruptedError,
     checkoutPlanReview,
@@ -78,7 +79,6 @@ import {
     createInteractiveSessionRuntime as createSessionRuntime,
     deriveManagedSessionContinuationDecision,
 } from "@runwield/session-runtime/services";
-import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import {
     captureTranscriptEvidence,
@@ -1082,7 +1082,7 @@ export class WorkspaceSessionContinuationService {
         if (retainedId && this.runtime.getSessionSnapshot(retainedId)) return { sessionId: retainedId };
         const projection = await projectAggregateTranscript({
             cwd: session.transcriptCwd,
-            sessionDir: getRunWieldSessionDir(session.transcriptCwd),
+            sessionDir: dirname(session.transcriptPath),
             runwieldSessionId,
             generation: inspected.generation,
             segments: this.store.listSessionTranscriptSegments(runwieldSessionId),
@@ -1130,7 +1130,7 @@ export class WorkspaceSessionContinuationService {
         }
         const projection = await projectAggregateTranscript({
             cwd: session.transcriptCwd,
-            sessionDir: getRunWieldSessionDir(session.transcriptCwd),
+            sessionDir: dirname(session.transcriptPath),
             runwieldSessionId,
             generation: inspected.generation,
             segments: this.store.listSessionTranscriptSegments(runwieldSessionId),
@@ -1449,7 +1449,7 @@ export class WorkspaceSessionContinuationService {
                 transcriptCwd: session.transcriptCwd,
             });
             const checkpointProof = this.store.changeSessionActivationPhase(proof, "checkpointing");
-            this.store.publishGenerationAndRelease(checkpointProof, {
+            await this.store.publishLocalSessionGeneration(checkpointProof, {
                 generation: 0,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
@@ -1992,7 +1992,7 @@ export class WorkspaceSessionContinuationService {
             }
             const projection = await projectAggregateTranscript({
                 cwd: session.transcriptCwd,
-                sessionDir: getRunWieldSessionDir(session.transcriptCwd),
+                sessionDir: dirname(session.transcriptPath),
                 runwieldSessionId: options.runwieldSessionId,
                 generation: inspected.generation,
                 segments: this.store.listSessionTranscriptSegments(options.runwieldSessionId),
@@ -2838,7 +2838,7 @@ export class WorkspaceSessionContinuationService {
         }
         const projection = await projectAggregateTranscript({
             cwd: session.transcriptCwd,
-            sessionDir: getRunWieldSessionDir(session.transcriptCwd),
+            sessionDir: dirname(session.transcriptPath),
             runwieldSessionId: options.runwieldSessionId,
             generation: inspected.generation,
             segments: this.store.listSessionTranscriptSegments(options.runwieldSessionId),
@@ -2854,7 +2854,7 @@ export class WorkspaceSessionContinuationService {
             transcriptCwd: currentSegment.transcriptCwd,
             committedGeneration: inspected.generation,
         });
-        return this.store.recoverSessionControl({
+        return this.store.recoverLocalSessionControl({
             runwieldSessionId: options.runwieldSessionId,
             projectId: options.projectId,
             expectedFence: inspected.activation?.fence ?? 0,

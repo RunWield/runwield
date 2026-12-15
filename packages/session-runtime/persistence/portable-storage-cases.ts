@@ -102,14 +102,29 @@ function fixture() {
     };
     const path = manifestPath(sessionDir, "session");
     writeManifest(manifest, path);
-    return { root, projectRoot, baseDir, project, projectPath: projects.byIdSync(project.projectId)!.path, sessionDir, transcriptPath, manifest, path };
+    return {
+        root,
+        projectRoot,
+        baseDir,
+        project,
+        projectPath: projects.byIdSync(project.projectId)!.path,
+        sessionDir,
+        transcriptPath,
+        manifest,
+        path,
+    };
 }
 
 registerCase("portable Project identity uses the saved Project Session directory", () => {
     const f = fixture();
     try {
         equal(ensureProject(f.baseDir, f.projectRoot).projectId, f.project.projectId);
-        deepEqual(listProjectsFromDisk(f.baseDir).filter((project) => project.projectId === f.project.projectId).map(sessionProjectView), [f.project]);
+        deepEqual(
+            listProjectsFromDisk(f.baseDir)
+                .filter((project) => project.projectId === f.project.projectId)
+                .map(sessionProjectView),
+            [f.project],
+        );
         equal(f.sessionDir, join(projects.byIdSync(f.project.projectId)!.path, "sessions"));
         throws(() => ensureProject(f.baseDir, "relative"), /must be absolute/);
         throws(() => ensureProject(f.baseDir, f.transcriptPath), /must be a directory/);
@@ -132,7 +147,10 @@ registerCase("portable filesystem readers distinguish absence, invalid JSON and 
     try {
         const missing = join(f.root, "missing");
         equal(pathExists(missing), false);
-        equal(listProjectsFromDisk(missing).some((project) => project.projectId === f.project.projectId), true);
+        equal(
+            listProjectsFromDisk(missing).some((project) => project.projectId === f.project.projectId),
+            true,
+        );
         throws(() => readJson(missing), { code: "ENOENT" });
         if (platform === "win32") equal(pathExists(join(f.transcriptPath, "child")), false);
         else throws(() => pathExists(join(f.transcriptPath, "child")), { code: "ENOTDIR" });
@@ -228,7 +246,10 @@ for (const ownerState of ["intact", "missing manifest", "missing manifest and pr
             });
             f.manifest.currentSegmentId = "repair";
             writeManifest(f.manifest, f.path);
-            if (ownerState !== "intact") rmSync(f.path);
+            if (ownerState !== "intact") {
+                rmSync(f.path);
+                rmSync(recoveryDescriptorPath(f.transcriptPath));
+            }
             if (ownerState === "missing manifest and project record") {
                 rmSync(join(f.sessionDir, ".runwield", "project.json"));
             }
@@ -238,7 +259,12 @@ for (const ownerState of ["intact", "missing manifest", "missing manifest and pr
                 [],
                 "A repair transcript must not create another writer bundle",
             );
-            deepEqual(listManifests(f.sessionDir, true)[0].manifest, f.manifest, "Recovery must retain the owning Project's manifest");
+            equal(pathExists(f.path), true);
+            deepEqual(
+                listManifests(f.sessionDir, true)[0].manifest,
+                f.manifest,
+                "Recovery must retain the owning Project's manifest",
+            );
             rmSync(projects.byIdSync(worktree.projectId)!.path, { recursive: true, force: true });
         } finally {
             rmSync(f.projectPath, { recursive: true, force: true });
