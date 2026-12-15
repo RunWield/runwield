@@ -120,8 +120,8 @@ review results report the outcome without declaring the Agent's role finished or
 
 **Requirement: Preserve steering through an Agent handoff.** When a workflow event starts a handoff, Core settles the
 outgoing Agent turn before the replacement Agent starts provider work. Steering Messages sent from that point go to the
-replacement Agent once, in order, with their text, images, and notification destination intact. Core reports a message
-as consumed when the replacement Agent receives it. If replacement setup fails, the previous Agent stays active and
+replacement Agent once, in order, with their text and images intact. Core reports a message as consumed when
+the replacement Agent receives it. If replacement setup fails, the previous Agent stays active and
 keeps the pending messages. Canceling the Session clears pending messages and ends the handoff.
 
 **Requirement: Commands are commands.** A leading slash that resolves to an available command runs that command.
@@ -3425,19 +3425,10 @@ restore the draft. The supervisor forwards termination signals and returns the c
 saved work and workflow state as they were and never replays the failed command; after the user resolves the limit,
 `wld --continue` reopens the last saved Session. Unsaved input from a native abort can be lost.
 
-**Requirement: Route attention to the latest input surface.** Notifications go to the surface (TUI, Workspace, or ACP)
-of the latest accepted user input: a message, steering, a queued follow-up, or an answer. Opening a Session,
-reconnecting an observer, rejected input, and automated continuation keep the current destination. Workspace-originated
-turns always send an Agent-stop event at settlement. Delivery follows the destination's permission and notification
-settings. ACP reports turn completion through its protocol, and only the destination surface alerts.
-
-**Requirement: Attempt native terminal notifications.** For enabled attention events, the TUI uses Kitty OSC 99,
-iTerm2 OSC 9, or titled OSC 777 for all other terminals, including Warp and unidentified terminals. Focus suppression
-and the optional terminal bell apply to each protocol. Terminal and OS notification permissions still apply. A
-successful write confirms only that RunWield sent the request, not that a desktop alert appeared.
-
-**Acceptance scenario:** Given a Warp or unidentified TUI terminal that is not known to have focus, an enabled
-Agent-stop event sends an OSC 777 notification with the Session name, plus a bell when enabled.
+**Requirement: Notify users when an Agent stops.** Alerts identify the Session and respect user permissions
+and preferences, including the optional terminal bell. RunWield skips alerts for the Session the user is
+viewing and for events in restored history. Notification failures leave work uninterrupted. ACP clients
+still receive turn completion reports.
 
 #### Native turn cancellation
 
@@ -3551,8 +3542,7 @@ a test result.
   sixth task start fails.
 - Given a read-only background delegate, it finishes and reports after the parent turn ends.
 - Given a task that finishes after the turn, the current specialist receives the result without a user message.
-- Given a pending question or review, task output waits for a safe turn and leaves the notification destination as it
-  was.
+- Given a pending question or review, task output waits for a safe turn.
 - Given running tasks, the first `task_completed` is rejected with the task list; the next one cancels them and is
   accepted.
 - Given Stop, active tasks and their child processes end and late results are suppressed.

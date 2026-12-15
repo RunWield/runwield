@@ -575,33 +575,22 @@ preferences, and documentation.
 
 ### Installable app and alerts
 
-**Scope and maturity:** Current live-page alerts. Web Push for closed or suspended apps, and Plan-ready and
-interview-specific alerts, are deferred.
+**Scope and maturity:** Workspace supports [Session notifications](runwield-core-prd.md#session-continuity)
+while the app or page is open. Alerts for closed or suspended apps, ready Plans, and interviews are deferred.
 
-**Requirement: Install Workspace as an online app.** On supported browsers, Workspace installs from its HTTPS origin
-(or localhost for development) with a RunWield icon, a standalone window, and the Dashboard as its start page. Device
-pairing applies to everything the installed app opens. Workspace needs a live connection: a failed launch or
-navigation shows a connection page whose **Try again** retries the original destination. A connection lost in an open
-page shows a notice and keeps the page and its unsent text. The notice asks the owner to check their network, the
-Workspace server, and Tailscale when used. Failed writes wait for the owner to retry them.
+**Requirement: Install Workspace on a phone or desktop.** Users can install Workspace from a supported browser
+and open it in a standalone window with the RunWield icon. The app opens the Dashboard and requires
+authentication and device pairing for all pages.
 
-**Requirement: Deliver Session alerts on mobile and desktop.** Workspace shows an Agent-stop alert when Workspace holds
-the [notification destination](runwield-core-prd.md#session-continuity), including after steering or answering a TUI-
-or ACP-hosted turn from Workspace. Alerts keep arriving while the owner navigates to the Dashboard, another Session, a
-Plan, or a review. Delivery uses the active service worker, with the desktop Notification API as a fallback, and
-follows notification permission, shared notification settings, and focused-tab suppression. Tapping an alert opens its
-Session. Restored history raises no alerts. Delivery errors are diagnosable and leave the Agent turn running.
+Workspace requires a live connection. If the connection drops, Workspace tells users and preserves their
+place and unsent drafts. Users can reopen the intended page after reconnecting. Failed changes wait for
+the user to retry them.
 
 **Acceptance scenarios:**
 
-- Install from a phone or desktop browser and launch to the Dashboard or the pairing screen.
-- Disconnect from the server and open a Session URL: the connection page appears. Reconnect and choose Try again: the
-  same URL loads through normal authentication.
-- Lose connectivity with a draft open: a retry notice appears and the draft stays. Reconnect: the notice clears.
-- Send a message, navigate to the Dashboard, and receive the stop alert with a link back to that Session.
-- Steer a TUI turn from Workspace: its stop alert reaches Workspace once. A later accepted TUI input returns the
-  destination to the TUI.
-- On a mobile browser without the Notification constructor, a permitted alert appears through the service worker.
+- A user loses connectivity while writing a message. Once reconnected, they can finish and send the draft.
+- A user leaves a running Session to browse the Dashboard. When the Agent stops, the user can open the
+  Session directly from the notification.
 
 ### Browser Sessions
 
