@@ -1,15 +1,21 @@
 import { test, expect } from "bun:test";
-import { mkdtemp, mkdir, writeFile, access, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { access, copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projects, openRegistry } from "@runwield/projects";
+import { env, execPath } from "node:process";
+import { projects, openRegistry, type Project, type Registration } from "@runwield/projects";
+import { filesystemStorage } from "./filesystem.ts";
 import {
     approvalHash,
     openPlanStore,
     PlanInUse,
+    type Entry,
+    type Plan,
     type PlanWriter,
     type StorageAdapter,
     type StoredDocument,
+    type WorkRecord,
 } from "./index.ts";
 
 function memory(): StorageAdapter {
@@ -73,13 +79,13 @@ for (const backend of ["filesystem", "memory"]) {
     async function open() {
         const project = await fixture();
         const adapter = backend === "memory" ? memory() : undefined;
-        const reopen = () => openPlanStore(project, adapter);
-        return { ...reopen(), project, reopen };
+        const reopen = () => openPlanStore(project, adapter ? () => adapter : undefined);
+        return { ...reopen(), project, reopen, adapter: adapter ?? filesystemStorage(project) };
     }
     test(
         backend + " writes both document kinds, retains stable links and keeps only the last review diff",
         async () => {
-            const { plans, workRecords, reopen } = await open();
+            const { plans, workRecords, reopen, adapter } = await open();
             const a = await plans.import({ name: "fix", body: "a" });
             const b = await plans.write({ name: "fix", body: "b" });
             expect(b.name).toBe("fix-2");
@@ -89,19 +95,36 @@ for (const backend of ["filesystem", "memory"]) {
             expect((await plans.review(a.id)).previousBody).toBe("new");
             await expect(plans.approve(a.id, approvalHash("a"))).rejects.toThrow();
             await plans.approve(a.id, approvalHash("final"));
+            expect(await adapter.previousBody(a.id)).toBeUndefined();
             expect((await reopen().plans.review(a.id)).previousBody).toBeUndefined();
             const record = await workRecords.import({ name: "changes", body: "initial", planIds: [a.id] });
             await workRecords.write({ id: record.id, body: "shipped" });
+            const distractor = await workRecords.write({ name: "next", body: "upcoming work", planIds: [b.id] });
+            const checkRecord = async () => {
+                const { workRecords } = reopen();
+                expect(await workRecords.get(record.id)).toMatchObject({
+                    id: record.id,
+                    body: "shipped",
+                    planIds: [a.id],
+                });
+                expect((await workRecords.search("shipped")).map((r) => r.id)).toEqual([record.id]);
+                expect((await workRecords.list()).map((r) => r.id).sort()).toEqual([record.id, distractor.id].sort());
+            };
+            const other = await open();
+            expect(await other.plans.list()).toEqual([]);
+            expect(await other.plans.list(true)).toEqual([]);
+            await expect(other.plans.get(a.id)).rejects.toThrow();
+            expect(await other.workRecords.list()).toEqual([]);
+            expect(await other.workRecords.search("shipped")).toEqual([]);
+            await expect(other.workRecords.get(record.id)).rejects.toThrow();
             await plans.rename(a.id, "fixed");
             expect((await plans.get("fixed")).id).toBe(a.id);
+            await checkRecord();
             await plans.archive(a.id);
             expect((await plans.list()).map((e) => e.id)).toEqual([b.id]);
+            await checkRecord();
             await plans.delete(a.id);
-            const after = reopen();
-            expect((await after.workRecords.get(record.id)).planIds).toEqual([a.id]);
-            expect((await after.workRecords.search("shipped")).map((r) => r.id)).toEqual([record.id]);
-            expect((await after.workRecords.list()).length).toBe(1);
-            expect(await openPlanStore(await fixture()).workRecords.list()).toEqual([]);
+            await checkRecord();
             await expect(plans.write({ id: a.id, body: "new" })).rejects.toThrow();
         },
     );
@@ -116,8 +139,10 @@ for (const backend of ["filesystem", "memory"]) {
         await expect(other.lock(a.id, "desktop")).rejects.toBeInstanceOf(PlanInUse);
         await expect(other.write({ id: a.id, body: "overwrite" })).rejects.toThrow();
         const takeover = await other.lock(a.id, "desktop", true);
-        await expect(plans.unlock(first)).rejects.toThrow();
-        await expect(plans.write({ id: a.id, body: "late" }, first)).rejects.toThrow();
+        await other.write({ id: a.id, body: "saved by desktop" }, takeover);
+        await expect(plans.unlock(first)).rejects.toThrow("Plan lock lost");
+        await expect(plans.write({ id: a.id, body: "late" }, first)).rejects.toThrow("Plan lock lost");
+        expect((await reopen().plans.get(a.id)).body).toBe("saved by desktop");
         await expect(plans.start(second)).rejects.toThrow(a.id);
         await other.advance(takeover, { type: "user_verify", note: "ran checks", at: new Date().toISOString() });
         await other.unlock(takeover);
@@ -154,18 +179,30 @@ for (const backend of ["filesystem", "memory"]) {
         expect(await plans.list(true)).toEqual([]);
     });
     test(backend + " previews indirect dependents and honors both cascade choices", async () => {
-        const { plans } = await open();
+        const { plans, reopen } = await open();
         const a = await plans.write({ name: "A", body: "A" });
-        const b = await plans.write({ name: "B", body: "B", dependencies: [a.id] });
+        const prerequisite = await plans.write({ name: "prerequisite", body: "Prerequisite" });
+        const unrelated = await plans.write({ name: "unrelated", body: "Unrelated" });
+        const b = await plans.write({ name: "B", body: "B", dependencies: [a.id, prerequisite.id] });
         const c = await plans.write({ name: "C", body: "C", dependencies: [b.id] });
-        expect((await plans.previewDelete(a.id)).removed).toHaveLength(3);
+        const d = await plans.write({ name: "D", body: "D", dependencies: [c.id] });
+        const preview = await plans.previewDelete(a.id);
+        expect(preview.removed.map(({ name }) => name).sort()).toEqual(["A", "B", "C", "D"]);
+        expect(preview.dependents.map(({ name }) => name).sort()).toEqual(["B", "C", "D"]);
         await expect(plans.delete(a.id)).rejects.toThrow("cascade");
-        expect(await plans.list()).toHaveLength(3);
+        const canceled = reopen().plans;
+        expect(await canceled.list()).toHaveLength(6);
+        expect((await canceled.get(b.id)).dependencies).toEqual([a.id, prerequisite.id]);
+        expect((await canceled.get(c.id)).dependencies).toEqual([b.id]);
+        expect((await canceled.get(d.id)).dependencies).toEqual([c.id]);
         await plans.delete(a.id, { cascade: false });
-        expect((await plans.get(b.id)).dependencies).toEqual([]);
+        await expect(reopen().plans.get(a.id)).rejects.toThrow();
+        expect((await plans.get(b.id)).dependencies).toEqual([prerequisite.id]);
         expect((await plans.get(c.id)).dependencies).toEqual([b.id]);
         await plans.delete(b.id, { cascade: true });
-        expect(await plans.list()).toEqual([]);
+        expect((await reopen().plans.list()).map(({ id }) => id).sort()).toEqual(
+            [prerequisite.id, unrelated.id].sort(),
+        );
     });
 }
 
@@ -173,9 +210,18 @@ test("external edits and unpublished work survive stale saves and canceled delet
     const project = await fixture();
     const { plans } = openPlanStore(project);
     const a = await plans.write({ name: "plan", body: "first" });
+    await plans.approve(a.id, approvalHash(a.body));
     const path = join(project.path, "plans", a.name, "body.md");
+    await plans.write({ id: a.id, body: "review draft", review: true });
+    expect((await plans.review(a.id)).previousBody).toBe("first");
     await writeFile(path, "outside");
-    await expect(plans.write({ id: a.id, body: "bad", expectedBody: "first" })).rejects.toThrow();
+    expect(await plans.review(a.id)).toMatchObject({
+        plan: { body: "outside" },
+        hash: approvalHash("outside"),
+        changed: true,
+        previousBody: undefined,
+    });
+    await expect(plans.write({ id: a.id, body: "bad", expectedBody: "review draft" })).rejects.toThrow();
     expect(await readFile(path, "utf8")).toBe("outside");
     const tree = join(project.path, "worktrees", a.id);
     await mkdir(tree, { recursive: true });
@@ -187,3 +233,250 @@ test("external edits and unpublished work survive stale saves and canceled delet
     await expect(access(tree)).rejects.toThrow();
     expect(await registry.get(a.id)).toBeUndefined();
 });
+
+const projectsModule = new URL("../projects/index.ts", import.meta.url).href;
+const storeModule = new URL("./index.ts", import.meta.url).href;
+
+async function startClient(source: string, args: string[]) {
+    const ready = Promise.withResolvers<void>();
+    const child = Bun.spawn([execPath, "--eval", source, "--", ...args], {
+        stdin: "pipe",
+        stderr: "inherit",
+        ipc(message) {
+            if (message === "ready") ready.resolve();
+        },
+    });
+    await Promise.race([
+        ready.promise,
+        child.exited.then((code) => {
+            throw new Error(`Plan Store client exited before it was ready (${code}).`);
+        }),
+    ]);
+    return child;
+}
+
+async function startWriter(root: string, id: string) {
+    const source = `
+        import { projects } from ${JSON.stringify(projectsModule)};
+        import { openPlanStore } from ${JSON.stringify(storeModule)};
+        const [, root, id] = Bun.argv;
+        const { plans } = openPlanStore(await projects.open(root));
+        const writer = await plans.lock(id, "child process");
+        await plans.write({ id, body: "saved by child" }, writer);
+        process.send("ready");
+        await Bun.stdin.text();
+        await plans.write({ id, body: "late save" }, writer).then(
+            () => { throw new Error("The previous writer saved after takeover."); },
+            (error) => { if (error.message !== "Plan lock lost") throw error; },
+        );
+    `;
+    return startClient(source, [root, id]);
+}
+
+test("filesystem excludes concurrent operations for the same lock across processes", async () => {
+    const project = await fixture();
+    const module = new URL("./filesystem.ts", import.meta.url).href;
+    const child = await startClient(
+        `
+        import { filesystemStorage } from ${JSON.stringify(module)};
+        const [, path, id] = Bun.argv;
+        await filesystemStorage({ path, id }).runExclusive("plan-one", async () => {
+            process.send("ready");
+            await Bun.stdin.text();
+        });
+    `,
+        [project.path, project.id],
+    );
+    const storage = filesystemStorage(project);
+    const sameKey = storage.runExclusive("plan-one", async () => "entered");
+    try {
+        await storage.runExclusive("plan-two", async () => {});
+        expect(await Promise.race([sameKey, Bun.sleep(100).then(() => "waiting")])).toBe("waiting");
+    } finally {
+        child.stdin.end();
+        expect(await child.exited).toBe(0);
+        expect(await sameKey).toBe("entered");
+    }
+}, 15_000);
+
+test("filesystem keeps takeover and crash recovery consistent across processes", async () => {
+    const project = await fixture();
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({ name: "shared", body: "draft" });
+    const other = await plans.write({ name: "independent", body: "draft" });
+    const child = await startWriter(project.root, plan.id);
+    try {
+        await expect(plans.lock(plan.id, "parent process")).rejects.toMatchObject({ owner: "child process" });
+        expect((await plans.get(plan.id)).body).toBe("saved by child");
+        await plans.write({ id: other.id, body: "independent edit" });
+        const takeover = await plans.lock(plan.id, "parent process", true);
+        await plans.write({ id: plan.id, body: "saved after takeover" }, takeover);
+        child.stdin.end();
+        expect(await child.exited).toBe(0);
+        expect((await plans.get(plan.id)).body).toBe("saved after takeover");
+        await plans.unlock(takeover);
+    } finally {
+        if (child.exitCode === null) child.kill("SIGKILL");
+        await child.exited;
+    }
+
+    const crashed = await startWriter(project.root, plan.id);
+    crashed.kill("SIGKILL");
+    expect(await crashed.exited).not.toBe(0);
+    const recovered = openPlanStore(await projects.open(project.root)).plans;
+    expect((await recovered.get(plan.id)).body).toBe("saved by child");
+    await expect(recovered.lock(plan.id, "recovery")).rejects.toBeInstanceOf(PlanInUse);
+    const writer = await recovered.lock(plan.id, "recovery", true);
+    await recovered.write({ id: plan.id, body: "resumed after crash" }, writer);
+    await recovered.unlock(writer);
+    expect((await plans.get(plan.id)).body).toBe("resumed after crash");
+}, 15_000);
+
+interface MovedProjectSnapshot {
+    project: Project;
+    draft: Plan;
+    running: Plan;
+    pending: Plan;
+    record: WorkRecord;
+    registration: Registration | undefined;
+    entries: Entry[];
+    created?: Plan;
+}
+
+for (const marker of [false, true]) {
+    test(`filesystem reopens a copied Project ${marker ? "with" : "without"} its checkout marker`, async () => {
+        const root = await mkdtemp(join(await realpath(tmpdir()), "store-move-"));
+        const source = join(root, "source-checkout");
+        const destination = join(root, "destination-checkout");
+        const destinationHome = join(root, "destination-home");
+        const remote = "https://host.example/team/project.git";
+        const git = (folder: string, ...args: string[]) =>
+            execFileSync("git", ["-C", folder, ...args], { stdio: "pipe" });
+        await mkdir(source);
+        git(source, "init");
+        git(
+            source,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        );
+        git(source, "remote", "add", "origin", remote);
+        const project = await projects.open(source);
+        try {
+            const { plans, workRecords } = openPlanStore(project);
+            const draft = await plans.write({ name: "draft", body: "draft content" });
+            async function start(name: string) {
+                const plan = await plans.write({ name, body: name });
+                await plans.approve(plan.id, approvalHash(plan.body));
+                const writer = await plans.lock(plan.id, "source process");
+                return { plan: await plans.start(writer), writer };
+            }
+            const running = await start("running");
+            await plans.unlock(running.writer);
+            const pending = await start("awaiting-publication");
+            await plans.advance(pending.writer, { type: "set_status", status: "implemented" });
+            await plans.advance(pending.writer, { type: "set_status", status: "reviewed" });
+            await plans.advance(pending.writer, { type: "validation", outcome: { status: "passed" } });
+            await plans.unlock(pending.writer);
+            const record = await workRecords.write({
+                name: "results",
+                body: "earlier work",
+                planIds: [running.plan.id],
+            });
+            const registry = openRegistry(project);
+            const worktree = "worktrees/running";
+            await mkdir(join(project.path, worktree), { recursive: true });
+            await writeFile(join(project.path, worktree, "saved.txt"), "unpublished work");
+            await registry.setWorktree(running.plan.id, worktree);
+            await registry.linkSession(running.plan.id, "session-one");
+
+            git(root, "clone", source, destination);
+            git(destination, "remote", "set-url", "origin", remote);
+            const identity = join(destination, ".wld", "project.json");
+            if (marker) {
+                await mkdir(join(destination, ".wld"));
+                await copyFile(join(source, ".wld", "project.json"), identity);
+            }
+            const destinationProjects = join(destinationHome, ".wld", "projects");
+            const destinationStore = join(destinationProjects, project.id);
+            await mkdir(destinationProjects, { recursive: true });
+            await cp(project.path, destinationStore, { recursive: true });
+            await rm(project.path, { recursive: true });
+            await rm(source, { recursive: true });
+
+            const program = `
+                import { projects, openRegistry } from ${JSON.stringify(projectsModule)};
+                import { openPlanStore } from ${JSON.stringify(storeModule)};
+                const [, folder, draftId, runningId, pendingId, recordId, action] = Bun.argv;
+                const project = await projects.open(folder);
+                const { plans, workRecords } = openPlanStore(project);
+                const snapshot = {
+                    project,
+                    draft: await plans.get(draftId),
+                    running: await plans.get(runningId),
+                    pending: await plans.get(pendingId),
+                    record: await workRecords.get(recordId),
+                    registration: await openRegistry(project).get(runningId),
+                    entries: await plans.list(),
+                };
+                if (action === "edit") {
+                    await plans.write({ id: draftId, body: "edited after move" });
+                    snapshot.created = await plans.write({ name: "new-plan", body: "new after move" });
+                }
+                console.log(JSON.stringify(snapshot));
+            `;
+            function onDestination(action: "edit" | "reopen"): MovedProjectSnapshot {
+                const child = Bun.spawnSync({
+                    cmd: [
+                        execPath,
+                        "--eval",
+                        program,
+                        "--",
+                        destination,
+                        draft.id,
+                        running.plan.id,
+                        pending.plan.id,
+                        record.id,
+                        action,
+                    ],
+                    env: { ...env, HOME: destinationHome, USERPROFILE: destinationHome },
+                    stderr: "inherit",
+                });
+                expect(child.exitCode).toBe(0);
+                return JSON.parse(child.stdout.toString());
+            }
+
+            const moved = onDestination("edit");
+            expect(moved.project).toEqual({ ...project, root: destination, path: destinationStore });
+            expect(JSON.parse(await readFile(identity, "utf8"))).toMatchObject({ id: project.id });
+            expect(moved.entries.map(({ id }) => id).sort()).toEqual(
+                [draft.id, running.plan.id, pending.plan.id].sort(),
+            );
+            expect(moved.draft).toMatchObject({ id: draft.id, body: draft.body });
+            expect(moved.running.state).toEqual(running.plan.state);
+            expect(moved.pending.state).toMatchObject({
+                status: "reviewed",
+                validation: { status: "passed" },
+                publication: { status: "pending" },
+            });
+            expect(moved.record).toMatchObject({ id: record.id, body: record.body, planIds: [running.plan.id] });
+            expect(moved.registration).toEqual({ worktree, sessions: ["session-one"] });
+            expect(await readFile(join(destinationStore, worktree, "saved.txt"), "utf8")).toBe("unpublished work");
+
+            const reopened = onDestination("reopen");
+            expect(reopened.draft).toMatchObject({ id: draft.id, body: "edited after move" });
+            expect(moved.created?.body).toBe("new after move");
+            expect(reopened.entries).toContainEqual(
+                expect.objectContaining({ id: moved.created?.id, name: "new-plan" }),
+            );
+        } finally {
+            await rm(project.path, { recursive: true, force: true });
+            await rm(root, { recursive: true, force: true });
+        }
+    }, 15_000);
+}

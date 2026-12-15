@@ -41,6 +41,7 @@ export interface PlanDependency {
 
 export interface PlanState {
     status: PlanStatus;
+    progress: string | null;
     approvedHash: string | null;
     deviations: PlanDeviation[];
     validation: PlanValidation;
@@ -50,6 +51,7 @@ export interface PlanState {
 }
 
 export type PlanEvent =
+    | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
     | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
     | { type: "decline_deviation"; body: string; reviewedHash: string }
@@ -64,6 +66,7 @@ export function initialState(): PlanState {
     return {
         status: "draft",
         approvedHash: null,
+        progress: null,
         deviations: [],
         validation: { status: "pending" },
         publication: { status: "pending" },
@@ -184,6 +187,9 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             return setStatus(state, event.status);
         case "start":
             return startPlan(state, event);
+        case "progress":
+            if (state.status !== "in_progress") throw new Error("Start execution before recording progress.");
+            return { ...state, progress: event.description };
         case "validation":
             if (state.status !== "implemented" && state.status !== "reviewed") {
                 throw new Error(`Cannot record validation while the Plan is ${state.status}.`);

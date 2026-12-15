@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { approvalHash, initialState, transition, type PlanEvent, type PlanDependency } from "@runwield/plan-lifecycle";
 import type { Project } from "@runwield/projects";
 import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter, WorkRecord } from "./adapter.ts";
@@ -72,7 +72,14 @@ function checkBody(input: WriteDocument, body?: string) {
     }
 }
 
-export function openPlanStore(project: Project, storage: StorageAdapter = filesystemStorage(project.path)) {
+function reviewDigest(body: string) {
+    return createHash("sha256").update(body).digest("hex");
+}
+
+export type OpenStorage = (project: Project) => StorageAdapter;
+
+export function openPlanStore(project: Project, adapter: OpenStorage = filesystemStorage) {
+    const storage = adapter(project);
     const list = (kind: DocumentKind, archived = false) => storage.list(kind, archived);
     const allPlans = async () => [...(await list("plan")), ...(await list("plan", true))];
     async function find(ref: string, exact = false) {
@@ -120,27 +127,31 @@ export function openPlanStore(project: Project, storage: StorageAdapter = filesy
     async function write(input: WritePlan, writer?: PlanWriter): Promise<Plan> {
         if (input.id !== undefined) {
             const current = await find(input.id, true);
-            return mutate(current.id, writer, async (plan) => {
-                checkBody(input, plan.body);
-                if (
-                    (input.parentId !== undefined && input.parentId !== plan.parentId) ||
-                    (input.type !== undefined && input.type !== plan.type) ||
-                    (input.name !== undefined && input.name !== plan.name) ||
-                    input.initialSettings !== undefined
-                ) {
-                    throw new Error("Use rename to change the name. Parent, type and initial settings are fixed.");
-                }
-                const next = { ...plan, body: input.body, dependencies: input.dependencies ?? plan.dependencies };
-                if (input.dependencies) await checkDependencies(plan.id, input.dependencies);
-                if (plan.body !== next.body) {
-                    await storage.setPreviousBody(
-                        plan.id,
-                        input.review ? JSON.stringify({ body: plan.body, hash: approvalHash(next.body) }) : undefined,
-                    );
-                }
-                await storage.save(next, plan);
-                return next;
-            });
+            const update = () =>
+                mutate(current.id, writer, async (plan) => {
+                    checkBody(input, plan.body);
+                    if (
+                        (input.parentId !== undefined && input.parentId !== plan.parentId) ||
+                        (input.type !== undefined && input.type !== plan.type) ||
+                        (input.name !== undefined && input.name !== plan.name) ||
+                        input.initialSettings !== undefined
+                    ) {
+                        throw new Error("Use rename to change the name. Parent, type and initial settings are fixed.");
+                    }
+                    const next = { ...plan, body: input.body, dependencies: input.dependencies ?? plan.dependencies };
+                    if (input.dependencies) await checkDependencies(plan.id, input.dependencies);
+                    if (plan.body !== next.body) {
+                        await storage.setPreviousBody(
+                            plan.id,
+                            input.review
+                                ? JSON.stringify({ body: plan.body, hash: reviewDigest(next.body) })
+                                : undefined,
+                        );
+                    }
+                    await storage.save(next, plan);
+                    return next;
+                });
+            return input.dependencies ? storage.runExclusive("catalog", update) : update();
         }
         if (writer) throw new Error("A writer must specify the Plan ID.");
         return storage.runExclusive("catalog", async () => {
@@ -219,7 +230,7 @@ export function openPlanStore(project: Project, storage: StorageAdapter = filesy
             plan,
             hash,
             changed: approved !== null && approved !== hash,
-            previousBody: approved !== hash && previous?.hash === hash ? previous.body : undefined,
+            previousBody: approved !== hash && previous?.hash === reviewDigest(plan.body) ? previous.body : undefined,
         };
     }
     async function start(writer: PlanWriter) {

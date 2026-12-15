@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { assertContainedPath } from "@runwield/resources/fs";
@@ -16,11 +18,22 @@ export function planWorkspace(project: Project) {
         return [join(project.path, relative), join(project.path, "staging", id)];
     }
     return {
-        async hasFiles(id: string) {
+        async hasUnpublishedWork(id: string, publishedCommit?: string) {
             for (const path of await locations(id)) {
                 try {
                     await lstat(path);
-                    return true;
+                    if (!publishedCommit || path === join(project.path, "staging", id)) return true;
+                    const git = async (...args: string[]) =>
+                        (await promisify(execFile)("git", ["-C", path, ...args])).stdout.trim();
+                    try {
+                        if (
+                            (await git("rev-parse", "HEAD")) !== publishedCommit ||
+                            (await git("status", "--porcelain", "--untracked-files=all"))
+                        )
+                            return true;
+                    } catch {
+                        return true;
+                    }
                 } catch (error) {
                     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
                 }

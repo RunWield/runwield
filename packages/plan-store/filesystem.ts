@@ -1,18 +1,11 @@
+import type { Project } from "@runwield/projects";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteTextFile, openNativeFileLock, syncDirectory } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
-import type {
-    DocumentKind,
-    Entry,
-    Plan,
-    PlanWriter,
-    StorageAdapter,
-    StoredDocument,
-    WorkRecord,
-} from "./adapter.ts";
+import type { DocumentKind, Entry, Plan, PlanWriter, StorageAdapter, StoredDocument, WorkRecord } from "./adapter.ts";
 
 type Metadata = Omit<Plan, "body"> | Omit<WorkRecord, "body">;
 
@@ -88,10 +81,25 @@ async function listFolder(path: string, kind: DocumentKind, archived: boolean, p
             ids.length === 1 &&
             files.some((file) => file.name === CHILDREN_DIR && file.isDirectory())
         ) {
-            entries.push(...await listFolder(join(path, folder.name, CHILDREN_DIR), kind, archived, id));
+            entries.push(...(await listFolder(join(path, folder.name, CHILDREN_DIR), kind, archived, id)));
         }
     }
     return entries;
+}
+
+// For a combined edit, persist the next metadata before replacing the body. The body
+// selects which metadata applies if the writer stops between the two replacements.
+interface PendingEdit {
+    digest: string;
+    next: Metadata;
+}
+function bodyDigest(body: string) {
+    return createHash("sha256").update(body).digest("hex");
+}
+
+function readMetadata(text: string, body: string): Metadata {
+    const { pendingEdit, ...saved }: Metadata & { pendingEdit?: PendingEdit } = JSON.parse(text);
+    return pendingEdit && pendingEdit.digest === bodyDigest(body) ? pendingEdit.next : saved;
 }
 
 function serializeMetadata(document: StoredDocument): string {
@@ -140,8 +148,8 @@ async function moveDirectory(source: string, target: string): Promise<void> {
     if (dirname(source) !== dirname(target)) await syncDirectory(dirname(target));
 }
 
-export function filesystemStorage(projectPath: string): StorageAdapter {
-    const root = resolve(getCwd(), projectPath);
+export function filesystemStorage(project: Pick<Project, "path" | "id">): StorageAdapter {
+    const root = resolve(getCwd(), project.path);
     const controlPath = join(root, ".plan-store");
     const stagesPath = join(controlPath, "stages");
 
@@ -157,7 +165,7 @@ export function filesystemStorage(projectPath: string): StorageAdapter {
         if (!entry.parentId) return join(base, name);
         checkedId(entry.parentId);
         for (const folder of await entriesAt(base)) {
-            if (folder.isDirectory() && await isFile(join(base, folder.name, `${entry.parentId}.json`))) {
+            if (folder.isDirectory() && (await isFile(join(base, folder.name, `${entry.parentId}.json`)))) {
                 return join(base, checkedName(folder.name), CHILDREN_DIR, name);
             }
         }
@@ -177,11 +185,15 @@ export function filesystemStorage(projectPath: string): StorageAdapter {
         async read(entry) {
             const directory = await directoryFor(entry);
             try {
-                const metadata: Metadata = JSON.parse(await readFile(join(directory, `${entry.id}.json`), "utf8"));
+                const body = await readFile(join(directory, BODY_FILE), "utf8");
+                const metadataPath = join(directory, `${entry.id}.json`);
+                const metadata = readMetadata(await readFile(metadataPath, "utf8"), body);
+                if (body !== (await readFile(join(directory, BODY_FILE), "utf8"))) {
+                    throw new Error("The document changed while opening. Retry.");
+                }
                 if (metadata?.id !== entry.id || metadata.kind !== entry.kind) {
                     throw new Error("Metadata ID or document kind does not match the directory listing");
                 }
-                const body = await readFile(join(directory, BODY_FILE), "utf8");
                 const { id, name, parentId, archived } = entry;
                 if (metadata.kind === "plan" && !archived) delete metadata.archivedAt;
                 return { ...metadata, id, name, parentId, archived, body };
@@ -209,8 +221,23 @@ export function filesystemStorage(projectPath: string): StorageAdapter {
                     throw new Error(`Cannot find ${previous.kind} ${previous.id} in ${source}`);
                 }
                 if (source !== target) await checkMoveTarget(source, target);
-                const previousBody = "body" in previous && typeof previous.body === "string" ? previous.body : undefined;
-                await updateFile(join(source, BODY_FILE), document.body, previousBody);
+                const previousBody =
+                    "body" in previous && typeof previous.body === "string" ? previous.body : undefined;
+                const bodyPath = join(source, BODY_FILE);
+                if (previousBody !== undefined && previousBody !== document.body) {
+                    if ((await readFile(bodyPath, "utf8")) !== previousBody)
+                        throw new Error("The document changed before saving.");
+                    const currentText = await readFile(metadataPath, "utf8");
+                    if (currentText !== metadataText) {
+                        const pendingEdit: PendingEdit = {
+                            digest: bodyDigest(document.body),
+                            next: JSON.parse(metadataText),
+                        };
+                        const before = readMetadata(currentText, previousBody);
+                        await updateFile(metadataPath, JSON.stringify({ ...before, pendingEdit }), currentText);
+                    }
+                }
+                await updateFile(bodyPath, document.body, previousBody);
                 // Store the archive date before the move so pruning can recover after an interruption.
                 if (source === target || document.archived) await updateFile(metadataPath, metadataText);
                 if (source !== target) {

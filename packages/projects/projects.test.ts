@@ -68,6 +68,7 @@ test("a Git URI recovers the saved ID at a different checkout and leaves credent
     const newRoot = await folder("new-checkout", "someone@host.example:Team/Repo.git");
     const moved = await projects.open(newRoot);
     expect(moved).toEqual({ ...old, root: newRoot });
+    expect(JSON.parse(await readFile(identity(newRoot), "utf8"))).toMatchObject({ id: old.id });
     expect(await readFile(join(moved.path, "saved.txt"), "utf8")).toBe("saved work");
     expect(await projects.byId(old.id)).toEqual(moved);
     expect(await projects.open(newRoot)).toEqual(moved);

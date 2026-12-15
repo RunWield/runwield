@@ -59,6 +59,8 @@ describe("Plan lifecycle", () => {
         const delivery = { status: "published", landingBranch: "epic", commit: "abc123" } as const;
         expect(() => transition(implemented, { type: "publication", outcome: delivery })).toThrow("pass validation");
         expect(() => transition(reviewed, { type: "publication", outcome: delivery })).toThrow("pass validation");
+        const validatedBeforeReview = transition(implemented, { type: "validation", outcome: { status: "passed" } });
+        expect(() => transition(validatedBeforeReview, { type: "publication", outcome: delivery })).toThrow("review");
         const validated = transition(reviewed, { type: "validation", outcome: { status: "passed" } });
         expect(validated.publication).toEqual({ status: "pending" });
         const failed = transition(validated, {
@@ -74,6 +76,7 @@ describe("Plan lifecycle", () => {
         ).toThrow("landing branch and commit");
         const published = transition(failed, { type: "publication", outcome: delivery });
         const verified = transition(published, { type: "verify", at });
+        expect(verified.status).toBe("verified");
         expect(isComplete(verified.status)).toBe(true);
         expect(verified.completion).toEqual({ kind: "runwield", at });
         expect(verified.publication).toEqual(delivery);
@@ -145,7 +148,7 @@ describe("Plan approval hash", () => {
     test("detects changed requirements, list structure, links, and code whitespace", () => {
         expect(approvalHash("Support both platforms.")).not.toBe(approvalHash("Support one platform."));
         expect(approvalHash("- First result\n  - Check output\n- Second result")).not.toBe(
-            approvalHash("- First result\n- Second result\n  - Check output"),
+            approvalHash("- First result\n- Check output\n- Second result"),
         );
         expect(approvalHash("[Help](./old.md)")).not.toBe(approvalHash("[Help](./new.md)"));
         expect(approvalHash("End this line.  \nStart a new line.")).not.toBe(

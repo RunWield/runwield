@@ -1,3 +1,5 @@
+import { directory } from "./directory.ts";
+export type { DirectoryInspection } from "./directory.ts";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
@@ -127,7 +129,9 @@ async function gitRoot(folder: string) {
         if (
             error instanceof Error &&
             (hasCode(error, "ENOENT") ||
-                ("stderr" in error && typeof error.stderr === "string" && error.stderr.includes("not a git repository")))
+                ("stderr" in error &&
+                    typeof error.stderr === "string" &&
+                    error.stderr.includes("not a git repository")))
         )
             return undefined;
         throw error;
@@ -229,12 +233,15 @@ async function open(folder: string, options: OpenProjectOptions = {}): Promise<P
     const gitUri = context.gitUri ?? saved?.gitUri ?? identity.gitUri;
     const record: SavedProject = { id: identity.id, root, ...(gitUri && { gitUri }) };
     const path = join(projectsPath, record.id);
-    if (saved?.root !== root || saved.gitUri !== gitUri)
-        writeJsonAtomically(join(path, identityFile), record);
+    if (saved?.root !== root || saved.gitUri !== gitUri) writeJsonAtomically(join(path, identityFile), record);
     return { ...record, path };
 }
 
 export const projects = {
+    directory,
+    async primaryRoot(folder: string) {
+        return (await projectFolder(folder)).root;
+    },
     open,
     /** Read the saved Project even if its checkout has moved or is unavailable. */
     byId(id: string): Promise<Project | undefined> {

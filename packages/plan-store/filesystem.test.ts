@@ -23,7 +23,7 @@ function draft(id: string, name: string): Plan {
 test("Plan folders expose names and IDs and move together when archived", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-plan-layout-"));
     try {
-        const storage = filesystemStorage(root);
+        const storage = filesystemStorage({ path: root, id: "test" });
         const parent: Plan = { ...draft("epic-id", "account-settings"), type: "epic" };
         const child: Plan = { ...draft("child-id", "change-email"), parentId: parent.id };
         const record: WorkRecord = {
@@ -48,7 +48,7 @@ test("Plan folders expose names and IDs and move together when archived", async 
         const renamed = join(root, "plans", "profile-settings");
         await rename(parentPath, renamed);
         await writeFile(join(renamed, "children", child.name, "body.md"), "# Edited in an editor\n");
-        const reopened = filesystemStorage(root);
+        const reopened = filesystemStorage({ path: root, id: "test" });
         const active = await reopened.list("plan", false);
         const parentEntry = active.find((entry) => entry.id === parent.id);
         const childEntry = active.find((entry) => entry.id === child.id);
@@ -61,7 +61,9 @@ test("Plan folders expose names and IDs and move together when archived", async 
 
         const capitalizedParent = { ...parent, name: "Profile-Settings" };
         await reopened.save(capitalizedParent, parentEntry);
-        expect((await reopened.list("plan", false)).find((entry) => entry.id === parent.id)?.name).toBe("Profile-Settings");
+        expect((await reopened.list("plan", false)).find((entry) => entry.id === parent.id)?.name).toBe(
+            "Profile-Settings",
+        );
 
         const archivedAt = new Date().toISOString();
         const archivedParent = { ...capitalizedParent, archived: true, archivedAt };
@@ -83,7 +85,7 @@ test("Plan folders expose names and IDs and move together when archived", async 
 test("directory listings do not parse damaged metadata", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-plan-index-"));
     try {
-        const storage = filesystemStorage(root);
+        const storage = filesystemStorage({ path: root, id: "test" });
         const plan = draft("plan-id", "broken-metadata");
         await storage.save(plan);
         await writeFile(join(root, "plans", plan.name, `${plan.id}.json`), "{");
@@ -99,7 +101,7 @@ test("directory listings do not parse damaged metadata", async () => {
 test("a save based on an older body preserves newer external edits and existing metadata", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-plan-external-edit-"));
     try {
-        const storage = filesystemStorage(root);
+        const storage = filesystemStorage({ path: root, id: "test" });
         const original = draft("plan-id", "fix-login");
         await storage.save(original);
         const directory = join(root, "plans", original.name);
@@ -119,8 +121,8 @@ test("a save based on an older body preserves newer external edits and existing 
 test("a short Plan lock blocks the same key and leaves other keys available", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-plan-locks-"));
     try {
-        const first = filesystemStorage(root);
-        const second = filesystemStorage(root);
+        const first = filesystemStorage({ path: root, id: "test" });
+        const second = filesystemStorage({ path: root, id: "test" });
         const acquired = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
         const firstWrite = first.runExclusive("plan:first", async () => {
