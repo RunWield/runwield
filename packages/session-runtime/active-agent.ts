@@ -98,11 +98,11 @@ const switchMetadata = new WeakMap<HostedSession, AgentSwitchMetadata>();
 
 const handlerMetadata = new WeakMap<AgentHandler, AgentHandlerMetadata>();
 
-function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
+async function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
     const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
     if (!workflow) return;
     const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";
-    hostedSession.clearActiveExecutionWorkflow();
+    await hostedSession.leaveActiveExecutionWorkflow();
     const target = agentName || hostedSession.getRootAgentName() || "the selected Agent";
     const message =
         planName === "quick-fix"
@@ -240,7 +240,7 @@ export async function switchActiveAgent(
 
     if (!shouldRebuildRoot && canReuseHandler) {
         completeOwnedTransition();
-        if (options.releaseActiveWorkflow) releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+        if (options.releaseActiveWorkflow) await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
         return { ok: true, agentName, model: options.model, changed: false };
     }
 
@@ -332,7 +332,7 @@ export async function switchActiveAgent(
             ...(committedBusyLines ? { busyLines: committedBusyLines } : {}),
         });
     }
-    if (options.releaseActiveWorkflow) releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
+    if (options.releaseActiveWorkflow) await releaseActiveWorkflowAfterUserSwitch(hostedSession, agentName);
     return { ok: true, agentName, model: options.model, changed };
 }
 

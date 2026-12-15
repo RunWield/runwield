@@ -364,8 +364,8 @@ export class RuntimeAgentSettings {
         return await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",
-            (session) => {
-                session.clearActiveExecutionWorkflow();
+            async (session) => {
+                await session.leaveActiveExecutionWorkflow();
                 return { ok: true };
             },
             { activateAgent: false },

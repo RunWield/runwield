@@ -7,6 +7,7 @@ import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/
 import { captureWorktreeTree, openRegistry, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
+import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
 import { finishPlanPublication, publishValidatedPlan } from "./publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
@@ -172,6 +173,10 @@ describe("execution with the Plan Store", () => {
 
     test("keeps reviewed work staged until publication succeeds, then verifies idempotently", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
         const plan = await approve("publish");
         const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
         const attempt = await workflow.startOrResume();
@@ -207,6 +212,33 @@ describe("execution with the Plan Store", () => {
         expect(verified.state.status).toBe("verified");
         expect(await finishPlanPublication(project, writer!, executionId!, hash)).toEqual(verified);
         await expect(readFile(join(stage, "source.txt"), "utf8")).rejects.toThrow("ENOENT");
+    });
+
+    test("default standalone delivery keeps its Plan Branch when auto-merge changes", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("feature");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        const { executionCwd, executionId, writer } = attempt.state;
+        expect((await plans.get(plan.id)).state.execution).toMatchObject({
+            baseBranch: "main",
+            landingBranch: "plan/feature",
+        });
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        await writeFile(join(executionCwd!, "source.txt"), "on the plan branch\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        const expectedTree = await captureWorktreeTree(executionCwd!);
+        const published = await publishValidatedPlan(project, writer!, executionId!, approvalHash(plan.body), {
+            expectedTree,
+        });
+        expect(published.state.publication).toMatchObject({ status: "published", landingBranch: "plan/feature" });
+        expect(git(cwd, "show", "main:source.txt")).toBe("before");
+        expect(git(cwd, "show", "plan/feature:source.txt")).toBe("on the plan branch");
     });
 
     test("publishes remotely only through an explicit destination", async () => {

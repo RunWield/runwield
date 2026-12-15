@@ -9,6 +9,7 @@ import { workflowExecutionSetup } from "./execution-setup.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
+import { ensurePlanBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
 
 export interface ExecutionStartOptions {
     cwd?: string;
@@ -146,11 +147,16 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             const parentCheckout =
                 parent && parent.type === "epic" ? await projectGit.worktree(project, parent.id) : undefined;
             const baseBranch =
-                (typeof settingsBranch === "string" && settingsBranch.trim()) ||
                 (typeof planBranch === "string" && planBranch.trim()) ||
                 parentCheckout?.branch ||
+                (typeof settingsBranch === "string" && settingsBranch.trim()) ||
                 (await executionGit(project.root, "symbolic-ref", "--short", "HEAD"));
             await plans.checkStart(writer, revision);
+            const triage = planTriage(plan);
+            const landingBranch = shouldAdoptPlanBranch(project.root, { ...triage, targetBranch: baseBranch })
+                ? (await ensurePlanBranch({ projectRoot: project.root, planName: plan.name, sourceBranch: baseBranch }))
+                      .branch
+                : triage.deliveryBranch?.trim() || baseBranch;
             const existingWorktree = await projectGit.worktree(project, plan.id);
             host?.emitStatus(
                 `${existingWorktree ? "Reusing" : "Creating"} the execution worktree from ${baseBranch}...`,
@@ -175,6 +181,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 worktreeBaseBranch: baseBranch,
                 worktreeBaseRef: `refs/heads/${baseBranch}`,
                 worktreeBaseCommit: baseCommit,
+                landingBranch,
                 baselineTree,
             };
         }
@@ -188,6 +195,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                       baselineTree: location.baselineTree,
                       baseCommit: location.worktreeBaseCommit,
                       baseBranch: location.worktreeBaseBranch,
+                      landingBranch: location.landingBranch,
                   }
                 : { mode: "non_git_in_place" },
         );

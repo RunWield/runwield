@@ -68,6 +68,7 @@ export interface EpicContinuationResolution {
 /** The completed child and the Project where its Epic can continue. */
 export interface EpicContinuation {
     completedPlanName: string;
+    completedPlanId?: string;
     projectRoot: string;
     resolution?: EpicContinuationResolution;
 }

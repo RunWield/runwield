@@ -9,7 +9,8 @@ export type {
     ValidationCheckpointState,
     ValidationReviewState,
 } from "./validation-checkpoint.ts";
-import type { TriageOutcome, WorkKind } from "@runwield/tools";
+import { normalizeWorkKind, type TriageOutcome, type WorkKind } from "@runwield/tools";
+import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { executionRoles } from "./execution-roles.ts";
 
 /** Carries the Plan metadata and triage choices used to select and guide execution. */
@@ -23,7 +24,7 @@ export interface TriageMeta {
     affectedPaths?: string[];
     dependencies?: string[];
     order?: number;
-    tickets?: Array<{url:string}>;
+    tickets?: Array<{ url: string }>;
     targetBranch?: string;
     deliveryBranch?: string;
     executionAgent?: "engineer" | "frontend-engineer";
@@ -281,7 +282,24 @@ export {
 export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 
 export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
-    const { executionAgent, collaborationRecommendation, summary, targetBranch, affectedPaths } = plan.initialSettings;
+    const {
+        executionAgent,
+        collaborationRecommendation,
+        summary,
+        targetBranch,
+        deliveryBranch,
+        affectedPaths,
+        order,
+        tickets,
+        workKind,
+    } = plan.initialSettings;
+    let checkpoint;
+    try {
+        checkpoint = readValidationCheckpoint(plan);
+    } catch {
+        // Damaged validation data does not prevent opening or editing the Plan.
+    }
+    const kind = typeof workKind === "string" ? normalizeWorkKind(workKind) : undefined;
     return {
         ...fallback,
         planId: plan.id,
@@ -292,12 +310,30 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         parentPlan: plan.parentId,
         dependencies: plan.dependencies,
         publication: plan.state.publication,
+        validationCheckpoint: checkpoint,
+        validationPhase: checkpoint?.nextPhase,
+        validationCiAttempts: checkpoint?.repairs,
+        validationSemanticRounds: checkpoint?.rounds,
+        ...(typeof order === "number" && { order }),
+        ...(typeof tickets === "string" && {
+            tickets: tickets
+                .split("\n")
+                .filter(Boolean)
+                .map((url) => ({ url })),
+        }),
+        ...(kind && { workKind: kind }),
         ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
         ...(collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
             ? { collaborationRecommendation }
             : {}),
         ...(typeof summary === "string" && { summary }),
         ...(typeof targetBranch === "string" && { targetBranch }),
+        ...(typeof deliveryBranch === "string" && { deliveryBranch }),
+        ...(plan.state.execution?.mode === "worktree" && {
+            targetBranch: plan.state.execution.baseBranch,
+            deliveryBranch:
+                plan.state.execution.landingBranch ?? (typeof deliveryBranch === "string" ? deliveryBranch : undefined),
+        }),
         ...(typeof affectedPaths === "string" && { affectedPaths: affectedPaths.split("\n") }),
     };
 }

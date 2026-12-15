@@ -2,7 +2,7 @@
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
+import type { ValidationRecoveryResult } from "./validation-checkpoint.ts";
 import type { ValidationSessionPort } from "./host-contract.ts";
 import {
     classifyValidationOperationalError,

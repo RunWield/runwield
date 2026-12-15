@@ -33,13 +33,21 @@ export interface PlanDeviation {
 }
 
 export interface PlanDependency {
+    name?: string;
     id: string;
     status: PlanStatus | null;
 }
 
 export type PlanExecution =
     | { mode: "non_git_in_place" }
-    | { mode: "worktree"; baselineTree: string; baseBranch: string; baseCommit: string; implementationCommit?: string };
+    | {
+          mode: "worktree";
+          baselineTree: string;
+          baseBranch: string;
+          baseCommit: string;
+          landingBranch?: string;
+          implementationCommit?: string;
+      };
 
 export interface PlanState {
     status: PlanStatus;
@@ -47,6 +55,7 @@ export interface PlanState {
     approvedHash: string | null;
     deviations: PlanDeviation[];
     validation: PlanValidation;
+    manualQa?: string;
     publication: PlanPublication;
     completion: PlanCompletion | null;
     heldFromStatus: PlanStatus | null;
@@ -81,6 +90,8 @@ export type PlanEvent =
           dependencies: readonly PlanDependency[];
       }
     | { type: "implement"; commit?: string }
+    | { type: "review_epic"; commit: string }
+    | { type: "manual_qa"; markdown: string }
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
     | { type: "verify"; at: string }
@@ -166,7 +177,9 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     }
     const blockers = blockingDependencies(event.dependencies);
     if (blockers.length > 0) {
-        const details = blockers.map(({ id, status }) => `${id} (${status ?? "missing"})`);
+        const details = blockers.map(
+            ({ id, name, status }) => (name ? name + " " : "") + `${id} (${status ?? "missing"})`,
+        );
         throw new Error(`Plan dependencies are incomplete: ${details.join(", ")}.`);
     }
     return {
@@ -263,6 +276,22 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "progress":
             if (state.status !== "in_progress") throw new Error("Start execution before recording progress.");
             return { ...state, progress: event.description };
+        case "review_epic":
+            if (
+                state.execution?.mode !== "worktree" ||
+                state.status !== "implemented" ||
+                state.validation.status !== "passed" ||
+                !event.commit
+            )
+                throw new Error("The Epic must pass integration checks before review.");
+            return {
+                ...state,
+                status: "reviewed",
+                execution: { ...state.execution, implementationCommit: event.commit },
+            };
+        case "manual_qa":
+            if (!event.markdown.trim()) throw new Error("The checklist is empty.");
+            return { ...state, manualQa: event.markdown };
         case "validation":
             if (state.status !== "implemented" && state.status !== "reviewed") {
                 throw new Error(`Cannot record validation while the Plan is ${state.status}.`);

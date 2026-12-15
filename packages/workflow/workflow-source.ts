@@ -25,6 +25,7 @@ interface WorktreeLocation {
     worktreeBaseBranch: string;
     worktreeBaseRef: string;
     worktreeBaseCommit: string;
+    landingBranch?: string;
 }
 
 interface InPlaceLocation {
@@ -69,6 +70,7 @@ export async function executionLocation(project: Project, plan: Plan): Promise<W
         worktreeBaseBranch: facts.baseBranch,
         worktreeBaseRef: `refs/heads/${facts.baseBranch}`,
         worktreeBaseCommit: facts.baseCommit,
+        landingBranch: facts.landingBranch,
     };
 }
 

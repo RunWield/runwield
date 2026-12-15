@@ -1,3 +1,4 @@
+import type { ValidationRecoveryClass, ValidationOperation } from "./validation-operational-errors.ts";
 import type { ProcessIdentity } from "./process-identity.ts";
 import type { ValidationInteractionRequest, ValidationInteractionResponse } from "./host-contract.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
@@ -64,6 +65,14 @@ export interface ValidationRecoveryResult {
     kind: string;
     message?: string;
     reason?: string;
+    code?: string;
+    operation?: ValidationOperation;
+    recoveryClass?: ValidationRecoveryClass;
+    action?: "retry_later" | "retry_now" | "correct_agent_output" | "choose" | "none";
+    nextPhase?: ValidationCheckpointPhase;
+    attempt?: number;
+    maxAttempts?: number;
+    delayMs?: number;
 }
 export interface SettledHostOutcome {
     kind: "paused" | "failed";

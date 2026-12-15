@@ -71,6 +71,7 @@ export async function publishValidatedPlan(
         const { deliveryBranch, targetBranch } = plan.initialSettings;
         const landingBranch =
             remote?.ref.slice("refs/heads/".length) ??
+            location.landingBranch ??
             effectiveDeliveryBranch({
                 deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
                 targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,

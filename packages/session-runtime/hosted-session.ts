@@ -6,6 +6,7 @@ import type {
     WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { openPlanStore } from "@runwield/plan-store";
 import type {
     WorkflowEventJournalReader,
     WorkflowEventJournalRecord,
@@ -1394,6 +1395,20 @@ export class HostedSession implements HostedInteractionSession {
         this.pendingTaskCompletion = null;
     }
 
+    async leaveActiveExecutionWorkflow(): Promise<void> {
+        const workflow = this.activeExecutionWorkflow;
+        this.clearActiveExecutionWorkflow();
+        await this.releasePlanWriter(workflow);
+    }
+
+    private async releasePlanWriter(workflow: ActiveExecutionWorkflow | null): Promise<void> {
+        if (!workflow?.project || !workflow.writer) return;
+        const { plans } = openPlanStore(workflow.project);
+        await plans.unlock(workflow.writer).catch((error: Error) => {
+            if (error.message !== "Plan lock lost") throw error;
+        });
+    }
+
     /** Claim the active turn slot if no turn currently owns it. */
     beginTurn(turnId: string) {
         this.assertActive();
@@ -1452,6 +1467,7 @@ export class HostedSession implements HostedInteractionSession {
         this.projectStateContext = "";
         this.workflowContext = null;
         this.liveCodeReviewUrl = "";
+        const workflow = this.activeExecutionWorkflow;
         this.activeExecutionWorkflow = null;
         this.pendingTaskCompletion = null;
         this.activeTurnId = null;
@@ -1466,5 +1482,6 @@ export class HostedSession implements HostedInteractionSession {
         await this.closeMcpIntegration();
         this.mcpRequestServers = [];
         this.managed = null;
+        await this.releasePlanWriter(workflow);
     }
 }
