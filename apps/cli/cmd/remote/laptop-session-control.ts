@@ -1,5 +1,5 @@
 import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
-import { type ProjectIdentity } from "@runwield/projects";
+import type { RemoteProjectIdentity } from "./project-identity.ts";
 import {
     readCommittedRemoteLineage,
     getRunWieldSessionsBaseDir,
@@ -150,13 +150,11 @@ export class LaptopSessionControl {
     }
 
     /** Only the trusted launcher supplies evidence; Session HTTP requests cannot bind identities. */
-    bindProjectIdentity(identity: ProjectIdentity | null): void {
+    bindProjectIdentity(identity: RemoteProjectIdentity | null): void {
         if (this.#closed) throw new Error("Session connection is closed");
         this.#binding = identity
             ? {
                   projectId: identity.projectId,
-                  repositoryId: identity.repositoryId,
-                  checkoutId: identity.checkoutId,
                   personalOwnerIdentity: identity.personalOwner.identity,
                   executionAccountHome: identity.executionAccountHome,
               }

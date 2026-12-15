@@ -26,7 +26,7 @@ import { recordHostedPlanReviewSubmission, requestHostedSessionInteraction } fro
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 
-import { enterGitProjectRuntime, isRuntimeRootSessionManager } from "./support.ts";
+import { isRuntimeRootSessionManager } from "./support.ts";
 import type { ResumeSessionOptions } from "./types.ts";
 
 import type { HostedSession } from "../host.ts";
@@ -201,7 +201,6 @@ export class RuntimeLifecycleLoading {
             throw new Error("SessionRuntime.resumeSession requires a session id when given a session path");
         }
         if (this.services.remotePersistence) {
-            await enterGitProjectRuntime(cwd);
             sessionId ??= (await this.services.remotePersistence.control.list())[0]?.id;
             if (!sessionId) return null;
             const hostedSession = this.services.sessionHost.createSession({
@@ -311,7 +310,6 @@ export class RuntimeLifecycleLoading {
                 : undefined;
         if (admitted === null) throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
         const executionCheckout = admitted?.kind === "execution" ? admitted.cwd : undefined;
-        await enterGitProjectRuntime(executionCheckout ?? cwd);
         let inspected = ownerCoordinationStore.inspectSessionActivation(managedSession.runwieldSessionId);
         if (
             ["uncertain", "reconcile_required"].includes(inspected.activation?.state || "") ||

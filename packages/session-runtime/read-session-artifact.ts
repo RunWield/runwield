@@ -1,18 +1,46 @@
 import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { planSessionArtifacts, type RegisteredPlanSessionProject } from "@runwield/plans/session-artifacts";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
+
+interface RegisteredProject {
+    projectId: string;
+}
+
+export async function readProjectArtifact(
+    root: string,
+    path: string,
+    kind: "plan" | "work-record" | "epic-artifact",
+    registration?: RegisteredProject,
+) {
+    const project = projects.inspect(root);
+    if (!project || (registration && registration.projectId !== project.id))
+        throw new Error("The Session Project is unavailable.");
+    const { plans, workRecords } = openPlanStore(project);
+    const ref = path.replace(/^(?:docs\/plans|docs\/work-records|plans|work-records|qa)\//, "").replace(/\.md$/i, "");
+    const document = kind === "work-record" ? await workRecords.get(ref) : await plans.get(ref);
+    const markdown = kind === "epic-artifact" && document.kind === "plan" ? document.state.manualQa : document.body;
+    if (!markdown) throw new Error("This artifact has no saved Markdown.");
+    const prefix = kind === "plan" ? "plans" : kind === "work-record" ? "work-records" : "qa";
+    return {
+        sessionPath: prefix + "/" + document.id,
+        relativePath: prefix + "/" + document.name + ".md",
+        markdown,
+        imageBaseDir: project.root,
+    };
+}
+
 import type { SessionArtifactReference } from "@runwield/session-runtime/persistence";
 
 /** Load a registered artifact without following links outside its Project. */
 export async function readSessionArtifact(
     root: string,
     artifact: SessionArtifactReference,
-    registration?: RegisteredPlanSessionProject,
+    registration?: RegisteredProject,
 ) {
     const { kind, path } = artifact;
-    const planArtifact = kind === "plan" || kind === "epic-artifact";
-    if (planArtifact && planSessionArtifacts.isReference(path, kind)) {
-        const { markdown, imageBaseDir } = await planSessionArtifacts.read(root, path, kind, registration);
+    if (kind === "plan" || kind === "work-record" || (kind === "epic-artifact" && path.startsWith("qa/"))) {
+        const { markdown, imageBaseDir } = await readProjectArtifact(root, path, kind, registration);
         return { ...artifact, markdown, imageBaseDir };
     }
     const canonicalRoot = await fsRealpath(root);
@@ -25,15 +53,6 @@ export async function readSessionArtifact(
         artifactRelativePath.startsWith(`..${sep}`)
     ) {
         throw new Error("Session artifact is outside its Project.");
-    }
-    if (planArtifact && planSessionArtifacts.isReference(artifactRelativePath, kind)) {
-        const { markdown, imageBaseDir } = await planSessionArtifacts.read(
-            root,
-            artifactRelativePath,
-            kind,
-            registration,
-        );
-        return { ...artifact, markdown, imageBaseDir };
     }
     return {
         ...artifact,

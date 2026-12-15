@@ -198,9 +198,15 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     async function checkDependencies(id: string, dependencies: string[]) {
         if (!dependencies.length) return;
         const entries = await allPlans();
-        for (const dep of dependencies) {
-            if (dep === id) throw new Error("A Plan cannot depend on itself.");
-            resolve(entries, dep, true);
+        const pending = [...dependencies];
+        const seen = new Set<string>();
+        while (pending.length) {
+            const dep = pending.pop()!;
+            if (dep === id) throw new Error("A Plan cannot depend on itself, even indirectly.");
+            if (seen.has(dep)) continue;
+            seen.add(dep);
+            const saved = await readPlan(resolve(entries, dep, true));
+            pending.push(...saved.dependencies);
         }
     }
     async function dependencyStates(plan: Plan): Promise<PlanDependency[]> {
@@ -208,7 +214,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return Promise.all(
             plan.dependencies.map(async (id) => {
                 const entry = entries.find((e) => e.id === id);
-                return { id, status: entry ? (await readPlan(entry)).state.status : null };
+                return { id, name: entry?.name, status: entry ? (await readPlan(entry)).state.status : null };
             }),
         );
     }
@@ -217,7 +223,6 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         const next = { ...plan, state };
         if (
             state.status === "draft" ||
-            state.status === "verified" ||
             state.status === "user_verified" ||
             state.status === "closed_without_verification"
         )
@@ -258,6 +263,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     async function startEvent(plan: Plan, expected?: string, execution?: PlanExecution): Promise<PlanEvent> {
         checkRevision(plan, expected);
+        if (plan.parentId && (await get(plan.parentId)).state.status === "on_hold")
+            throw new Error("Resume the parent Plan before starting a child.");
         return {
             type: "start",
             executionId: randomUUID(),

@@ -171,5 +171,5 @@ export async function loadOwnerSessionArtifact(projectId: string, runwieldSessio
     const hostModules = (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY];
     const { readSessionArtifact } = await (hostModules?.session ??
         import("@runwield/session-runtime/read-session-artifact"));
-    return await readSessionArtifact(root, artifact, { projectId, registry: store.projects });
+    return await readSessionArtifact(root, artifact, { projectId });
 }

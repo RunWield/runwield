@@ -1,12 +1,7 @@
-import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import { RUNWIELD_DIR_NAME } from "@runwield/project-runtime/legacy-paths";
-import { ProjectIdentityEntryRequired, projects, type ProjectId, type ProjectIdentity } from "@runwield/projects";
-import { getHomeDir } from "@runwield/resources/home";
-import { adoptLegacyWorkflowMetricJournal } from "./metrics-journal.ts";
+import { join } from "node:path";
+import { projects, type ProjectId, type Project } from "@runwield/projects";
+import { personalGlobalRoot } from "@runwield/resources/personal";
 
-const METRICS_DIR_NAME = "workflow-metrics";
 const cwdHashCache = new Map<string, string>();
 
 export type MeasurementProject = {
@@ -25,72 +20,30 @@ export class MeasurementProjectUnavailableError extends Error {
     }
 }
 
-/**
- * One identity for the primary checkout, including symlink and worktree aliases.
- */
-function measurementProject(root: string, identity: ProjectIdentity): MeasurementProject {
-    const canonical = realpathSync(projects.primaryRoot(identity.checkoutRoot));
-    const projectId = identity.projectId;
-    const directory = metricsDirectory();
-    const project = { root: canonical, projectId, journalPath: join(directory, projectId, "metrics.jsonl") };
-    if (existsSync(project.journalPath) || !existsSync(directory)) return project;
-    try {
-        const spellings = new Set([
-            canonical,
-            resolve(projects.primaryRoot(root)),
-            ...projects.checkout.historicalRoots(identity),
-        ]);
-        const hashes = [...spellings].map((value) => createHash("sha256").update(value).digest("hex"));
-        for (const spelling of spellings) {
-            const label =
-                basename(spelling)
-                    .replace(/[^a-zA-Z0-9_-]/g, "_")
-                    .slice(0, 40) || "project";
-            const hash = createHash("sha256").update(spelling).digest("hex");
-            const hashed = join(directory, `${label}-${hash}`, "metrics.jsonl");
-            const shared = join(directory, projects.directory.sessionKey(spelling), "metrics.jsonl");
-            if (
-                (existsSync(hashed) || existsSync(join(dirname(hashed), "state.json")) || existsSync(shared)) &&
-                !projects.checkout.isOtherProjectRoot(identity, spelling)
-            ) {
-                adoptLegacyWorkflowMetricJournal(project.journalPath, hashed, hashes, hash, true);
-                adoptLegacyWorkflowMetricJournal(project.journalPath, shared, hashes, hash);
-            }
-        }
-    } catch {
-        throw new MeasurementProjectUnavailableError(project);
-    }
-    return project;
+function measurementProject(project: Project): MeasurementProject {
+    return {
+        root: project.root,
+        projectId: project.id,
+        journalPath: join(personalGlobalRoot(), "workflow-metrics", project.id, "metrics.jsonl"),
+    };
 }
 
-function metricsDirectory(): string {
-    return join(getHomeDir() || "~", RUNWIELD_DIR_NAME, METRICS_DIR_NAME);
-}
-
-/** Passive lookup may adopt existing history for an admitted Project. */
 export function inspectMeasurementProject(root: string, expectedId?: ProjectId): MeasurementProject | undefined {
-    const inspected = projects.checkout.inspect(root);
-    if (inspected.kind !== "existing" || (expectedId && inspected.identity.projectId !== expectedId)) return undefined;
-    return measurementProject(root, inspected.identity);
+    const project = projects.inspect(root);
+    if (!project || (expectedId && project.id !== expectedId)) return undefined;
+    return measurementProject(project);
 }
 
-/** Explicit measurement entry can wait for a concurrent first writer's admission. */
 export async function admitMeasurementProject(root: string): Promise<MeasurementProject> {
-    const inspected = inspectMeasurementProject(root);
-    if (inspected) return inspected;
-    const admitted = await projects.checkout.admit(root);
-    if (admitted.kind !== "existing") throw new ProjectIdentityEntryRequired(admitted);
-    return measurementProject(root, admitted.identity);
+    return measurementProject(await projects.open(root));
 }
 
-/** A recorder can capture the initial epoch before any writer admits the checkout. */
 export function getWorkflowMetricsCapturePath(root: string): string | undefined {
     return inspectMeasurementProject(root)?.journalPath;
 }
 
 export function getWorkflowMetricsFilePath(cwd: string): string {
-    return (inspectMeasurementProject(cwd) ?? measurementProject(cwd, projects.checkout.admitForStorage(cwd)))
-        .journalPath;
+    return measurementProject(projects.openSync(cwd)).journalPath;
 }
 
 export async function hashMetricCwd(value: string): Promise<string> {

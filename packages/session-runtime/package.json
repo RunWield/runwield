@@ -70,7 +70,6 @@
         "./persistence/host": "./persistence/host.ts",
         "./persistence/jsonl": "./persistence/session-jsonl.ts",
         "./persistence/testing": "./persistence/testing.ts",
-        "./plan-execution": "./plan-execution.ts",
         "./plan-review-recovery": "./plan-review-recovery.ts",
         "./saved-plan-review": "./saved-plan-review.ts",
         "./plan-review": "./plan-review.ts",

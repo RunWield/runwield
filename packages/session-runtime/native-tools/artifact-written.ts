@@ -1,4 +1,4 @@
-import { planSessionArtifacts } from "@runwield/plans/session-artifacts";
+import { readProjectArtifact } from "../read-session-artifact.ts";
 import { toolRegistry } from "@runwield/tools";
 
 import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
@@ -65,10 +65,13 @@ export function createArtifactWrittenTool(options: ArtifactWrittenOptions = {}) 
                 capability.assertLive();
                 const kind = params.kind;
                 const resolved =
-                    kind === "plan" || kind === "epic-artifact"
-                        ? await planSessionArtifacts.read(hostedSession.cwd, params.path, kind)
+                    kind === "plan" ||
+                    kind === "work-record" ||
+                    (kind === "epic-artifact" && params.path.startsWith("qa/"))
+                        ? await readProjectArtifact(hostedSession.cwd, params.path, kind)
                         : await resolveArtifact(hostedSession.cwd, params.path);
-                artifactWritten.assertKindPath(kind, resolved.relativePath);
+                if (kind !== "plan" && kind !== "work-record")
+                    artifactWritten.assertKindPath(kind, resolved.relativePath);
                 const title = artifactWritten.resolveTitle(resolved.relativePath, resolved.markdown, params.title);
                 const artifact = capability.registerArtifact({
                     kind,

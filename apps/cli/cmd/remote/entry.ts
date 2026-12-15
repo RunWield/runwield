@@ -70,16 +70,18 @@ export async function runRemoteProjectIdentity(): Promise<void> {
     )
         throw new Error("Invalid remote Project identity request.");
     const { getHomeDir } = await import("@runwield/resources/home");
-    const result = projects.checkout.inspect(input.cwd, {
-        context: {
-            executionAccountHome: getHomeDir(),
-            personalOwner: { kind: "managed-remote", identity: input.ownerIdentity },
-        },
-    });
-    if (result.kind === "fresh" || result.kind === "pending") {
-        console.log("null");
-        return;
-    }
-    if (result.kind !== "existing") throw new Error("Remote Project identity is unavailable.");
-    console.log(JSON.stringify(result.identity));
+    const project = projects.inspect(input.cwd);
+    console.log(
+        JSON.stringify(
+            project
+                ? {
+                      projectId: project.id,
+                      cwd: input.cwd,
+                      checkoutRoot: project.root,
+                      executionAccountHome: getHomeDir(),
+                      personalOwner: { kind: "managed-remote", identity: input.ownerIdentity },
+                  }
+                : null,
+        ),
+    );
 }

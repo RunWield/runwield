@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { lstat } from "node:fs/promises";
-import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
+
 import { currentRemoteDeliveryOwnsExecution, reconcileRemoteWorkflow } from "../workflow-context-recovery.ts";
 import { isRuntimeRootSessionManager } from "./support.ts";
 import { reasonForCandidate } from "../plan-session-lookup.ts";
@@ -113,7 +113,11 @@ export class RemoteSessionPersistence {
     }
 
     async create(session: HostedSession, name = ""): Promise<ManagedSessionMetadata> {
-        this.#admittedProjects.set(session, { cwd: session.cwd, contains: projects.checkout.bindPath(session.cwd) });
+        const project = await projects.open(session.cwd);
+        this.#admittedProjects.set(session, {
+            cwd: session.cwd,
+            contains: (path) => projects.inspect(path)?.id === project.id,
+        });
         const sessionId = crypto.randomUUID();
         const hydrated = await this.#hydrate(session, await this.control.create(sessionId, name));
         try {
@@ -196,7 +200,11 @@ export class RemoteSessionPersistence {
     }
 
     async resume(session: HostedSession, sessionId: string) {
-        this.#admittedProjects.set(session, { cwd: session.cwd, contains: projects.checkout.bindPath(session.cwd) });
+        const project = await projects.open(session.cwd);
+        this.#admittedProjects.set(session, {
+            cwd: session.cwd,
+            contains: (path) => projects.inspect(path)?.id === project.id,
+        });
         const hydrated = await this.#hydrate(session, await this.control.begin(sessionId));
         try {
             const entries = [hydrated.manager.getHeader()!, ...hydrated.manager.getEntries()];
@@ -206,7 +214,7 @@ export class RemoteSessionPersistence {
                 ...this.metadata(sessionId, entries, null, records.projectId),
                 remoteRecords: records,
             });
-            await withProjectRuntimeReadScope(() => restoreExecutionWorkflow(session, { persist: false }));
+            await restoreExecutionWorkflow(session, { persist: false });
             await this.control.checkpoint(hydrated.operation);
             session.dehydrateManagedSession();
             return (await this.synchronize(session, records)) || [];

@@ -1,9 +1,9 @@
-import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
+import { planTriage } from "@runwield/workflow/state";
+import { planActionEvidenceMismatch } from "@runwield/workflow/plan-actions";
 import { runSlicerAgent } from "@runwield/session-runtime/slicer";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
-import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import { compareWorkflowAttempts } from "@runwield/workflow/events";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -18,8 +18,7 @@ import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
 import { executePlan } from "./interactive-execution.ts";
 import { dispatchPostTriage } from "./interactive-routing.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { createGitPort } from "@runwield/project-runtime/git-port";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { projectGit } from "@runwield/projects";
 import {
     executionRoles,
     decidePostExecution,
@@ -53,9 +52,8 @@ import {
 } from "@runwield/workflow/completion-outbox";
 import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
-import { isValidationCheckpoint } from "@runwield/plans/controller-state";
 import {
     isPlanExecutionWorkflow,
     rearmQuickFixExecution,
@@ -65,6 +63,14 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 
+async function readPlan(cwd: string, id: string) {
+    const project = projects.inspect(cwd);
+    if (!project) throw new Error("The saved Project is unavailable.");
+    const plan = await openPlanStore(project).plans.get(id);
+    if (plan.archived) throw new Error("Restore the Plan before continuing.");
+    return plan;
+}
+const SAVED_APPROVAL_CHANGED = "The saved Plan changed. Review the current Plan before starting.";
 const { primary: primaryAgentIds } = agentRegistry.ids;
 const SAVED_EXECUTION_ORIGIN_REQUIRED =
     "The saved report cannot be matched to its original execution. Open the current Plan and prepare new execution evidence.";
@@ -99,11 +105,7 @@ function isMissingPrimaryPlanError(error: Error | string, planName: string): boo
 }
 
 function reportResumeErrorMessage(error: Error | string): string {
-    if (
-        error instanceof SavedExecutionOriginError ||
-        error instanceof WorkflowAttemptChangedError ||
-        error instanceof PlanAccessMismatchError
-    )
+    if (error instanceof SavedExecutionOriginError || error instanceof WorkflowAttemptChangedError)
         return SAVED_EXECUTION_ORIGIN_REQUIRED;
     const detail = error instanceof Error ? error.message : String(error);
     return `The saved report is pending. ${detail} Retry to verify the original attempt.`;
@@ -272,9 +274,8 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
         if (!taskCompletion && (resumeCommand || pausedReviewer)) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
             if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
-                const location = await checkoutPlanLocations.resolve(projectRoot, workflow.planName);
-                const plan = location.plan;
-                const checkpoint = plan?.attrs.validationCheckpoint;
+                const plan = await readPlan(projectRoot, workflow.triageMeta.planId ?? workflow.planName);
+                const checkpoint = workflow.triageMeta.validationCheckpoint;
                 const resumeReviewer =
                     pausedReviewer &&
                     checkpoint?.nextPhase === "semantic" &&
@@ -283,26 +284,24 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     (resumeCommand || resumeReviewer) &&
                     plan &&
                     checkpoint &&
-                    isValidationCheckpoint(checkpoint) &&
                     checkpoint.state === "paused" &&
                     (!checkpoint.repairGeneration || checkpoint.repairCompletedOperationId) &&
                     validationCheckpointCanResume(
                         checkpoint,
-                        plan.attrs.worktreeId || "in-place",
-                        plan.attrs.status,
-                        plan.attrs.validationPhase,
+                        workflow.worktreeId || "in-place",
+                        plan.state.status,
+                        workflow.triageMeta.validationPhase,
                     )
                 ) {
                     const validationResult = await runWorkflowValidationToStableBoundary({
                         hostedSession,
                         planName: workflow.planName,
-                        planContent: plan.markdown,
-                        triageMeta: plan.attrs,
+                        planContent: plan.body,
+                        triageMeta: planTriage(plan, workflow.triageMeta),
                         sessionManager,
                         finalAgentName: agentName,
-                        git: createGitPort(),
+                        git: projectGit,
                         localCI: sessionMechanicalValidation,
-                        workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                         supportsSemanticRepairHandoff: true,
                         ...(resumeReviewer
@@ -465,8 +464,11 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 signal.throwIfAborted();
             }
             const approval = planningDecision.payload.approval;
+            const observed = approval && (await loadPlanActionEvidence(projectRoot, approval.planId));
             const approvalEvidence =
-                approval && (await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, approval));
+                approval && observed?.kind === "success" && !planActionEvidenceMismatch(observed.evidence, approval)
+                    ? approval
+                    : undefined;
             if (approval && !approvalEvidence) {
                 emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
                 completeWorkflowTransition();
@@ -526,22 +528,9 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
             completeWorkflowTransition();
 
-            let planContent = "";
-            let validationTriageMeta = triageMeta;
-            try {
-                const validationRoot = executionResult.executionContext?.executionCwd || projectRoot;
-                const executionPlan = await checkoutPlanDocuments.open(validationRoot).load(planName);
-                planContent = executionPlan?.markdown || executionPlan?.body || "";
-                if (executionPlan?.attrs) {
-                    validationTriageMeta = { ...triageMeta, ...executionPlan.attrs };
-                }
-            } catch {
-                try {
-                    planContent = (await checkoutPlanDocuments.open(projectRoot).load(planName))?.markdown || "";
-                } catch {
-                    // The owner could not supply the Plan; do not substitute a checkout copy.
-                }
-            }
+            const executionPlan = await readPlan(projectRoot, triageMeta.planId ?? planName);
+            const planContent = executionPlan.body;
+            const validationTriageMeta = planTriage(executionPlan, triageMeta);
 
             const activeWorkflowAfterExecution = hostedSession.getActiveExecutionWorkflow();
             const executionCanceledBeforeStart = executionResult?.canceled && !activeWorkflowAfterExecution;
@@ -584,9 +573,8 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     sessionManager,
                     executionContext: executionResult.executionContext,
                     finalAgentName: agentName,
-                    git: createGitPort(),
+                    git: projectGit,
                     localCI: sessionMechanicalValidation,
-                    workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,
                 });
@@ -781,15 +769,12 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 let planContent = "";
                 let validationTriageMeta = workflow.triageMeta;
                 if (planned) {
-                    try {
-                        const executionPlan = await checkoutPlanDocuments.open(completionCwd).load(workflow.planName);
-                        planContent = executionPlan?.markdown || executionPlan?.body || "";
-                        if (executionPlan?.attrs) {
-                            validationTriageMeta = { ...workflow.triageMeta, ...executionPlan.attrs };
-                        }
-                    } catch {
-                        // Ignore
-                    }
+                    const executionPlan = await readPlan(
+                        completionCwd,
+                        workflow.triageMeta.planId ?? workflow.planName,
+                    );
+                    planContent = executionPlan.body;
+                    validationTriageMeta = planTriage(executionPlan, workflow.triageMeta);
                 }
 
                 const validationResult = await runWorkflowValidationToStableBoundary({
@@ -799,9 +784,8 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     triageMeta: validationTriageMeta,
                     sessionManager,
                     finalAgentName: agentName,
-                    git: createGitPort(),
+                    git: projectGit,
                     localCI: sessionMechanicalValidation,
-                    workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,
                     ...(acceptedCompletion.completionId ? { taskCompletionId: acceptedCompletion.completionId } : {}),

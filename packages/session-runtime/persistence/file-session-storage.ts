@@ -213,8 +213,6 @@ export function remoteSessionProjectMatches(
     return Boolean(
         binding &&
         remote.binding.projectId === binding.projectId &&
-        remote.binding.repositoryId === binding.repositoryId &&
-        remote.binding.checkoutId === binding.checkoutId &&
         remote.binding.personalOwnerIdentity === binding.personalOwnerIdentity &&
         remote.binding.executionAccountHome === binding.executionAccountHome,
     );

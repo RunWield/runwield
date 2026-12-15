@@ -3,7 +3,7 @@ import { connectAcpServer } from "@runwield/acp";
 import type { AgentConnection } from "@agentclientprotocol/sdk/unstable";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
-import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
+import { ProjectChoiceRequiredError } from "@runwield/projects";
 import { VERSION } from "@runwield/resources/version";
 import { startBrowserQuestionServer } from "../../session-interactions/browser-question.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
@@ -61,12 +61,8 @@ export function startRunWieldAcpServer(transport: AcpTransport, options: LocalAc
             },
             review: { startBrowserQuestionServer, requestLocalReviewInteraction },
             describeProjectRefusal(error) {
-                if (!(error instanceof ProjectRuntimeEntryRefusedError)) return undefined;
-                return {
-                    reason: error.reason,
-                    paths: error.paths,
-                    ...(error.securityAction ? { securityAction: { ...error.securityAction } } : {}),
-                };
+                if (!(error instanceof ProjectChoiceRequiredError)) return undefined;
+                return { reason: "project_choice_required", paths: error.candidates.map((project) => project.root) };
             },
         });
     } catch (error) {

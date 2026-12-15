@@ -1,4 +1,12 @@
-import type { ProjectIdentity } from "@runwield/projects";
+import { isProjectId } from "@runwield/projects";
+
+export interface RemoteProjectIdentity {
+    projectId: string;
+    cwd: string;
+    checkoutRoot: string;
+    executionAccountHome: string;
+    personalOwner: { kind: "managed-remote"; identity: string };
+}
 import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { fixedPythonCommand } from "./target.ts";
@@ -22,7 +30,7 @@ sys.exit(result.returncode)
 export async function resolveRemoteProjectIdentity(
     launch: RemoteProjectIdentityTarget,
     signal: AbortSignal,
-): Promise<ProjectIdentity | null> {
+): Promise<RemoteProjectIdentity | null> {
     const ownerIdentity = getHomeDir();
     const result = await captureForegroundProcess("ssh", {
         cwd: getCwd(),
@@ -36,14 +44,13 @@ export async function resolveRemoteProjectIdentity(
     });
     if (!result.success || result.stdout.byteLength > 16 * 1024)
         throw new Error("The remote identity probe did not return verified Project identity.");
-    const execution: ProjectIdentity | null = JSON.parse(
+    const execution: RemoteProjectIdentity | null = JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(result.stdout),
     );
     if (execution === null) return null;
-    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (
         !execution ||
-        ![execution.projectId, execution.repositoryId, execution.checkoutId].every((id) => uuid.test(id)) ||
+        !isProjectId(execution.projectId) ||
         execution.cwd !== launch.cwd ||
         execution.executionAccountHome !== launch.remoteHome ||
         !execution.checkoutRoot.startsWith("/") ||

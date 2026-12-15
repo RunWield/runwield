@@ -95,3 +95,5 @@ export class LaptopMemoryService {
         return { requestId: input.requestId, result };
     }
 }
+
+export const USE_PROJECT_MEMORY = "use-project-memory";

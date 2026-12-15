@@ -1,7 +1,10 @@
-import { SAVED_APPROVAL_CHANGED, checkoutPlanApproval } from "@runwield/plans/checkout-plan-review";
+import { planActionEvidenceMismatch } from "@runwield/workflow/plan-actions";
+import { planTriage } from "@runwield/workflow/state";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { runSlicerAgent } from "@runwield/session-runtime/slicer";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+
 /**
  * Workflow Orchestrator for Triage outcomes.
  *
@@ -31,7 +34,7 @@ import { agentRegistry } from "@runwield/agents";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
-import { probeGitRepository } from "@runwield/project-runtime/git-probe";
+import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { switchActiveAgent } from "./active-agent.ts";
 import { runRootTurn } from "@runwield/session-runtime/host/native-session";
 import { toolRegistry, type TriageOutcome, type TriageOutcomeInput } from "@runwield/tools";
@@ -59,12 +62,12 @@ import { runPlanningAgent } from "./interactive-planning.ts";
 import { runMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import type { LocalCIPort } from "@runwield/session-runtime/mechanical-validation";
-import { createGitPort } from "@runwield/project-runtime/git-port";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { projectGit } from "@runwield/projects";
+
 import { acknowledgeTaskCompletion, openTaskCompletionTurn } from "@runwield/workflow/completion-outbox";
 import { WorkflowStepCompleted } from "@runwield/workflow/events";
 import type { DeferredPlanExecution } from "@runwield/session-runtime/services";
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 const { normalizeOutcome: normalizeTriageOutcome } = toolRegistry.get("triage_report");
 const { sanitize: sanitizeSessionName } = toolRegistry.get("set_session_name");
@@ -315,9 +318,9 @@ export async function dispatchPostTriage({
         const engineerDisplay = agentRegistry.displayName(route.agentName, projectRoot);
         const manualQaName = normalizedTriage.sessionName || "quick-fix";
         const initialManualQaContext = buildQuickFixManualQaContext(decoratedRequest);
-        const gitProbe = await probeGitRepository(projectRoot);
+        const gitAvailable = await isGitCheckout(projectRoot);
         if (
-            !gitProbe.ok &&
+            !gitAvailable &&
             !workflowExecutionPreferences.hasNonGitConsent(projectRoot, "quickFix") &&
             !(await confirmNonGitQuickFixExecution(hostedSession, projectRoot))
         ) {
@@ -330,7 +333,7 @@ export async function dispatchPostTriage({
                 category: "execution",
                 event: "quick_fix_non_git_canceled",
                 agentName: route.agentName,
-                details: { gitState: gitProbe.state },
+                details: { gitState: "unavailable" },
             });
             return;
         }
@@ -487,14 +490,22 @@ export async function dispatchPostTriage({
         }
 
         const planName = String(decision.payload.planName);
-        const decisionTriageMeta = normalizeTriageOutcome(decision.payload.triageMeta) || normalizedTriage;
+        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta = {
+            ...normalizedTriage,
+            ...decision.payload.triageMeta,
+        };
         const approval = decision.payload.approval;
         const { reviewFeedback, reviewImages } = decision.payload;
+        const observed = approval && (await loadPlanActionEvidence(projectRoot, approval.planId));
         const approvalEvidence =
-            approval && (await checkoutPlanApproval.readExecutionEvidence(projectRoot, planName, approval));
+            approval && observed?.kind === "success" && !planActionEvidenceMismatch(observed.evidence, approval)
+                ? approval
+                : undefined;
         checkCanceled();
         if (approval && !approvalEvidence) {
-            emitSystemStatus(hostedSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
+            emitSystemStatus(hostedSession, "The saved Plan changed. Review the current Plan before starting.", {
+                header: "RunWield",
+            });
             await activateAgent(agentName);
             return;
         }
@@ -512,15 +523,17 @@ export async function dispatchPostTriage({
                     },
                 };
             }
-            const approvedPlan = await checkoutPlanDocuments.open(projectRoot).load(planName);
-            const evidence = await loadPlanActionEvidence(projectRoot, approvedPlan?.attrs.planId || "");
+            const approvedPlan = await openPlanStore(await projects.open(projectRoot)).plans.get(
+                decisionTriageMeta.planId ?? planName,
+            );
+            const evidence = await loadPlanActionEvidence(projectRoot, approvedPlan.id);
             checkCanceled();
             if (evidence.kind !== "success") throw new Error(evidence.message);
             return {
                 kind: "approved_execution",
                 executionToStart: {
                     planName,
-                    triageMeta: { ...decisionTriageMeta, ...approvedPlan?.attrs },
+                    triageMeta: planTriage(approvedPlan, decisionTriageMeta),
                     routerMessage: userRequest,
                     reviewFeedback,
                     reviewImages,
@@ -605,20 +618,22 @@ export async function dispatchPostTriage({
         }
         if (executionDecision.kind === "run_validation") {
             const validationRoot = executionResult.executionContext?.executionCwd || projectRoot;
-            const plan = await checkoutPlanDocuments.open(validationRoot).load(planName);
-            const validationTriageMeta = plan?.attrs ? { ...decisionTriageMeta, ...plan.attrs } : decisionTriageMeta;
+            const plan = await openPlanStore(await projects.open(validationRoot)).plans.get(
+                decisionTriageMeta.planId ?? planName,
+            );
+            const validationTriageMeta = planTriage(plan, decisionTriageMeta);
             if (shouldRunWorkflowValidation(decisionTriageMeta)) {
                 const validationResult = await runWorkflowValidationToStableBoundary({
                     hostedSession,
                     planName,
-                    planContent: plan?.markdown || "",
+                    planContent: plan.body,
                     triageMeta: validationTriageMeta,
                     sessionManager,
                     finalAgentName: agentName,
                     executionContext: executionResult.executionContext,
-                    git: createGitPort(),
+                    git: projectGit,
                     localCI,
-                    workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
                     supportsSemanticRepairHandoff: true,
                 });

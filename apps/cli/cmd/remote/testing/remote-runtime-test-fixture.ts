@@ -23,7 +23,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { projects } from "@runwield/projects";
-import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
+import { USE_PROJECT_MEMORY } from "../memory-service.ts";
 import { writeWorkflowBinaryFixtures } from "../../../../../test-support/workflow-binary-fixtures.ts";
 import type { MemoryRequest } from "@runwield/session-runtime/remote/memory";
 import {

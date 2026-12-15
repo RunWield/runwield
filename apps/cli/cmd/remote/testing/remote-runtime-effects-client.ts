@@ -23,7 +23,7 @@ import { runPublicationPhase } from "@runwield/workflow/validation-publication";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import type { PhaseContext } from "@runwield/workflow/validation-types";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
-import { createGitPort } from "@runwield/project-runtime/git-port";
+import { projectGit } from "@runwield/projects";
 import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 import { withRetainedPlanReadFixture } from "../../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
@@ -146,7 +146,7 @@ async function runScenario() {
                                 planName: "effect-gate",
                                 planContent: plan.markdown,
                                 triageMeta: plan.attrs,
-                                git: createGitPort(),
+                                git: projectGit,
                                 localCI: {
                                     run: () => {
                                         ciStarted++;

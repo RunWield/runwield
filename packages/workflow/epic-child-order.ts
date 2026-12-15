@@ -1,8 +1,8 @@
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { TriageMeta } from "./state.ts";
 
 interface OrderedChild {
     name: string;
-    attrs: Pick<PlanFrontMatter, "order">;
+    attrs: Pick<TriageMeta, "order">;
 }
 
 /** Ambiguous order stays readable, but must never select an automatic next child by filename. */

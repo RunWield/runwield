@@ -87,8 +87,6 @@ export interface RegisterSessionArtifactOptions {
 
 export interface RemoteSessionProjectBinding {
     projectId: string;
-    repositoryId: string;
-    checkoutId: string;
     personalOwnerIdentity: string;
     executionAccountHome: string;
 }

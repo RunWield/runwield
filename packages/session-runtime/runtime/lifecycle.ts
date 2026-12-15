@@ -16,7 +16,7 @@ import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 import type { CreateSessionOptions } from "./types.ts";
 
-import { enterGitProjectRuntime, isRuntimeRootSessionManager } from "./support.ts";
+import { isRuntimeRootSessionManager } from "./support.ts";
 
 import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
@@ -212,7 +212,6 @@ export class RuntimeLifecycle {
     async prepareDeferredManagedCreation(hostedSession: import("../host.ts").HostedSession) {
         const pendingProject = this.pendingManagedCreationProjects.get(hostedSession.id);
         if (!pendingProject) return null;
-        await enterGitProjectRuntime(pendingProject.cwd);
         this.services.sessionStoreOwner.ensure();
         const managedProject = this.settings.ensureSessionProjectForCwd(pendingProject.cwd);
         if (!managedProject) throw new Error("Session Manager create is blocked: project_identity_unavailable");
@@ -259,7 +258,6 @@ export class RuntimeLifecycle {
         if (this.services.remotePersistence) {
             const pending = this.pendingManagedCreationProjects.get(hostedSession.id);
             if (!pending) return hostedSession.getManagedMetadata();
-            await enterGitProjectRuntime(hostedSession.cwd);
             const managed = await this.services.remotePersistence.create(hostedSession, pending.name);
             this.pendingManagedCreationProjects.delete(hostedSession.id);
             return managed;
@@ -396,7 +394,6 @@ export class RuntimeLifecycle {
 
     private async createSessionShell(cwd: string, deferPersistence: boolean): Promise<CreatedSession> {
         const ownerCoordinationStore = this.services.sessionStore;
-        if (!deferPersistence) await enterGitProjectRuntime(cwd);
         if (!ownerCoordinationStore && !deferPersistence) {
             throw new Error("Session Manager access is blocked: session_store_unavailable");
         }

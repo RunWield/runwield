@@ -1,6 +1,6 @@
 export { toolRegistry } from "./registry.ts";
 export type { ExtensionToolName, ToolEntry, ToolName, ToolParameters, ToolRegistry } from "./registry.ts";
-export type { RoutingIntent, WorkKind } from "./routing.ts";
+export { normalizeWorkKind, type RoutingIntent, type WorkKind } from "./routing.ts";
 export type {
     TriageClassification,
     TriageComplexity,
@@ -64,3 +64,4 @@ export type {
     StoreMemoryRequest,
 } from "./memory.ts";
 export type { WebTextResult } from "./web-text.ts";
+export { WORK_KINDS, normalizeRoutingIntent } from "./routing.ts";
