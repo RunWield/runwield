@@ -1,9 +1,15 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
 
 export function normalizeServerUrl(value: string): string {
-    const url = new URL(value);
-    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-        throw new Error("Expected an HTTP or HTTPS Plan Server URL without credentials, query or fragment.");
+    const message = "Expected an HTTP or HTTPS Plan Server URL without credentials, query or fragment.";
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new Error(message);
+    }
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
+        throw new Error(message);
     }
     return url.href.replace(/\/+$/, "");
 }

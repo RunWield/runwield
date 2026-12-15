@@ -1,139 +1,37 @@
-/** Pull a shared Plan and launch its planning Agent. */
 import { CLI_BIN } from "@runwield/resources/cli-name";
-import { getCwd } from "@runwield/resources/home";
-import { parseArgs } from "../../args.ts";
-import { pullPlanForRevision } from "@runwield/plans/checkout-plan-sharing";
-import { redactCollaborationUrl } from "@runwield/plan-server";
-import type { OwnedPlanPullResult } from "@runwield/plans/checkout-plan-sharing";
-import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import {
-    buildPullRevisionRequest,
-    selectPullPlanningAgent,
-    summarizePullPlanningOutcome,
-} from "./collaboration-pull.ts";
+import { openPlanSharing } from "@runwield/plan-server";
+import { formatPullComments } from "./collaboration-pull.ts";
+import { openLocalProject, parseStoreArgs } from "./local-store.ts";
 
-interface PlansPullArgs {
-    target?: string;
-    projectSecrets: boolean;
-    to?: string;
-    help: boolean;
-}
+type PlansPullArgs = { help: true } | { help: false; target: string; to?: string };
 
-export interface RunPlansPullOptions {
-    sessionRuntime?: SessionRuntime;
-    sessionId?: string;
-}
-
-/** @param {string[]} argv */
 export function parsePlansPullArgs(argv: string[]): PlansPullArgs {
-    const parsed = parseArgs(argv, {
-        boolean: ["help", "project-secrets"],
-        string: ["to"],
-        alias: { h: "help" },
-    });
-    if (Object.hasOwn(parsed, "plan-server")) {
-        throw new Error(
-            "--plan-server is unavailable for `wld plans pull`. Pull uses the saved Plan Server or the server in the maintainer URL.",
-        );
-    }
-    const positionals = parsed._.map(String);
-    if (parsed.help) return { help: true, projectSecrets: Boolean(parsed["project-secrets"]) };
-    if (positionals.length === 0) throw new Error("Missing maintainer URL or Plan name/id for pull.");
-    if (positionals.length > 1) throw new Error(`Unexpected pull argument: ${positionals[1]}`);
-    return {
-        target: positionals[0],
-        projectSecrets: Boolean(parsed["project-secrets"]),
-        to: typeof parsed.to === "string" ? parsed.to : undefined,
-        help: false,
-    };
+    const parsed = parseStoreArgs(argv, { boolean: ["project-secrets"], string: ["to"] });
+    if (parsed.help) return { help: true };
+    const [target, extra] = parsed._.map(String);
+    if (!target) throw new Error("Missing maintainer URL or Plan name/id for pull.");
+    if (extra) throw new Error("Unexpected pull argument. Supply one Plan name, ID, or maintainer URL.");
+    return { target, to: typeof parsed.to === "string" ? parsed.to : undefined, help: false };
 }
 
-function printPullHelp() {
-    console.log(
-        `Usage: ${CLI_BIN} plans pull <maintainer-url-or-plan-name-or-id> [--project-secrets] [--to <plan-name>]
+export async function runPlansPullCommand(argv: string[]): Promise<void> {
+    const args = parsePlansPullArgs(argv);
+    if (args.help) {
+        console.log(`Usage: ${CLI_BIN} plans pull <maintainer-url-or-plan-name-or-id> [--to <plan-name>]
 
-Pulls a revision and encrypted review comments from the saved Plan Server or the server in a maintainer URL. Updates or creates a locked local Plan, then launches Planner or Architect with redacted review context.`,
-    );
-}
-
-async function launchPlanningAgent(pulled: OwnedPlanPullResult, options: RunPlansPullOptions) {
-    const agentName = selectPullPlanningAgent(pulled.attrs);
-    const initialRequest = buildPullRevisionRequest({
-        planName: pulled.planName,
-        planPath: pulled.planPath,
-        title: pulled.title,
-        attrs: pulled.attrs,
-        remote: {
-            serverUrl: redactCollaborationUrl(pulled.serverUrl),
-            spaceId: pulled.spaceId,
-            status: pulled.remoteStatus,
-            revision: pulled.revision,
-        },
-        action: pulled.action,
-        comments: pulled.comments,
-        unreadableCommentCount: pulled.unreadableCommentCount,
-    });
-    let sessionRuntime = options.sessionRuntime;
-    let sessionId = options.sessionId;
-    if (!sessionRuntime || !sessionId) {
-        const { startInteractiveSession } = await import("../../../tui/chat-session.ts");
-        await startInteractiveSession(null, {
-            browser: (await import("@runwield/resources/browser")).SYSTEM_BROWSER_PORT,
-            onSessionReady: (nextSessionId: string, nextRuntime: SessionRuntime) => {
-                sessionId = nextSessionId;
-                sessionRuntime = nextRuntime;
-            },
-        });
-    }
-    if (!sessionRuntime || !sessionId) {
-        throw new Error("plans pull requires an interactive session runtime to launch Planner/Architect.");
-    }
-    if (typeof sessionRuntime.switchAgent === "function") {
-        await sessionRuntime.switchAgent(sessionId, { agentName });
-    }
-    return await sessionRuntime.runPlanningAgent(sessionId, {
-        agentName,
-        initialRequest,
-        intent: "review",
-        triageMeta: pulled.attrs,
-        planName: pulled.planName,
-    });
-}
-
-export async function runPlansPullCommand(argv: string[], options: RunPlansPullOptions = {}): Promise<void> {
-    const parsed = parsePlansPullArgs(argv);
-    if (parsed.help) {
-        printPullHelp();
+Pulls the latest revision into the local Plan Store and displays decrypted review comments.
+Use a maintainer URL to open a Shared Space in this Project for the first time.`);
         return;
     }
-    const cwd = getCwd();
-    const pulled = await pullPlanForRevision({
-        target: parsed.target as string,
-        cwd,
-        projectSecrets: parsed.projectSecrets,
-        to: parsed.to,
-    });
-    const selectedAgent = selectPullPlanningAgent(pulled.attrs);
-    const outcome = await launchPlanningAgent(pulled, options);
+    const sharing = openPlanSharing(await openLocalProject());
+    const pulled = await sharing.pull(args.target, { name: args.to });
+    const { planName, revision, spaceId, action, remoteStatus, comments } = pulled;
     console.log(
-        `[RunWield] Pulled Shared Space ${pulled.spaceId} revision ${pulled.revision}; local Plan ${pulled.action}: ${pulled.planName}.`,
+        `[RunWield] Pulled Shared Space ${spaceId} revision ${revision}. Local Plan ${planName} was ${action}.`,
     );
-    if (pulled.secretImported) {
-        console.log("[RunWield] Imported maintainer secrets into the collaboration secret store.");
+    if (remoteStatus === "closed") console.log("[RunWield] The Shared Space is closed to new revisions.");
+    console.log(formatPullComments(comments));
+    if (action !== "unchanged" || comments.length > 0) {
+        console.log(`[RunWield] Review the Plan and feedback with ${CLI_BIN} plans read ${pulled.planId}.`);
     }
-    if (pulled.remoteStatus === "closed") {
-        console.log("[RunWield] Remote Shared Space is closed; pull is readable but future push may be blocked.");
-    }
-    if (pulled.expiresAt) {
-        console.log(
-            `[RunWield] Inactivity retention is enabled; this Shared Space currently expires at ${pulled.expiresAt}.`,
-        );
-    }
-    console.log(
-        `[RunWield] Decrypted ${
-            pulled.comments.length - pulled.unreadableCommentCount
-        } comments (${pulled.unreadableCommentCount} unreadable).`,
-    );
-    console.log(`[RunWield] Selected planning Agent: ${selectedAgent}.`);
-    console.log(`[RunWield] ${summarizePullPlanningOutcome(outcome, pulled.planName)}`);
 }

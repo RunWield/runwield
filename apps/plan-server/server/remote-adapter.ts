@@ -6,7 +6,7 @@ import {
     REVIEWER_SCOPE,
     SHARED_SPACE_GONE_CODE,
     timingSafeEqual,
-} from "@runwield/plan-server";
+} from "@runwield/plan-server/transport";
 import { openRemoteDatabase } from "./remote-db.ts";
 
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
@@ -19,7 +19,7 @@ import type {
     RevisionMetadata,
     EncryptedCommentRecord,
     CommentStateChangePayload,
-} from "@runwield/plan-server";
+} from "@runwield/plan-server/transport";
 import type { RemoteDatabase, OpenRemoteDatabaseOptions } from "./remote-db.ts";
 
 export interface RemoteRetentionPolicy {

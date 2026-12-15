@@ -16,7 +16,7 @@ export interface CollaborationUrlParts extends CollaborationUrlInput {
 
 export function buildCollaborationUrl(parts: CollaborationUrlInput): string {
     const serverUrl = normalizeServerUrl(parts.serverUrl);
-    const spaceId = encodeURIComponent(assertNonEmptyString(parts.spaceId, "spaceId"));
+    const spaceId = checkedSpaceId(parts.spaceId);
     const url = new URL(`${serverUrl}/p/${spaceId}`);
     const fragment = new URLSearchParams();
     fragment.set("key", assertNonEmptyString(parts.contentKey, "contentKey"));
@@ -27,9 +27,15 @@ export function buildCollaborationUrl(parts: CollaborationUrlInput): string {
 }
 
 export function parseCollaborationUrl(value: string): CollaborationUrlParts {
-    const url = new URL(value);
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new Error("Expected a valid collaboration URL.");
+    }
     const match = /^(.*)\/p\/([^/]+)\/?$/.exec(url.pathname);
     if (!match) throw new Error("Collaboration URL path must be /p/<space-id>");
+    if (url.search) throw new Error("Collaboration URL must have no query.");
     const fragment = new URLSearchParams(url.hash.startsWith("#") ? url.hash.slice(1) : url.hash);
     const contentKey = fragment.get("key");
     const bearerCapability = fragment.get("cap");
@@ -44,7 +50,7 @@ export function parseCollaborationUrl(value: string): CollaborationUrlParts {
     return {
         serverUrl,
         apiBaseUrl: serverUrl,
-        spaceId: decodeURIComponent(match[2]),
+        spaceId: checkedSpaceId(match[2]),
         contentKey,
         bearerCapability,
         role: assertCapabilityScope(role),
@@ -73,4 +79,9 @@ function normalizeApiPath(path: string): string {
         throw new Error("API path must stay within the Plan Server URL");
     }
     return normalizedPath;
+}
+
+function checkedSpaceId(value: string): string {
+    if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid Shared Space ID.");
+    return value;
 }

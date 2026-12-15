@@ -1,7 +1,7 @@
 import { CLI_BIN } from "@runwield/resources/cli-name";
 import { parseArgs } from "../../args.ts";
-import { redactCollaborationUrl } from "@runwield/plan-server";
-import { sharePlanForReview } from "@runwield/plans/checkout-plan-sharing";
+import { openPlanSharing } from "@runwield/plan-server";
+import { openLocalProject } from "./local-store.ts";
 
 type PlansShareArgs =
     | { help: true; projectSecrets: boolean }
@@ -41,12 +41,18 @@ export async function runPlansShareCommand(argv: string[]): Promise<void> {
         printShareHelp();
         return;
     }
-    const shared = await sharePlanForReview({
-        target: args.target,
-        planServer: args.planServer,
-        projectSecrets: args.projectSecrets,
-        allowExisting: false,
+    const project = await openLocalProject();
+    const shared = await openPlanSharing(project).share(args.target, args.planServer, async () => {
+        const { getCustomSetting, PLAN_SERVER_URL_SETTING_KEY } = await import("@runwield/pi-ai/settings");
+        const configured =
+            getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "project", project.root) ??
+            getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "global", project.root);
+        return typeof configured === "string" && configured.trim() ? configured : undefined;
     });
+    if (shared.existing) {
+        console.log(`[RunWield] Plan ${shared.planName} is already shared as ${shared.spaceId}.`);
+        return;
+    }
     console.log(
         `[RunWield] Shared Plan ${shared.planName} as remote Shared Space ${shared.spaceId} (revision ${shared.revision}).`,
     );
@@ -61,10 +67,5 @@ export async function runPlansShareCommand(argv: string[]): Promise<void> {
     }
     console.log(
         "\nWarning: anyone with the maintainer URL can pull, push, close, or unshare this Shared Space. Store these URLs securely; RunWield will not print them again.",
-    );
-    console.log(
-        `[RunWield] Stored local secret material outside Plan front matter/settings. API/server URL: ${redactCollaborationUrl(
-            shared.serverUrl,
-        )}`,
     );
 }
