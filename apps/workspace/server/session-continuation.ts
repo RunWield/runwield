@@ -634,7 +634,7 @@ export class WorkspaceSessionContinuationService {
         this.closing = (async () => {
             // Accepted operations can wait for a model or a browser answer. Cancel
             // those waits before draining them, while their store is still open.
-            for (const session of this.runtime.listSessions()) this.runtime.cancelSession(session.id);
+            for (const session of this.runtime.listSessions()) this.runtime.cancelSession(session.id, "stop");
             while (this.backgroundOperations.size) await Promise.all(this.backgroundOperations);
             await Promise.all(this.closingRetainedSessions.values());
             await this.runtime.closeAllSessionsWhenIdle();
@@ -1364,7 +1364,7 @@ export class WorkspaceSessionContinuationService {
             return { ok: true };
         }
         if (!operation?.runtimeSessionId) throw new Error("No running turn to stop.");
-        return this.runtime.cancelSession(operation.runtimeSessionId);
+        return this.runtime.cancelSession(operation.runtimeSessionId, "stop");
     }
 
     async steerOperation(options: WorkspaceSteeringRequest) {
