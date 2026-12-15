@@ -21,6 +21,7 @@ import {
 function memory(): StorageAdapter {
     const documents = new Map<string, StoredDocument>();
     const writers = new Map<string, PlanWriter>();
+    const files = new Map<string, Uint8Array>();
     const previous = new Map<string, string>();
     const locks = new Map<string, Promise<void>>();
     return {
@@ -41,6 +42,14 @@ function memory(): StorageAdapter {
         async remove(entry) {
             documents.delete(entry.id);
             for (const child of documents.values()) if (child.parentId === entry.id) documents.delete(child.id);
+        },
+        async putAttachment(entry, digest, bytes) {
+            files.set(entry.id + "/" + digest, bytes.slice());
+        },
+        async readAttachment(entry, digest) {
+            const bytes = files.get(entry.id + "/" + digest);
+            if (!bytes) throw new Error("Missing attachment");
+            return bytes.slice();
         },
         async previousBody(id) {
             return previous.get(id);
@@ -82,6 +91,27 @@ for (const backend of ["filesystem", "memory"]) {
         const reopen = () => openPlanStore(project, adapter ? () => adapter : undefined);
         return { ...reopen(), project, reopen, adapter: adapter ?? filesystemStorage(project) };
     }
+    test(backend + " keeps binary attachments with a Plan through rename, archive and restore", async () => {
+        const { plans, reopen } = await open();
+        const a = await plans.write({ name: "first", body: "draft" });
+        const b = await plans.import(a);
+        expect(b.id).not.toBe(a.id);
+        const bytes = new Uint8Array([0, 1, 255, 123]);
+        const writer = await plans.lock(a.id, "editor");
+        await expect(plans.attach(a.id, bytes)).rejects.toThrow(PlanInUse);
+        const digest = await plans.attach(a.id, bytes, writer);
+        await plans.unlock(writer);
+        await plans.rename(a.id, "new");
+        await plans.archive(a.id);
+        const other = await plans.write({ name: a.id, body: "active" });
+        expect((await plans.get(a.id)).name).toBe("new");
+        expect(await reopen().plans.attachment(a.id, digest)).toEqual(bytes);
+        await expect(plans.attachment(other.id, digest)).rejects.toThrow();
+        await expect(plans.attachment(a.id, "../body.md")).rejects.toThrow();
+        await plans.restore(a.id);
+        expect(await plans.attachment(a.id, digest)).toEqual(bytes);
+    });
+
     test(
         backend + " writes both document kinds, retains stable links and keeps only the last review diff",
         async () => {
@@ -335,6 +365,7 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
 interface MovedProjectSnapshot {
     project: Project;
     draft: Plan;
+    bytes: number[];
     running: Plan;
     pending: Plan;
     record: WorkRecord;
@@ -370,6 +401,7 @@ for (const marker of [false, true]) {
         try {
             const { plans, workRecords } = openPlanStore(project);
             const draft = await plans.write({ name: "draft", body: "draft content" });
+            const digest = await plans.attach(draft.id, new Uint8Array([0, 254, 255]));
             async function start(name: string) {
                 const plan = await plans.write({ name, body: name });
                 await plans.approve(plan.id, approvalHash(plan.body));
@@ -418,6 +450,7 @@ for (const marker of [false, true]) {
                 const snapshot = {
                     project,
                     draft: await plans.get(draftId),
+                    bytes: Array.from(await plans.attachment(draftId,${JSON.stringify(digest)})),
                     running: await plans.get(runningId),
                     pending: await plans.get(pendingId),
                     record: await workRecords.get(recordId),
@@ -457,6 +490,7 @@ for (const marker of [false, true]) {
             expect(moved.entries.map(({ id }) => id).sort()).toEqual(
                 [draft.id, running.plan.id, pending.plan.id].sort(),
             );
+            expect(moved.bytes).toEqual([0, 254, 255]);
             expect(moved.draft).toMatchObject({ id: draft.id, body: draft.body });
             expect(moved.running.state).toEqual(running.plan.state);
             expect(moved.pending.state).toMatchObject({

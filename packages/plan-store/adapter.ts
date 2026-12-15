@@ -41,6 +41,8 @@ export interface StorageAdapter {
     read(entry: Entry): Promise<StoredDocument>;
     save(document: StoredDocument, previous?: Entry): Promise<void>;
     remove(entry: Entry): Promise<void>;
+    putAttachment(entry: Entry, digest: string, bytes: Uint8Array): Promise<void>;
+    readAttachment(entry: Entry, digest: string): Promise<Uint8Array>;
     previousBody(id: string): Promise<string | undefined>;
     setPreviousBody(id: string, body?: string): Promise<void>;
     writer(id: string): Promise<PlanWriter | undefined>;

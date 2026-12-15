@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { atomicWriteTextFile, openNativeFileLock, syncDirectory } from "@runwield/resources/fs";
+import { atomicWriteTextFile, openNativeFileLock, syncDirectory, writeTextAtomically } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
 import type { DocumentKind, Entry, Plan, PlanWriter, StorageAdapter, StoredDocument, WorkRecord } from "./adapter.ts";
 
@@ -256,6 +256,12 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
             } finally {
                 await rm(stage, { recursive: true, force: true });
             }
+        },
+        async putAttachment(entry, digest, bytes) {
+            writeTextAtomically(join(await directoryFor(entry), "attachments", checkedId(digest)), bytes);
+        },
+        async readAttachment(entry, digest) {
+            return readFile(join(await directoryFor(entry), "attachments", checkedId(digest)));
         },
         async remove(entry) {
             const directory = await directoryFor(entry);

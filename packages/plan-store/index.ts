@@ -84,8 +84,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     const allPlans = async () => [...(await list("plan")), ...(await list("plan", true))];
     async function find(ref: string, exact = false) {
         const entries = await list("plan");
-        if (entries.some((e) => e.id === ref || (!exact && e.name === ref))) return resolve(entries, ref, exact);
-        return resolve(await list("plan", true), ref, exact);
+        if (entries.some((e) => e.id === ref)) return resolve(entries, ref, true);
+        const archived = await list("plan", true);
+        if (exact || archived.some((e) => e.id === ref)) return resolve(archived, ref, true);
+        return resolve(entries.some((e) => e.name === ref) ? entries : archived, ref);
     }
     async function readPlan(entry: Entry) {
         const document = await storage.read(entry);
@@ -245,12 +247,26 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return apply(plan, event);
         });
     }
+    function attach(ref: string, bytes: Uint8Array, writer?: PlanWriter) {
+        const content = Uint8Array.from(bytes);
+        return mutate(ref, writer, async (plan) => {
+            const digest = createHash("sha256").update(content).digest("hex");
+            await storage.putAttachment(plan, digest, content);
+            return digest;
+        });
+    }
+    async function attachment(ref: string, digest: string) {
+        if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid attachment digest");
+        return storage.readAttachment(await find(ref), digest);
+    }
     const listings = (archived = false) => list("plan", archived);
     const plans = {
         list: listings,
         get,
         write,
-        import: (input: NewPlan) => write(input),
+        import: (input: NewPlan) => write({ ...input, id: undefined }),
+        attach,
+        attachment,
         lock,
         unlock,
         approve,
@@ -311,5 +327,11 @@ function records(storage: StorageAdapter) {
         }
         return matches;
     }
-    return { list, get, write, search, import: (input: Omit<WriteWorkRecord, "id">) => write(input) };
+    return {
+        list,
+        get,
+        write,
+        search,
+        import: (input: Omit<WriteWorkRecord, "id">) => write({ ...input, id: undefined }),
+    };
 }
