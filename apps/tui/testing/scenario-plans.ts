@@ -52,6 +52,7 @@ export async function observeGoldenPlan(project: Project, plan: Plan) {
     const attrs: GoldenPlanMetadata = {
         ...planTriage(plan),
         status: plan.state.status,
+        executionMode: execution?.mode,
         parentPlan: plan.parentId,
         worktreeId: worktreePath && basename(worktreePath),
         worktreePath,
@@ -147,6 +148,7 @@ export async function seedGoldenPlan(root: string, name: string, text: string) {
     const parent = parentName ? await plans.get(parentName) : undefined;
     const initialSettings: Plan["initialSettings"] = {};
     for (const key of [
+        "classification",
         "summary",
         "routingIntent",
         "order",

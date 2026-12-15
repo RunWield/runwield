@@ -20,7 +20,11 @@ type ReviewerResponse = Extract<ValidationHostResume, { kind: "reviewer" }>;
 function requiredCoverage(request: ReviewerRequest) {
     const scope = request.requiredScope;
     const diff = scope === "full" ? request.fullDiff : request.repairDiff;
-    return requiredReviewDiffFiles(diff).map(({ path, byteLength }) => ({ scope, path, byteLength }));
+    return requiredReviewDiffFiles(diff).map(({ path, byteLength }) => ({
+        scope,
+        path,
+        byteLength,
+    }));
 }
 
 export function validateReviewerResponse(request: ReviewerRequest, response: ReviewerResponse, ledger: ReviewLedger) {
@@ -101,9 +105,14 @@ export async function runSemanticReviewer(
     }
 }
 
-export function reviewerPrompt(body: string, diff: string, ledger: ReviewLedger): string {
+export function reviewerPrompt(
+    body: string,
+    diff: string,
+    ledger: ReviewLedger,
+    scope: ReviewerRequest["requiredScope"] = "full",
+): string {
     return [
-        "Review the implementation against the approved Plan. Read the diff with review_diff and submit review_complete.",
+        `Review the implementation against the approved Plan. Read the ${scope} diff with review_diff and submit review_complete.`,
         "Check fixes for any open findings. Use blocking findings only for unmet requirements.",
         renderOpenItems(ledger),
         "## Approved Plan",

@@ -99,9 +99,13 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
         executionContext: args.executionContext,
         git: args.git,
         localCI: {
-            run: ({ cwd }) => {
+            run: (options) => {
                 session.assertLive();
-                return args.localCI.run({ hostedSession: args.hostedSession, cwd, settingsPolicy: "exact-project" });
+                return args.localCI.run({
+                    ...options,
+                    hostedSession: args.hostedSession,
+                    settingsPolicy: "exact-project",
+                });
             },
         },
         supportsSemanticRepairHandoff: args.supportsSemanticRepairHandoff,

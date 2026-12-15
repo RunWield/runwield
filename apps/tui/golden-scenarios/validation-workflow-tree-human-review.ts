@@ -1,10 +1,28 @@
 import { assertEquals } from "../../../test-support/assertions.ts";
 import type { GoldenScenarioResult } from "../testing/scenario-runner.ts";
+import type { ConsumedScriptedHumanReview } from "../testing/scripted-review-surface.ts";
 import { plannedChangeReviewRepairValidationScenario } from "./planned-change-workflow.ts";
 import { withValidationBranches } from "./validation-workflow-tree-shared.ts";
 
 function humanReviewSettings(codereview: "none" | "ask" | "always"): string {
     return `${JSON.stringify({ codereview, verification_command: "true" }, null, 4)}\n`;
+}
+
+const startReview = plannedChangeReviewRepairValidationScenario.actions.slice(0, 3);
+const finishReview = [
+    { type: "waitForPlanStatus", planName: "plan", statuses: ["verified"], timeoutMs: 90000 },
+    { type: "waitForIdle", timeoutMs: 60000 },
+] as const;
+
+function assertReviewRound(result: GoldenScenarioResult, revisionChange: number) {
+    const reviews = result.state.humanReviews as { consumed: ConsumedScriptedHumanReview[] } | undefined;
+    const consumed = reviews?.consumed ?? [];
+    assertEquals(consumed.length, 2);
+    assertEquals(consumed[0].request.url, consumed[1].request.url);
+    assertEquals(
+        Number(consumed[1].request.reviewRevision) - Number(consumed[0].request.reviewRevision),
+        revisionChange,
+    );
 }
 
 export const validationTreeHumanReviewNoneScenario = withValidationBranches(
@@ -17,9 +35,7 @@ export const validationTreeHumanReviewNoneScenario = withValidationBranches(
             },
         ],
         scriptedInteractions: [],
-        actions: plannedChangeReviewRepairValidationScenario.actions.filter(
-            (action: { type?: string }) => action.type !== "assertWorkflowDurability",
-        ),
+        actions: [...startReview, ...finishReview],
         assertions: [],
     },
     "validation-tree-human-review-none",
@@ -36,10 +52,10 @@ export const validationTreeHumanReviewAskSkipScenario = withValidationBranches(
                 text: humanReviewSettings("ask"),
             },
         ],
-        scriptedInteractions: [{ type: "select", promptIncludes: "code review before merge", value: "skip" }],
-        actions: plannedChangeReviewRepairValidationScenario.actions.filter(
-            (action: { type?: string }) => action.type !== "assertWorkflowDurability",
-        ),
+        scriptedInteractions: [
+            { type: "select", promptIncludes: "Review the changes before publishing?", value: "skip" },
+        ],
+        actions: [...startReview, ...finishReview],
         assertions: [],
     },
     "validation-tree-human-review-ask-skip",
@@ -56,11 +72,11 @@ export const validationTreeHumanReviewAskOpenApproveScenario = withValidationBra
                 text: humanReviewSettings("ask"),
             },
         ],
-        scriptedInteractions: [{ type: "select", promptIncludes: "code review before merge", value: "open" }],
+        scriptedInteractions: [
+            { type: "select", promptIncludes: "Review the changes before publishing?", value: "open" },
+        ],
         humanReviewDecisions: [{ approved: true, feedback: "Human approves the Golden implementation." }],
-        actions: plannedChangeReviewRepairValidationScenario.actions.filter(
-            (action: { type?: string }) => action.type !== "assertWorkflowDurability",
-        ),
+        actions: [...startReview, ...finishReview],
         assertions: [],
     },
     "validation-tree-human-review-ask-open-approve",
@@ -79,9 +95,7 @@ export const validationTreeHumanReviewAlwaysApproveScenario = withValidationBran
         ],
         humanReviewDecisions: [{ approved: true, feedback: "Human always-review approves the Golden implementation." }],
         scriptedInteractions: [],
-        actions: plannedChangeReviewRepairValidationScenario.actions.filter(
-            (action: { type?: string }) => action.type !== "assertWorkflowDurability",
-        ),
+        actions: [...startReview, ...finishReview],
         assertions: [],
     },
     "validation-tree-human-review-always-approve",
@@ -112,7 +126,7 @@ export const validationTreeHumanReviewNoAnswerRetryScenario = withValidationBran
             "Pick Retry to open it again",
         ],
         actions: [
-            ...plannedChangeReviewRepairValidationScenario.actions.slice(0, 3),
+            ...startReview,
             // Exercise actual terminal cancellation while the real HTTP review is live.
             { type: "waitForScreen", text: "Review Code:", timeoutMs: 240000 },
             { type: "escape" },
@@ -124,9 +138,7 @@ export const validationTreeHumanReviewNoAnswerRetryScenario = withValidationBran
             { type: "waitForScreen", text: "Pick Retry to open it again", timeoutMs: 240000 },
             { type: "type", text: "Retry" },
             { type: "enter" },
-            ...plannedChangeReviewRepairValidationScenario.actions
-                .slice(3)
-                .filter((action: { type?: string }) => action.type !== "assertWorkflowDurability"),
+            ...finishReview,
         ],
         assertions: [],
     },
@@ -145,15 +157,12 @@ export const validationTreeHumanReviewNoAnswerStopScenario = withValidationBranc
             },
         ],
         humanReviewDecisions: [{ canceled: true }],
-        script: plannedChangeReviewRepairValidationScenario.script.map((turn: { id?: string }) =>
-            turn.id === "engineer-post-repair-turn-before-re-review" ? { ...turn, optional: true } : turn,
-        ),
         scriptedInteractions: [{ type: "select", promptIncludes: "Pick Retry to open it again", value: "stop" }],
         actions: [
-            ...plannedChangeReviewRepairValidationScenario.actions.slice(0, 3),
+            ...startReview,
             { type: "waitForScreen", text: "Pick Retry to open it again", timeoutMs: 240000 },
-            { type: "sleep", ms: 500 },
-            { type: "captureProjectState", planNames: ["plan"] },
+            { type: "waitForIdle", timeoutMs: 60000 },
+            { type: "waitForPlanStatus", planName: "plan", statuses: ["reviewed"], timeoutMs: 5000 },
         ],
         assertions: [],
     },
@@ -167,12 +176,13 @@ export const validationTreeHumanReviewAskCloseScenario = withValidationBranches(
         ...validationTreeHumanReviewNoAnswerStopScenario,
         committedProjectFiles: [{ path: ".wld/settings.json", text: humanReviewSettings("ask") }],
         humanReviewDecisions: [],
-        scriptedInteractions: [{ type: "select", promptIncludes: "code review before merge", value: "close" }],
+        scriptedInteractions: [
+            { type: "select", promptIncludes: "Review the changes before publishing?", value: "close" },
+        ],
         actions: [
-            ...plannedChangeReviewRepairValidationScenario.actions.slice(0, 3),
+            ...startReview,
             { type: "waitForScreen", text: "Code Review is still pending", timeoutMs: 240000 },
             { type: "waitForIdle", timeoutMs: 60000 },
-            { type: "captureProjectState", planNames: ["plan"] },
         ],
         assertions: [],
     },
@@ -191,50 +201,48 @@ export const validationTreeHumanReviewFeedbackRepairApproveScenario = withValida
             },
         ],
         humanReviewDecisions: [
-            { approved: false, feedback: "Code review requests one more durable note." },
+            { conversationTurn: true, feedback: "Code review requests one more durable note." },
             { approved: true, feedback: "Human approves after feedback repair." },
         ],
-        script: plannedChangeReviewRepairValidationScenario.script
-            .filter(
-                (turn: { id?: string }) =>
-                    turn.id !== "engineer-post-repair-turn-before-re-review" &&
-                    turn.id !== "engineer-closes-after-delivery",
-            )
-            .concat([
-                {
-                    id: "engineer-repairs-human-review-feedback",
-                    agent: "engineer",
-                    phase: "engineer",
-                    ordinal: 5,
-                    requiredTools: ["write"],
-                    thinking: "Repair after Code Review feedback.",
-                    toolCalls: [
-                        {
-                            name: "write",
-                            arguments: { path: "golden-planned-change.txt", content: "golden-human-review-repaired" },
-                        },
-                    ],
-                },
-                {
-                    id: "engineer-completes-human-review-feedback-repair",
-                    agent: "engineer",
-                    phase: "engineer",
-                    ordinal: 6,
-                    requiredTools: ["task_completed"],
-                    thinking: "Report Code Review feedback repair complete.",
-                    toolCalls: [
-                        {
-                            name: "task_completed",
-                            arguments: { message: "- Repaired Code Review feedback." },
-                        },
-                    ],
-                },
-            ]),
+        script: plannedChangeReviewRepairValidationScenario.script.concat([
+            {
+                id: "engineer-repairs-human-review-feedback",
+                agent: "engineer",
+                phase: "engineer",
+                ordinal: 5,
+                requiredTools: ["write"],
+                thinking: "Repair after Code Review feedback.",
+                toolCalls: [
+                    {
+                        name: "write",
+                        arguments: { path: "golden-planned-change.txt", content: "golden-human-review-repaired" },
+                    },
+                ],
+            },
+            {
+                id: "engineer-completes-human-review-feedback-repair",
+                agent: "engineer",
+                phase: "engineer",
+                ordinal: 6,
+                requiredTools: ["task_completed"],
+                thinking: "Report Code Review feedback repair complete.",
+                toolCalls: [
+                    {
+                        name: "task_completed",
+                        arguments: { message: "- Repaired Code Review feedback." },
+                    },
+                ],
+            },
+        ]),
         scriptedInteractions: [],
-        actions: plannedChangeReviewRepairValidationScenario.actions.filter(
-            (action: { type?: string }) => action.type !== "assertWorkflowDurability",
-        ),
-        assertions: [],
+        actions: [...startReview, ...finishReview],
+        assertions: [
+            (result: GoldenScenarioResult) => {
+                assertReviewRound(result, 1);
+                assertEquals(result.events.filter((event) => event === "runtime:validation-ci:passed").length, 3);
+                assertEquals(result.events.filter((event) => event === "runtime:tool:start:review_complete").length, 2);
+            },
+        ],
     },
     "validation-tree-human-review-feedback-repair-approve",
     ["plan"],
@@ -260,13 +268,12 @@ export const validationTreeHumanReviewReplyApproveScenario = withValidationBranc
             },
         ],
         scriptedInteractions: [],
-        actions: plannedChangeReviewRepairValidationScenario.actions.filter(
-            (action: { type?: string }) => action.type !== "assertWorkflowDurability",
-        ),
+        actions: [...startReview, ...finishReview],
         assertions: [
             (result: GoldenScenarioResult) => {
                 assertEquals(result.actor.remaining, []);
                 assertEquals(result.events.filter((event) => event === "human-review:captured").length, 2);
+                assertReviewRound(result, 0);
                 // Initial validation and the existing AI-requested repair only: the chat adds no CI run.
                 assertEquals(result.events.filter((event) => event === "runtime:validation-ci:passed").length, 2);
                 assertEquals(result.events.filter((event) => event === "runtime:tool:start:task_completed").length, 2);

@@ -268,6 +268,7 @@ export interface GoldenSeedActiveWorktreeAction {
     planName?: string;
     registryStatus?: NonNullable<GoldenWorktreeObservation["status"]>;
     rememberedValidationPhase?: ValidationPhaseName;
+    rememberedSemanticRounds?: number;
     /** The remembered checkpoint waits for a CI repair whose process ended. */
     interruptedCiRepair?: boolean;
     status?: PlanStatus;
@@ -559,7 +560,10 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 
 import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 import { submitPlanForReview } from "@runwield/browser-review/plan-review";
-import { createScriptedReviewBrowser } from "../../../test-support/browser-review/scripted-review-browser.ts";
+import {
+    createScriptedReviewBrowser,
+    readReviewPagePayload,
+} from "../../../test-support/browser-review/scripted-review-browser.ts";
 import { createFauxMessageForTurn, GoldenPlanIdentity, GoldenScenarioActor } from "./scenario-actor.ts";
 import {
     createGoldenIsolatedEnvironment,
@@ -626,14 +630,11 @@ function createGoldenReviewBrowser(
         async open(url: string) {
             if (url.includes("/review/code")) {
                 if (!humanReviewSurface) throw new Error("Unexpected Code Review interaction.");
-                const response = humanReviewSurface.submit({ url });
+                const { reviewRevision } = await readReviewPagePayload(url);
+                const response = humanReviewSurface.submit({ url, reviewRevision });
                 if (response.manual) return false;
-                const pageUrl = new URL(url);
-                const statusResponse = await fetch(new URL(`/api/review/conversation${pageUrl.search}`, pageUrl));
-                if (!statusResponse.ok) throw new Error(`Code Review status failed: ${statusResponse.status}`);
-                const { reviewRevision } = await statusResponse.json();
                 const opened = await createScriptedReviewBrowser(
-                    response.conversationTurn ? "deny" : response.approved ? "decision" : "feedback",
+                    response.canceled || response.exit ? "exit" : response.conversationTurn ? "deny" : "feedback",
                     {
                         approved: response.approved,
                         conversationTurn: response.conversationTurn,
@@ -840,8 +841,8 @@ function inferGoldenPhase(agentName: string) {
 /** Classify lifecycle milestones without retaining the raw tool result or error text. */
 function completionMilestone(event: SessionRuntimeEvent) {
     if (event.type === "tool_end" && event.toolName === "review_complete" && !Array.isArray(event.details)) {
-        if (event.details?.outcome === "rejected" && event.details.reason === "incomplete_inspection")
-            return "review-incomplete-inspection";
+        if (event.details?.outcome === "rejected" && typeof event.details.reason === "string")
+            return `review-${event.details.reason.replaceAll("_", "-")}`;
         if (typeof event.details?.approved === "boolean") return "review-accepted";
         return "review-other";
     }
@@ -2267,8 +2268,12 @@ async function runComposedTuiScenarioInScope(
                         throw new Error("Expected delivery evidence content in golden-planned-change.txt.");
                     }
                     const retained = projectWorktreeRegistry.entries;
-                    assert(retained.length === 1 && retained[0].planId === plan.plan.id && retained[0].status === "completed",
-                        "Publication must retain only the completed Plan worktree.");
+                    assert(
+                        retained.length === 1 &&
+                            retained[0].planId === plan.plan.id &&
+                            retained[0].status === "completed",
+                        "Publication must retain only the completed Plan worktree.",
+                    );
                     events.push("workflow:durability:terminal-ready");
                     if (!editorUsable) events.push("workflow:durability:terminal-busy");
                     events.push(`workflow:durability:branch:${branch}`);
@@ -2339,9 +2344,14 @@ async function runComposedTuiScenarioInScope(
                     const { entries: registryEntries } = await observeGoldenWorktrees(getCwd());
                     const project = projects.inspect(getCwd());
                     assert(project, "The saved Project fixture is missing.");
-                    const staging = await Promise.all(localChildren.map(({ plan }) =>
-                        fsStat(join(project.path, "staging", plan.id)).then(() => plan.name, () => null),
-                    ));
+                    const staging = await Promise.all(
+                        localChildren.map(({ plan }) =>
+                            fsStat(join(project.path, "staging", plan.id)).then(
+                                () => plan.name,
+                                () => null,
+                            ),
+                        ),
+                    );
                     state.projectDurability = {
                         branch,
                         epicBranch,
@@ -2596,12 +2606,18 @@ async function runComposedTuiScenarioInScope(
                         const writer = await plans.lock(plan.id, "Golden Plan fixture");
                         try {
                             const steps = { mechanical: "ci", semantic: "review", delivery: "publish" } as const;
-                            const evidence = phase === "mechanical" ? undefined : await captureReviewCandidate(worktree.path, {
-                                baseRef: `refs/heads/${baseBranch}`,
-                                head: { kind: "worktree" },
-                            });
+                            const evidence =
+                                phase === "mechanical"
+                                    ? undefined
+                                    : await captureReviewCandidate(worktree.path, {
+                                          baseRef: `refs/heads/${baseBranch}`,
+                                          head: { kind: "worktree" },
+                                      });
                             if (phase === "delivery") {
-                                saved = await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                                saved = await plans.advance(writer, {
+                                    type: "validation",
+                                    outcome: { status: "passed" },
+                                });
                             }
                             const repair = typed.interruptedCiRepair
                                 ? {
@@ -2624,7 +2640,7 @@ async function runComposedTuiScenarioInScope(
                                 tree: evidence?.tree,
                                 head: evidence?.head,
                                 ancestor: evidence?.ancestor,
-                                rounds: typeof typed.attrs?.validationSemanticRounds === "number" ? typed.attrs.validationSemanticRounds : 0,
+                                rounds: typed.rememberedSemanticRounds ?? 0,
                                 repairs: repair ? 1 : 0,
                                 ledger: { items: [], sequence: 0 },
                                 repair,
@@ -2674,7 +2690,12 @@ async function runComposedTuiScenarioInScope(
                     const plans = await Promise.all(
                         (typed.planNames || []).map(async (name) => {
                             const observed = await goldenPlans(getCwd()).load(name);
-                            return { name, archived: observed?.plan.archived, attrs: observed?.attrs, controllerState: observed?.plan.state };
+                            return {
+                                name,
+                                archived: observed?.plan.archived,
+                                attrs: observed?.attrs,
+                                controllerState: observed?.plan.state,
+                            };
                         }),
                     );
                     const capturedProjectState = {
@@ -3031,9 +3052,15 @@ async function runComposedTuiScenarioInScope(
                     const deliveredPath = String(typed.deliveredPath || "");
                     const primaryPlan = await goldenPlans(getCwd()).load(planName);
                     const receipt = primaryPlan?.plan.state.publication;
-                    assert(receipt?.status === "published" && receipt.remote, "Expected a saved remote publication receipt.");
+                    assert(
+                        receipt?.status === "published" && receipt.remote,
+                        "Expected a saved remote publication receipt.",
+                    );
                     const remotePath = await runGoldenGit(["remote", "get-url", receipt.remote.name], getCwd());
-                    const remoteHead = await runGoldenGit(["--git-dir", remotePath, "rev-parse", receipt.remote.ref], getCwd());
+                    const remoteHead = await runGoldenGit(
+                        ["--git-dir", remotePath, "rev-parse", receipt.remote.ref],
+                        getCwd(),
+                    );
                     const remotePlan = await readGoldenPublishedPlan(getCwd(), planName, remotePath, remoteHead);
                     const remotePlanText = remotePlan.markdown;
                     const remoteTree = await runGoldenGit(
@@ -3051,10 +3078,12 @@ async function runComposedTuiScenarioInScope(
                     // absent pointer is not proof that the branch was deleted.
                     const project = projects.inspect(getCwd());
                     assert(project && primaryPlan, "The saved publication Plan is missing.");
-                    const branchExists = Boolean(await runGoldenGit(
-                        ["for-each-ref", "--format=%(refname)", `refs/heads/wld/${primaryPlan.plan.id}`],
-                        getCwd(),
-                    ));
+                    const branchExists = Boolean(
+                        await runGoldenGit(
+                            ["for-each-ref", "--format=%(refname)", `refs/heads/wld/${primaryPlan.plan.id}`],
+                            getCwd(),
+                        ),
+                    );
                     const { workRecords } = openPlanStore(project);
                     const workRecordIds = (await workRecords.list())
                         .filter(({ planIds }) => planIds.includes(primaryPlan.plan.id))
@@ -3171,7 +3200,7 @@ async function runComposedTuiScenarioInScope(
                     const startedAt = performance.now();
                     while (true) {
                         const active = await goldenPlans(getCwd()).list();
-                        if (!active.some(entry => entry.name === planName || entry.id === planName)) break;
+                        if (!active.some((entry) => entry.name === planName || entry.id === planName)) break;
                         if (performance.now() - startedAt > timeoutMs)
                             throw new Error(`Timed out waiting for Plan ${planName} to leave active storage.`);
                         await new Promise((resolve) => setTimeout(resolve, 20));

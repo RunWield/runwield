@@ -23,7 +23,16 @@ export interface ValidationPlanReference {
 }
 
 export type ValidationStep =
-    "ci" | "review" | "offer" | "human" | "repair" | "publication_repair" | "publish" | "record";
+    | "ci"
+    | "review"
+    | "semantic_limit"
+    | "semantic_follow_up"
+    | "offer"
+    | "human"
+    | "repair"
+    | "publication_repair"
+    | "publish"
+    | "record";
 
 export type ValidationRepairTrigger = "ci" | "review" | "human";
 
@@ -56,10 +65,15 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     lastRepairReport?: string;
     rounds: number;
     humanReviewRounds?: number;
+    reviewRepairTree?: string;
+    afterHumanRepair?: boolean;
     repairs: number;
     ledger: ReviewLedger;
     recordSections?: string;
-    response?: { digest: string; outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery"> };
+    response?: {
+        digest: string;
+        outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery">;
+    };
 }
 
 export async function readValidationPlan(ref: ValidationPlanReference): Promise<{ project: Project; plan: Plan }> {
@@ -151,7 +165,7 @@ export class ValidationAttempt {
         next.nextPhase =
             next.step === "ci" || next.step === "repair"
                 ? "mechanical"
-                : next.step === "review"
+                : next.step === "review" || next.step === "semantic_limit" || next.step === "semantic_follow_up"
                   ? "semantic"
                   : "delivery";
         next.expectedStatus = this.plan.state.status;

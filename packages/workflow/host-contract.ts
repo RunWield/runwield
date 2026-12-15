@@ -493,6 +493,7 @@ export type ValidationLocalCIResult =
 /** The checkout where validation runs the project's CI command. */
 export interface ValidationLocalCIOptions {
     cwd: string;
+    afterCommandSaved?(): Promise<void>;
 }
 
 /** Execute the CI command and report its outcome. */

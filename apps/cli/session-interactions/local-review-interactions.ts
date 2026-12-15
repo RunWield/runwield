@@ -69,6 +69,7 @@ export async function requestLocalReviewInteraction(request, signal, options = {
             planName: meta.planName,
             planTitle: meta.planTitle,
             diffText: meta.diffText,
+            readCodeReviewPatch: meta.readCodeReviewPatch,
             planContent: meta.planContent,
             planAttrs: meta.planAttrs,
             executionCwd: meta.executionCwd,

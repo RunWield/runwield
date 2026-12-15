@@ -135,7 +135,7 @@ function assertRealPlanReviewRevisionAndApproval(result: GoldenScenarioResult) {
         "Verify both review rounds.",
     );
     assertScreenIncludes(result, "Verified delivery on main.");
-    assertScreenIncludes(result, "Semantic review approved");
+    assertScreenIncludes(result, "Semantic review passed.");
     assertScreenIncludes(result, "Publishing the validated implementation.");
     assertEventIncludes(result, "workflow:durability:delivery-checked");
     assertEventIncludes(result, "workflow:durability:registry-clean");
@@ -816,13 +816,12 @@ export const plannedChangeCiRepairReentryScenario = {
     assertions: [
         assertsGoldenCoverage("recovery:ci-repair", (result) => {
             // CI really failed and the repair was really dispatched.
-            assertScreenIncludes(result, "Tests and CI failed");
-            // ...and then the loop went back and ran CI again, rather than moving on or
-            // starting the Plan over.
+            const failed = result.events.indexOf("runtime:validation-ci:failed");
+            const passed = result.events.indexOf("runtime:validation-ci:passed");
+            const approved = result.events.indexOf("runtime:completion:review-accepted");
+            assert(failed >= 0 && failed < passed && passed < approved, "Repair must rerun CI before semantic review.");
             assertScreenIncludes(result, "Running the Project validation command.");
-            // Semantic Review is only reachable once Mechanical Validation passes, so
-            // this is the proof that re-entry landed in the right place.
-            assertScreenIncludes(result, "Semantic review approved");
+            assertScreenIncludes(result, "Semantic review passed.");
             assertScreenIncludes(result, "Publishing the validated implementation.");
             const durability = result.state.workflowDurability as CapturedWorkflowDurability | undefined;
             assert(

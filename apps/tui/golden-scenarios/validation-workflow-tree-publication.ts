@@ -1,7 +1,6 @@
 import { assertEquals } from "../../../test-support/assertions.ts";
 import { ok as assert } from "node:assert/strict";
 
-import { PROJECT_MARKER_IGNORE } from "../testing/scenario-plans.ts";
 import { withValidationBranches } from "./validation-workflow-tree-shared.ts";
 
 type PublicationState = {
@@ -27,7 +26,9 @@ type PublicationState = {
             deliveredText?: string;
             registryEntries?: Array<{ status?: string }>;
             worktreeBranchExists?: boolean;
+            workRecordIds?: string[];
         };
+        beforeRetry?: string;
         pendingPublication?: {
             registryStatus?: string;
             executionPlanStatus?: string;
@@ -78,46 +79,49 @@ function assertPublishedWithoutPrimaryMutation(result: PublicationState, deliver
     assertEquals(published.primaryStatus, baseline.status);
     assertEquals(published.primaryFiles, baseline.files);
     assertEquals(published.remotePlanStatus, "verified");
-    assertEquals(published.remotePlanAttrs?.worktreeId, undefined);
+    assert(published.remotePlanAttrs?.worktreeId, "Expected the execution worktree to remain registered.");
     assert(published.remotePlanFields);
     assert(!published.remoteTree?.includes("docs/plans/"), "Publication leaves Plan files in the Plan Store.");
     assertEquals(published.deliveredText, deliveredText);
-    assert(String(published.remoteTree || "").includes("docs/work-records/"), "Expected a published Work Record.");
-    assertEquals(published.registryEntries, []);
-    assertEquals(published.worktreeBranchExists, false);
+    assertEquals(published.workRecordIds?.length, 1, "Expected one saved Work Record for this delivery.");
+    assertEquals(
+        published.registryEntries?.map(({ status }) => status),
+        ["completed"],
+    );
+    assertEquals(published.worktreeBranchExists, true);
     assert(published.remoteHead !== baseline.head, "Expected publication to advance only the upstream target.");
 }
 
 function isolatedPublicationScenario(
     name: string,
-    options: { advanceRemote?: boolean; repairConflict?: boolean; agentCommits?: boolean; resumeRepair?: boolean } = {},
+    options: {
+        advanceRemote?: boolean;
+        repairConflict?: boolean;
+        agentCommits?: boolean;
+        resumeRepair?: boolean;
+    } = {},
 ) {
     const deliveredPath = `${name}.txt`;
     const deliveredText = `delivered ${name}`;
     return withValidationBranches(
         {
-
-
             name: `${name}-base`,
             composedTui: true,
             initialAgentName: "guide",
             terminal: { columns: 100, rows: 30 },
             timeoutMs: options.resumeRepair ? 240000 : 120000,
             committedProjectFiles: [
-                { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
+                {
+                    path: ".wld/settings.json",
+                    text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n`,
+                },
                 { path: "user-work.txt", text: "committed user work\n" },
                 ...(options.repairConflict ? [{ path: deliveredPath, text: "original\n" }] : []),
-                { path: `docs/plans/${name}.md`, text: publicationPlan(name) },
             ],
-            initialProjectFiles: [],
+            initialPlans: [{ planName: name, text: publicationPlan(name) }],
             scriptedInteractions: [
-                { type: "select", promptIncludes: "Plan recovery", value: "validate" },
-                ...(options.resumeRepair
-                    ? [
-                          { type: "select", promptIncludes: "could not combine", value: "stop" },
-                          { type: "select", promptIncludes: "Plan recovery", value: "validate" },
-                      ]
-                    : []),
+                { type: "select", promptIncludes: "Work on", value: "validate" },
+                ...(options.resumeRepair ? [{ type: "select", promptIncludes: "Work on", value: "validate" }] : []),
             ],
             script: options.repairConflict
                 ? [
@@ -158,6 +162,31 @@ function isolatedPublicationScenario(
                                     },
                                 ],
                       },
+                      ...(options.resumeRepair
+                          ? [
+                                {
+                                    id: "resume-staged-publication-repair",
+                                    agent: "engineer",
+                                    phase: "engineer",
+                                    ordinal: 3,
+                                    requiredTools: ["bash", "task_completed"],
+                                    toolCalls: [
+                                        {
+                                            name: "bash",
+                                            arguments: {
+                                                command: `git rev-parse --verify MERGE_HEAD && git diff --cached --name-only | grep -Fx '${deliveredPath}'`,
+                                            },
+                                        },
+                                        {
+                                            name: "task_completed",
+                                            arguments: {
+                                                message: "Confirmed the staged resolution after restart.",
+                                            },
+                                        },
+                                    ],
+                                },
+                            ]
+                          : []),
                   ]
                 : [],
             actions: [
@@ -165,11 +194,23 @@ function isolatedPublicationScenario(
                     type: "seedActiveWorktree",
                     planName: name,
                     status: "reviewed",
-                    attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
+                    rememberedValidationPhase: "delivery",
+                    attrs: {
+                        humanReviewMode: "none",
+                        humanReviewDecision: "not_required",
+                    },
                     files: [{ path: deliveredPath, text: `${deliveredText}\n` }],
                 },
-                { type: "writeProjectFile", path: "user-work.txt", text: "unsaved user work\n" },
-                { type: "writeProjectFile", path: "untracked-user-note.txt", text: "leave me alone\n" },
+                {
+                    type: "writeProjectFile",
+                    path: "user-work.txt",
+                    text: "unsaved user work\n",
+                },
+                {
+                    type: "writeProjectFile",
+                    path: "untracked-user-note.txt",
+                    text: "leave me alone\n",
+                },
                 {
                     type: "capturePublicationBaseline",
                     paths: ["user-work.txt", "untracked-user-note.txt", `docs/plans/${name}.md`],
@@ -199,9 +240,12 @@ function isolatedPublicationScenario(
                 { type: "enter" },
                 ...(options.resumeRepair
                     ? [
-                          // A stable screen can precede /load-plan dispatch. Restart only after
-                          // the repair has run and the user has chosen to pause publication.
-                          { type: "waitForEvent", event: "runtime:tool:end:bash", timeoutMs: 90000 },
+                          // Restart after the Agent has staged the resolution and paused.
+                          {
+                              type: "waitForEvent",
+                              event: "runtime:tool:end:bash",
+                              timeoutMs: 90000,
+                          },
                           { type: "waitForIdle", timeoutMs: 90000 },
                           { type: "restartTui" },
                           { type: "type", text: `/load-plan ${name}` },
@@ -209,8 +253,18 @@ function isolatedPublicationScenario(
                           { type: "enter" },
                       ]
                     : []),
-                { type: "waitForRemotePlanStatus", planName: name, statuses: ["verified"], timeoutMs: 90000 },
-                { type: "waitForWorktreeRegistryStatus", planName: name, statuses: ["absent"], timeoutMs: 90000 },
+                {
+                    type: "waitForRemotePlanStatus",
+                    planName: name,
+                    statuses: ["verified"],
+                    timeoutMs: 90000,
+                },
+                {
+                    type: "waitForWorktreeRegistryStatus",
+                    planName: name,
+                    statuses: ["completed"],
+                    timeoutMs: 90000,
+                },
                 { type: "waitForIdle", timeoutMs: 90000 },
                 { type: "capturePublicationState", planName: name, deliveredPath },
             ],
@@ -220,7 +274,7 @@ function isolatedPublicationScenario(
                     if (options.resumeRepair) {
                         assertEquals(
                             result.state.scriptedInteractions?.map((entry) => entry.interaction?.value),
-                            ["validate", "stop", "validate"],
+                            ["validate", "validate"],
                             "Expected publication to pause after repair, then resume after restarting the TUI.",
                         );
                     }
@@ -247,7 +301,9 @@ function isolatedPublicationScenario(
 
 export const validationTreePublicationRepairCompletionScenario = isolatedPublicationScenario(
     "validation-tree-publication-repair-completion",
-    { repairConflict: true },
+    {
+        repairConflict: true,
+    },
 );
 
 export const validationTreePublicationCommittedRepairCompletionScenario = isolatedPublicationScenario(
@@ -264,8 +320,6 @@ const dirtyPublicationPlanName = "validation-tree-publication-dirty-checkout";
 
 export const validationTreePublicationDirtyCheckoutScenario = withValidationBranches(
     {
-
-
         name: `${dirtyPublicationPlanName}-base`,
         composedTui: true,
         initialAgentName: "guide",
@@ -274,40 +328,61 @@ export const validationTreePublicationDirtyCheckoutScenario = withValidationBran
         committedProjectFiles: [
             // The delivered-file assertion checks exact LF bytes; Plan checkout still uses native Git conversion.
             { path: ".gitattributes", text: "dirty-overlap.txt text eol=lf\n" },
-            { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
             {
-                path: `docs/plans/${dirtyPublicationPlanName}.md`,
-                text: publicationPlan(dirtyPublicationPlanName),
+                path: ".wld/settings.json",
+                text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n`,
             },
             { path: "dirty-overlap.txt", text: "committed baseline\n" },
         ],
-        initialProjectFiles: [],
-        scriptedInteractions: [
-            { type: "select", promptIncludes: "Plan recovery", value: "validate" },
+        initialPlans: [
             {
-                type: "select",
-                promptIncludes: "have not saved to git yet",
-                userFixesFirst: { path: "dirty-overlap.txt", text: "committed baseline\n" },
-                value: "retry",
+                planName: dirtyPublicationPlanName,
+                text: publicationPlan(dirtyPublicationPlanName),
             },
+        ],
+        scriptedInteractions: [
+            { type: "select", promptIncludes: "Work on", value: "validate" },
+            { type: "select", promptIncludes: "Work on", value: "validate" },
         ],
         actions: [
             {
                 type: "seedActiveWorktree",
                 planName: dirtyPublicationPlanName,
                 status: "reviewed",
-                attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
+                rememberedValidationPhase: "delivery",
+                attrs: {
+                    humanReviewMode: "none",
+                    humanReviewDecision: "not_required",
+                },
                 files: [{ path: "dirty-overlap.txt", text: "validated implementation\n" }],
             },
             { type: "removePlanRemote", planName: dirtyPublicationPlanName },
-            { type: "writeProjectFile", path: "dirty-overlap.txt", text: "my unsaved edit\n" },
+            {
+                type: "writeProjectFile",
+                path: "dirty-overlap.txt",
+                text: "my unsaved edit\n",
+            },
+            { type: "type", text: `/load-plan ${dirtyPublicationPlanName}` },
+            { type: "enter" },
+            { type: "enter" },
+            { type: "waitForScreen", text: "has local edits", timeoutMs: 90000 },
+            {
+                type: "captureProjectFileText",
+                path: "dirty-overlap.txt",
+                key: "beforeRetry",
+            },
+            {
+                type: "writeProjectFile",
+                path: "dirty-overlap.txt",
+                text: "committed baseline\n",
+            },
             { type: "type", text: `/load-plan ${dirtyPublicationPlanName}` },
             { type: "enter" },
             { type: "enter" },
             {
-                type: "waitForWorktreeRegistryStatus",
+                type: "waitForPlanStatus",
                 planName: dirtyPublicationPlanName,
-                statuses: ["absent"],
+                statuses: ["verified"],
                 timeoutMs: 90000,
             },
             { type: "waitForIdle", timeoutMs: 90000 },
@@ -321,9 +396,16 @@ export const validationTreePublicationDirtyCheckoutScenario = withValidationBran
             (result: PublicationState) => {
                 assertEquals(result.state.localPublication?.planStatus, "verified");
                 assertEquals(result.state.localPublication?.deliveredText, "validated implementation\n");
-                assertEquals(result.state.localPublication?.registryEntries, []);
+                assertEquals(
+                    result.state.localPublication?.registryEntries?.map(({ status }) => status),
+                    ["completed"],
+                );
                 const interactions = result.state.scriptedInteractions || [];
-                assertEquals(interactions[1]?.interaction?.value, "retry");
+                assertEquals(
+                    interactions.map(({ interaction }) => interaction?.value),
+                    ["validate", "validate"],
+                );
+                assertEquals(result.state.beforeRetry, "my unsaved edit\n");
             },
         ],
     },
@@ -345,31 +427,49 @@ const restoredPrimaryPlanName = "validation-tree-publication-primary-plan-restor
 
 export const validationTreePublicationPrimaryPlanRestoredScenario = withValidationBranches(
     {
-
-
         name: `${restoredPrimaryPlanName}-base`,
         composedTui: true,
         initialAgentName: "guide",
         terminal: { columns: 100, rows: 30 },
         timeoutMs: 150000,
         committedProjectFiles: [
-            { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
+            {
+                path: ".wld/settings.json",
+                text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n`,
+            },
             {
                 path: `docs/plans/${restoredPrimaryPlanName}.md`,
                 text: publicationPlan(restoredPrimaryPlanName),
             },
         ],
-        initialProjectFiles: [],
-        scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
+        initialPlans: [
+            {
+                planName: restoredPrimaryPlanName,
+                text: publicationPlan(restoredPrimaryPlanName),
+            },
+        ],
+        scriptedInteractions: [{ type: "select", promptIncludes: "Work on", value: "validate" }],
         actions: [
             {
                 type: "seedActiveWorktree",
                 planName: restoredPrimaryPlanName,
                 status: "reviewed",
-                attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
-                files: [{ path: "restored-primary-plan.txt", text: "safe implementation\n" }],
+                rememberedValidationPhase: "delivery",
+                attrs: {
+                    humanReviewMode: "none",
+                    humanReviewDecision: "not_required",
+                },
+                files: [
+                    {
+                        path: "restored-primary-plan.txt",
+                        text: "safe implementation\n",
+                    },
+                ],
             },
-            { type: "deleteProjectFile", path: `docs/plans/${restoredPrimaryPlanName}.md` },
+            {
+                type: "deleteProjectFile",
+                path: `docs/plans/${restoredPrimaryPlanName}.md`,
+            },
             {
                 type: "capturePublicationBaseline",
                 paths: [`docs/plans/${restoredPrimaryPlanName}.md`],
@@ -386,7 +486,7 @@ export const validationTreePublicationPrimaryPlanRestoredScenario = withValidati
             {
                 type: "waitForWorktreeRegistryStatus",
                 planName: restoredPrimaryPlanName,
-                statuses: ["absent"],
+                statuses: ["completed"],
                 timeoutMs: 90000,
             },
             { type: "waitForIdle", timeoutMs: 90000 },
@@ -410,8 +510,11 @@ export const validationTreePublicationPrimaryPlanRestoredScenario = withValidati
                 assertEquals(publication.primaryHead, baseline.head);
                 assertEquals(publication.remotePlanStatus, "verified");
                 assertEquals(publication.deliveredText, "safe implementation");
-                assertEquals(publication.registryEntries, []);
-                assertEquals(publication.worktreeBranchExists, false);
+                assertEquals(
+                    publication.registryEntries?.map(({ status }) => status),
+                    ["completed"],
+                );
+                assertEquals(publication.worktreeBranchExists, true);
             },
         ],
     },
@@ -424,8 +527,6 @@ const localPublicationPlanName = "validation-tree-publication-local-only";
 
 export const validationTreePublicationLocalOnlyScenario = withValidationBranches(
     {
-
-
         name: `${localPublicationPlanName}-base`,
         composedTui: true,
         initialAgentName: "guide",
@@ -434,29 +535,36 @@ export const validationTreePublicationLocalOnlyScenario = withValidationBranches
         committedProjectFiles: [
             // The delivered-file assertion checks exact LF bytes; Plan checkout still uses native Git conversion.
             { path: ".gitattributes", text: "local-publication.txt text eol=lf\n" },
-            { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
             {
-                path: `docs/plans/${localPublicationPlanName}.md`,
+                path: ".wld/settings.json",
+                text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n`,
+            },
+        ],
+        initialPlans: [
+            {
+                planName: localPublicationPlanName,
                 text: publicationPlan(localPublicationPlanName),
             },
         ],
-        initialProjectFiles: [],
-        scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
+        scriptedInteractions: [{ type: "select", promptIncludes: "Work on", value: "validate" }],
         actions: [
             {
                 type: "seedActiveWorktree",
                 planName: localPublicationPlanName,
                 status: "reviewed",
-                attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
+                rememberedValidationPhase: "delivery",
+                attrs: {
+                    humanReviewMode: "none",
+                    humanReviewDecision: "not_required",
+                },
                 files: [{ path: "local-publication.txt", text: "local-only delivery\n" }],
             },
             { type: "removePlanRemote", planName: localPublicationPlanName },
             {
                 type: "writeProjectFile",
-                path: ".gitignore",
-                text: PROJECT_MARKER_IGNORE,
+                path: "untracked-user-note.txt",
+                text: "preserve local note\n",
             },
-            { type: "writeProjectFile", path: "untracked-user-note.txt", text: "preserve local note\n" },
             {
                 type: "capturePublicationBaseline",
                 paths: [".gitignore", "untracked-user-note.txt", `docs/plans/${localPublicationPlanName}.md`],
@@ -467,7 +575,7 @@ export const validationTreePublicationLocalOnlyScenario = withValidationBranches
             {
                 type: "waitForWorktreeRegistryStatus",
                 planName: localPublicationPlanName,
-                statuses: ["absent"],
+                statuses: ["completed"],
                 timeoutMs: 90000,
             },
             { type: "waitForIdle", timeoutMs: 90000 },
@@ -487,10 +595,13 @@ export const validationTreePublicationLocalOnlyScenario = withValidationBranches
                 assertEquals(published.planStatus, "verified");
                 assertEquals(published.deliveredText, "local-only delivery\n");
                 assertEquals(published.files?.["untracked-user-note.txt"], "preserve local note\n");
-                assertEquals(published.registryEntries, []);
+                assertEquals(
+                    published.registryEntries?.map(({ status }) => status),
+                    ["completed"],
+                );
                 assert(
-                    `${result.scrollbackText || ""}\n${result.screenText || ""}`.includes("No remote is configured"),
-                    "Expected RunWield to explain the local publication fallback.",
+                    `${result.scrollbackText || ""}\n${result.screenText || ""}`.includes("Verified delivery on main."),
+                    "Expected RunWield to confirm the local delivery.",
                 );
             },
         ],
@@ -502,26 +613,27 @@ export const validationTreePublicationLocalOnlyScenario = withValidationBranches
 
 export const validationTreePublicationMissingTargetBranchScenario = withValidationBranches(
     {
-
-
         name: "validation-tree-publication-missing-target-branch-base",
         composedTui: true,
         initialAgentName: "guide",
         terminal: { columns: 100, rows: 30 },
         timeoutMs: 120000,
         committedProjectFiles: [
-            { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
-        ],
-        initialProjectFiles: [
             {
-                path: "docs/plans/publication-missing-target-branch.md",
+                path: ".wld/settings.json",
+                text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n`,
+            },
+        ],
+        initialPlans: [
+            {
+                planName: "publication-missing-target-branch",
                 text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Publication missing target branch\naffectedPaths: []\nstatus: ready_for_work\nplanId: publication-missing-target-branch-plan\n---\n# Publication missing target branch\n\nDraft content.\n",
             },
         ],
         scriptedInteractions: [
             {
                 type: "select",
-                promptIncludes: "Plan recovery (reviewed)",
+                promptIncludes: "Work on",
                 value: "validate",
             },
         ],
@@ -530,10 +642,17 @@ export const validationTreePublicationMissingTargetBranchScenario = withValidati
                 type: "seedActiveWorktree",
                 planName: "publication-missing-target-branch",
                 status: "reviewed",
-                attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
+                rememberedValidationPhase: "delivery",
+                attrs: {
+                    humanReviewMode: "none",
+                    humanReviewDecision: "not_required",
+                },
                 files: [{ path: "publication-missing-target-branch.txt", text: "done\n" }],
             },
-            { type: "deletePlanWorktreeBaseBranch", planName: "publication-missing-target-branch" },
+            {
+                type: "deletePlanWorktreeBaseBranch",
+                planName: "publication-missing-target-branch",
+            },
             { type: "type", text: "/load-plan publication-missing-target-branch" },
             { type: "enter" },
             { type: "enter" },
@@ -544,7 +663,10 @@ export const validationTreePublicationMissingTargetBranchScenario = withValidati
                 statuses: ["reviewed"],
                 timeoutMs: 30000,
             },
-            { type: "captureProjectState", planNames: ["publication-missing-target-branch"] },
+            {
+                type: "captureProjectState",
+                planNames: ["publication-missing-target-branch"],
+            },
         ],
         assertions: [],
     },

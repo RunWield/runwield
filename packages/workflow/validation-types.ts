@@ -26,6 +26,7 @@ export interface LiveValidationInteractionMetadata extends ValidationInteraction
     planTitle?: string;
     planAttrs?: TriageMeta;
     executionCwd?: string;
+    readCodeReviewPatch?(): Promise<string>;
     reviewConversation?: CodeReviewConversation;
     guidedReview?: ValidationGuidedReview;
     agentLabel?: string;
