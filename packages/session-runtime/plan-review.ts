@@ -280,8 +280,13 @@ export async function saveReviewDecision(
 ): Promise<Plan> {
     const [{ plan: primary }] = snapshot.documents;
     const latest = await capturePlanReview(plans, primary.id);
-    if (latest.documents.some(({ plan }) => !writers.has(plan.id))) {
-        throw new Error("The Sequence gained a child during review. Reopen the Sequence to review every child.");
+    // A child may have changed writers while the user was deciding. Check every lock
+    // before saving the first document. Each write checks its own lock again.
+    for (const { plan } of latest.documents) {
+        const writer = writers.get(plan.id);
+        if (!writer || writer.id !== plan.id)
+            throw new Error("The Sequence gained a child during review. Reopen the Sequence to review every child.");
+        await plans.checkWriter(writer);
     }
     if (
         latest.version.documentRevision !== snapshot.version.documentRevision ||
