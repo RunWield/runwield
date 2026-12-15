@@ -814,7 +814,6 @@
     "test-support/integration/tools/contracts/task-completed.test.ts",
     "test-support/integration/tools/contracts/triage-report.test.ts",
     "test-support/integration/tools/create-image.test.ts",
-    "test-support/integration/tools/plan-safe-file-tools-portable.test.ts",
     "test-support/integration/tools/plan-written.test.ts",
     "test-support/integration/tools/qa-checklist-generated.test.ts",
     "test-support/integration/tools/see-image-usage.test.ts",

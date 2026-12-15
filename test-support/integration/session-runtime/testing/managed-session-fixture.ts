@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
@@ -127,11 +128,11 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
     const home = options.home ?? createdHome ?? "";
     const projectRoot = options.projectRoot ?? join(home, "project");
     const dbPath = options.dbPath ?? join(home, ".wld", "owner-coordination.sqlite3");
-    const sessionBaseDir = join(home, ".wld", "sessions");
+    const sessionBaseDir = getRunWieldSessionsBaseDir();
     await fsMkdir(projectRoot, { recursive: true });
     const modelRequests: RecordedModelRequest[] = [];
     const store = openOwnerCoordinationStore({ dbPath, sessionBaseDir });
-    const project = store.projects.register({ root: projectRoot, now: () => "t0" });
+    const project = store.projects.register({ root: projectRoot });
     const sessionDir = sessionDirForProject(sessionBaseDir, store.ensureRuntimeProject({ root: projectRoot }));
     const piSessionId = "pi-managed-fixture";
     const transcriptPath = await writeManagedTranscript(

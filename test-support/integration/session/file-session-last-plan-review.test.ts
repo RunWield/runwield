@@ -1,4 +1,4 @@
-import { projects } from "@runwield/projects";
+import { sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 import { collectProcessOutput } from "../../subprocess-output.ts";
 import { runtimeSourceArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -8,7 +8,6 @@ import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
-    realpath as fsRealpath,
     rm as fsRm,
     stat as fsStat,
     writeFile as fsWriteFile,
@@ -24,7 +23,7 @@ test("the latest Plan review is readable from another store before the writer se
     const projectRoot = join(root, "project");
     const baseDir = join(root, "sessions");
     await fsMkdir(projectRoot);
-    const transcriptDir = join(baseDir, projects.directory.sessionKey(await fsRealpath(projectRoot)));
+    const transcriptDir = sessionDirForRoot(baseDir, projectRoot);
     await fsMkdir(transcriptDir, { recursive: true });
     const transcriptPath = join(transcriptDir, "2026-01-01T00-00-00-000Z_pi-session.jsonl");
     await fsWriteFile(
@@ -121,7 +120,7 @@ test("a Plan review reference survives a writer process crash before settlement"
     const baseDir = join(root, "sessions");
     const readyPath = join(root, "writer-ready.json");
     await fsMkdir(projectRoot);
-    const transcriptDir = join(baseDir, projects.directory.sessionKey(await fsRealpath(projectRoot)));
+    const transcriptDir = sessionDirForRoot(baseDir, projectRoot);
     await fsMkdir(transcriptDir, { recursive: true });
     const transcriptPath = join(transcriptDir, "2026-01-01T00-00-00-000Z_pi-session.jsonl");
     await fsWriteFile(

@@ -150,7 +150,7 @@ sessionPromptTest("assembleNativeSystemPrompt suppresses the Session naming remi
     }
 });
 
-sessionPromptTest("assembleNativeSystemPrompt includes Git branch and clean state for Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes the Git branch for a clean Project", async () => {
     const projectRoot = await promptGitFixture.checkout({ prefix: "runwield-prompt-git-clean-" });
     try {
         const { prompt } = await assembleNativeSystemPrompt({
@@ -167,13 +167,13 @@ sessionPromptTest("assembleNativeSystemPrompt includes Git branch and clean stat
             cwd: projectRoot,
         });
 
-        assertStringIncludes(prompt, "- Git Branch: main\n- Git Work tree: clean");
+        assertStringIncludes(prompt, "### Git\n\n## main");
     } finally {
         await fsRm(projectRoot, { recursive: true }).catch(() => {});
     }
 });
 
-sessionPromptTest("assembleNativeSystemPrompt includes Git branch and dirty state for Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes the active branch after a Git checkout", async () => {
     const projectRoot = await promptGitFixture.checkout({ prefix: "runwield-prompt-git-dirty-" });
     try {
         await fsWriteFile(join(projectRoot, "dirty.txt"), "changed\n");
@@ -193,7 +193,7 @@ sessionPromptTest("assembleNativeSystemPrompt includes Git branch and dirty stat
             cwd: projectRoot,
         });
 
-        assertStringIncludes(prompt, "- Git Branch: feature/git-prompt-state\n- Git Work tree: dirty");
+        assertStringIncludes(prompt, "### Git\n\n## feature/git-prompt-state");
     } finally {
         await fsRm(projectRoot, { recursive: true }).catch(() => {});
     }
@@ -423,11 +423,9 @@ sessionPromptTest("core memories stored from the checkout are injected into its 
     const pathSeparator = process.platform === "win32" ? ";" : ":";
     try {
         await git(projectRoot, ["worktree", "add", "-b", "memory-feature", worktree]);
-        const project = await projects.checkout.admit(projectRoot);
-        const linked = await projects.checkout.admit(worktree);
-        assert(project.kind === "existing" && linked.kind === "existing");
-        const { projectId } = project.identity;
-        assertEquals(linked.identity.projectId, projectId);
+        const { id: projectId } = await projects.open(projectRoot);
+        const linked = await projects.open(worktree);
+        assertEquals(linked.id, projectId);
         await fsMkdir(fakeBin);
         const executable = join(fakeBin, "mnemoteca");
         await fsWriteFile(

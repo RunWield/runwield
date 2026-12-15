@@ -7,7 +7,7 @@ import { chdir, cwd, env, execPath } from "node:process";
 import { test } from "node:test";
 
 import { getCwd, getHomeDir } from "@runwield/resources/home";
-import { getRunWieldRuntimeDir } from "@runwield/project-runtime/legacy-paths";
+import { projects } from "@runwield/projects";
 import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 test("portable HOME and cwd accessors observe changes after import", async () => {
@@ -22,7 +22,7 @@ test("portable HOME and cwd accessors observe changes after import", async () =>
             equal(getHomeDir(), home);
             notEqual(getHomeDir(), beforeHome);
             equal(getCwd(), work);
-            equal(getRunWieldRuntimeDir("/a/project").startsWith(env.WLD_TEST_SANDBOX_HOME + sep), true);
+            equal((await projects.open(work)).path.startsWith(home + sep), true);
         } finally {
             chdir(beforeCwd);
             if (beforeHome === undefined) delete env.HOME;

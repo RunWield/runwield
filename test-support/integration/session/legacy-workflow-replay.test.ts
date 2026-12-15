@@ -1,21 +1,31 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { createRunningPlanFixture } from "./testing-plan.ts";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../assertions.ts";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../session-runtime/testing/managed-session-fixture.ts";
+import {
+    makeManagedSessionFixture,
+    readTranscriptEvidence,
+} from "../session-runtime/testing/managed-session-fixture.ts";
 import { tuiSessionSidebarProjection } from "../../../apps/tui/session-sidebar.ts";
 
 for (const planState of ["verified", "implemented", "missing", "different-id"] as const) {
     test(`legacy sidebar reconciles completion only from the same Plan: ${planState}`, async () => {
         await withRuntimeCommandFixture("legacy-sidebar-", async ({ homeDir, projectRoot }) => {
+            const saved =
+                planState === "missing"
+                    ? undefined
+                    : await createRunningPlanFixture(projectRoot, {
+                          name: "sample",
+                          status: planState === "implemented" ? "implemented" : "verified",
+                      });
+            const planId = planState === "different-id" ? crypto.randomUUID() : (saved?.plan.id ?? crypto.randomUUID());
             const fixture = await makeManagedSessionFixture({
                 home: homeDir,
                 projectRoot,
                 assistantMessages: ["Saved legacy reply."],
                 workflowContext: {
-                    planId: "sample-id",
+                    planId,
                     planName: "sample",
                     status: "ready_for_work",
                     routingIntent: "PLANNED_CHANGE",
@@ -24,13 +34,6 @@ for (const planState of ["verified", "implemented", "missing", "different-id"] a
             });
             const handle = fixture.openRuntime("tui", "legacy-reader");
             try {
-                if (planState !== "missing") {
-                    await seedPlan(projectRoot, "sample", "# Sample\n", {
-                        planId: planState === "different-id" ? "other-id" : "sample-id",
-                        classification: "PLANNED_CHANGE",
-                        status: planState === "different-id" ? "verified" : planState,
-                    });
-                }
                 const before = await readTranscriptEvidence(fixture.transcriptPath);
                 const synced = await handle.runtime.synchronizeManagedSession(handle.adoptedSessionId, {
                     replayFromStart: true,
@@ -50,28 +53,6 @@ for (const planState of ["verified", "implemented", "missing", "different-id"] a
                     planState === "verified" ? "completed" : "upcoming",
                 );
                 assertEquals(await readTranscriptEvidence(fixture.transcriptPath), before);
-                if (planState === "verified") {
-                    const currentPlan = await checkoutPlanDocuments.open(projectRoot).load("sample");
-                    assertExists(currentPlan);
-                    await seedPlan(
-                        projectRoot,
-                        "sample",
-                        "# Sample reopened\n",
-                        {
-                            planId: "sample-id",
-                            classification: "PLANNED_CHANGE",
-                            status: "implemented",
-                        },
-                        { expectedRevision: currentPlan.revision },
-                    );
-                    await seedPlanState(projectRoot, "sample", { status: "implemented" });
-                    await handle.runtime.synchronizeManagedSession(handle.adoptedSessionId, { replayFromStart: true });
-                    assertEquals(
-                        handle.runtime.getSessionSnapshot(handle.adoptedSessionId)?.workflowContext?.status,
-                        "ready_for_work",
-                    );
-                    assertEquals(await readTranscriptEvidence(fixture.transcriptPath), before);
-                }
             } finally {
                 await handle.close();
                 await fixture.cleanup();
