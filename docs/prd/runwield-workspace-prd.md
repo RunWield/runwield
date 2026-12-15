@@ -824,49 +824,31 @@ missing evidence.
 **Scope and maturity:** Current. Search opt-out, research retrieval, full Session Transcript search, and history filters
 are deferred.
 
-**Requirement: Retrieve eligible knowledge with scope and confidence visible.** Workspace Search offers a quick-search
-dialog and a full results page across enabled registered Projects. Both use the same query, Project and type filters,
-ranking, pagination, and result identity. Results identify their Project and content type. Exact document or Session
-Names rank first, then title and heading matches, then body and first-message matches; recency breaks ties.
+**Requirement: Find documents across Projects.** [Workspace Search](../design-system.md#workspace-search)
+covers current Plans, PRDs, ADRs, approved Work Records, the design system, and domain-language documents
+in enabled, registered Projects. Quick search and the full results page keep the same query, filters, and result
+order. Users can filter by Project and content type. Each result shows both. Exact matches for document and
+Session names rank first.
 
-Searchable sources:
+**Requirement: Keep Session searches private.** Only the owner can find Sessions by name or by the first user
+message. Agents searching for planning knowledge receive documents only. Search and filtering leave source
+documents and Project settings unchanged.
 
-- current Plans;
-- PRDs and ADRs;
-- current approved Work Records;
-- `docs/design-system.md` and applicable domain-language documents;
-- Session Names and each Session's first user message, for owner navigation.
+**Requirement: Show current results.** Owners can refresh results to see recent edits. Search omits unavailable
+documents and opens the current version of each result. If a Project is unavailable, Workspace identifies the
+affected Project, marks results as incomplete, and keeps the other Projects searchable.
 
-Before showing or opening a result, Workspace checks the Project and the current source. One Project's indexing failure
-leaves other Projects' results and other Workspace views working. RunWield's own writes appear in search promptly, and
-external edits appear after a background scan. Search filters leave Project settings unchanged.
-
-**Requirement: Index knowledge without preparing its sources.** Search reads existing checked authority and follows
-[Core passive Plan inspection](runwield-core-prd.md#plan-authoring-and-external-adoption). It may update its own derived
-index and status, but not Plan or runtime sources. ID-less Plans stay out of durable-ID search without adoption.
-If Workspace cannot read the current Plan, search omits it and explains why. Other Projects keep their results.
-Each query reuses its catalog only within that query and checks current source eligibility before returning results.
-
-Work Record results show the summary, Project, source links, completion confidence, and notices, so the owner can tell
-RunWield verification from user attestation, closure without verification, and done-enough Epics. A completed PRD,
-old Plan, or Work Record is history; it is not proof that a current journey works. Record generation and confidence are
-owned by [Core Work records](runwield-core-prd.md#work-records).
+**Requirement: Show how work was verified.** [Work Record](runwield-core-prd.md#work-records) results include
+a summary, source links, and completion notices. Results distinguish RunWield verification, user attestation,
+closure without verification, and Epics marked done enough. Past results do not establish that a feature still
+works today.
 
 **Acceptance scenarios:**
 
-- Given two Projects with same-named artifacts, results keep their Project and type, and both search surfaces show the
-  same order.
-- When a source changes, disappears, leaves its registered root, or becomes ineligible, search and its links show the
-  current state before the next background scan.
-- Given a document added during indexing, search finds it when its requested refresh completes.
-- When one Project cannot be indexed, healthy results and the failed Project's status stay visible.
-- Given a Plan without an ID, search skips it, leaves its file as it is, and returns the Project's other results.
-- If a Plan becomes unavailable after indexing, search hides the stale result and shows the affected Project’s
-  status. Other Projects’ results remain available.
-- Given repeated indexing and searches, only the search service's derived index and status may change; Plan bytes,
-  runtime sources, ignore rules, writer-lock paths, refs, and worktrees stay unchanged.
-- When the owner opens a Work Record, the shared reader shows current content and returns to Search.
-- When an Agent retrieves planning knowledge, it receives durable artifacts; Session entry text stays owner-only.
+- Two Projects have Plans with the same name. The owner can tell them apart in quick search and sees them in
+  the same order on the full results page.
+- A phrase appears only in a Session’s first user message. The owner finds the Session by that phrase.
+  An Agent searching for the phrase receives no Session content.
 
 ### Device pairing and remote trust
 
