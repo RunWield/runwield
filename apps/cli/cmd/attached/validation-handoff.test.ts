@@ -6,10 +6,6 @@ import { join } from "node:path";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { type AttachedWorkflowView } from "@runwield/workflow/attached-operations";
-import { git } from "../../../../test-support/git-test-fixture.ts";
-import { seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-import { inspectSemantic } from "./delivery-test-fixture.ts";
 
 test("Attached validation hands CI repair to a fresh worker and accepts task_completed through Core", async () => {
     const fixture = await attachedValidationFixture();
@@ -46,13 +42,10 @@ test("direct review_diff receipts gate review; listing is not inspection and sta
             actionId: original,
             ...{ approved: true },
         });
-        assert(result.ok && result.workflow.nextAction.kind === "validation");
-        assert(result.workflow.nextAction.request.kind === "reviewer");
-        assertEquals(result.workflow.nextAction.request.identity.correctionCount, 1);
-        const stale = await fixture.call("review_diff", result.workflow, { actionId: original, command: "list" });
-        assert(!stale.ok);
-        assertEquals(stale.rejection.code, "action_superseded");
-        let workflow: AttachedWorkflowView = result.workflow;
+        assert(!result.ok);
+        assertEquals(result.rejection.code, "action_superseded");
+        assertStringIncludes(result.rejection.message, "Review is incomplete");
+        let workflow: AttachedWorkflowView = await fixture.status();
         for (let round = 0; round < 5 && workflow.nextAction.kind === "validation"; round++) {
             const action = workflow.nextAction;
             assert(action.request.kind === "reviewer");
@@ -77,7 +70,7 @@ test("direct review_diff receipts gate review; listing is not inspection and sta
             workflow = review.workflow;
         }
         assertEquals(workflow.nextAction.kind, "code_review");
-        assertEquals((await fixture.plan()).attrs.status, "reviewed");
+        assertEquals((await fixture.plan()).state.status, "implemented");
     } finally {
         await fixture.close();
     }
@@ -103,81 +96,6 @@ test("changed review candidates reject old host outcomes and start_validation re
         const recovered = await fixture.call("start_validation", await fixture.status());
         assert(recovered.ok && recovered.workflow.nextAction.kind === "validation");
         assert(recovered.workflow.nextAction.actionId !== old);
-    } finally {
-        await fixture.close();
-    }
-});
-
-test("Attached reviewer can inspect and complete against the edited delivery target", async () => {
-    const fixture = await attachedValidationFixture({ retained: true });
-    try {
-        await withRetainedPlanFixture(fixture.root, async () => {
-            await fsWriteFile(join(fixture.cwd, "marker"), "pass");
-            await git(fixture.cwd, ["branch", "release"]);
-            assertStringIncludes(await git(fixture.cwd, ["show", "release:implementation.ts"]), "value = 1;");
-            assertEquals(await git(fixture.cwd, ["show", "main:implementation.ts"]), "export const value = 0;");
-            await fsWriteFile(join(fixture.cwd, "implementation.ts"), "export const value = 9;\n");
-            const started = await fixture.call("start_validation", await fixture.status());
-            assert(started.ok && started.workflow.nextAction.kind === "validation", JSON.stringify(started));
-            const original = started.workflow.nextAction;
-            assert(original.request.kind === "reviewer");
-            assertStringIncludes(original.request.fullDiff, "-export const value = 0;");
-            const inspected = await inspectSemantic(fixture, started.workflow);
-            const before = await fixture.plan();
-            await seedPlanState(
-                fixture.cwd,
-                "p",
-                { deliveryBranch: "release" },
-                {},
-                {
-                    expectedRevision: before.revision,
-                    expectedControllerRevision: before.controllerRevision,
-                },
-            );
-
-            const staleRead = await fixture.call("review_diff", inspected.workflow, {
-                actionId: original.actionId,
-                command: "show",
-                path: "implementation.ts",
-            });
-            assert(!staleRead.ok, JSON.stringify(staleRead));
-            assertEquals(staleRead.workflow?.revision, inspected.workflow.revision);
-            const staleReport = await fixture.call("review_complete", inspected.workflow, {
-                actionId: original.actionId,
-                approved: true,
-            });
-            assert(!staleReport.ok, JSON.stringify(staleReport));
-            assertEquals(staleReport.workflow?.revision, inspected.workflow.revision);
-
-            const restarted = await fixture.call("start_validation", await fixture.status());
-            assert(restarted.ok && restarted.workflow.nextAction.kind === "validation", JSON.stringify(restarted));
-            const revised = restarted.workflow.nextAction;
-            assert(revised.request.kind === "reviewer");
-            assert(revised.actionId !== original.actionId);
-            assertStringIncludes(revised.request.fullDiff, "-export const value = 1;");
-            assertStringIncludes(revised.request.fullDiff, "+export const value = 9;");
-
-            let workflow = restarted.workflow;
-            for (const file of parseDiffFiles(revised.request.fullDiff)) {
-                const read = await fixture.call("review_diff", workflow, {
-                    actionId: revised.actionId,
-                    command: "show",
-                    scope: "full",
-                    path: file.path,
-                    maxBytes: 65536,
-                });
-                assert(read.ok && read.diff?.coverage, JSON.stringify(read));
-                if (file.path === "implementation.ts") assertStringIncludes(read.diff.text, "-export const value = 1;");
-                workflow = read.workflow;
-            }
-            const completed = await fixture.call("review_complete", workflow, {
-                actionId: revised.actionId,
-                approved: true,
-            });
-            assert(completed.ok && completed.workflow.nextAction.kind === "code_review", JSON.stringify(completed));
-            assertEquals((await fixture.plan()).attrs.status, "reviewed");
-            assertEquals(await fixture.ciCount(), 1);
-        });
     } finally {
         await fixture.close();
     }

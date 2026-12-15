@@ -1,6 +1,6 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { readFile as fsReadFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 
@@ -23,8 +23,6 @@ test("a saved pending checkpoint with committed approval/readiness recovers with
         await applyAttachedReviewDecision(root, workflow.workflowId, opened.basis, {
             approved: true,
             approvalAction: "run",
-            executionAgent: "engineer",
-            collaborationRecommendation: "autonomous",
         });
         const applied = await loadAttachedWorkflowRecord(location, workflow.workflowId);
         assert(applied.status === "found");
@@ -33,15 +31,16 @@ test("a saved pending checkpoint with committed approval/readiness recovers with
             (await writeAttachedWorkflowRecord(location, pending.record, applied.record.revision)).status,
             "written",
         );
-        const bytes = await fsReadFile(opened.basis.planPath, "utf8");
+        const { plans } = openPlanStore(await projects.open(root));
+        const plan = await plans.get(workflow.plan!.planId);
         const fresh = await spawnAttachedCli("status", root, { workflowId: workflow.workflowId });
         assert(fresh.result.ok);
         assertEquals(fresh.result.workflow.state, "plan_ready");
         const restored = await openAttachedReviewRound(root, workflow.workflowId);
         assert(restored.kind === "not_pending");
         assertEquals(restored.workflow.state, "plan_ready");
-        assertEquals(await fsReadFile(opened.basis.planPath, "utf8"), bytes);
-        assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status, "ready_for_work");
+        assertEquals(await plans.get(plan.id), plan);
+        assertEquals(plan.state.status, "ready_for_work");
         assertEquals(restored.workflow.review?.outcome, undefined, "Recovery must not invent a browser outcome.");
     });
 });

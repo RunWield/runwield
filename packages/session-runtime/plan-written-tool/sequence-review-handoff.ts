@@ -1,4 +1,4 @@
-import { openPlanStore, type Plan, type PlanStore } from "@runwield/plan-store";
+import { openPlanStore, planRevision, type Plan, type PlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
@@ -82,7 +82,12 @@ export async function recoverSequencePlanningOutcome(
         const payload = event.payload as PlanWrittenEventPayload;
         if (payload.outcome !== "approved_execute" || !payload.approval || !ids.has(payload.approval.planId)) continue;
         const current = await plans.review(payload.approval.planId);
-        if (current.plan.state.executionId || current.changed || current.hash !== payload.approval.revision) continue;
+        if (
+            current.plan.state.executionId ||
+            current.changed ||
+            planRevision(current.plan) !== payload.approval.revision
+        )
+            continue;
         queue.settle(event);
         return payload;
     }

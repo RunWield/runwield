@@ -60,6 +60,7 @@ interface StoredAttachedReviewRound extends AttachedReviewRound {
     approvalRevision?: string;
     approvalControllerEvidence?: string;
     approvalOperationId?: string;
+    sequenceApprovalRevision?: string;
 }
 
 /** A private reference to the displayed answer at its Plan owner. */
@@ -372,17 +373,22 @@ export function scrubAttachedChat(record: AttachedWorkflowRecord): AttachedWorkf
             clean.validation.request.interaction.type !== "code_review")
     )
         delete clean.validation.chat;
+    const retiredChatActions = new Set<string>();
+    for (const { result } of Object.values(clean.acceptedOperations)) {
+        const action = result.workflow?.nextAction;
+        if (
+            result.operation === "review_reply" &&
+            action?.kind === "plan" &&
+            action.actionId !== clean.pendingAction?.actionId
+        )
+            retiredChatActions.add(action.actionId);
+    }
     for (const [id, original] of Object.entries(clean.acceptedOperations)) {
         const receipt = { ...original };
         clean.acceptedOperations[id] = receipt;
         receipt.result = withoutAttachedChat(receipt.result);
         const action = receipt.result.workflow?.nextAction;
-        if (
-            receipt.result.operation === "review_reply" &&
-            action?.kind === "plan" &&
-            action.actionId !== clean.pendingAction?.actionId
-        )
-            delete action.note;
+        if (action?.kind === "plan" && retiredChatActions.has(action.actionId)) delete action.note;
     }
     return clean;
 }

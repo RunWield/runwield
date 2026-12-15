@@ -1,14 +1,13 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-
 import { test } from "node:test";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
     activateInput,
     EVIDENCE,
     pendingTriage,
     planWrittenInput,
+    preparePlanning,
     readRecordBytes,
     runOperation,
     triageReportInput,
@@ -168,16 +167,17 @@ for (const [origin, caller] of [
             equal(staleWrite.rejection.code, "revision_conflict");
             equal(await readRecordBytes(root, triage.workflowId), before);
 
-            await mkdir(join(root, "docs/plans"), { recursive: true });
-            await seedPlan(root, "dark-mode-toggle", "# Toggle\n\nAdd a toggle.\n", {
-                classification: "PLANNED_CHANGE",
-            });
-            const submitted = await runOperation("plan_written", root, {
-                ...planWrittenInput({
+            const prepared = await preparePlanning(
+                root,
+                {
                     workflowId: triage.workflowId,
                     actionId: status.workflow.nextAction.actionId,
                     expectedRevision: status.workflow.revision,
-                }),
+                },
+                callerEvidence,
+            );
+            const submitted = await runOperation("plan_written", root, {
+                ...planWrittenInput({ ...prepared, contextMarkdown: "# Toggle\n\nAdd a toggle." }),
                 evidence: callerEvidence,
             });
             assert(submitted.ok);
@@ -192,9 +192,7 @@ for (const [origin, caller] of [
             assert(opened.kind === "opened");
             await applyAttachedReviewDecision(root, triage.workflowId, opened.basis, {
                 approved: true,
-                approvalAction: "later",
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
+                approvalAction: "save",
             });
             const saved = await runOperation("status", root, {
                 workflowId: triage.workflowId,

@@ -1,4 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { openRegistry, projects, projectGit } from "@runwield/projects";
 import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -9,7 +10,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import {
     CLI_PATH,
     DENO_CONFIG_PATH,
@@ -143,13 +143,20 @@ test("fresh MCP status restores the same pending round and transport close stops
             assert(content.ok);
             assertEquals(content.instructions.role, "planner");
             assertEquals(content.context.feedback, "Use a selector.");
+            const prepared = await call(retrieval, "start_planning", {
+                operationId: "prepare-round-two",
+                workflowId: workflow.workflowId,
+                expectedRevision: status.workflow.revision,
+                payload: { actionId: status.workflow.nextAction.actionId },
+            });
+            assert(prepared.ok);
             const submitted = await call(
                 retrieval,
                 "plan_written",
                 planWrittenInput({
                     workflowId: workflow.workflowId,
                     actionId: status.workflow.nextAction.actionId,
-                    expectedRevision: status.workflow.revision,
+                    expectedRevision: prepared.workflow.revision,
                     operationId: "round-two",
                 }),
             );
@@ -170,6 +177,9 @@ for (const approvalAction of ["run", "later"] as const) {
         await withProject(async (root) => {
             const submitted = await submitReview(root);
             const { workflowId } = submitted;
+            const project = await projects.open(root);
+            const { plans } = openPlanStore(project);
+            const planId = submitted.plan!.planId;
             const crashMarker = join(root, ".fixture-bin", "review-crash");
             const browserHost = await connect(root, crashMarker);
             try {
@@ -201,7 +211,7 @@ for (const approvalAction of ["run", "later"] as const) {
             const interrupted = await loadAttachedWorkflowRecord(location, workflowId);
             assert(interrupted.status === "found" && interrupted.record.review?.status === "pending");
             assertEquals(interrupted.record.review.submission?.planId, submitted.plan?.planId);
-            assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status, "approved");
+            assertEquals((await plans.get(planId)).state.status, "ready_for_work");
             const beforeInspection = await readRecordBytes(root, workflowId);
 
             const restored = await connect(root);
@@ -211,21 +221,15 @@ for (const approvalAction of ["run", "later"] as const) {
                 assertEquals(inspected.workflow.state, "awaiting_review");
                 assertEquals(inspected.workflow.originHost, EVIDENCE.host);
                 assertEquals(await readRecordBytes(root, workflowId), beforeInspection);
-                assertEquals(
-                    (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
-                    "approved",
-                );
+                assertEquals((await plans.get(planId)).state.status, "ready_for_work");
 
                 const recovered = await call(restored, "status", { workflowId });
                 assert(recovered.ok, JSON.stringify(recovered));
                 assertEquals(recovered.workflow.plan?.planId, submitted.plan?.planId);
                 assertEquals(recovered.workflow.review?.outcome, "approved");
                 assertEquals(recovered.review, undefined);
-                assertEquals(
-                    (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
-                    "ready_for_work",
-                );
-                assertEquals(await listEntries(root), []);
+                assertEquals((await plans.get(planId)).state.status, "ready_for_work");
+                assertEquals(await openRegistry(project).get(planId), undefined);
 
                 const action = recovered.workflow.nextAction;
                 if (approvalAction === "later") {
@@ -234,7 +238,7 @@ for (const approvalAction of ["run", "later"] as const) {
                     const unchanged = await call(restored, "status", { workflowId });
                     assert(unchanged.ok);
                     assertEquals(unchanged.workflow, recovered.workflow);
-                    assertEquals(await listEntries(root), []);
+                    assertEquals(await openRegistry(project).get(planId), undefined);
                     return;
                 }
 
@@ -263,10 +267,7 @@ for (const approvalAction of ["run", "later"] as const) {
                 assertEquals(replayed.workflow.nextAction, handoff);
                 const issued = await loadAttachedWorkflowRecord(location, workflowId);
                 assert(issued.status === "found" && issued.record.execution?.worktreeId);
-                assertEquals(
-                    (await listEntries(root)).map(({ id }) => id),
-                    [issued.record.execution.worktreeId],
-                );
+                assertEquals((await projectGit.worktree(project, planId))?.id, issued.record.execution.worktreeId);
             } finally {
                 await restored.close();
             }

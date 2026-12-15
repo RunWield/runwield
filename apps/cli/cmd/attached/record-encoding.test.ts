@@ -82,7 +82,7 @@ test("record encoding refuses altered or missing request evidence and preserves 
         const path = join(directory, "record.json");
         await writeFile(path, JSON.stringify(encoded));
         deepStrictEqual(readAttachedRecord(path), loaded.record);
-        deepStrictEqual(readAttachedRecordHeader(path), { schemaVersion: 2, projectRoot: fixture.root });
+        deepStrictEqual(readAttachedRecordHeader(path), { schemaVersion: 2, projectRoot: loaded.record.projectRoot });
         const id = Object.keys(encoded.validationRequests)[0];
         const request = encoded.validationRequests[id];
         ok(request.kind === "reviewer");

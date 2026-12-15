@@ -532,6 +532,7 @@ function presentAttachedReview({
     approvalRevision: _approvalRevision,
     approvalControllerEvidence: _approvalControllerEvidence,
     approvalOperationId: _approvalOperationId,
+    sequenceApprovalRevision: _sequenceApprovalRevision,
     ...round
 }: NonNullable<AttachedWorkflowRecord["review"]>) {
     return round;
@@ -581,6 +582,8 @@ async function projectedViewOf(
             };
         }
     }
+    const execution = record.execution && structuredClone(record.execution);
+    if (execution) delete execution.writer;
     return {
         workflowId: record.workflowId,
         originHost: record.evidence.host,
@@ -592,7 +595,7 @@ async function projectedViewOf(
         plan: record.plan,
         ...(record.sequence && { sequence: { ...record.sequence, ...(nextChild && { nextChild }) } }),
         review: record.review ? presentAttachedReview(record.review) : null,
-        execution: record.execution && { ...record.execution, writer: undefined },
+        execution,
         pendingConsent: record.pendingConsent,
         closure: record.closure,
         recovery,
@@ -936,7 +939,8 @@ export async function startPlanning(envelope: StartPlanningEnvelope): Promise<At
             const checked = await checkWorkflowOperation("start_planning", envelope, current, "awaiting_planning");
             if (checked) return checked;
             try {
-                const selection = envelope.payload.existingPlan || current.plan;
+                const saved = current.plan && (await readAttachedPlan(location.projectRoot, current.plan));
+                const selection = envelope.payload.existingPlan || (saved ? planReference(saved) : current.plan);
                 if (current.plan && selection && current.plan.planId !== selection.planId) {
                     throw new Error("This workflow is already bound to a different Plan.");
                 }
@@ -993,8 +997,6 @@ async function submitPlanDocument(
             collaborationRecommendation !== "pair"
         )
             throw new Error("Choose autonomous or pair for collaborationRecommendation.");
-        if (expectedPlan && name !== expectedPlan.planName && name !== expectedPlan.planId)
-            throw new Error("Submit only the Plan bound to this workflow.");
         const body =
             contextMarkdown === undefined
                 ? undefined
@@ -1005,6 +1007,8 @@ async function submitPlanDocument(
         let plan: Plan;
         if (expectedPlan) {
             const current = await plans.get(expectedPlan.planId);
+            if (name !== current.name && name !== current.id)
+                throw new Error("Submit only the Plan bound to this workflow.");
             if (current.archived || current.type !== "change") throw new Error("The selected Plan cannot be edited.");
             plan =
                 body === undefined
@@ -1013,7 +1017,7 @@ async function submitPlanDocument(
                           plans,
                           current,
                           `Attached workflow ${workflowId}`,
-                          async () => false,
+                          () => Promise.resolve(false),
                           async (writer) => {
                               const saved = await plans.checkWriter(writer);
                               if (saved.body === body) return saved;
@@ -1248,7 +1252,13 @@ export async function startExecution(envelope: StartExecutionEnvelope): Promise<
                 if (current.sequence && source.admission === "resume" && !reserved)
                     throw new Error("The Sequence child has a different execution attempt.");
                 const reviewedHash = source.admission === "ready" ? runApproval?.approvalRevision : undefined;
-                if (reviewedHash && approvalHash(plan.body) !== reviewedHash) {
+                const sequenceChanged =
+                    current.sequence &&
+                    source.admission === "ready" &&
+                    (!runApproval?.sequenceApprovalRevision ||
+                        (await capturePlanReview(plans, current.sequence.parent.planId)).version.documentRevision !==
+                            runApproval.sequenceApprovalRevision);
+                if ((reviewedHash && approvalHash(plan.body) !== reviewedHash) || sequenceChanged) {
                     const next: AttachedWorkflowRecord = {
                         ...current,
                         review: {
@@ -1470,7 +1480,7 @@ async function prepareAttachedSequenceReview(root: string, parent: AttachedPlanR
     return prepared;
 }
 
-async function prepareAttachedReview(root: string, current: AttachedWorkflowRecord) {
+function prepareAttachedReview(root: string, current: AttachedWorkflowRecord) {
     if (!current.plan) return;
     return current.sequence
         ? prepareAttachedSequenceReview(root, current.sequence.parent)
@@ -1653,14 +1663,14 @@ async function applySavedReview(
         plans,
         primary,
         owner,
-        async () => false,
+        () => Promise.resolve(false),
         (writer) =>
             withSequenceWriters(
                 plans,
                 loaded.slice(1),
                 writer,
                 owner,
-                async () => false,
+                () => Promise.resolve(false),
                 async (writers) => {
                     const saved = await Promise.all(
                         documents.map(({ planId }) => plans.checkWriter(writers.get(planId)!)),
@@ -1711,6 +1721,15 @@ async function applySavedReview(
                                 plan = await plans.advance(locked, { type: "set_status", status: "ready_for_work" });
                             }
                         }
+                        if (
+                            outcome.kind === "feedback" &&
+                            plan.state.approvedHash &&
+                            document.beforeHash !== document.approvedHash &&
+                            document.beforeHash === document.afterHash &&
+                            plan.state.status !== "on_hold"
+                        ) {
+                            plan = await plans.decideDeviation(plan.id, document.afterHash, null, locked);
+                        }
                         settled.set(plan.id, plan);
                     }
                     const selected = submission.runPlanId && settled.get(submission.runPlanId);
@@ -1729,11 +1748,24 @@ async function applySavedReview(
                                       approvalControllerRevision: 0,
                                       approvalRevision: approvalHash(ready.body),
                                       approvalOperationId: submission.operationId,
+                                      sequenceApprovalRevision: (await capturePlanReview(plans, primary.id)).version
+                                          .documentRevision,
                                   },
                               }
                             : next;
                     }
-                    return settleAttachedReview(current, outcome, ready);
+                    const next = settleAttachedReview(current, outcome, ready);
+                    return outcome.kind === "feedback" && settled.get(primary.id)?.state.status === "on_hold"
+                        ? {
+                              ...next,
+                              state: "closed" as const,
+                              pendingAction: null,
+                              closure: {
+                                  reason: "plan_advanced_in_core" as const,
+                                  message: "The changed Plan is on hold.",
+                              },
+                          }
+                        : next;
                 },
             ),
     );
@@ -1855,9 +1887,12 @@ export async function applyAttachedReviewDecision(
                     );
             }
             const documents = prepared.snapshot.documents.map(({ plan, hash }) => {
-                const body =
+                const submitted =
                     decision.documents?.find(({ planId }) => planId === plan.id)?.plan ??
                     (plan.id === prepared.plan.id ? decision.plan : undefined);
+                const displayed =
+                    round.sequenceDocuments?.find(({ planId }) => planId === plan.id)?.plan ?? round.displayedMarkdown;
+                const body = submitted === displayed ? undefined : submitted;
                 return {
                     planId: plan.id,
                     beforeHash: hash,
@@ -2621,6 +2656,7 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
                 planRevision = bodyRevision(plan.body);
             } else if (envelope.content === "work_record_read") {
                 const record = await workRecords.get(envelope.recordId!);
+                if (record.id !== envelope.recordId) throw new Error("The Work Record ID was not found.");
                 if (accessMode === "current" && (record.archived || record.supersededBy))
                     throw new Error("This Work Record is no longer current.");
                 text = canonicalMarkdown = record.body;
@@ -2628,7 +2664,12 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
                 const records = await workRecords.search(envelope.query!, accessMode === "all");
                 text = JSON.stringify({
                     accessMode,
-                    records: records.map(({ id, name, planIds, createdAt }) => ({ id, name, planIds, createdAt })),
+                    records: records.map(({ id, name, planIds, createdAt }) => ({
+                        recordId: id,
+                        name,
+                        planIds,
+                        createdAt,
+                    })),
                     staleRecordIds: [],
                 });
             }
@@ -2683,7 +2724,7 @@ export async function readAttachedAction(envelope: AttachedActionReadEnvelope) {
             text =
                 envelope.content === "execution_report"
                     ? plan?.state.progress
-                    : plan && readValidationCheckpoint(plan)?.reviewState?.lastRepairReport;
+                    : plan && readValidationCheckpoint(plan)?.lastRepairReport;
         }
         if (typeof text !== "string") {
             return {
@@ -2919,13 +2960,16 @@ export async function runValidationOperation(
         }
     }
     const validationOptions = { signal: options.signal, recover: operation === "start_validation" };
-    if (resume?.kind === "reviewer") {
+    if (resume?.kind === "reviewer" || resume?.kind === "recorder") {
         try {
             await (await reopenAttachedAttempt(current)).preflightHostValidation(resume, validationOptions);
         } catch (error) {
             return await rejected(
                 operation,
-                rejection("action_superseded", error instanceof Error ? error.message : String(error)),
+                rejection(
+                    resume.kind === "recorder" ? "invalid_outcome" : "action_superseded",
+                    error instanceof Error ? error.message : String(error),
+                ),
                 current,
             );
         }

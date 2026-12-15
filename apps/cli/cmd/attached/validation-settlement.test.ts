@@ -15,7 +15,7 @@ import {
 } from "@runwield/workflow/attached-record-store";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { getLockHostname } from "@runwield/resources/locks";
-import { pruneEntry } from "@runwield/project-runtime/test-fixtures";
+import { toDelivery, inspectSemantic } from "./delivery-test-fixture.ts";
 import {
     type AttachedJsonObject,
     type AttachedWorkflowView,
@@ -25,16 +25,24 @@ import process from "node:process";
 
 for (const holderState of ["live", "unconfirmed", "dead", "settled"] as const) {
     test(`Core-advance status reconciliation respects a ${holderState} validation holder`, async () => {
-        const fixture = await attachedValidationFixture({ attrs: { status: "verified" } });
+        const fixture = await attachedValidationFixture({ attrs: { humanReviewMode: "none" } });
         try {
+            const delivery = await toDelivery(fixture);
+            assert(delivery.workflow.nextAction.kind === "recorder");
+            const recorded = await fixture.call("work_record_completed", delivery.workflow, {
+                actionId: delivery.workflow.nextAction.actionId,
+                title: "Value",
+                summary: "Delivered the new value.",
+            });
+            assert(recorded.ok);
             const location = locateAttachedWorkflows(fixture.root);
             const loaded = await loadAttachedWorkflowRecord(location, fixture.workflowId);
             assert(loaded.status === "found");
-            await pruneEntry(fixture.root, fixture.id);
             const token = crypto.randomUUID();
             const claim: AttachedWorkflowRecord = {
                 ...loaded.record,
                 state: "validating",
+                closure: null,
                 revision: loaded.record.revision + 1,
                 validation: {
                     coverage: [],
@@ -60,7 +68,7 @@ for (const holderState of ["live", "unconfirmed", "dead", "settled"] as const) {
                 assertEquals(saved.record, claim);
             } else {
                 assertEquals(status.state, "closed");
-                assertEquals(status.closure?.reason, "plan_advanced_in_core");
+                assertEquals(status.closure?.reason, "delivered");
                 assertEquals(saved.record.revision, claim.revision + 1);
             }
         } finally {
@@ -69,7 +77,7 @@ for (const holderState of ["live", "unconfirmed", "dead", "settled"] as const) {
     });
 }
 
-for (const outcome of ["correction", "repair", "reviewed"] as const) {
+for (const outcome of ["repair", "reviewed"] as const) {
     test(`a durable reviewer claim recovers after Core advanced to ${outcome} and replays the original receipt`, async () => {
         const fixture = await attachedValidationFixture();
         try {
@@ -79,7 +87,7 @@ for (const outcome of ["correction", "repair", "reviewed"] as const) {
             const action = started.workflow.nextAction;
             assert(action.request.kind === "reviewer");
             let workflow: AttachedWorkflowView = started.workflow;
-            if (outcome !== "correction") {
+            {
                 for (const file of parseDiffFiles(action.request.fullDiff)) {
                     const read = await fixture.call("review_diff", workflow, {
                         actionId: action.actionId,
@@ -123,7 +131,7 @@ for (const outcome of ["correction", "repair", "reviewed"] as const) {
             if (outcome === "reviewed") assertEquals(completed.workflow.nextAction.kind, "code_review");
             else {
                 assert(completed.workflow.nextAction.kind === "validation");
-                assertEquals(completed.workflow.nextAction.request.kind, outcome === "repair" ? "repair" : "reviewer");
+                assertEquals(completed.workflow.nextAction.request.kind, "repair");
             }
             const after = await loadAttachedWorkflowRecord(location, fixture.workflowId);
             assert(after.status === "found");
@@ -172,6 +180,10 @@ for (const operation of ["review_complete", "task_completed"] as const) {
             const action = started.workflow.nextAction;
             assertEquals(action.request.kind, operation === "review_complete" ? "reviewer" : "repair");
             if (operation === "task_completed") await fsWriteFile(join(fixture.cwd, "marker"), "fixed");
+            const position =
+                operation === "review_complete"
+                    ? (await inspectSemantic(fixture, started.workflow)).workflow
+                    : started.workflow;
             const payload: AttachedJsonObject =
                 operation === "review_complete"
                     ? { actionId: action.actionId, approved: true }
@@ -179,7 +191,7 @@ for (const operation of ["review_complete", "task_completed"] as const) {
             const location = locateAttachedWorkflows(fixture.root);
             let originalReceipt: AttachedWorkflowRecord["acceptedOperations"][string] | undefined;
             let originalResume: NonNullable<AttachedWorkflowRecord["validation"]>["resume"];
-            let expectedAction = started.workflow.nextAction;
+            let expectedAction: AttachedWorkflowView["nextAction"] = started.workflow.nextAction;
             let lastToken = "";
             const recover = async (operationId: string) => {
                 const workflow = await fixture.status();
@@ -198,7 +210,7 @@ for (const operation of ["review_complete", "task_completed"] as const) {
             for (let loss = 0; loss < 2; loss++) {
                 const pending: Promise<AttachedOperationResult> =
                     loss === 0
-                        ? fixture.call(operation, started.workflow, payload, "original-outcome")
+                        ? fixture.call(operation, position, payload, "original-outcome")
                         : recover("first-recovery");
                 let durableClaim: AttachedWorkflowRecord | undefined;
                 for (let attempt = 0; attempt < 500; attempt++) {
@@ -217,7 +229,10 @@ for (const operation of ["review_complete", "task_completed"] as const) {
                 const completed = await pending;
                 assert(durableClaim, "Observe the actual claim before losing each final write.");
                 assert(completed.ok, JSON.stringify(completed));
-                assert(completed.workflow.nextAction.kind === "validation");
+                assert(
+                    completed.workflow.nextAction.kind ===
+                        (operation === "review_complete" ? "code_review" : "validation"),
+                );
                 expectedAction = completed.workflow.nextAction;
                 if (loss === 0) originalResume = durableClaim.validation?.resume;
                 assert(originalResume);
@@ -243,7 +258,7 @@ for (const operation of ["review_complete", "task_completed"] as const) {
             const recovered = await recover("second-recovery");
             assert(recovered.ok, JSON.stringify(recovered));
             assertEquals(recovered.workflow.nextAction, expectedAction);
-            const replay = await fixture.call(operation, started.workflow, payload, "original-outcome");
+            const replay = await fixture.call(operation, position, payload, "original-outcome");
             assert(replay.ok, JSON.stringify(replay));
             assertEquals(replay.operation, operation);
             assertEquals(replay.workflow.nextAction, expectedAction);
@@ -335,74 +350,3 @@ for (const releaseBeforeSettlement of [true, false]) {
         }
     });
 }
-
-test("a lost repair-completion write restores the saved CI decision without running CI again", async () => {
-    const fixture = await attachedValidationFixture({ attrs: { validationCiAttempts: 2 } });
-    try {
-        const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok && started.workflow.nextAction.kind === "validation");
-        assertEquals(started.workflow.nextAction.request.kind, "repair");
-        const location = locateAttachedWorkflows(fixture.root);
-        const completing = fixture.call(
-            "task_completed",
-            started.workflow,
-            {
-                actionId: started.workflow.nextAction.actionId,
-                message: "- Checked the failed command and attempted the repair.",
-            },
-            "repair-completion",
-        );
-        let durableClaim: AttachedWorkflowRecord | undefined;
-        for (let attempt = 0; attempt < 500; attempt++) {
-            const claim = await loadAttachedWorkflowRecord(location, fixture.workflowId);
-            if (
-                claim.status === "found" &&
-                claim.record.validation?.holder?.token &&
-                claim.record.validation.operationId === "repair-completion"
-            ) {
-                durableClaim = claim.record;
-                break;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 2));
-        }
-        const completed = await completing;
-        assert(durableClaim, "Observe the real durable claim before losing the final write.");
-        assert(completed.ok && completed.workflow.nextAction.kind === "validation");
-        assertEquals(completed.workflow.nextAction.request.kind, "decision");
-        assertEquals(await fixture.ciCount(), 2);
-        const after = await loadAttachedWorkflowRecord(location, fixture.workflowId);
-        assert(after.status === "found");
-        assertEquals(
-            (
-                await writeAttachedWorkflowRecord(
-                    location,
-                    {
-                        ...durableClaim,
-                        revision: after.record.revision + 1,
-                    },
-                    after.record.revision,
-                )
-            ).status,
-            "written",
-        );
-        const recovered = await fixture.call("start_validation", await fixture.status());
-        assert(recovered.ok, JSON.stringify(recovered));
-        assertEquals(recovered.workflow.nextAction, completed.workflow.nextAction);
-        assertEquals(await fixture.ciCount(), 2);
-        const checkpoint = (await fixture.plan()).attrs.validationCheckpoint;
-        assert(checkpoint?.pendingCiDecision && checkpoint.pendingHostDecision);
-        const replay = await fixture.call(
-            "task_completed",
-            started.workflow,
-            {
-                actionId: started.workflow.nextAction.actionId,
-                message: "- Checked the failed command and attempted the repair.",
-            },
-            "repair-completion",
-        );
-        assert(replay.ok);
-        assertEquals(replay.workflow.nextAction, completed.workflow.nextAction);
-    } finally {
-        await fixture.close();
-    }
-});

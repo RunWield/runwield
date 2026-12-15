@@ -1,6 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { readReviewPagePayload } from "../../../../../test-support/browser-review/scripted-review-browser.ts";
 
 import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
@@ -212,29 +211,18 @@ test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence 
         });
         assertEquals(viaMcp, viaCli);
 
-        await seedPlan(mcpProject, "saved-sequence", "# Saved Sequence\n", {
-            classification: "PROJECT",
-            type: "sequence",
-        });
-        await seedPlan(mcpProject, "saved-sequence/child", "# Child\n", {
-            classification: "PLANNED_CHANGE",
-            parentPlan: "saved-sequence",
-            order: 1,
-            dependencies: [],
-            executionAgent: "engineer",
-            collaborationRecommendation: "autonomous",
-        });
-        const saved = await checkoutPlanDocuments.open(mcpProject).load("saved-sequence");
-        assert(saved?.attrs.planId);
+        const { plans } = openPlanStore(await projects.open(mcpProject));
+        const saved = await plans.write({ name: "saved-sequence", body: "# Saved Sequence", type: "sequence" });
+        await plans.write({ name: "child", body: "# Child", parentId: saved.id, initialSettings: { order: 1 } });
         const openRequest = {
             name: "open_sequence_review",
-            arguments: { operationId: "test-open-saved-sequence", payload: { planId: saved.attrs.planId } },
+            arguments: { operationId: "test-open-saved-sequence", payload: { planId: saved.id } },
         };
         const opened = await client.callTool(openRequest);
         assert(!opened.isError, JSON.stringify(opened.structuredContent));
         const result: AttachedJsonObject = JSON.parse(JSON.stringify(opened.structuredContent));
         const workflow = schemaObject(result.workflow);
-        assertEquals(schemaObject(schemaObject(workflow.sequence).parent).planId, saved.attrs.planId);
+        assertEquals(schemaObject(schemaObject(workflow.sequence).parent).planId, saved.id);
         assertEquals(schemaObject(workflow.nextAction).kind, "review");
         assertEquals(result.sequenceDocuments, undefined);
         const { url } = schemaObject(result.review);
@@ -242,7 +230,7 @@ test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence 
         const page = await readReviewPagePayload(url);
         assertEquals(
             page.sequenceDocuments?.map(({ planName }) => planName),
-            ["saved-sequence", "saved-sequence/child"],
+            ["saved-sequence", "child"],
         );
         const browser = new URL(url);
         const approved = await fetch(new URL(`/api/review/decision${browser.search}`, browser), {
@@ -336,16 +324,20 @@ for (const adapterContract of [undefined, 0, 1])
                 const ids = pendingTriage(activation);
                 const triaged = await call("triage_report", triageReportInput(ids));
                 assert(triaged.ok && triaged.workflow.nextAction.kind === "plan");
-                await seedPlan(projectRoot, "dark-mode-toggle", "# Toggle\n", {
-                    status: "draft",
-                    classification: "PLANNED_CHANGE",
+                const started = await call("start_planning", {
+                    operationId: "prepare-plan",
+                    workflowId: ids.workflowId,
+                    expectedRevision: triaged.workflow.revision,
+                    payload: { actionId: triaged.workflow.nextAction.actionId },
                 });
+                assert(started.ok);
                 const result = await call(
                     "plan_written",
                     planWrittenInput({
                         workflowId: ids.workflowId,
                         actionId: triaged.workflow.nextAction.actionId,
-                        expectedRevision: triaged.workflow.revision,
+                        expectedRevision: started.workflow.revision,
+                        contextMarkdown: "# Toggle",
                     }),
                 );
                 assert(result.ok);

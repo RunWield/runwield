@@ -1,14 +1,9 @@
 import { ok as assert } from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { installProcessWorkRecordMnemotecaFixture } from "../../../../test-support/integration/work-records/test-fixtures/mnemoteca-cli-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { parseDiffFiles } from "@runwield/workflow/review";
 import type { AttachedWorkflowView } from "@runwield/workflow/attached-operations";
-
-export async function prepareIndexRuntime(): Promise<void> {
-    await installProcessWorkRecordMnemotecaFixture();
-}
 
 type Fixture = Awaited<ReturnType<typeof attachedValidationFixture>>;
 export async function inspectSemantic(fixture: Pick<Fixture, "call">, workflow: AttachedWorkflowView) {
@@ -39,7 +34,6 @@ export async function approveSemantic(fixture: Pick<Fixture, "call">, workflow: 
     return result;
 }
 export async function toDelivery(fixture: Fixture) {
-    await prepareIndexRuntime();
     await writeFile(join(fixture.cwd, "marker"), "pass");
     const result = await fixture.call("start_validation", await fixture.status());
     assert(result.ok, JSON.stringify(result));

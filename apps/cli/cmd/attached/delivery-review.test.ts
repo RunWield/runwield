@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { startReviewWorkspaceServer } from "@runwield/browser-review/server/review-server";
@@ -5,10 +7,11 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { toDelivery } from "./delivery-test-fixture.ts";
+import { approveSemantic, toDelivery } from "./delivery-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import { applyAttachedCodeReviewDecision } from "./code-review-decision.ts";
-import { listWorkRecords, restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 
 for (const answer of ["open", "skip"]) {
     test(`Attached ask code review honors ${answer}`, async () => {
@@ -31,10 +34,13 @@ for (const answer of ["open", "skip"]) {
 
 test("Attached browser feedback preserves images for the Claude repair", async () => {
     const fixture = await attachedValidationFixture();
+    const uploads = join(tmpdir(), "runwield-plan-review");
+    await mkdir(uploads, { recursive: true });
+    const directory = await mkdtemp(join(uploads, "fixture-"));
     try {
         const started = await toDelivery(fixture);
         assert(started.workflow.nextAction.kind === "code_review");
-        const image = join(fixture.parent, "feedback.png");
+        const image = join(directory, "feedback.png");
         await writeFile(
             image,
             Uint8Array.from(
@@ -49,7 +55,7 @@ test("Attached browser feedback preserves images for the Claude repair", async (
             {
                 approved: false,
                 feedback: "",
-                annotations: [{ images: [{ path: image, name: "reference" }] }],
+                globalAttachments: [{ path: image, name: "reference" }],
             },
         );
         const status = await fixture.status();
@@ -60,10 +66,13 @@ test("Attached browser feedback preserves images for the Claude repair", async (
             actionId: status.nextAction.actionId,
             message: "- Applied the image reference.",
         });
-        assert(repaired.ok && repaired.workflow.nextAction.kind === "code_review", JSON.stringify(repaired));
+        assert(repaired.ok, JSON.stringify(repaired));
+        const reviewed = await approveSemantic(fixture, repaired.workflow);
+        assertEquals(reviewed.workflow.nextAction.kind, "code_review");
         assertEquals(await fixture.ciCount(), 2);
     } finally {
         await fixture.close();
+        await rm(directory, { recursive: true, force: true });
     }
 });
 
@@ -112,22 +121,12 @@ test("Core code decisions return their own durable receipt and reject superseded
 test("Attached delivery leaves valid supersession proposals for wld wr supersede", async () => {
     const fixture = await attachedValidationFixture({ attrs: { humanReviewMode: "none" } });
     try {
-        const oldId = crypto.randomUUID();
-        await restoreWorkRecordDocument(
-            fixture.cwd,
-            {
-                kind: "work_record",
-                recordId: oldId,
-                status: "approved",
-                scope: "planned_change",
-                workKind: "FEATURE",
-                origin: "internal",
-                completionMode: "verified",
-                createdAt: "2026-01-01T00:00:00.000Z",
-                provenance: { sourcePlans: [crypto.randomUUID()] },
-            },
-            "# Previous value\n\n## Summary\n\nThe old value was implemented.\n",
-        );
+        const { workRecords } = openPlanStore(await projects.open(fixture.root));
+        const previous = await workRecords.write({
+            name: "old-value",
+            body: "# Previous value\n\nThe old value was implemented.",
+        });
+        const oldId = previous.id;
         const started = await toDelivery(fixture);
         assert(started.workflow.nextAction.kind === "recorder");
         const completed = await fixture.call("work_record_completed", started.workflow, {
@@ -138,10 +137,10 @@ test("Attached delivery leaves valid supersession proposals for wld wr supersede
         });
         assert(completed.ok && completed.workflow.nextAction.kind === "delivered", JSON.stringify(completed));
         assertStringIncludes(completed.workflow.nextAction.guidance, "wld wr supersede");
-        const records = await listWorkRecords(fixture.root);
-        assertEquals(records.find((record) => record.attrs.recordId === oldId)?.attrs.status, "approved");
+        assertEquals((await workRecords.get(oldId)).supersededBy, undefined);
+        const proposals = await workRecords.pendingProposals();
         assertEquals(
-            records.find((record) => record.attrs.recordId !== oldId)?.attrs.supersessionProposal?.candidates,
+            proposals.map(({ recordId, reason }) => ({ recordId, reason })),
             [{ recordId: oldId, reason: "The new value replaces the old one." }],
         );
     } finally {

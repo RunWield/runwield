@@ -3,17 +3,19 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { applyAttachedReviewDecision, openAttachedReviewRound, runAttachedOperation } from "@runwield/connect";
+import { applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
-import type { AttachedJsonObject, AttachedOperationName } from "@runwield/workflow/attached-operations";
+import type { AttachedJsonObject, AttachedLifecycleOperationName } from "@runwield/workflow/attached-operations";
+
+import { runOperation } from "./attached-test-fixture.ts";
 
 const evidence = { host: "claude-code", hostVersion: "2.1.303", adapterVersion: "0.2.0", adapterContract: 1 };
 
 test("Attached planning and browser approval use the saved Plan and its stable ID", async () => {
     const root = await mkdtemp(join(tmpdir(), "runwield-connect-store-"));
-    const run = (name: AttachedOperationName, input: AttachedJsonObject) =>
-        runAttachedOperation(name, root, JSON.stringify({ evidence, ...input }));
+    const run = (name: AttachedLifecycleOperationName, input: AttachedJsonObject) =>
+        runOperation(name, root, { evidence, ...input });
     try {
         const activation = await run("activate", {
             operationId: "activate",
@@ -23,7 +25,7 @@ test("Attached planning and browser approval use the saved Plan and its stable I
         const { workflowId, nextAction: triage } = activation.workflow;
         assert.equal(triage.kind, "triage");
         const advance = (
-            name: AttachedOperationName,
+            name: AttachedLifecycleOperationName,
             expectedRevision: number,
             payload: AttachedJsonObject,
             operationId = name,

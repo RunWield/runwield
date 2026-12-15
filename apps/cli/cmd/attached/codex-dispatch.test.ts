@@ -105,14 +105,12 @@ for (const role of ["engineer", "frontend-engineer"] as const) {
     test(`${role} implementation dispatch uses its own preferences and the saved execution directory`, async () => {
         await withProject(async (root) => {
             await saveRoles(root);
-            const submitted = await submitReview(root);
+            const submitted = await submitReview(root, role);
             const round = await openAttachedReviewRound(root, submitted.workflowId);
             assert(round.kind === "opened");
             await applyAttachedReviewDecision(root, submitted.workflowId, round.basis, {
                 approved: true,
                 approvalAction: "run",
-                executionAgent: role,
-                collaborationRecommendation: "autonomous",
             });
             const status = await runOperation("status", root, { evidence, workflowId: submitted.workflowId });
             assert(status.ok);
