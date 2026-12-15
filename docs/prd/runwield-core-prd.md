@@ -1876,10 +1876,11 @@ after publication is an explicit user choice.
   `release/next`.
 - Given a Plan targeting `main` while Git config points `main` at another upstream, publication updates and verifies
   remote `main`.
-- Given a completed Plan without workflow records, loading it recognizes delivery when Git shows its validated commit
-  on its target branch.
-- Given a reviewed Epic that the user merged, loading it by name verifies its checked commit on the final target
-  before marking it verified and generating its Work Record. Browsing the Plan picker leaves publication state alone.
+- Given a saved Plan marked complete without a matching publication record, loading shows its saved status without
+  claiming delivery. A commit on the target branch does not by itself identify the Plan or its execution attempt.
+- Given a reviewed Epic that the user merged, loading it by name offers **Resume Epic publication**. Selecting this action
+  verifies the checked commit on the final target before marking the Epic verified and generating its Work Record.
+  Browsing the Plan picker leaves publication state alone.
 - Given publication succeeded and leftover files have lost their Git registration, cleanup saves the whole directory to
   a named folder and reports it.
 - Given a delivered Plan whose worktree is gone, restarting its Session continues follow-ups in the primary checkout.

@@ -114,7 +114,14 @@ export async function admitImportedPlanExecution(identity: ProjectIdentity, sele
     if (!imported) return selected.metadata.revision;
     const { reference, prior, evidence, unfinished } = imported;
     const { planId, name } = selected.metadata;
-    if (!evidence.repositoryId && !prior) return selected.metadata.revision;
+    // Current imports save the controller with the Plan. Older imports may still need a transfer.
+    if (
+        !prior &&
+        (!evidence.repositoryId ||
+            (selected.metadata.workflow?.legacyContinuation?.importRecordId === reference.recordId &&
+                selected.metadata.workflow.controller))
+    )
+        return selected.metadata.revision;
     if (selected.metadata.workflow?.legacyContinuation?.controllerTransferred && !unfinished)
         return selected.metadata.revision;
     const runtime = await enterProjectRuntime(identity.checkoutRoot);

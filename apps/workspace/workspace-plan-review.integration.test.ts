@@ -4,16 +4,14 @@ import { checkoutPlanReview } from "@runwield/plans/checkout-plan-review";
 import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants as fsConstants, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { hashPlanBody } from "@runwield/plans/format";
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationDatabase } from "@runwield/resources/owner-database";
-import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { PlanReviewDecisionInput, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
@@ -34,8 +32,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { seedPlan as savePlan, seedPlanController } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { importUnfinishedPlanFixture, withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import {
+    seedPlan as savePlan,
+    seedPlanController,
+} from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import {
+    importUnfinishedPlanFixture,
+    withRetainedPlanFixture,
+} from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
 import { packageFixture } from "../../test-support/integration/plans/testing/plan-package-fixture.ts";
@@ -260,7 +264,8 @@ test("owner Plan review refuses approval after real status evidence changes", as
             },
             async ({ service, reference, response, root }) => {
                 const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-                const { recordPlanEvent } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
+                const { recordPlanEvent } =
+                    await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
 
                 const plan = await checkoutPlanDocuments.open(root).load("stale");
                 if (!plan) throw new Error("missing review fixture");
@@ -562,11 +567,12 @@ test("owner Sequence review refuses changed siblings and commits the refreshed g
     });
 });
 
-test("owner Workspace edits the original document of an unfinished imported Plan", async () => {
+test("owner Workspace edits the saved package of an unfinished imported Plan", async () => {
     const fixture = await packageFixture();
     const store = openOwnerCoordinationStore({ dbPath: ":memory:" });
     try {
-        const { planId, checkoutPath } = await importUnfinishedPlanFixture(fixture.root, "legacy");
+        const { planId, checkoutPath, packagePath } = await importUnfinishedPlanFixture(fixture.root, "legacy");
+        const packageBodyPath = join(dirname(packagePath), "context.md");
         const original = await readFile(checkoutPath, "utf8");
         const project = store.projects.register({ root: fixture.root, displayName: "Imported Plan project" });
         const pairing = store.createPairingRequest();
@@ -588,7 +594,7 @@ test("owner Workspace edits the original document of an unfinished imported Plan
             assertEquals(opened.status, 200, await opened.clone().text());
             const observed = await opened.json();
             assertEquals(observed.writable, true);
-            assertStringIncludes(observed.body, "Use the retained checkout requirements.");
+            assertEquals(observed.body, "# Imported requirements\n");
             assertEquals(observed.bodyHash, await hashPlanBody(observed.body));
             const body = "# Owner browser edit\n";
             const save = (body: string, revision: string, expectedBodyHash?: string) =>
@@ -607,63 +613,30 @@ test("owner Workspace edits the original document of an unfinished imported Plan
             assertEquals(document.body, body);
             assertEquals(document.bodyHash, await hashPlanBody(body));
             assert(document.revision !== observed.revision);
-            assertEquals(await readFile(checkoutPath, "utf8"), original.replace(observed.body, body));
+            assertEquals(await readFile(packageBodyPath, "utf8"), body);
+            assertEquals(await readFile(checkoutPath, "utf8"), original);
             assertEquals((await save(body, observed.revision)).status, 409);
             const followUp = "# Next owner edit\n";
             const updated = await save(followUp, document.revision);
             assertEquals(updated.status, 200, await updated.clone().text());
-            assertEquals(await readFile(checkoutPath, "utf8"), original.replace(observed.body, followUp));
-            if (process.platform !== "win32") {
-                // Search invalidation runs after the atomic Plan write. Park it before the response.
-                const marker = await getWorkspaceSearchRefreshMarker(fixture.root);
-                await mkdir(dirname(marker), { recursive: true });
-                await rm(marker, { force: true });
-                execFileSync("mkfifo", [marker]);
-                const committedBody = "# Pending owner response\n";
-                const interveningBody = "# Later outside edit\n";
-                const committedMarkdown = original.replace(observed.body, committedBody);
-                const interveningMarkdown = original.replace(observed.body, interveningBody);
-                const next = await updated.json();
-                let settled = false;
-                const pendingSave = save(committedBody, next.revision, next.bodyHash).finally(() => {
-                    settled = true;
-                });
-                let committedRevision = "";
-                let acknowledged: Response;
-                try {
-                    const deadline = Date.now() + 5_000;
-                    while (
-                        !settled &&
-                        Date.now() < deadline &&
-                        (await readFile(checkoutPath, "utf8")) !== committedMarkdown
-                    )
-                        await delay(10);
-                    assert(!settled, "The save response should wait for search invalidation.");
-                    assertEquals(await readFile(checkoutPath, "utf8"), committedMarkdown);
-                    const committed = await (await handler(new Request(url, { headers }))).json();
-                    assertEquals(committed.body, committedBody);
-                    committedRevision = committed.revision;
-                    await writeFile(checkoutPath, interveningMarkdown);
-                } finally {
-                    const pipe = await open(marker, fsConstants.O_RDWR | fsConstants.O_NONBLOCK);
-                    try {
-                        acknowledged = await pendingSave;
-                    } finally {
-                        await pipe.close();
-                        await rm(marker, { force: true });
-                    }
-                }
-                assertEquals(acknowledged.status, 200, await acknowledged.clone().text());
-                const acknowledgement = await acknowledged.json();
-                assertEquals(acknowledgement.body, committedBody);
-                assertEquals(acknowledgement.bodyHash, await hashPlanBody(committedBody));
-                assertEquals(acknowledgement.revision, committedRevision);
-                assertEquals(
-                    (await save("# Must conflict\n", acknowledgement.revision, acknowledgement.bodyHash)).status,
-                    409,
-                );
-                assertEquals(await readFile(checkoutPath, "utf8"), interveningMarkdown);
-            }
+            assertEquals(await readFile(packageBodyPath, "utf8"), followUp);
+            const next = await updated.json();
+            const responses = await Promise.all(
+                ["# First concurrent owner edit\n", "# Second concurrent owner edit\n"].map(async (body) => ({
+                    body,
+                    response: await save(body, next.revision, next.bodyHash),
+                })),
+            );
+            assertEquals(responses.map(({ response }) => response.status).sort(), [200, 409]);
+            const winner = responses.find(({ response }) => response.status === 200)!;
+            const acknowledgement = await winner.response.json();
+            assertEquals(acknowledgement.body, winner.body);
+            assertEquals(acknowledgement.bodyHash, await hashPlanBody(winner.body));
+            const reopened = await (await handler(new Request(url, { headers }))).json();
+            assertEquals(reopened.body, acknowledgement.body);
+            assertEquals(reopened.revision, acknowledgement.revision);
+            assertEquals(await readFile(packageBodyPath, "utf8"), winner.body);
+            assertEquals(await readFile(checkoutPath, "utf8"), original);
         } finally {
             await app.close();
         }
@@ -674,7 +647,8 @@ test("owner Workspace edits the original document of an unfinished imported Plan
 });
 
 test("owner requests retain admitted document identity and reject stale saves without changing metadata", async () => {
-    const { packageFixture, create, read } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
+    const { packageFixture, create, read } =
+        await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { openOwnerCoordinationStore } = await import("@runwield/owner-coordination");
     const { createOwnerWorkspaceApp } = await import("./server.ts");
@@ -856,7 +830,8 @@ test("owner requests retain admitted document identity and reject stale saves wi
 });
 
 test("document and review reads keep the revision paired with the displayed bytes during external edits", async () => {
-    const { packageFixture, create } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
+    const { packageFixture, create } =
+        await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { writeFile, rename } = await import("node:fs/promises");
     const { join } = await import("node:path");
@@ -913,7 +888,8 @@ test("document and review reads keep the revision paired with the displayed byte
 });
 
 test("review companions match the displayed generation during atomic package edits", async () => {
-    const { packageFixture, create } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
+    const { packageFixture, create } =
+        await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
     const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     const { savePlanFileBatch } = await import("@runwield/plans/agent-files");
     const f = await packageFixture();

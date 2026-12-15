@@ -880,6 +880,8 @@ test("editing after Enter during image paste keeps the updated draft unsent", as
             }, "edited draft and pasted image");
             assertEquals(requests, []);
             terminal.pressEnter();
+            // Image preflight can still be running before the Runtime marks the turn busy.
+            await waitFor(() => requests.length > 0, "submission of the edited draft");
             await composition.waitForIdle();
             assertEquals(requests, ["first draft with edits"]);
         } finally {

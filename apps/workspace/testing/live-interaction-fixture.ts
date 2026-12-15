@@ -92,20 +92,24 @@ export async function withExistingRuntimeInteraction(
         const runtimeSession = service.runtime.listSessions()[0];
         const operation = service.getOperation(started.operationId);
         if (!runtimeSession || !operation.runwieldSessionId) throw new Error("Workspace Session was not created");
-        pending = service.runtime.requestInteraction(runtimeSession.id, request);
-        let interactionFailure = "";
-        void pending.catch((error) => {
-            interactionFailure = String(error);
-        }); // Callers assert expected stale-review rejections.
-        let live = service.getOperation(started.operationId).liveInteraction;
-        for (let attempt = 0; attempt < 200 && !live; attempt++) {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            live = service.getOperation(started.operationId).liveInteraction;
+        const published = Promise.withResolvers<NonNullable<typeof operation.liveInteraction>>();
+        const unsubscribe = service.subscribeOperation(started.operationId, (snapshot) => {
+            if (snapshot.liveInteraction) published.resolve(snapshot.liveInteraction);
+            else if (snapshot.status !== "running")
+                published.reject(new Error(snapshot.error || `Workspace operation ${snapshot.status} before review.`));
+        });
+        let live: NonNullable<typeof operation.liveInteraction>;
+        try {
+            pending = service.runtime.requestInteraction(runtimeSession.id, request);
+            live = await Promise.race([
+                published.promise,
+                pending.then((response) => {
+                    throw new Error(`Workspace ${request.type} settled before publication: ${response.outcome}`);
+                }),
+            ]);
+        } finally {
+            unsubscribe();
         }
-        if (!live)
-            throw new Error(
-                `Workspace ${request.type} interaction was not published: ${interactionFailure}; ${JSON.stringify(service.getOperation(started.operationId))}`,
-            );
         const reference = {
             projectId: project.projectId,
             runwieldSessionId: operation.runwieldSessionId,

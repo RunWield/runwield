@@ -11,7 +11,10 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { runLoadPlanCommand } from "./index.ts";
 import type { UiAPI } from "../../../tui/api.ts";
-import { createTestWorktreeAttempt, git } from "../../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
+import {
+    createTestWorktreeAttempt,
+    git,
+} from "../../../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { updateEntry } from "@runwield/project-runtime/test-fixtures";
 import { ok, rejects } from "node:assert/strict";
 
@@ -312,16 +315,16 @@ for (const epic of [false, true]) {
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "router" });
                 const release = Promise.withResolvers<void>();
                 const locked = Promise.withResolvers<void>();
-                const completed = Promise.withResolvers<void>();
+                const completed = Promise.withResolvers<string>();
                 let holding: Promise<void> | undefined;
-                let returned = false;
                 const messages: string[] = [];
                 let pickerOpened = false;
                 const uiAPI: UiAPI = {
                     abortActivePrompt: () => {},
                     appendSystemMessage: (message) => {
                         messages.push(message);
-                        if (message.startsWith("Archived")) completed.resolve();
+                        if (message.startsWith("Archived") || message.startsWith("Archive failed for"))
+                            completed.resolve(message);
                     },
                     appendAgentMessageStart: () => ({ appendText: () => {} }),
                     requestRender: () => {},
@@ -346,42 +349,30 @@ for (const epic of [false, true]) {
                     promptText: () => Promise.resolve(null),
                     showModelSelector: () => {},
                 };
-                const running = runLoadPlanCommand(["finished"], { sessionRuntime: runtime, sessionId, uiAPI }).then(
-                    () => {
-                        returned = true;
-                    },
-                );
                 try {
-                    await Promise.race([
-                        locked.promise,
-                        running.then(() => {
-                            throw new Error(`Archive menu did not acquire storage: ${messages.join("\n")}`);
-                        }),
-                    ]);
-                    await Promise.race([running, new Promise((resolve) => setTimeout(resolve, 500))]);
-                    assertEquals(returned, true, "Archive must not hold the menu while storage is locked");
-                    assertEquals(pickerOpened, true, "Archive must reopen Load Plan while storage is locked");
-                    await runLoadPlanCommand(["finished"], { sessionRuntime: runtime, sessionId, uiAPI });
-                    assertEquals(
-                        messages.some((message) => message.startsWith("Archive is already running")),
-                        true,
-                    );
-                    assertEquals(
-                        messages.some((message) => message.startsWith("Archived")),
-                        false,
-                    );
-                } finally {
-                    release.resolve();
-                    await holding;
-                    await running;
-                    await Promise.race([
-                        completed.promise,
-                        new Promise((_, reject) => setTimeout(() => reject(new Error("Archive did not finish")), 5000)),
-                    ]);
+                    try {
+                        await runLoadPlanCommand(["finished"], { sessionRuntime: runtime, sessionId, uiAPI });
+                        assertEquals(pickerOpened, true, "Archive must reopen Load Plan while storage is locked");
+                        await runLoadPlanCommand(["finished"], { sessionRuntime: runtime, sessionId, uiAPI });
+                        assertEquals(
+                            messages.some((message) => message.startsWith("Archive is already running")),
+                            true,
+                        );
+                        assertEquals(
+                            messages.some((message) => message.startsWith("Archived")),
+                            false,
+                        );
+                    } finally {
+                        release.resolve();
+                        await holding;
+                    }
+                    const message = await completed.promise;
+                    assertEquals(message.startsWith("Archived"), true, message);
                     assertEquals(
                         (await checkoutPlanDocuments.open(projectRoot).archived("finished"))?.attrs.archivedFromStatus,
                         "verified",
                     );
+                } finally {
                     runtime.closeAllSessions();
                 }
             });
@@ -395,13 +386,14 @@ test("load-plan reports a background archive failure and keeps the active Plan",
             await seedPlan(projectRoot, "finished", "# Finished", { status: "verified" });
             const runtime = createSessionRuntime();
             const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "router" });
-            const failed = Promise.withResolvers<string>();
+            const completed = Promise.withResolvers<string>();
             const messages: string[] = [];
             const uiAPI: UiAPI = {
                 abortActivePrompt: () => {},
                 appendSystemMessage: (message) => {
                     messages.push(message);
-                    if (message.startsWith("Archive failed for")) failed.resolve(message);
+                    if (message.startsWith("Archive failed for") || message.startsWith("Archived"))
+                        completed.resolve(message);
                 },
                 appendAgentMessageStart: () => ({ appendText: () => {} }),
                 requestRender: () => {},
@@ -415,13 +407,13 @@ test("load-plan reports a background archive failure and keeps the active Plan",
             };
             try {
                 await runLoadPlanCommand(["finished"], { sessionRuntime: runtime, sessionId, uiAPI });
-                const message = await Promise.race([
-                    failed.promise,
-                    new Promise<string>((_, reject) =>
-                        setTimeout(() => reject(new Error("No archive failure report")), 5000),
-                    ),
-                ]);
-                assertEquals(message.includes("Archived Plan already exists"), true);
+                ok(
+                    messages.some((message) => message.startsWith("Archiving finished")),
+                    messages.join("\n"),
+                );
+                const message = await completed.promise;
+                assertEquals(message.startsWith("Archive failed for"), true, message);
+                assertStringIncludes(message, "Archived Plan already exists");
                 assertEquals(
                     (await checkoutPlanDocuments.open(projectRoot).load("finished"))?.attrs.status,
                     "verified",

@@ -89,9 +89,15 @@ export interface ValidationWorkflowResultLike {
     actor?: { consumed?: string[]; remaining?: string[] };
 }
 
-type ValidationStateValue = string | number | boolean | null | ValidationStateValue[] | {
-    [key: string]: ValidationStateValue;
-};
+type ValidationStateValue =
+    | string
+    | number
+    | boolean
+    | null
+    | ValidationStateValue[]
+    | {
+          [key: string]: ValidationStateValue;
+      };
 
 export const EXPECTED_VALIDATION_WORKFLOW_BRANCH_IDS: readonly ValidationWorkflowBranchId[] = Object.freeze([
     "mechanical:ci:pass",
@@ -211,11 +217,14 @@ function ownerFor(id: ValidationWorkflowBranchId): string {
 
 function transcriptRequirementFor(id: ValidationWorkflowBranchId): string[] {
     if (id === "lifecycle:missing-plan-fails-closed") return ["Plan not found: missing-plan"];
-    if (id === "lifecycle:malformed-front-matter-fails-closed") return ["Plan Front Matter could not be parsed"];
+    if (id === "lifecycle:malformed-front-matter-fails-closed") return ["No canonical Plan named broken."];
     if (
-        id === "lifecycle:resume-implemented" || id === "lifecycle:resume-validated-ci" ||
-        id === "lifecycle:resume-validated-reviewer" || id === "lifecycle:ahead-status-keeps-canonical-progress"
-    ) return ["Published commit confirmed on main."];
+        id === "lifecycle:resume-implemented" ||
+        id === "lifecycle:resume-validated-ci" ||
+        id === "lifecycle:resume-validated-reviewer" ||
+        id === "lifecycle:ahead-status-keeps-canonical-progress"
+    )
+        return ["Published commit confirmed on main."];
     if (id === "lifecycle:missing-execution-context-fails-closed") {
         return ["Validation blocked: RunWield cannot tell where"];
     }
@@ -260,11 +269,7 @@ function transcriptRequirementFor(id: ValidationWorkflowBranchId): string[] {
         ];
     }
     if (id === "publication:remote-target-advance") {
-        return [
-            ...successfulPublicationProgress,
-            "Adding new commits from main",
-            "Published commit confirmed on main",
-        ];
+        return [...successfulPublicationProgress, "Adding new commits from main", "Published commit confirmed on main"];
     }
     if (id === "publication:primary-plan-restored") {
         return [
@@ -290,10 +295,14 @@ function statePathsFor(id: ValidationWorkflowBranchId): string[] {
     if (id === "lifecycle:missing-plan-fails-closed" || id === "lifecycle:malformed-front-matter-fails-closed") {
         return ["projectState.plans.0.name"];
     }
-    if (
-        id === "publication:isolated-dirty-primary" || id === "publication:remote-target-advance" ||
-        id === "publication:primary-plan-restored"
-    ) {
+    if (id === "publication:primary-plan-restored") {
+        return [
+            "projectState.plans.0.attrs.status",
+            "publication.validatedCommitPublished",
+            "publication.registryEntries",
+        ];
+    }
+    if (id === "publication:isolated-dirty-primary" || id === "publication:remote-target-advance") {
         return ["publication.remotePlanStatus", "publication.registryEntries"];
     }
     if (id === "publication:dirty-primary-retry") {
@@ -309,6 +318,9 @@ function statePathsFor(id: ValidationWorkflowBranchId): string[] {
 }
 
 function stateEqualsFor(id: ValidationWorkflowBranchId): Record<string, ValidationStateValue> {
+    if (id === "publication:primary-plan-restored") {
+        return { "projectState.plans.0.attrs.status": "verified", "publication.validatedCommitPublished": true };
+    }
     if (id === "human-review:none") {
         return {
             "projectState.plans.0.controllerState.humanReviewMode": "none",
@@ -370,19 +382,9 @@ function evidenceFor(id: ValidationWorkflowBranchId): ValidationEvidenceRequirem
 
 export const VALIDATION_INTERACTION_OPTION_BRANCHES: Readonly<Record<string, readonly ValidationWorkflowBranchId[]>> =
     Object.freeze({
-        retry: [
-            "mechanical:ci:cancel-retry",
-            "human-review:no-answer-retry",
-            "publication:dirty-primary-retry",
-        ],
-        stop: [
-            "mechanical:ci:cancel-stop",
-            "semantic:round-limit:stop",
-            "human-review:no-answer-stop",
-        ],
-        engineer_follow_up: [
-            "mechanical:ci:cancel-follow-up",
-        ],
+        retry: ["mechanical:ci:cancel-retry", "human-review:no-answer-retry", "publication:dirty-primary-retry"],
+        stop: ["mechanical:ci:cancel-stop", "semantic:round-limit:stop", "human-review:no-answer-stop"],
+        engineer_follow_up: ["mechanical:ci:cancel-follow-up"],
         reject: ["human-review:no-answer-stop"],
         open: ["human-review:ask-open-approve"],
         skip: ["human-review:ask-skip"],
@@ -489,8 +491,11 @@ export function assertValidationBranchEvidence(
         );
     }
     for (const required of branch.evidence.turnIncludes) {
-        const hasTurnEvidence = (result.state?.turnSequence as string[] | undefined || result.actor?.consumed || [])
-            .some((turn) => String(turn).includes(required));
+        const hasTurnEvidence = (
+            (result.state?.turnSequence as string[] | undefined) ||
+            result.actor?.consumed ||
+            []
+        ).some((turn) => String(turn).includes(required));
         assert(hasTurnEvidence, `Branch ${id} missing Agent or phase turn evidence: ${required}`);
     }
     for (const required of branch.evidence.statePaths) {
@@ -502,13 +507,14 @@ export function assertValidationBranchEvidence(
     for (const path of branch.evidence.stateAbsent) {
         assertEquals(stateValue(result, path), undefined, `Branch ${id} unexpectedly has durable state at ${path}.`);
     }
-    const consumedInteractionValues = (stateValue(result, "scriptedInteractions") as ValidationStateValue[] || [])
-        .map((entry) => {
-            if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined;
-            const interaction = entry.interaction;
-            if (!interaction || typeof interaction !== "object" || Array.isArray(interaction)) return undefined;
-            return interaction.value;
-        });
+    const consumedInteractionValues = (
+        (stateValue(result, "scriptedInteractions") as ValidationStateValue[]) || []
+    ).map((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined;
+        const interaction = entry.interaction;
+        if (!interaction || typeof interaction !== "object" || Array.isArray(interaction)) return undefined;
+        return interaction.value;
+    });
     for (const value of branch.evidence.interactionValues) {
         assert(consumedInteractionValues.includes(value), `Branch ${id} did not consume interaction value ${value}.`);
     }

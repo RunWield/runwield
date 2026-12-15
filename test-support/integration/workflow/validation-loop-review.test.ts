@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { executeWorkflowTestTools, type WorkflowTestToolCall } from "./testing/workflow-agent-tools.ts";
 import { captureWorktreeTree, getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { findById } from "@runwield/project-runtime/test-fixtures";
 import {
     parseDiffFiles,
     type ReviewDiffDetails,
@@ -1039,6 +1040,9 @@ test("a resumed round two without persisted findings still performs a complete r
 
 test("an interrupted semantic repair pauses without recording validation failure", async () => {
     const { projectRoot, hostedSession } = await makeValidatedCiRun();
+    const active = hostedSession.getActiveExecutionWorkflow();
+    const planId = active?.triageMeta.planId;
+    assertExists(planId);
     const result = await runValidationPhase({
         hostedSession,
         planName: "p",
@@ -1060,9 +1064,16 @@ test("an interrupted semantic repair pauses without recording validation failure
     });
 
     assertEquals(result.kind, "paused");
-    const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
-    assertEquals(plan?.attrs.status, "implemented");
-    assertEquals(plan?.attrs.worktreeStatus, "completed");
+    const plan = await checkoutPlanDocuments.open(projectRoot).byId(planId);
+    assertEquals(plan.attrs.status, "implemented");
+    const attemptId = plan.attrs.worktreeId;
+    assertExists(attemptId);
+    assertEquals(attemptId, active?.worktreeId);
+    const attempt = await findById(projectRoot, attemptId);
+    assertEquals(attempt?.planId, planId);
+    assertEquals(attempt?.status, "completed");
+    assertEquals(plan.attrs.validationCheckpoint?.state, "awaiting_repair");
+    assertEquals(plan.attrs.validationCheckpoint?.attemptId, attemptId);
 });
 
 test("runValidationPhase gives later semantic rounds a repair-scoped review_diff", async () => {

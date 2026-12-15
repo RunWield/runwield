@@ -31,6 +31,7 @@ import {
 import type { PublicationAttempt } from "@runwield/workflow-publication-format";
 import { checkoutPlanDocuments } from "./checkout-plan-documents.ts";
 import type { WorktreeDeliveryEvidence } from "./document-format/document.ts";
+import { pickControllerState } from "./controller-state.ts";
 import { updatePlanFrontMatter } from "./checkout-plan-writes.ts";
 import { withOrderedTransitionResources, withPlanLock, type TransitionResource } from "./checkout-locks.ts";
 import { buildPlanEventUpdates, type PublicationCandidateRequest } from "./lifecycle.ts";
@@ -701,7 +702,8 @@ async function sealPackagePublication(
                     : importedInput!;
                 members.push({
                     metadata: fresh.metadata,
-                    controller: await projectPlanFiles.forOwner(selection.identity).readController(fresh),
+                    // Package-only controller fields stay in the frozen metadata.
+                    controller: pickControllerState(await files.readController(fresh)),
                     input,
                 });
             }
@@ -1111,7 +1113,8 @@ async function assertPublicationCleanupOwner(
         )
             throw new PlanAccessMismatchError("Publication cleanup requires the recorded execution repository.");
         await assertPackagePublicationOwner(attempt);
-        const selected = await selectedPackage({ planId: attempt.planId, expectedName: attempt.planName });
+        // The sealed input binds the attempt by Plan ID; a later rename or reused name does not change ownership.
+        const selected = await selectedPackage({ planId: attempt.planId });
         if (selected.metadata.workflow?.legacyContinuation?.attemptId === attempt.attemptId)
             await assertImportedPublicationAttempt(checkout, selected, attempt.attemptId, registered);
         return;

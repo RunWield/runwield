@@ -543,12 +543,11 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
     }
 });
 
-test("Workspace opens and saves an unfinished imported Plan in the original checkout", async () => {
+test("Workspace opens and saves an unfinished imported Plan in the Plan Store", async () => {
     const cwd = await importedPlanRepo.checkout();
     try {
         const { planId, checkoutPath, packagePath } = await importUnfinishedPlanFixture(cwd, "legacy");
         const packageBodyPath = packagePath.replace(/plan\.wld\.json$/, "context.md");
-        const packageBefore = await Promise.all([fsReadFile(packagePath, "utf8"), fsReadFile(packageBodyPath, "utf8")]);
         const original = await fsReadFile(checkoutPath, "utf8");
         const handler = createWorkspaceApp({
             cwd,
@@ -576,7 +575,7 @@ test("Workspace opens and saves an unfinished imported Plan in the original chec
                 }),
             );
         const loaded = await load();
-        assertStringIncludes(loaded.body, "Use the retained checkout requirements.");
+        assertEquals(loaded.body, "# Imported requirements\n");
         assertEquals(loaded.capabilities.bodyEditing, true);
 
         const body = "# Browser edit\n";
@@ -585,23 +584,21 @@ test("Workspace opens and saves an unfinished imported Plan in the original chec
         const updated = await load();
         assertEquals(updated.body, body);
         assertEquals(updated.status, loaded.status);
-        assertEquals(await fsReadFile(checkoutPath, "utf8"), original.replace(loaded.body, body));
+        assertEquals(await fsReadFile(checkoutPath, "utf8"), original);
         assertEquals((await save("# Stale browser edit\n", loaded)).status, 409);
 
         const worktree = dirname(dirname(dirname(checkoutPath)));
         await git(worktree, ["add", "docs/plans/legacy.md"]);
         await git(worktree, ["commit", "-m", "Save retained Plan in Git"]);
         await git(cwd, ["worktree", "remove", worktree]);
-        const snapshot = await load();
-        assertEquals(snapshot.body, body);
-        assertEquals(snapshot.capabilities.bodyEditing, false);
-        const snapshotWrite = await save("# Replacement\n", snapshot);
-        assertEquals(snapshotWrite.status, 409, await snapshotWrite.clone().text());
-        assertEquals((await load()).body, body);
-        assertEquals(
-            await Promise.all([fsReadFile(packagePath, "utf8"), fsReadFile(packageBodyPath, "utf8")]),
-            packageBefore,
-        );
+        const reopened = await load();
+        assertEquals(reopened.body, body);
+        assertEquals(reopened.capabilities.bodyEditing, true);
+        const replacement = "# Edit after checkout removal\n";
+        const afterRemoval = await save(replacement, reopened);
+        assertEquals(afterRemoval.status, 200, await afterRemoval.clone().text());
+        assertEquals((await load()).body, replacement);
+        assertEquals(await fsReadFile(packageBodyPath, "utf8"), replacement);
     } finally {
         await fsRm(cwd, { recursive: true });
     }

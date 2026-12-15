@@ -6,8 +6,11 @@ import type { PlanPackageMetadata } from "./package-storage.ts";
 import { lookupLocalPlanWorkflow, readSettledWorkflowCatalog } from "./project-workflow-access.ts";
 import { inspectPackageAttemptOwner, projectPlanFiles } from "./project-plan-files.ts";
 import { retainLocalPlanAccess, type PlanAccess } from "./checkout-workflow-access.ts";
+import { effectiveDeliveryBranch } from "@runwield/workflow-publication-format";
 import type { LoadedPlan } from "./project-plan-catalog.ts";
-import { readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { readAttachedCheckoutWorktree, readCheckoutWorktrees } from "@runwield/project-runtime/retained-worktrees";
+import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
+import { isGitRepository } from "@runwield/project-runtime/git-probe";
 import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 import {
     readMissingExecutionPlan,
@@ -71,6 +74,26 @@ function needsSessionPlanningWorktree(attrs: LoadedPlan["attrs"]): boolean {
     return requiresTargetCheckout(attrs);
 }
 
+async function packagePlanningSource(cwd: string, planName: string, plan: LoadedPlan, requested?: boolean) {
+    if (!requested || !requiresTargetCheckout(plan.attrs) || !(await isGitRepository(cwd)))
+        return { documentRoot: cwd };
+    const matches = (await readCheckoutWorktrees(cwd)).filter(
+        (entry) => entry.planId === plan.attrs.planId && entry.status === "planning",
+    );
+    if (matches.length > 1) throw new Error("Multiple planning worktrees are registered for this Plan.");
+    const target = effectiveDeliveryBranch(plan.attrs);
+    const entry = target && matches[0] ? await readAttachedCheckoutWorktree(cwd, matches[0].id) : null;
+    const planning =
+        entry?.planId === plan.attrs.planId &&
+        entry?.planName === planName &&
+        entry.status === "planning" &&
+        target &&
+        entry.baseBranch === (await resolveTargetBranchName(cwd, target))
+            ? entry
+            : undefined;
+    return { documentRoot: planning?.path ?? cwd, planningNotStarted: !planning };
+}
+
 /** Keep a recorded attempt bound to its verified repository, including across linked clones. */
 function packageExecutionRegistry(
     identity: ProjectStoreIdentity,
@@ -111,7 +134,7 @@ async function findCheckoutPlanLocation(
                     [executionRegistryRoot]: options.readOnly
                         ? undefined
                         : packageExecutionRegistry(store.identity, metadata, plan.attrs.worktreeId),
-                    documentRoot: cwd,
+                    ...(await packagePlanningSource(cwd, planName, plan, options.loadFromTarget)),
                     plan: archived ? null : plan,
                     archived,
                     access: retainLocalPlanAccess(selection),
@@ -139,7 +162,7 @@ async function findCheckoutPlanLocationInScope(
             [executionRegistryRoot]: options.readOnly
                 ? undefined
                 : packageExecutionRegistry(selection.identity, selected.metadata, plan.attrs.worktreeId),
-            documentRoot: cwd,
+            ...(await packagePlanningSource(cwd, planName, plan, options.loadFromTarget)),
             plan: archived ? null : plan,
             archived,
             access: retainLocalPlanAccess({ ...selection, expectedRevision: selected.metadata.revision }),

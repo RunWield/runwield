@@ -1,7 +1,7 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { projects } from "@runwield/projects";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
+import { ok } from "node:assert/strict";
 import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
 import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
 import { applySharedPlanReviewDecision } from "@runwield/plans/testing/retained-review";
@@ -23,7 +23,7 @@ import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 
 import { enterProjectRuntime, resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
@@ -381,16 +381,25 @@ test("submitting plain Plan text assigns identity before review", async () => {
 
 import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 
-test("plan_written persists policy in the original checkout selected for an unfinished import", async () => {
+test("plan_written reviews the exact policy revision in the unfinished import without editing its checkout", async () => {
     const root = await LINKED_REVIEW_GIT.checkout();
     const session = new HostedSession({ id: "retained-policy-review", cwd: root });
     try {
         const fixture = await importUnfinishedPlanFixture(root, "legacy");
-        const before = await fsReadFile(fixture.packagePath, "utf8");
-        let reviewPath;
+        const retained = await fsReadFile(fixture.checkoutPath);
+        const documents = checkoutPlanDocuments.open(root);
+        const before = await documents.evidenceById(fixture.planId);
+        assertEquals(before.attrs.collaborationRecommendation, "autonomous");
+        let review;
         session.setInteractionAdapter({
             requestInteraction: (request) => {
-                if (request.type === "plan_review") reviewPath = request._meta?.planPath;
+                if (request.type === "plan_review") {
+                    review = {
+                        planId: request._meta?.planId,
+                        path: request._meta?.planPath,
+                        revision: request._meta?.expectedRevision,
+                    };
+                }
                 return { outcome: "canceled" };
             },
         });
@@ -401,11 +410,13 @@ test("plan_written persists policy in the original checkout selected for an unfi
             undefined,
             EXTENSION_CONTEXT,
         );
-        assertEquals(reviewPath, fixture.checkoutPath, resultText(result));
-        const retained = await fsReadFile(fixture.checkoutPath, "utf8");
-        assertEquals(parsePlanFrontMatter(retained).attrs.collaborationRecommendation, "pair");
-        assertStringIncludes(retained, "Use the retained checkout requirements.");
-        assertEquals(await fsReadFile(fixture.packagePath, "utf8"), before);
+        const plan = await documents.evidenceById(fixture.planId);
+        assertEquals(review, { planId: fixture.planId, path: plan.path, revision: plan.revision }, resultText(result));
+        assertEquals(plan.path, join(dirname(fixture.packagePath), "context.md"));
+        assertEquals(plan.attrs.collaborationRecommendation, "pair");
+        assertEquals(plan.body, before.body);
+        ok(plan.revision !== before.revision);
+        assertEquals(await fsReadFile(fixture.checkoutPath), retained);
     } finally {
         session.dispose();
         await fsRm(root, { recursive: true, force: true });

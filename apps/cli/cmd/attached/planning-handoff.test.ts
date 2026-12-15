@@ -75,6 +75,8 @@ test("native existing-child planning hands off an isolated authoritative documen
     const planned = await runOperation("triage_report", root, triageReportInput(triage));
     assert(planned.ok && planned.workflow.nextAction.kind === "plan");
     const before = await git(root, ["status", "--porcelain"]);
+    const documents = checkoutPlanDocuments.open(root);
+    const selected = await documents.evidenceById(child.planId);
     const passive = await runOperation("status", root, { workflowId: triage.workflowId, inspectOnly: true });
     assert(passive.ok);
     equal((await listEntries(root)).length, 0);
@@ -106,7 +108,8 @@ test("native existing-child planning hands off an isolated authoritative documen
     const action = prepared.workflow.nextAction;
     equal(action.planningRequired, false);
     assert(action.planningCwd && action.planningCwd !== root);
-    equal(action.planPath, (await checkoutPlanDocuments.open(root).load(child.planName))?.path);
+    equal(action.planPath, selected.path);
+    equal((await documents.evidenceById(child.planId)).revision, selected.revision);
     equal(handoff.context.planningCwd, action.planningCwd);
     equal(handoff.context.planPath, action.planPath);
     equal(handoff.context.planId, child.planId);
@@ -120,6 +123,9 @@ test("native existing-child planning hands off an isolated authoritative documen
     const entries = await listEntries(root);
     equal(entries.length, 1);
     equal(entries[0].planName, child.planName);
+    equal(entries[0].planId, child.planId);
+    equal(await realpath(entries[0].path), await realpath(action.planningCwd));
+    equal(entries[0].status, "planning");
     equal((await checkoutPlanDocuments.open(action.planningCwd).load("epic/03-later"))?.attrs.status, "draft");
     deepStrictEqual(await runOperation("start_planning", root, prepareInput), prepared);
     deepStrictEqual(await readAttachedAction(handoffInput), handoff);

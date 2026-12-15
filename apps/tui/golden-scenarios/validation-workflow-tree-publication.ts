@@ -21,6 +21,10 @@ type PublicationState = {
             primaryFiles?: Record<string, string | null>;
             remoteHead?: string;
             remotePlanStatus?: string;
+            deliveryAttemptId?: string;
+            executionCommitsPublished?: boolean[];
+            validatedCommitPublished?: boolean;
+            remainingExecutionWorktrees?: string[];
             remotePlanAttrs?: { worktreeId?: string };
             remotePlanFields?: string[];
             remoteTree?: string;
@@ -37,6 +41,7 @@ type PublicationState = {
             primaryStatus?: string;
             primaryFiles?: Record<string, string | null>;
         };
+        seededPackageAttemptId?: string;
         turnSequence?: string[];
         scriptedInteractions?: Array<{
             interaction?: { value?: string };
@@ -348,8 +353,6 @@ const restoredPrimaryPlanName = "validation-tree-publication-primary-plan-restor
 
 export const validationTreePublicationPrimaryPlanRestoredScenario = withValidationBranches(
     {
-        retainedCheckoutInput: true, // Explicit pre-cutover execution owner and checkout publication evidence.
-
         name: `${restoredPrimaryPlanName}-base`,
         composedTui: true,
         initialAgentName: "guide",
@@ -362,14 +365,27 @@ export const validationTreePublicationPrimaryPlanRestoredScenario = withValidati
                 text: publicationPlan(restoredPrimaryPlanName),
             },
         ],
-        initialProjectFiles: [],
+        initialPlans: [
+            {
+                planName: restoredPrimaryPlanName,
+                text: `---
+classification: PLANNED_CHANGE
+complexity: LOW
+status: ready_for_work
+executionAgent: engineer
+collaborationRecommendation: autonomous
+targetBranch: main
+---
+# Publish the reviewed change without a checkout Plan
+`,
+            },
+        ],
         scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
         actions: [
             {
-                type: "seedActiveWorktree",
+                type: "seedPackageAttempt",
                 planName: restoredPrimaryPlanName,
                 status: "reviewed",
-                attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
                 files: [{ path: "restored-primary-plan.txt", text: "safe implementation\n" }],
             },
             { type: "deleteProjectFile", path: `docs/plans/${restoredPrimaryPlanName}.md` },
@@ -380,8 +396,9 @@ export const validationTreePublicationPrimaryPlanRestoredScenario = withValidati
             { type: "type", text: `/load-plan ${restoredPrimaryPlanName}` },
             { type: "enter" },
             { type: "enter" },
+            { type: "waitForScriptedInteractions" },
             {
-                type: "waitForRemotePlanStatus",
+                type: "waitForPlanStatus",
                 planName: restoredPrimaryPlanName,
                 statuses: ["verified"],
                 timeoutMs: 90000,
@@ -408,13 +425,18 @@ export const validationTreePublicationPrimaryPlanRestoredScenario = withValidati
                 assertEquals(
                     publication.primaryFiles?.[`docs/plans/${restoredPrimaryPlanName}.md`],
                     null,
-                    "Loading the execution Plan must leave the deleted primary file alone.",
+                    "Publication must leave the deleted checkout file absent.",
                 );
                 assertEquals(publication.primaryHead, baseline.head);
-                assertEquals(publication.remotePlanStatus, "verified");
+                assertEquals(publication.primaryStatus, baseline.status);
+                assert(result.state.seededPackageAttemptId, "Expected an original saved attempt.");
+                assertEquals(publication.deliveryAttemptId, result.state.seededPackageAttemptId);
+                assertEquals(publication.validatedCommitPublished, true);
+                assertEquals(publication.executionCommitsPublished, [true]);
                 assertEquals(publication.deliveredText, "safe implementation");
                 assertEquals(publication.registryEntries, []);
                 assertEquals(publication.worktreeBranchExists, false);
+                assertEquals(publication.remainingExecutionWorktrees, []);
             },
         ],
     },

@@ -924,11 +924,12 @@ export const plannedChangeNonGitInPlaceScenario: GoldenScenario = {
         },
         { type: "type", text: "submit the non-git planned change for review" },
         { type: "enter" },
+        // Reading during approval can see a pending Plan Store batch.
+        { type: "waitForIdle", timeoutMs: 240000 },
         {
             type: "waitForPlanStatus",
             planName: "non-git-plan",
             statuses: ["verified", "user_verified"],
-            // Includes planning, execution, and validation, as in the Git-backed scenario.
             timeoutMs: 240000,
         },
         { type: "assertProjectFile", path: "golden-non-git.txt", exists: true },

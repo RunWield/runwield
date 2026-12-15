@@ -405,6 +405,8 @@ export const validationTreeSemanticNudgeOmittedPriorFindingScenario = withValida
             },
             { type: "type", text: "submit the planned change for review" },
             { type: "enter" },
+            // Plan review writes a package batch. Read the status after the workflow settles.
+            { type: "waitForIdle", timeoutMs: 240000 },
             { type: "waitForPlanStatus", planName: "plan", statuses: ["verified"], timeoutMs: 300000 },
             { type: "waitForWorktreeRegistryStatus", planName: "plan", statuses: ["absent"], timeoutMs: 90000 },
             { type: "assertWorkflowDurability" },

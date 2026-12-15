@@ -9,7 +9,6 @@ import { assertEventIncludes, assertScreenIncludes } from "../testing/scenario-r
 import { assertRuntimeEvent, assertsGoldenCoverage } from "../testing/portfolio-assertions.ts";
 import type { GoldenScenario, GoldenScenarioResult } from "../testing/mod.ts";
 
-
 interface WorkRecordStatus {
     status?: string;
     path?: string;
@@ -19,6 +18,10 @@ interface EpicCompletionAttrs {
     epicCompletionMode?: string;
     validatedCommit?: string;
     workRecord?: WorkRecordStatus;
+}
+interface EpicFinalDelivery {
+    reviewedCommit: string;
+    finalTarget: string;
 }
 interface ProjectPlanAttrs extends EpicCompletionAttrs {
     classification?: string;
@@ -228,7 +231,7 @@ export const twoChildProjectContinuationScenario = {
     interactiveSelectPrompts: ["What would you like to do next?"],
     scriptedInteractions: [
         { type: "select", promptIncludes: "What would you like to do?", value: "resume" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
+        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "resume_publication" },
     ],
     // Three real Plan Reviews: the Architect defers the Epic, then each child is
     // approved for execution. The second child's review is reached only through the
@@ -549,6 +552,7 @@ export const twoChildProjectContinuationScenario = {
         { type: "type", text: "/load-plan epic" },
         { type: "enter" },
         { type: "enter" },
+        { type: "waitForScriptedInteractions", timeoutMs: 30000 },
         {
             type: "waitForPlanStatus",
             planName: "epic",
@@ -560,7 +564,7 @@ export const twoChildProjectContinuationScenario = {
         {
             type: "captureProjectState",
             planNames: ["epic", "epic/child-one", "epic/child-two"],
-            // load-plan reconciles the delivered Epic and writes its Work Record in this checkout.
+            // Resuming publication writes the delivered Epic's Work Record in this checkout.
             primaryPlanNames: ["epic"],
         },
     ],
@@ -595,11 +599,9 @@ export const twoChildProjectContinuationScenario = {
                 `Expected parent Epic verified after its final merge; got ${parent?.status}`,
             );
             assertEventIncludes(result, "project:epic:user-merged:epic:main");
-            // The gate's checked commit is independently proven on the final target by the merge action.
-            assert(
-                typeof parent?.validatedCommit === "string" && parent.validatedCommit.length > 0,
-                `Expected the integration gate to record the checked Epic commit; got ${parent?.validatedCommit}`,
-            );
+            const target = result.state.epicFinalDelivery as EpicFinalDelivery | undefined;
+            assert(target?.finalTarget === "main", "Expected proof on the final target branch.");
+            assert(parent.validatedCommit === target.reviewedCommit, "Expected the same checked commit on main.");
             assert(
                 parent?.epicCompletionMode !== "done_enough",
                 "Expected the integration gate, not done-enough, to complete the Epic.",
@@ -625,7 +627,7 @@ export const twoChildProjectContinuationScenario = {
         }),
         assertsGoldenCoverage("durable:work-record", (result) => {
             const workRecord = result.state.workRecord as CapturedWorkRecord | undefined;
-            // Loading the externally delivered Epic writes its Work Record in the primary checkout.
+            // Resuming publication writes the Epic's Work Record in the primary checkout.
             assert(
                 workRecord?.status === "local" || workRecord?.status === "published",
                 `Expected the finished Epic to write its Work Record; got ${workRecord?.status} ${

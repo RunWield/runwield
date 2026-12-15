@@ -405,6 +405,7 @@ for (const surface of ["primary", "execution"]) {
                 });
                 const result = second.getActiveExecutionWorkflow();
                 assert(result?.executionCwd && result.worktreeId);
+                assertEquals(result.executionCwd, started.executionCwd);
                 assertEquals(result.worktreeId, started.worktreeId);
                 assertEquals(result.worktreeBranch, started.worktreeBranch);
                 assertEquals(

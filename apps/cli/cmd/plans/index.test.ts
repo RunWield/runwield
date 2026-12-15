@@ -1,3 +1,4 @@
+import { checkoutPlanArchive } from "@runwield/plans/checkout-archive";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
@@ -191,6 +192,15 @@ plansTest("plans renders real Epic child progress and worktree metadata", async 
         assertStringIncludes(output, "Progress: 1/2 Planned Changes verified");
         assertStringIncludes(output, "- big-project/01-first");
         assertStringIncludes(output, "Worktree: completed (feature/first)");
+
+        const registry = resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryPath;
+        await fsWriteFile(registry, "{invalid registry\n");
+        const degraded = (await captureOutput(() => runPlansCommand([]))).join("\n");
+        assertStringIncludes(degraded, "Progress: 1/2 Planned Changes verified");
+        assertStringIncludes(degraded, "- big-project/01-first");
+        assertStringIncludes(degraded, "- big-project/02-second");
+        assertStringIncludes(degraded, "Worktree: unavailable");
+        assertEquals(await fsReadFile(registry, "utf8"), "{invalid registry\n");
     } finally {
         process.chdir(previousCwd);
         await fsRm(projectRoot, { recursive: true });
@@ -339,6 +349,43 @@ plansTest("plans archive executes the real archive transaction", async ({ projec
     assertEquals((await checkoutPlanDocuments.open(projectRoot).archived("completed"))?.attrs.archiveReason, "shipped");
 });
 
+plansTest(
+    "bulk archive keeps its selected Plan generations when an Epic changes before archive",
+    async ({ projectRoot }) => {
+        await seedPlan(projectRoot, "epic", "# Epic before selection\n", {
+            classification: "PROJECT",
+            status: "verified",
+        });
+        await seedPlan(projectRoot, "epic/child", "# Child stays active\n", {
+            classification: "PLANNED_CHANGE",
+            parentPlan: "epic",
+            status: "draft",
+        });
+        await seedPlan(projectRoot, "healthy", "# Healthy\n", { status: "verified" });
+
+        const selection = await checkoutPlanArchive.prepareBulk(projectRoot, "verified");
+        assertEquals(selection.planNamesToConfirm, ["epic", "epic/child", "healthy"]);
+        const documents = checkoutPlanDocuments.open(projectRoot);
+        const epic = (await documents.load("epic"))!;
+        const revised = "# Epic edited after selection\n";
+        await checkoutPlanUpdates.saveProse(projectRoot, "epic", revised, epic.revision);
+
+        const result = await selection.archive();
+        assertEquals(
+            result.archived.map(({ name }) => name),
+            ["healthy"],
+        );
+        assertEquals(
+            result.failed.map(({ name }) => name),
+            ["epic"],
+        );
+        assertStringIncludes(result.failed[0].message, "epic changed after this operation read it");
+        assertEquals((await documents.load("epic"))?.body, revised);
+        assertEquals((await documents.load("epic/child"))?.body, "# Child stays active\n");
+        assertEquals((await documents.archived("healthy"))?.body, "# Healthy\n");
+    },
+);
+
 plansTest("plans read serves real fixture markdown through the artifact surface", async ({ projectRoot }) => {
     await seedPlans(projectRoot, [
         {
@@ -382,7 +429,8 @@ plansTest("Plans list and read preserve unimported sources without live discover
 });
 
 plansTest("plans history lists and shows the approved documents and restores their prose", async ({ projectRoot }) => {
-    const { recordPlanEvent } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
+    const { recordPlanEvent } =
+        await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
     await authorCheckoutPlan(projectRoot, {
         planName: "proposal",
         contextMarkdown: "# Approved\n",

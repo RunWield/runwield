@@ -66,6 +66,8 @@ import { stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { probeGitRepository } from "@runwield/project-runtime/git-probe";
 import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { recordedExecutionAttemptId } from "@runwield/workflow/state";
+import { projects } from "@runwield/projects";
 import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
@@ -226,10 +228,15 @@ async function validationOperationIsActive(record: AttachedWorkflowRecord): Prom
     );
 }
 
-function openAttachedPlanWorkflow(record: AttachedWorkflowRecord) {
+function attachedAttemptRoot(record: AttachedWorkflowRecord) {
+    const root = record.execution?.projectRoot;
+    return root && root !== record.projectRoot ? root : currentAttachedProjectRoot(record);
+}
+
+function openAttachedPlanWorkflow(record: AttachedWorkflowRecord, cwd = currentAttachedProjectRoot(record)) {
     if (!record.plan) throw new Error("The Plan is missing.");
     return openCheckoutWorkflow({
-        cwd: currentAttachedProjectRoot(record),
+        cwd,
         planName: record.plan.planName,
         planId: record.plan.planId,
     });
@@ -246,16 +253,30 @@ async function readAttachedAttemptProgress(
     record: AttachedWorkflowRecord,
     options?: Pick<ReadWorkflowProgressOptions, "confirmDelivery">,
 ) {
-    const attemptId =
-        record.execution?.packageAttemptId ?? record.execution?.worktreeId ?? record.execution?.inPlaceAttemptId;
+    const attemptId = recordedExecutionAttemptId(record.execution);
     const retainedReviewOperationId =
         !attemptId && record.execution?.executionMode === "non_git_in_place"
             ? record.review?.approvalOperationId
             : undefined;
     if (record.execution && !attemptId && !retainedReviewOperationId) return undefined;
+    const currentRoot = currentAttachedProjectRoot(record);
+    const cwd = options?.confirmDelivery ? attachedAttemptRoot(record) : currentRoot;
+    if (cwd !== currentRoot) {
+        const current = projects.checkout.inspect(currentRoot);
+        const attempt = projects.checkout.inspect(cwd);
+        if (
+            current.kind !== "existing" ||
+            attempt.kind !== "existing" ||
+            current.identity.projectId !== attempt.identity.projectId ||
+            current.identity.executionAccountHome !== attempt.identity.executionAccountHome ||
+            current.identity.personalOwner.kind !== attempt.identity.personalOwner.kind ||
+            current.identity.personalOwner.identity !== attempt.identity.personalOwner.identity
+        )
+            return undefined;
+    }
     try {
         return await (
-            await openAttachedPlanWorkflow(record)
+            await openAttachedPlanWorkflow(record, cwd)
         ).readProgress({
             ...options,
             attemptId,
@@ -265,6 +286,14 @@ async function readAttachedAttemptProgress(
         if (error instanceof WorkflowAttemptChangedError) return undefined;
         throw error;
     }
+}
+
+/** Read the saved worktree even after Core clears its reservation during delivery cleanup. */
+async function readAttachedRegisteredWorktree(record: AttachedWorkflowRecord) {
+    const execution = record.execution;
+    const attemptId = recordedExecutionAttemptId(execution);
+    if (!attemptId || execution?.executionMode === "non_git_in_place") return null;
+    return await readCheckoutWorktree(attachedAttemptRoot(record), attemptId);
 }
 
 /** Distinguish a lost Attached start receipt from an attempt started through another flow. */
@@ -468,22 +497,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     // The Sequence container remains the review authority until a decision names a child.
     // An already saved container can legitimately be Ready For Work while its new review is pending.
     if (record.sequence?.parent.planId === record.plan.planId) return record;
-    if (record.state === "validating" || record.state === "reviewed") {
-        const delivery = (await readAttachedAttemptProgress(record, { confirmDelivery: true }))?.confirmedDelivery;
-        if (delivery?.completionMode === "publication") {
-            return {
-                ...record,
-                state: "closed",
-                pendingAction: null,
-                validation: null,
-                closure: {
-                    reason: "delivered",
-                    completionMode: delivery.completionMode,
-                    workRecord: delivery.workRecord,
-                },
-            };
-        }
-    }
+    const canSettleValidation = record.state === "validating" || record.state === "reviewed";
     const documents = checkoutPlanDocuments.open(currentAttachedProjectRoot(record));
     const plan = await documents.evidenceById(record.plan.planId).catch((error) => {
         if (error instanceof PlanNotFoundError) return null;
@@ -497,6 +511,39 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         throw new PlanNotFoundError(record.plan.planId);
     }
     const status = archived ? "archived" : plan?.attrs.status;
+    if (canSettleValidation && status === "verified" && record.execution) {
+        const registered = await readAttachedRegisteredWorktree(record);
+        if (
+            registered &&
+            (registered.planId !== record.plan.planId ||
+                (registered.status !== "planning" && registered.status !== "abandoned"))
+        )
+            return record;
+
+        const progress = await readAttachedAttemptProgress(record, { confirmDelivery: true });
+        const delivery = progress?.confirmedDelivery;
+        if (!registered && delivery?.completionMode === "publication") {
+            return {
+                ...record,
+                state: "closed",
+                pendingAction: null,
+                validation: null,
+                closure: {
+                    reason: "delivered",
+                    completionMode: delivery.completionMode,
+                    workRecord: delivery.workRecord,
+                },
+            };
+        }
+        // Keep the exact attempt open when Core still needs to prove or settle delivery.
+        const attemptId = recordedExecutionAttemptId(record.execution);
+        if (
+            (progress &&
+                (progress.publication !== "none" || plan?.attrs.deliveryEvidence?.mode === "non_git_in_place")) ||
+            (attemptId && plan?.attrs.publicationObservation?.attemptId === attemptId)
+        )
+            return record;
+    }
     const request = record.validation?.request;
     if (
         record.state === "validating" &&
@@ -516,8 +563,6 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
             };
     }
 
-    // A saved status cannot release an Attached validation attempt without delivery evidence.
-    if (record.state === "validating" && status === "verified") return record;
     if (record.state === "validating" && ["implemented", "validated_ci", "reviewed"].includes(status || "")) {
         return record;
     }
@@ -536,9 +581,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
         // A lifecycle event alone is not acceptance: Core may still owe the Git
         // checkpoint and registry settlement. Keep the issued action for retry.
         if (record.execution.executionMode === "worktree") {
-            const entry = record.execution.worktreeId
-                ? await readCheckoutWorktree(currentAttachedProjectRoot(record), record.execution.worktreeId)
-                : null;
+            const entry = await readAttachedRegisteredWorktree(record);
             if (entry?.planId !== record.plan.planId || entry.status !== "completed") return record;
         }
         return record.state === "implemented" ? record : { ...record, state: "implemented", pendingAction: null };

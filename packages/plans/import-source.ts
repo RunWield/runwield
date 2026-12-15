@@ -449,10 +449,16 @@ export async function preparePlanPackageImport(
         };
         const duplicate = result.members.find((member) => member.metadata.planId === id);
         if (duplicate) {
-            if (conflictingIds.has(id) || duplicate.evidence.source.digest !== source.digest) {
+            if (
+                conflictingIds.has(id) ||
+                duplicate.metadata.name !== name ||
+                duplicate.evidence.source.digest !== source.digest
+            ) {
                 const error = new PlanPackageError(
                     "collision",
-                    "Multiple files claim this Plan ID with different content.",
+                    duplicate.evidence.source.digest !== source.digest
+                        ? "Multiple files claim this Plan ID with different content."
+                        : "Multiple files claim this Plan ID with different names.",
                 );
                 skipPlanImportSource(result, duplicate.evidence.source.path, error);
                 conflictingIds.add(id);

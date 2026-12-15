@@ -1,4 +1,5 @@
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { readLocalHomeStore } from "@runwield/plans/local-plan-owner";
 import type { PlanListEntry as PlanEntry } from "@runwield/plans/project-plan-catalog";
 
@@ -56,7 +57,7 @@ function formatEpicCompletionState(epic: PlanEntry): string {
     return " — done enough for now";
 }
 
-function printPlanDetails(plan: PlanEntry, indent: string): void {
+async function printPlanDetails(cwd: string, plan: PlanEntry, indent: string): Promise<void> {
     if (plan.readAvailability?.kind === "pending") console.log(`${indent}${plan.readAvailability.message}`);
     console.log(
         `${indent}Status: ${plan.attrs.status} | Classification: ${plan.attrs.classification} | Complexity: ${plan.attrs.complexity}`,
@@ -66,22 +67,22 @@ function printPlanDetails(plan: PlanEntry, indent: string): void {
         if (plan.attrs.holdReason) console.log(`${indent}Reason: ${plan.attrs.holdReason}`);
     }
     console.log(`${indent}Summary: ${plan.attrs.summary || "(none)"}`);
-    if (plan.attrs.worktreeStatus || plan.attrs.worktreeBranch || plan.attrs.worktreePath) {
-        const ref = plan.attrs.worktreeBranch || plan.attrs.worktreePath || "unknown";
-        console.log(`${indent}Worktree: ${plan.attrs.worktreeStatus || "unknown"} (${ref})`);
+    if (plan.attrs.worktreeId) {
+        // A registry problem can hide the worktree summary but must leave the saved Plan visible.
+        const attempt = await checkoutPlanAccess.readRecoveryAttempt(cwd, plan.attrs.planId).catch(() => null);
+        if (attempt && attempt.id === plan.attrs.worktreeId) {
+            console.log(`${indent}Worktree: ${attempt.status} (${attempt.branch})`);
+        } else if (attempt !== undefined) {
+            console.log(`${indent}Worktree: unavailable`);
+        }
     }
     console.log(`${indent}Created: ${plan.attrs.createdAt}`);
 }
 
-function printTopLevelPlan(plan: PlanEntry): void {
+async function printTopLevelPlan(cwd: string, plan: PlanEntry): Promise<void> {
     console.log(`  ${plan.name}`);
-    printPlanDetails(plan, "    ");
+    await printPlanDetails(cwd, plan, "    ");
     console.log();
-}
-
-function printChildPlan(child: PlanEntry): void {
-    console.log(`      - ${child.name}`);
-    printPlanDetails(child, "        ");
 }
 
 export async function runPlansCommand(argv: string[]): Promise<void> {
@@ -150,7 +151,8 @@ async function runPlansCommandInStore(argv: string[]): Promise<void> {
         return;
     }
 
-    const plans = await checkoutPlanDocuments.open(getCwd()).list();
+    const cwd = getCwd();
+    const plans = await checkoutPlanDocuments.open(cwd).list();
     if (plans.length === 0) {
         console.log("[RunWield] No saved plans found. Use wld plans import <file-or-folder> to import existing Plans.");
         return;
@@ -166,42 +168,45 @@ async function runPlansCommandInStore(argv: string[]): Promise<void> {
 
     console.log("\n[RunWield] Saved plans:\n");
 
-    const printEpic = (epic: PlanEntry): void => {
+    const printEpic = async (epic: PlanEntry): Promise<void> => {
         const children = childrenByParent.get(epic.name) || [];
         console.log(`  ${epic.name}`);
-        printPlanDetails(epic, "    ");
+        await printPlanDetails(cwd, epic, "    ");
         console.log(`    Progress: ${formatChildProgress(children)}${formatEpicCompletionState(epic)}`);
         if (epic.attrs.epicDoneEnoughSummary) {
             console.log(`    Done enough: ${epic.attrs.epicDoneEnoughSummary}`);
         }
         if (children.length > 0) {
             console.log("    Planned Changes:");
-            for (const child of children) printChildPlan(child);
+            for (const child of children) {
+                console.log(`      - ${child.name}`);
+                await printPlanDetails(cwd, child, "        ");
+            }
         }
         console.log();
     };
 
     if (activeEpics.length > 0) {
         console.log("Epics:");
-        for (const epic of activeEpics) printEpic(epic);
+        for (const epic of activeEpics) await printEpic(epic);
     }
 
     if (activeStandalone.length > 0) {
         console.log("Standalone plans:");
-        for (const plan of activeStandalone) printTopLevelPlan(plan);
+        for (const plan of activeStandalone) await printTopLevelPlan(cwd, plan);
     }
 
     if (activeOrphans.length > 0) {
         console.log("Orphaned child plans:");
-        for (const plan of activeOrphans) printTopLevelPlan(plan);
+        for (const plan of activeOrphans) await printTopLevelPlan(cwd, plan);
     }
 
     const onHoldPlans = [...heldEpics, ...heldStandalone, ...heldOrphans];
     if (onHoldPlans.length > 0) {
         console.log("On Hold:");
         for (const plan of onHoldPlans) {
-            if (heldEpics.includes(plan)) printEpic(plan);
-            else printTopLevelPlan(plan);
+            if (heldEpics.includes(plan)) await printEpic(plan);
+            else await printTopLevelPlan(cwd, plan);
         }
     }
 }
