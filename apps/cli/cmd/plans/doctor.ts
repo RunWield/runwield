@@ -52,8 +52,13 @@ export async function runPlansDoctorCommand(argv: string[]) {
             for (const dependency of plan.dependencies)
                 if (!ids.has(dependency)) issues.push(`${label} needs missing Plan ${dependency}.`);
             const worktree = (await registry.get(entry.id))?.worktree;
-            if (worktree && !(await stat(join(project.path, worktree))).isDirectory())
-                issues.push(`${label} needs worktree ${worktree}.`);
+            if (worktree) {
+                const folder = await stat(join(project.path, worktree)).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === "ENOENT") return undefined;
+                    throw error;
+                });
+                if (!folder?.isDirectory()) issues.push(`${label} needs worktree ${worktree}.`);
+            }
         } catch (error) {
             issues.push(`${label} needs attention. ${error instanceof Error ? error.message : String(error)}`);
         }

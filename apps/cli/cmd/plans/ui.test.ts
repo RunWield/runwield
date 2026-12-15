@@ -1,5 +1,6 @@
 import process from "node:process";
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import { getCwd } from "@runwield/resources/home";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
@@ -16,26 +17,19 @@ interface CapturedConsole {
     warnings: string[];
 }
 
-async function withPlansUiFixture(run: (projectRoot: string) => Promise<void>): Promise<void> {
+async function withPlansUiFixture(run: (projectRoot: string, planId: string) => Promise<void>): Promise<void> {
     await withProcessGlobalTestLock(async () => {
         const previousCwd = getCwd();
         const projectRoot = await fsMkdtemp(join(tmpdir(), "runwield-plans-ui-"));
         try {
-            await seedPlan(
-                projectRoot,
-                "workspace-fixture",
-                "# Workspace Fixture Plan\n\n## Context\n\nVisible through the real Workspace server\n",
-                {
-                    planId: "workspace-fixture-id",
-                    classification: "PLANNED_CHANGE",
-                    complexity: "LOW",
-                    summary: "Visible through the real Workspace server",
-                    affectedPaths: [],
-                    status: "draft",
-                },
-            );
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.write({
+                name: "workspace-fixture",
+                body: "# Workspace Fixture Plan\n\n## Context\n\nVisible through the real Workspace server\n",
+                initialSettings: { summary: "Visible through the real Workspace server" },
+            });
             process.chdir(projectRoot);
-            await run(projectRoot);
+            await run(projectRoot, plan.id);
         } finally {
             process.chdir(previousCwd);
             await fsRm(projectRoot, { recursive: true });
@@ -63,7 +57,7 @@ async function captureConsole(run: () => Promise<void>): Promise<CapturedConsole
 
 for (const args of [[], ["--host", "localhost"], ["--bind", "::1"]]) {
     test(`plans ui serves authenticated Plans using ${args.at(-1) || "default loopback"}`, async () => {
-        await withPlansUiFixture(async () => {
+        await withPlansUiFixture(async (_root, planId) => {
             const controller = new AbortController();
             let openedUrl = "";
             const browser: BrowserPort = {
@@ -79,7 +73,7 @@ for (const args of [[], ["--host", "localhost"], ["--bind", "::1"]]) {
                     const response = await fetch(apiUrl);
                     assertEquals(response.status, 200);
                     const responseBody = await response.text();
-                    assertStringIncludes(responseBody, '"planId":"workspace-fixture-id"');
+                    assertStringIncludes(responseBody, `"planId":"${planId}"`);
                     assertStringIncludes(responseBody, "Visible through the real Workspace server");
                     controller.abort();
                     return true;
