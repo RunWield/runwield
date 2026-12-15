@@ -444,6 +444,15 @@ export async function buildAgentSession({
     // while RunWield runtime injects the concrete tool implementations.
 
     if (
+        tools.includes("write_plan") &&
+        targetHostedSession &&
+        !finalCustomTools.some((tool) => tool.name === "write_plan")
+    ) {
+        const { createWritePlanTool } = await import("./native-tools/write-plan.ts");
+        finalCustomTools.push(createWritePlanTool(sessionCwd, targetHostedSession));
+    }
+
+    if (
         tools.includes("plan_written") &&
         targetHostedSession &&
         !finalCustomTools.find((t) => t.name === "plan_written")
@@ -518,14 +527,7 @@ export async function buildAgentSession({
         agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (tools.includes("work_record_search") && !finalCustomTools.find((t) => t.name === "work_record_search")) {
         const { createWorkRecordSearchTool } = await import("./native-tools/work-record-search.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
-        finalCustomTools.push(
-            createWorkRecordSearchTool({
-                cwd: sessionCwd,
-                accessMode: workRecordAccessMode,
-                mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-            }),
-        );
+        finalCustomTools.push(createWorkRecordSearchTool({ cwd: sessionCwd, accessMode: workRecordAccessMode }));
     }
     if (tools.includes("work_record_read") && !finalCustomTools.find((t) => t.name === "work_record_read")) {
         const { createWorkRecordReadTool } = await import("./native-tools/work-record-read.ts");
@@ -879,6 +881,10 @@ export async function composeClaudeCliBridgedTools({
         }
     }
 
+    if (declared.has("write_plan") && hostedSession && !hasTool("write_plan")) {
+        const { createWritePlanTool } = await import("./native-tools/write-plan.ts");
+        finalCustomTools.push(createWritePlanTool(cwd, hostedSession));
+    }
     if (declared.has("plan_written") && hostedSession && !hasTool("plan_written")) {
         const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
         finalCustomTools.push(createPlanWrittenTool({ triageMeta, agentName, hostedSession }));
@@ -915,14 +921,7 @@ export async function composeClaudeCliBridgedTools({
         agentName === primaryAgentIds.GUIDE || agentName === primaryAgentIds.RECORDER ? "all" : "current";
     if (declared.has("work_record_search") && !hasTool("work_record_search")) {
         const { createWorkRecordSearchTool } = await import("./native-tools/work-record-search.ts");
-        const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
-        finalCustomTools.push(
-            createWorkRecordSearchTool({
-                cwd,
-                accessMode: workRecordAccessMode,
-                mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-            }),
-        );
+        finalCustomTools.push(createWorkRecordSearchTool({ cwd, accessMode: workRecordAccessMode }));
     }
     if (declared.has("work_record_read") && !hasTool("work_record_read")) {
         const { createWorkRecordReadTool } = await import("./native-tools/work-record-read.ts");

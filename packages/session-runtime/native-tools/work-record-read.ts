@@ -1,10 +1,7 @@
-import { workRecordIndex } from "@runwield/plans/work-record-index";
-/** Agent Custom Tool for canonical Work Record reads by stable ID. */
-
+import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { openPlanStore, type WorkRecord } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
-import { defineTool } from "@earendil-works/pi-coding-agent";
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { formatWorkRecordReadResult } from "@runwield/plans/work-record-result-format";
 
 const definition = toolRegistry.get("work_record_read").definition;
 
@@ -13,31 +10,36 @@ interface WorkRecordReadToolOptions {
     accessMode?: "current" | "all";
 }
 
-type ReadRecord = Awaited<ReturnType<typeof workRecordIndex.read>>;
-
 interface WorkRecordReadDetails {
     accessMode: "current" | "all";
-    record: ReadRecord | null;
+    record: WorkRecord | null;
 }
 
 type WorkRecordReadResult = AgentToolResult<WorkRecordReadDetails> & { isError?: boolean };
 
-export function createWorkRecordReadTool(opts: WorkRecordReadToolOptions) {
-    const accessMode = opts.accessMode || "current";
+export function createWorkRecordReadTool({ cwd, accessMode = "current" }: WorkRecordReadToolOptions) {
     return defineTool<typeof definition.parameters, WorkRecordReadDetails>({
         ...definition,
-
-        async execute(_toolCallId, params): Promise<WorkRecordReadResult> {
+        async execute(_toolCallId, { recordId }): Promise<WorkRecordReadResult> {
             try {
-                const result = await workRecordIndex.read(opts.cwd, params.recordId, { accessMode });
+                const project = projects.inspect(cwd);
+                if (!project) throw new Error("No saved Project for this folder.");
+                const record = await openPlanStore(project).workRecords.get(recordId.trim());
+                if (record.id !== recordId.trim() || (accessMode === "current" && (record.archived || record.supersededBy)))
+                    throw new Error(`No accessible Work Record with ID "${recordId}".`);
+                const details = [
+                    `Work Record: ${record.name} (${record.id})`,
+                    ...(record.archived ? ["Archived"] : []),
+                    ...(record.supersededBy ? [`Superseded by ${record.supersededBy}`] : []),
+                    ...(record.planIds.length ? [`Source Plans: ${record.planIds.join(", ")}`] : []),
+                ];
                 return {
-                    content: [{ type: "text" as const, text: formatWorkRecordReadResult(result) }],
-                    details: { accessMode, record: result },
+                    content: [{ type: "text", text: details.join("\n") + "\n\n" + record.body }],
+                    details: { accessMode, record },
                 };
-            } catch (caught) {
-                const message = caught instanceof Error ? caught.message : String(caught);
+            } catch (error) {
                 return {
-                    content: [{ type: "text" as const, text: message }],
+                    content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
                     details: { accessMode, record: null },
                     isError: true,
                 };

@@ -1,54 +1,47 @@
-import { workRecordIndex } from "@runwield/plans/work-record-index";
-/** Agent Custom Tool for canonical Work Record search. */
-
+import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { openPlanStore, type WorkRecord } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
-import { defineTool } from "@earendil-works/pi-coding-agent";
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { formatWorkRecordSearchResults } from "@runwield/plans/work-record-result-format";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 const definition = toolRegistry.get("work_record_search").definition;
 
 interface WorkRecordSearchToolOptions {
     cwd: string;
     accessMode?: "current" | "all";
-    mnemotecaPort: WorkRecordMnemotecaPort;
 }
 
-type SearchResult = Awaited<ReturnType<typeof workRecordIndex.search>>;
+type WorkRecordMatch = Pick<WorkRecord, "id" | "name" | "archived" | "supersededBy" | "planIds">;
 
 interface WorkRecordSearchDetails {
     accessMode: "current" | "all";
-    records: SearchResult["records"];
-    staleRecordIds: string[];
-    bootstrapped: boolean;
+    records: WorkRecordMatch[];
 }
 
 type WorkRecordSearchResult = AgentToolResult<WorkRecordSearchDetails> & { isError?: boolean };
 
-export function createWorkRecordSearchTool(opts: WorkRecordSearchToolOptions) {
-    const accessMode = opts.accessMode || "current";
-    const mnemotecaPort = opts.mnemotecaPort;
+export function createWorkRecordSearchTool({ cwd, accessMode = "current" }: WorkRecordSearchToolOptions) {
     return defineTool<typeof definition.parameters, WorkRecordSearchDetails>({
         ...definition,
-
-        async execute(_toolCallId, params): Promise<WorkRecordSearchResult> {
+        async execute(_toolCallId, { query }): Promise<WorkRecordSearchResult> {
             try {
-                const result = await workRecordIndex.search(opts.cwd, params.query, { accessMode, mnemotecaPort });
+                const text = query.trim();
+                if (!text) throw new Error("Enter a Work Record search query.");
+                const project = projects.inspect(cwd);
+                const matches = project ? await openPlanStore(project).workRecords.search(text, accessMode === "all") : [];
+                const records = matches.map(({ id, name, archived, supersededBy, planIds }) => ({
+                    id, name, archived, supersededBy, planIds,
+                }));
+                const lines = records.map(({ name, id, archived, supersededBy }) =>
+                    `- ${name} (${id})${archived ? " [archived]" : ""}${supersededBy ? ` [superseded by ${supersededBy}]` : ""}`,
+                );
                 return {
-                    content: [{ type: "text" as const, text: formatWorkRecordSearchResults(result) }],
-                    details: {
-                        accessMode,
-                        records: result.records,
-                        staleRecordIds: result.staleRecordIds,
-                        bootstrapped: result.bootstrapped,
-                    },
+                    content: [{ type: "text", text: lines.join("\n") || "No matching Work Records found." }],
+                    details: { accessMode, records },
                 };
-            } catch (caught) {
-                const message = caught instanceof Error ? caught.message : String(caught);
+            } catch (error) {
                 return {
-                    content: [{ type: "text" as const, text: message }],
-                    details: { accessMode, records: [], staleRecordIds: [], bootstrapped: false },
+                    content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
+                    details: { accessMode, records: [] },
                     isError: true,
                 };
             }
