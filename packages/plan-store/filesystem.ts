@@ -1,9 +1,16 @@
+import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
 import type { Project } from "@runwield/projects";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, extname, dirname, join, resolve } from "node:path";
-import { atomicWriteTextFile, openNativeFileLock, syncDirectory, writeTextAtomically } from "@runwield/resources/fs";
+import {
+    assertContainedPath,
+    atomicWriteTextFile,
+    openNativeFileLock,
+    syncDirectory,
+    writeTextAtomically,
+} from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
 import type { DocumentKind, Entry, Plan, PlanWriter, StorageAdapter, StoredDocument, WorkRecord } from "./adapter.ts";
 
@@ -148,9 +155,12 @@ async function moveDirectory(source: string, target: string): Promise<void> {
     if (dirname(source) !== dirname(target)) await syncDirectory(dirname(target));
 }
 
-export function filesystemStorage(project: Pick<Project, "path" | "id">): StorageAdapter {
+export function filesystemStorage(
+    project: Pick<Project, "path" | "id"> & Partial<Pick<Project, "root">>,
+): StorageAdapter {
     const root = resolve(getCwd(), project.path);
     const controlPath = join(root, ".plan-store");
+    const refresh = () => (project.root ? requestWorkspaceSearchRefresh(project.root) : undefined);
     const stagesPath = join(controlPath, "stages");
 
     function documentRoot(kind: DocumentKind, archived: boolean): string {
@@ -180,11 +190,14 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
 
     return {
         async list(kind, archived) {
-            return listFolder(documentRoot(kind, archived), kind, archived);
+            const path = documentRoot(kind, archived);
+            await assertContainedPath(root, path);
+            return listFolder(path, kind, archived);
         },
         async read(entry) {
             const directory = await directoryFor(entry);
             try {
+                await assertContainedPath(root, join(directory, BODY_FILE));
                 const body = await readFile(join(directory, BODY_FILE), "utf8");
                 const metadataPath = join(directory, `${entry.id}.json`);
                 const metadata = readMetadata(await readFile(metadataPath, "utf8"), body);
@@ -245,7 +258,7 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
                     await moveDirectory(source, target);
                     if (!document.archived) await updateFile(join(target, metadataName), metadataText);
                 }
-                return;
+                return refresh();
             }
             const stage = await stageDirectory();
             try {
@@ -256,6 +269,7 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
             } finally {
                 await rm(stage, { recursive: true, force: true });
             }
+            await refresh();
         },
         async putAttachment(entry, digest, bytes) {
             writeTextAtomically(join(await directoryFor(entry), "attachments", checkedId(digest)), bytes);
@@ -274,6 +288,7 @@ export function filesystemStorage(project: Pick<Project, "path" | "id">): Storag
             } finally {
                 await rm(stage, { recursive: true, force: true });
             }
+            await refresh();
         },
         async previousBody(id) {
             return optionalText(join(controlPath, "review", `${checkedId(id)}.json`));

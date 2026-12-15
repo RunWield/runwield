@@ -1,149 +1,40 @@
 import process from "node:process";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-import { mkdtemp, writeFile as fsWriteFile } from "node:fs/promises";
+import { rm, mkdtemp, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
-import { executeWorkflowTestTools } from "../../test-support/integration/workflow/testing/workflow-agent-tools.ts";
-import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import {
     captureWorktreeTree,
+    captureReviewCandidate,
     diffTrees,
     getWorktreeReviewDiff,
     WorktreeReviewComparisonError,
-} from "@runwield/project-runtime/git-snapshot";
-import {
-    parseDiffFiles,
-    type ReviewDiffDetails,
-    type ReviewDiffParams,
-    type ReviewDiffTexts,
-} from "@runwield/workflow/review";
-import type { ReviewDiffTool } from "@runwield/session-runtime/validation-feedback";
-import {
-    git,
-    makeRecordedSession,
-    makeUi,
-    runValidationPhase,
-} from "../../test-support/integration/workflow/validation-test-helpers.ts";
+} from "@runwield/projects";
+import { git } from "../../test-support/git-test-fixture.ts";
+import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { startCodeReviewSurface } from "@runwield/browser-review/review-launcher";
 import { reviewFileContentApi } from "@runwield/browser-review/routes/api/review-file-handlers";
-import { type AgentMessage } from "@earendil-works/pi-agent-core";
-import { type TextContent, type ToolResultMessage } from "@earendil-works/pi-ai";
-import type { SemanticReviewPort } from "@runwield/session-runtime/validation-reviewer";
-import { type ReviewFindingInput, type ReviewOutcomeDetails } from "@runwield/tools";
-
-type ReviewSessionOptions = Parameters<SemanticReviewPort["runIsolatedAgentSession"]>[0];
-
-type ReviewerDiffListFixture = Pick<ReviewDiffDetails, "command" | "scope" | "fileCount">;
-
-type ReviewerFindingFixture = Required<Pick<ReviewFindingInput, "title" | "requirement" | "evidence">>;
-
-type ReviewerCompletionCollections = {
-    findings: ReviewerFindingFixture[];
-    advisories: [];
-};
-
-type ReviewerCompletionFixture = Pick<ReviewOutcomeDetails, "outcome" | "approved" | "feedback"> &
-    ReviewerCompletionCollections;
-
-type ReviewerToolDetails = ReviewerDiffListFixture | ReviewerCompletionFixture;
-
-type NativeReviewerToolResult = ToolResultMessage<ReviewerToolDetails>;
-
-type ReviewerToolResultFixture = Partial<NativeReviewerToolResult> &
-    Required<Pick<NativeReviewerToolResult, "role" | "toolName" | "details">>;
-
-type ReviewSessionRunner = (
-    options: ReviewSessionOptions,
-) => Promise<ReviewerToolResultFixture[]> | ReviewerToolResultFixture[];
-
-interface ReviewDiffFixtureResult {
-    content: TextContent[];
-    details: ReviewDiffDetails;
-}
-
-interface ReviewDiffFixtureSurface {
-    __runwieldReviewDiffs: ReviewDiffTexts;
-    execute: (id: string, params: ReviewDiffParams) => Promise<ReviewDiffFixtureResult>;
-}
-
-type ReviewDiffFixtureTool = ReviewDiffTool & ReviewDiffFixtureSurface;
-
 interface ReviewFileContentFixture {
     oldContent: string | null;
     newContent: string | null;
 }
 
-/** @param {Array<Record<string, string>>} findings */
-function reviewerMessages(findings: ReviewerFindingFixture[]): ReviewerToolResultFixture[] {
-    return [
-        {
-            role: "toolResult",
-            toolName: "review_diff",
-            details: { command: "list", scope: "full", fileCount: 1 },
-        },
-        {
-            role: "toolResult",
-            toolName: "review_complete",
-            details: {
-                outcome: "feedback",
-                approved: false,
-                feedback: "Missing guard",
-                findings,
-                advisories: [],
-            },
-        },
-    ];
-}
-
-/** @param {Function} runIsolatedAgentSession */
-function reviewPort(runIsolatedAgentSession: ReviewSessionRunner): SemanticReviewPort {
-    return {
-        runIsolatedAgentSession: async (options) => {
-            const messages = await runIsolatedAgentSession(options);
-            await executeWorkflowTestTools(
-                options,
-                messages.flatMap((message) => {
-                    const call = { name: message.toolName, arguments: message.details || {} };
-                    if (call.name !== "review_diff") return [call];
-                    const tool = options.customTools!.find(
-                        (candidate) => candidate.name === "review_diff",
-                    ) as ReviewDiffFixtureTool;
-                    return [
-                        call,
-                        ...parseDiffFiles(tool.__runwieldReviewDiffs.full).map((file) => ({
-                            name: "review_diff",
-                            arguments: { command: "show", scope: "full", path: file.path },
-                        })),
-                    ];
-                }),
-            );
-            return messages as AgentMessage[];
-        },
-    };
-}
-
 for (const mode of ["local", "remote"]) {
-    test(`AI, repair, and both human review surfaces receive the same ${mode} target patch`, () =>
+    test(`The validation candidate and both human review surfaces receive the same ${mode} target patch`, () =>
         withProcessGlobalTestLock(async () => {
             const projectRoot = await mkdtemp(join(tmpdir(), "review-consumers-"));
-            const hostedSession = makeRecordedSession("review-consumers-test", makeUi());
+
             await git(projectRoot, ["init", "-b", "target"]);
             await git(projectRoot, ["config", "user.email", "runwield@example.com"]);
             await git(projectRoot, ["config", "user.name", "RunWield Test"]);
-            return await withRetainedPlanFixture(projectRoot, async () => {
-                await seedPlan(projectRoot, "p", "# Review fixture\n", {
-                    classification: "QUICK_FIX",
-                    status: "validated_ci",
-                });
+            try {
                 await fsWriteFile(`${projectRoot}/.gitignore`, "docs/plans/\n");
                 await fsWriteFile(`${projectRoot}/shared.md`, "original target\n");
                 await git(projectRoot, ["add", "."]);
                 await git(projectRoot, ["commit", "-m", "execution baseline"]);
-                let baselineTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
+                const baselineTree = await git(projectRoot, ["rev-parse", "HEAD^{tree}"]);
                 let expectedBaseTree = baselineTree;
                 let targetBaseRef = "refs/heads/target";
                 let expectedBefore = "original target\n";
@@ -175,69 +66,15 @@ for (const mode of ["local", "remote"]) {
                     await fsWriteFile(`${projectRoot}/retained.md`, "still proposed from an earlier execution\n");
                     await git(projectRoot, ["add", "retained.md"]);
                     await git(projectRoot, ["commit", "-m", "retained proposal"]);
-                    baselineTree = await captureWorktreeTree(projectRoot);
                 }
                 await fsWriteFile(`${projectRoot}/shared.md`, "current review proposal\n");
                 const implementation =
                     Array.from({ length: 40 }, (_, index) => `export const planned${index} = true;`).join("\n") + "\n";
                 await fsWriteFile(`${projectRoot}/plan-change.js`, implementation);
-                hostedSession.setActiveExecutionWorkflow({
-                    planName: "p",
-                    triageMeta: { classification: "QUICK_FIX", status: "validated_ci" },
-                    executionAgent: "engineer",
-                    projectRoot,
-                    executionCwd: projectRoot,
-                    baselineTree,
-                    executionMode: "worktree",
-                    worktreeId: "wt-review-consumers",
-                    worktreeBranch: "execution",
-                    worktreeBaseBranch: "target",
-                    worktreeBaseRef: targetBaseRef,
+                const candidate = await captureReviewCandidate(projectRoot, {
+                    baseRef: targetBaseRef,
+                    head: { kind: "worktree" },
                 });
-                let aiPatch = "";
-                const findings = [{ title: "Missing guard", requirement: "Step 1", evidence: "plan-change.js" }];
-
-                const result = await runValidationPhase({
-                    hostedSession,
-                    planName: "p",
-                    planContent: "# p",
-                    triageMeta: { classification: "QUICK_FIX", status: "validated_ci" },
-                    supportsSemanticRepairHandoff: true,
-                    semanticReviewPort: reviewPort(async (/** @type {any} */ options) => {
-                        const tool = options.customTools?.find(
-                            (candidate) => candidate.name === "review_diff",
-                        ) as ReviewDiffFixtureTool;
-                        const listed = await tool.execute("list-full", { command: "list", scope: "full" });
-                        assertStringIncludes(listed.content[0].text, "plan-change.js");
-                        const paths = Array.from(
-                            String(listed.content[0].text).matchAll(/^\| `([^`]+)` \|/gm),
-                            (match) => match[1],
-                        );
-                        for (const path of paths) {
-                            let offsetBytes = 0;
-                            for (;;) {
-                                const page = await tool.execute(`show-${path}-${offsetBytes}`, {
-                                    command: "show",
-                                    scope: "full",
-                                    path,
-                                    offsetBytes,
-                                    maxBytes: 256,
-                                });
-                                const content = String(page.content[0].text).match(/```diff\n([\s\S]*?)\n```$/)?.[1];
-                                assertExists(content);
-                                aiPatch += content;
-                                if (!page.details.truncated) break;
-                                if (page.details.nextOffsetBytes === undefined)
-                                    throw new Error("Truncated diff is missing its next offset.");
-                                offsetBytes = page.details.nextOffsetBytes;
-                            }
-                        }
-                        return reviewerMessages(findings);
-                    }),
-                });
-
-                assertEquals(result.kind, "semantic_repair_handoff");
-                const repairPatch = result.semanticRepairHandoff?.diffText;
                 const currentTree = await captureWorktreeTree(projectRoot);
                 const expectedPatch = await diffTrees(projectRoot, expectedBaseTree, currentTree);
                 assertEquals(await getWorktreeReviewDiff(projectRoot, "target"), expectedPatch);
@@ -351,8 +188,7 @@ for (const mode of ["local", "remote"]) {
                     workspace.operations.get("operation-review")?.answer?.resolve({ outcome: "canceled" });
                     await interaction;
 
-                    assertEquals(aiPatch, expectedPatch);
-                    assertEquals(repairPatch, expectedPatch);
+                    assertEquals(candidate.diff, expectedPatch);
                     assertEquals(standalonePatch, expectedPatch);
                     assertEquals(workspacePatch, expectedPatch);
                     assertStringIncludes(expectedPatch, "plan-change.js");
@@ -366,6 +202,8 @@ for (const mode of ["local", "remote"]) {
                     workspace.close();
                     store.close();
                 }
-            });
+            } finally {
+                await rm(projectRoot, { recursive: true, force: true });
+            }
         }));
 }

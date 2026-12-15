@@ -187,7 +187,7 @@ function dependencyLabel(entry: DependencyState) {
     return `${entry.name || entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`;
 }
 
-const HIDDEN_METADATA_KEYS: Set<string> = new Set(["worktreePath", "tickets"]);
+const HIDDEN_METADATA_KEYS: Set<string> = new Set(["worktreePath", "tickets", "title"]);
 const RESOURCE_METADATA_KEYS = Object.freeze({
     relativePath: "relativePath",
     dependencyState: "dependencyState",
@@ -245,12 +245,22 @@ const METADATA_GROUPS = Object.freeze([
     },
     {
         title: "Planning",
-        keys: ["classification", "workKind", "complexity", "summary", "affectedPaths", "createdAt", "updatedAt"],
+        keys: [
+            "classification",
+            "type",
+            "workKind",
+            "complexity",
+            "summary",
+            "affectedPaths",
+            "createdAt",
+            "updatedAt",
+        ],
     },
     {
         title: "Hierarchy & dependencies",
         keys: [
             "parentPlan",
+            "parentPlanId",
             "dependencies",
             RESOURCE_METADATA_KEYS.dependencyState,
             RESOURCE_METADATA_KEYS.repairParent,
@@ -342,7 +352,8 @@ function planMetadata(plan: PlanDetailData): Metadata {
         ["epicDoneEnoughAt"]: source["epicDoneEnoughAt"] ?? plan.epicDoneEnoughAt,
         [RESOURCE_METADATA_KEYS.dependencyState]: plan.dependencyStates?.length
             ? plan.dependencyStates.map(
-                  (entry) => `${entry.name || entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`,
+                  (entry) =>
+                      `${entry.name || entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`,
               )
             : undefined,
         [RESOURCE_METADATA_KEYS.repairParent]:
@@ -387,9 +398,10 @@ function additionalMetadataEntries(metadata: Metadata, renderedKeys: Set<string>
 function ticketReferences(value: MetadataValue): TicketLink[] {
     return Array.isArray(value)
         ? value.flatMap((ticket) =>
-            ticket && typeof ticket === "object" && !Array.isArray(ticket) && typeof ticket.url === "string"
-                ? [{ url: ticket.url }]
-                : [])
+              ticket && typeof ticket === "object" && !Array.isArray(ticket) && typeof ticket.url === "string"
+                  ? [{ url: ticket.url }]
+                  : [],
+          )
         : [];
 }
 

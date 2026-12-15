@@ -66,6 +66,7 @@ export function records(storage: StorageAdapter) {
         });
     }
     async function list(all = false) {
+        if (!(await entries()).length) return [];
         const documents = await storage.runExclusive("work-records", history);
         return all ? documents : documents.filter(current);
     }
