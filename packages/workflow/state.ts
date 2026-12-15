@@ -21,6 +21,9 @@ export interface TriageMeta {
     summary?: string;
     routingIntent?: TriageOutcome["routingIntent"];
     affectedPaths?: string[];
+    dependencies?: string[];
+    order?: number;
+    tickets?: Array<{url:string}>;
     targetBranch?: string;
     deliveryBranch?: string;
     executionAgent?: "engineer" | "frontend-engineer";
@@ -287,6 +290,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         type: plan.type,
         classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
         parentPlan: plan.parentId,
+        dependencies: plan.dependencies,
         publication: plan.state.publication,
         ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
         ...(collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"

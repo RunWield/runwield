@@ -1,30 +1,17 @@
-import { workflowExecutionPreferences } from "./execution-preferences.ts";
-import { plans, type PlanId } from "@runwield/plans";
-import type { ProjectPlanStoreOptions } from "@runwield/plans/store";
-import { projects, type ProjectId } from "@runwield/projects";
-import { workflowActivityRoots } from "@runwield/plans/workflow-observations";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { readWorkflowActivity } from "./activity.ts";
+import { parseProjectId, projects, type Project, type ProjectId } from "@runwield/projects";
 import type { ExecutionStartOptions } from "./execution-start.ts";
 import type { ImplementationCompletionHost } from "./implementation-checkpoint.ts";
-import { observeWorkflowAttempt, readWorkflowSource, inspectExecutionCheckout } from "./workflow-source.ts";
+import { executionLocation, readWorkflowSource } from "./workflow-source.ts";
 import type { ProjectWorkflows, StartWorkflowOptions, Workflow, WorkflowPreparation } from "./index.ts";
 import type { HostedResumeAttemptOptions, WorkflowAttempt } from "./attempt.ts";
-import { WorkflowProjectBinding } from "./workflow-project.ts";
+import type { WorkflowActivity } from "./activity.ts";
+import { readProjectWorkflowProgress } from "./progress.ts";
 
-type HostedStartWorkflowOptions = StartWorkflowOptions &
-    SavedStartApproval &
-    (SessionStartBinding | { hostedSession?: never; executionHost?: never });
-
-interface SavedStartApproval {
+interface HostedStartWorkflowOptions extends StartWorkflowOptions {
     reviewOperationId?: string;
-    sequenceReview?: ExecutionStartOptions["sequenceReview"];
-    expectedControllerEvidence?: string;
-}
-
-interface SessionStartBinding {
-    hostedSession: ImplementationCompletionHost;
-    executionHost: NonNullable<ExecutionStartOptions["host"]>;
+    writer?: ExecutionStartOptions["writer"];
+    hostedSession?: ImplementationCompletionHost;
+    executionHost?: ExecutionStartOptions["host"];
 }
 
 export interface HostWorkflow extends Workflow {
@@ -33,132 +20,92 @@ export interface HostWorkflow extends Workflow {
 }
 
 interface HostProjectWorkflows extends ProjectWorkflows {
-    forPlan(planId: PlanId): HostWorkflow;
+    forPlan(planId: string): HostWorkflow;
 }
 
-function assertPlanId(planId: PlanId): void {
-    if (!plans.identity.isValid(planId)) throw new Error("Invalid workflow Plan ID.");
-}
-
-/** Open a Project's workflows using its current registration or an already admitted owner. */
-export function openHostProjectWorkflows(
-    projectId: ProjectId,
-    options: ProjectPlanStoreOptions = {},
-): HostProjectWorkflows {
-    const project = new WorkflowProjectBinding(projectId, options);
+export function openHostProjectWorkflows(projectId: ProjectId, selected?: Project): HostProjectWorkflows {
+    if (!parseProjectId(projectId) || (selected && selected.id !== projectId))
+        throw new Error("Invalid Workflow Project ID.");
+    async function project() {
+        const current = selected ?? (await projects.byId(projectId));
+        if (!current) throw new Error(`Project not found: ${projectId}`);
+        return current;
+    }
     return {
         forPlan(planId) {
-            assertPlanId(planId);
+            async function readSource() {
+                const source = await readWorkflowSource(await project(), planId);
+                return source?.plan.id === planId ? source : undefined;
+            }
+            async function requireSource() {
+                const source = await readSource();
+                if (!source) throw new Error(`Plan not found: ${planId}`);
+                return source;
+            }
             return {
-                reconcilePreparation: () =>
-                    project.run(async (cwd): Promise<WorkflowPreparation> => {
-                        const source = await readWorkflowSource(cwd, planId);
-                        if (!source?.attrs) return { admission: "unavailable" };
-                        const {
-                            attrs: { status },
-                            registryRoot,
-                        } = source;
-                        if (status === "approved" || status === "ready_for_work") return { status, admission: "ready" };
-                        if (status !== "in_progress") return { status, admission: "unavailable" };
-                        const attempt = await observeWorkflowAttempt(source);
-                        const inPlace =
-                            source.attrs.executionMode === "non_git_in_place" &&
-                            Boolean(
-                                registryRoot &&
-                                workflowExecutionPreferences.hasNonGitConsent(registryRoot, "featurePlan"),
-                            );
-                        return {
-                            status,
-                            admission: attempt?.status === "active" || inPlace ? "resume" : "unavailable",
-                        };
-                    }),
+                async reconcilePreparation(): Promise<WorkflowPreparation> {
+                    const source = await readSource();
+                    if (!source) return { admission: "unavailable" };
+                    const { plan } = source;
+                    const { status, heldFromStatus } = plan.state;
+                    const runnable = status === "on_hold" ? heldFromStatus : status;
+                    if (plan.archived || plan.type !== "change" || !plan.state.approvedHash)
+                        return { status, admission: "unavailable" };
+                    if (
+                        runnable === "approved" ||
+                        runnable === "ready_for_work" ||
+                        (runnable === "failed" && !source.attemptId)
+                    )
+                        return { status, admission: "ready" };
+                    if (runnable === "in_progress" || runnable === "failed") {
+                        const location = await executionLocation(source.project, plan).catch(() => undefined);
+                        if (location) return { status, admission: "resume" };
+                    }
+                    return { status, admission: "unavailable" };
+                },
                 async startOrResume(options = {}) {
                     options.executionHost?.assertLive();
-                    return await project.run(async (cwd) => {
-                        const source = await readWorkflowSource(cwd, planId);
-                        if (!source) throw new Error(`Plan not found: ${planId}`);
-                        const recorded = await observeWorkflowAttempt(source);
-                        const owner = projects.checkout.inspect(cwd);
-                        const projectCheckout = owner.kind === "existing" ? owner.identity : projects.home.current();
-                        const hasRecordedExecution =
-                            recorded || (source.attemptId && source.attrs?.worktreeStatus !== "abandoned");
-                        if (hasRecordedExecution && !source.registryRoot)
-                            throw new Error("The recorded execution checkout is unavailable to this host.");
-                        const checkoutPath = hasRecordedExecution ? source.registryRoot : options.executionCheckout;
-                        if (!checkoutPath) throw new Error("Starting execution requires the host's admitted checkout.");
-                        const checkout = inspectExecutionCheckout(checkoutPath, projectId, projectCheckout);
-                        const { startActiveExecutionWorkflow } = await import("./execution-start.ts");
-                        options.executionHost?.assertLive();
-                        const selection = await checkoutPlanAccess.select(
-                            checkout.cwd,
-                            source.location.planName,
-                            planId,
-                            projectId,
-                        );
-                        const start = () =>
-                            startActiveExecutionWorkflow({
-                                packageSelection: selection,
-                                host: options.executionHost,
-                                expectedRevision: options.expectedRevision,
-                                reviewOperationId: options.reviewOperationId,
-                                sequenceReview: options.sequenceReview,
-                                expectedControllerEvidence: options.expectedControllerEvidence,
-                                collaborationStyle: options.collaborationStyle,
-                                collaborationRecommendation: options.collaborationRecommendation,
-                                cwd: checkout.cwd,
-                                planName: source.location.planName,
-                                expectedPlanId: planId,
-                            });
-                        const state =
-                            source.localReservationId && selection && hasRecordedExecution
-                                ? await checkoutPlanAccess.resumeAttempt(
-                                      checkout.cwd,
-                                      selection,
-                                      source.localReservationId,
-                                      start,
-                                      source.location.planName,
-                                  )
-                                : await start();
-                        const { bindAttempt } = await import("./attempt.ts");
-                        const retained =
-                            source.retainedAttempt && selection
-                                ? { selection, attemptId: source.retainedAttempt.id }
-                                : undefined;
-                        return bindAttempt(
-                            { ...source.location, cwd: checkout.checkoutRoot },
-                            state,
-                            options.hostedSession,
-                            { project, retained },
-                        );
+                    const source = await requireSource();
+                    const checkout = options.executionCheckout ?? source.project.root;
+                    const bound = projects.inspect(checkout);
+                    if (bound?.id !== projectId)
+                        throw new Error("The execution checkout belongs to a different Project.");
+                    const { startActiveExecutionWorkflow } = await import("./execution-start.ts");
+                    const state = await startActiveExecutionWorkflow({
+                        project: bound,
+                        planId,
+                        expectedRevision: options.expectedRevision,
+                        reviewOperationId: options.reviewOperationId,
+                        collaborationStyle: options.collaborationStyle,
+                        collaborationRecommendation: options.collaborationRecommendation,
+                        writer: options.writer,
+                        host: options.executionHost,
                     });
+                    const { bindAttempt } = await import("./attempt.ts");
+                    return bindAttempt(state, options.hostedSession);
                 },
-                resumeAttempt: (options = {}) =>
-                    project.run(async (cwd) => {
-                        const source = await readWorkflowSource(cwd, planId);
-                        if (!source) throw new Error(`Plan not found: ${planId}`);
-                        if (!source.registryRoot)
-                            throw new Error("The recorded execution checkout is unavailable to this host.");
-                        const { resumeAttempt } = await import("./attempt.ts");
-                        return await resumeAttempt(source.location, options, source, project);
-                    }),
-                resumeSavedAttempt: (options) =>
-                    project.run(async (cwd) => {
-                        const source = await readWorkflowSource(cwd, planId);
-                        if (!source?.registryRoot)
-                            throw new Error("The recorded execution checkout is unavailable to this host.");
-                        const { resumeSavedAttempt } = await import("./attempt.ts");
-                        return await resumeSavedAttempt(source.location, options, source, project);
-                    }),
-                readProgress: (options) => project.readProgress(planId, options),
+                async resumeAttempt(options = {}) {
+                    const { resumeAttempt } = await import("./attempt.ts");
+                    return resumeAttempt(await requireSource(), options);
+                },
+                async resumeSavedAttempt(options) {
+                    const { resumeSavedAttempt } = await import("./attempt.ts");
+                    return resumeSavedAttempt(await requireSource(), options);
+                },
+                async readProgress(options) {
+                    return readProjectWorkflowProgress(await readSource(), options);
+                },
             };
         },
-        readActivity: (planIds) => {
-            planIds.forEach(assertPlanId);
-            return project.run(async (cwd) => {
-                const roots = await workflowActivityRoots(cwd, planIds);
-                const snapshots = await Promise.all([...roots].map(([root, ids]) => readWorkflowActivity(root, ids)));
-                return new Map(snapshots.flatMap((snapshot) => [...snapshot]));
-            });
+        async readActivity(planIds) {
+            const current = await project();
+            const activity = new Map<string, WorkflowActivity>();
+            for (const planId of new Set(planIds)) {
+                const source = await readWorkflowSource(current, planId);
+                if (source?.plan.id === planId && source.attemptId)
+                    activity.set(planId, { attemptId: source.attemptId, status: source.plan.state.status });
+            }
+            return activity;
         },
     };
 }
