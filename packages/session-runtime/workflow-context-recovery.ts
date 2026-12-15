@@ -16,26 +16,30 @@ async function publicationConfirmed(project: Project, plan: Plan) {
     );
 }
 
-async function readDelivery(cwd: string, id: string) {
+async function readDelivery(cwd: string, id: string, mode: "display" | "reconnect") {
     try {
         const project = projects.inspect(cwd);
         if (!project) return;
         const plan = await openPlanStore(project).plans.get(id);
         if (plan.id !== id) return;
-        return { plan, confirmed: await publicationConfirmed(project, plan) };
+        if (mode === "reconnect") return { plan, confirmed: await publicationConfirmed(project, plan) };
+        const { status, publication } = plan.state;
+        const confirmed =
+            status === "user_verified" ||
+            (status === "verified" && (publication.status === "in_place" || publication.status === "published"));
+        return { plan, confirmed };
     } catch {
         return;
     }
 }
 
-// Legacy transcripts lack accepted progress. Reconcile only confirmed same-Plan delivery,
-// including after a metadata-only activation; neither Plan nor transcript is rewritten.
+// Passive Session polls display the saved outcome without contacting the remote.
 export async function reconcileLegacyCompletion(
     cwd: string,
     context: WorkflowContext | null,
 ): Promise<WorkflowContext | null> {
     if (!context?.planId || context.validationProgress || context.status === "verified") return context;
-    const result = await readDelivery(cwd, context.planId);
+    const result = await readDelivery(cwd, context.planId, "display");
     return result?.confirmed ? { ...context, status: result.plan.state.status, planName: result.plan.name } : context;
 }
 
@@ -47,7 +51,7 @@ export async function reconcileRemoteWorkflow(
     if (!context?.planId || !context.validationProgress || context.validationProgress.outcome === "verified")
         return await reconcileLegacyCompletion(cwd, context);
     if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
-    const delivery = await readDelivery(cwd, context.planId);
+    const delivery = await readDelivery(cwd, context.planId, "reconnect");
     const status = delivery?.plan.state.status ?? context.status;
     return {
         ...context,

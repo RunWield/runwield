@@ -1,3 +1,4 @@
+import { capturePlanReview, reviewRequest, saveReviewDecision } from "@runwield/session-runtime/plan-review";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -228,4 +229,50 @@ test("a reused review serves one previous draft and clears it for an outside edi
         await stopActiveReviewSurfaces();
         await rm(cwd, { recursive: true });
     }
+});
+
+test("approving the displayed draft preserves external line wrapping with the same approval hash", async (t) => {
+    const cwd = await makeTempDirectory();
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const draft = await plans.write({ name: "wrapping", body: "# Plan\n\nKeep both platforms.\n" });
+    const writer = await plans.lock(draft.id, "review");
+    t.after(() => plans.unlock(writer));
+    const snapshot = await capturePlanReview(plans, draft.id);
+    const rewrapped = "# Plan\r\n\r\nKeep both\r\nplatforms.\r\n";
+    const result = await submitPlanForReview({
+        cwd,
+        planId: draft.id,
+        planName: draft.name,
+        planContent: draft.body,
+        expectedRevision: snapshot.documents[0].hash,
+        displayedVersion: snapshot.version,
+        refreshPlanReview: async () => reviewRequest(await capturePlanReview(plans, draft.id), "Planner", cwd),
+        browser: reviewBrowser(async (url) => {
+            const page = await reviewPage(url);
+            await writeFile(join(project.path, "plans", draft.name, "body.md"), rewrapped);
+            assertEquals(
+                (
+                    await answer(url, {
+                        documentRevision: page.documentRevision,
+                        plan: page.plan,
+                        approvalAction: "save",
+                    })
+                ).status,
+                200,
+            );
+        }),
+    });
+    assertEquals(result.approved, true);
+    assertEquals(result.plan, undefined);
+    await saveReviewDecision(
+        plans,
+        snapshot,
+        { approved: result.approved, plan: result.plan, canceled: false },
+        new Map([[draft.id, writer]]),
+    );
+    const saved = await plans.get(draft.id);
+    assertEquals(saved.body, rewrapped);
+    assertEquals(saved.state.approvedHash, snapshot.documents[0].hash);
 });

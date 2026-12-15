@@ -2,7 +2,7 @@ import { initialPlanSettings, type TriageMeta } from "@runwield/workflow/state";
 import { createHash } from "node:crypto";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { toolRegistry } from "@runwield/tools";
-import { openPlanStore } from "@runwield/plan-store";
+import { openPlanStore, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 
 const { definition } = toolRegistry.get("write_plan");
@@ -15,6 +15,7 @@ interface DraftReceipt {
 
 interface PlanningSession {
     recordPlanAssociation(association: { planId: string; planName: string; purpose: "planning" }): void;
+    getPlanningWriter?(projectId: string, planId: string): PlanWriter | undefined;
 }
 
 const digest = (body: string) => createHash("sha256").update(body).digest("hex");
@@ -42,25 +43,28 @@ export function createWritePlanTool(cwd: string, session: PlanningSession, triag
             const plan =
                 body === undefined && saved
                     ? saved
-                    : await plans.write({
-                          id,
-                          name,
-                          body: body!,
-                          type,
-                          parentId,
-                          dependencies,
-                          initialSettings: id
-                              ? undefined
-                              : initialPlanSettings({
-                                    ...triage,
-                                    targetBranch: targetBranch ?? triage?.targetBranch,
-                                    executionAgent: executionAgent ?? triage?.executionAgent,
-                                    collaborationRecommendation:
-                                        collaborationRecommendation ?? triage?.collaborationRecommendation,
-                                }),
-                          expectedBody: saved?.body,
-                          review: true,
-                      });
+                    : await plans.write(
+                          {
+                              id,
+                              name,
+                              body: body!,
+                              type,
+                              parentId,
+                              dependencies,
+                              initialSettings: id
+                                  ? undefined
+                                  : initialPlanSettings({
+                                        ...triage,
+                                        targetBranch: targetBranch ?? triage?.targetBranch,
+                                        executionAgent: executionAgent ?? triage?.executionAgent,
+                                        collaborationRecommendation:
+                                            collaborationRecommendation ?? triage?.collaborationRecommendation,
+                                    }),
+                              expectedBody: saved?.body,
+                              review: true,
+                          },
+                          id ? session.getPlanningWriter?.(project.id, id) : undefined,
+                      );
             const details = { id: plan.id, name: plan.name, hash: digest(plan.body) };
             let text = `${plan.name} (${plan.id})\nHash ${details.hash}`;
             if (body === undefined) text += "\n\n" + plan.body;

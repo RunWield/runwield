@@ -714,14 +714,25 @@ ${outcome.feedback || ""}`,
             const { runPlanningAgent } = await import("../interactive-workflow.ts");
             const manager = session.getRootSessionManager();
             try {
-                const result = await runPlanningAgent({
-                    ...options,
-                    agentName,
-                    initialRequest,
-                    triageMeta: nativePlanningTriage(triageMeta),
-                    hostedSession: session,
-                    sessionManager: isRuntimeRootSessionManager(manager) ? manager : undefined,
-                });
+                const runTurn = () =>
+                    runPlanningAgent({
+                        ...options,
+                        agentName,
+                        initialRequest,
+                        triageMeta: nativePlanningTriage(triageMeta),
+                        hostedSession: session,
+                        sessionManager: isRuntimeRootSessionManager(manager) ? manager : undefined,
+                    });
+                const { planningWriter } = options;
+                if (planningWriter) {
+                    const project = projects.inspect(options.cwd ?? session.cwd);
+                    if (!project || project.id !== planningWriter.projectId)
+                        throw new Error("The planning Session belongs to a different Project.");
+                    await openPlanStore(project).plans.checkWriter(planningWriter.writer);
+                }
+                const result = planningWriter
+                    ? await session.withPlanningWriter(planningWriter, runTurn)
+                    : await runTurn();
                 return session.planReviewConversations.canceled ? { outcome: "canceled" as const } : result;
             } catch (error) {
                 if (session.planReviewConversations.canceled) return { outcome: "canceled" as const };

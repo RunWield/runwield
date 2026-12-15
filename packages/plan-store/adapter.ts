@@ -64,6 +64,15 @@ export interface StorageAdapter {
     runExclusive<T>(key: string, operation: () => Promise<T>): Promise<T>;
 }
 
+export function withPlanLocks<T>(storage: StorageAdapter, ids: string[], operation: () => Promise<T>) {
+    const keys = [...new Set(ids)].sort();
+    function next(index: number): Promise<T> {
+        if (index === keys.length) return operation();
+        return storage.runExclusive(keys[index], () => next(index + 1));
+    }
+    return next(0);
+}
+
 export function availableName(name: string | undefined, siblings: Entry[]) {
     const base = name?.trim();
     if (

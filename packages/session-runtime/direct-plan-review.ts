@@ -104,23 +104,34 @@ export async function reviewLoadedPlanDirectly({
     const plan = await plans.get(selected.id);
     const eligibility = getDirectPlanReviewEligibility(plan);
     if (!eligibility.eligible) throw new Error(eligibility.message);
-    if (intent === "resume") {
-        if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
-        const outcome = await session.runPlanningAgent({
-            agentName,
-            planName: plan.name,
-            triageMeta: planTriage(plan),
-            initialRequest: `Continue planning the saved Plan ${plan.name} (ID ${plan.id}). Read the current draft and ask what the user wants to change before editing.\n\n${plan.body}`,
-            intent: "resume",
-        });
-        return finishPlanning(outcome, plans, session, uiAPI, deferExecution);
-    }
-    const children = await sequenceChildren(plans, plan);
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
         const takeover = planTakeoverRequest(name, currentOwner);
         return (await uiAPI.promptSelect(takeover.prompt, takeover.options || [])) === "confirm";
     };
+    if (intent === "resume") {
+        if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+        try {
+            const outcome = await withReviewWriter(plans, plan, owner, confirm, async (writer) => {
+                const draft = await plans.checkWriter(writer);
+                if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+                return await session.runPlanningAgent({
+                    agentName,
+                    planName: draft.name,
+                    triageMeta: planTriage(draft),
+                    initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
+                    intent: "resume",
+                    planningWriter: { projectId: project.id, writer },
+                });
+            });
+            return await finishPlanning(outcome, plans, session, uiAPI, deferExecution);
+        } catch (error) {
+            if (!(error instanceof PlanInUse)) throw error;
+            uiAPI.appendSystemMessage(error.message, false, "RunWield");
+            return { keepPlanAgentActive: false };
+        }
+    }
+    const children = await sequenceChildren(plans, plan);
     let answer: PlanReviewOutcome | undefined;
     let outcome: PlanWrittenEventPayload | undefined;
     try {

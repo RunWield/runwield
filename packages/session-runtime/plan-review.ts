@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isComplete, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
-import { approvalHash, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
+import { PlanReviewConflict, planRevision, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 import {
     RuntimeInteractionOutcomes,
@@ -280,57 +280,30 @@ export async function saveReviewDecision(
 ): Promise<Plan> {
     const [{ plan: primary }] = snapshot.documents;
     const latest = await capturePlanReview(plans, primary.id);
-    // A child may have changed writers while the user was deciding. Check every lock
-    // before saving the first document. Each write checks its own lock again.
-    for (const { plan } of latest.documents) {
-        const writer = writers.get(plan.id);
-        if (!writer || writer.id !== plan.id)
-            throw new Error("The Sequence gained a child during review. Reopen the Sequence to review every child.");
-        await plans.checkWriter(writer);
-    }
     if (
         latest.version.documentRevision !== snapshot.version.documentRevision ||
         (answer.documentRevision && answer.documentRevision !== snapshot.version.documentRevision)
     )
         throw new ReviewChanged();
 
-    let result = latest.documents[0].plan;
-    for (const current of latest.documents) {
-        const original = current.plan;
-        const writer = writers.get(original.id);
-        const edited =
-            answer.sequenceDecision?.documents?.find(({ planId }) => planId === original.id)?.plan ??
-            (original.id === primary.id ? answer.plan : undefined);
-        let plan = original;
-        let expectedHash = current.hash;
-        try {
-            if (edited !== undefined && edited !== original.body) {
-                plan = await plans.write(
-                    { id: original.id, body: edited, expectedBody: original.body, review: true },
-                    writer,
-                );
-                expectedHash = approvalHash(plan.body);
-            }
-            const changed = plan.state.approvedHash !== null && plan.state.approvedHash !== expectedHash;
-            if (changed && answer.approved !== undefined) {
-                const reason = answer.approved
-                    ? answer.deviationReason?.trim() || "User accepted the changed Plan during review."
-                    : null;
-                plan = await plans.decideDeviation(plan.id, expectedHash, reason, writer);
-            } else if (answer.approved) {
-                plan = await plans.approve(plan.id, expectedHash, writer);
-            }
-        } catch (error) {
-            if ((await plans.review(plan.id)).hash !== expectedHash) throw new ReviewChanged();
-            throw error;
-        }
-        if (plan.id === primary.id) result = plan;
+    const documents = latest.documents.map(({ plan }) => {
+        const writer = writers.get(plan.id);
+        if (!writer || writer.id !== plan.id) throw new ReviewChanged();
+        const body =
+            answer.sequenceDecision?.documents?.find(({ planId }) => planId === plan.id)?.plan ??
+            (plan.id === primary.id ? answer.plan : undefined);
+        return { writer, expectedRevision: planRevision(plan), body };
+    });
+    try {
+        return await plans.saveReview({
+            documents,
+            approved: answer.approved,
+            deviationReason: answer.deviationReason,
+        });
+    } catch (error) {
+        if (error instanceof PlanReviewConflict) throw new ReviewChanged();
+        throw error;
     }
-    if (answer.approved && result.type === "epic" && result.state.status === "approved") {
-        const writer = writers.get(result.id);
-        if (writer) result = await plans.advance(writer, { type: "set_status", status: "ready_for_decomposition" });
-    }
-    return result;
 }
 
 export function reviewAnswerReference(snapshot: PlanReviewSnapshot, answer: PlanReviewOutcome): ReviewAnswerReference {

@@ -11,7 +11,7 @@ import type { Project } from "@runwield/projects";
 import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { records } from "./work-records.ts";
-import { availableName, resolve, checkBody } from "./adapter.ts";
+import { availableName, resolve, checkBody, withPlanLocks } from "./adapter.ts";
 import { filesystemStorage } from "./filesystem.ts";
 import { management } from "./management.ts";
 
@@ -43,6 +43,20 @@ export interface WritePlan extends WriteDocument {
     initialSettings?: Plan["initialSettings"];
     review?: boolean;
 }
+
+export interface ReviewDocumentDecision {
+    writer: PlanWriter;
+    expectedRevision: string;
+    body?: string;
+}
+
+export interface PlanReviewDecision {
+    documents: ReviewDocumentDecision[];
+    approved?: boolean;
+    deviationReason?: string;
+}
+
+export class PlanReviewConflict extends Error {}
 
 export type { WriteWorkRecord, PendingProposal } from "./work-records.ts";
 export type { WorkRecordProposal } from "./adapter.ts";
@@ -218,7 +232,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             }),
         );
     }
-    async function apply(plan: Plan, event: PlanEvent) {
+    function transitionPlan(plan: Plan, event: PlanEvent) {
         const state = transition(plan.state, event);
         const next = { ...plan, state };
         if (
@@ -227,6 +241,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             state.status === "closed_without_verification"
         )
             delete next.validationCheckpoint;
+        return next;
+    }
+    async function apply(plan: Plan, event: PlanEvent) {
+        const next = transitionPlan(plan, event);
         await storage.save(next, plan);
         if (event.type === "approve" || event.type === "accept_deviation") await storage.setPreviousBody(plan.id);
         return next;
@@ -242,6 +260,67 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     ? { type: "decline_deviation", body: plan.body, reviewedHash }
                     : { type: "accept_deviation", body: plan.body, reviewedHash, reason },
             ),
+        );
+    }
+    function saveReview({ documents, approved, deviationReason }: PlanReviewDecision) {
+        const ids = documents.map(({ writer }) => writer.id);
+        const primaryId = ids[0];
+        if (!primaryId || new Set(ids).size !== ids.length) throw new Error("A review needs distinct Plan IDs.");
+        return storage.runExclusive("catalog", () =>
+            withPlanLocks(storage, ids, async () => {
+                const entries = await list("plan");
+                const current = await Promise.all(
+                    documents.map(async ({ writer, expectedRevision }) => {
+                        await assertWriter(writer.id, writer);
+                        const entry = entries.find(({ id }) => id === writer.id);
+                        const plan = entry && (await readPlan(entry));
+                        if (!plan || planRevision(plan) !== expectedRevision) throw new PlanReviewConflict();
+                        return plan;
+                    }),
+                );
+                const children =
+                    current[0].type === "sequence" ? entries.filter(({ parentId }) => parentId === primaryId) : [];
+                if (children.length !== ids.length - 1 || children.some(({ id }) => !ids.includes(id)))
+                    throw new PlanReviewConflict();
+
+                const updates = current.map((plan, index) => {
+                    const body = documents[index].body ?? plan.body;
+                    const edited = body !== plan.body;
+                    const reviewedHash = approvalHash(body);
+                    const changed = plan.state.approvedHash !== null && plan.state.approvedHash !== reviewedHash;
+                    let next = edited ? { ...plan, body } : plan;
+                    if (changed && approved !== undefined) {
+                        next = transitionPlan(
+                            next,
+                            approved
+                                ? {
+                                      type: "accept_deviation",
+                                      body,
+                                      reviewedHash,
+                                      reason:
+                                          deviationReason?.trim() || "User accepted the changed Plan during review.",
+                                  }
+                                : { type: "decline_deviation", body, reviewedHash },
+                        );
+                    } else if (approved) {
+                        next = transitionPlan(next, { type: "approve", body, reviewedHash });
+                    }
+                    if (index === 0 && approved && next.type === "epic" && next.state.status === "approved")
+                        next = transitionPlan(next, { type: "set_status", status: "ready_for_decomposition" });
+                    return { plan, next, edited };
+                });
+                for (const { plan, next, edited } of updates) {
+                    if (next === plan) continue;
+                    if (edited && !approved)
+                        await storage.setPreviousBody(
+                            plan.id,
+                            JSON.stringify({ body: plan.body, hash: reviewDigest(next.body) }),
+                        );
+                    await storage.save(next, plan);
+                    if (approved) await storage.setPreviousBody(plan.id);
+                }
+                return updates[0].next;
+            }),
         );
     }
     async function review(ref: string) {
@@ -349,6 +428,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         clearLock,
         approve,
         review,
+        saveReview,
         decideDeviation,
         checkWriter: (writer: PlanWriter) => mutate(writer.id, writer, (plan) => Promise.resolve(plan)),
         saveValidationCheckpoint,

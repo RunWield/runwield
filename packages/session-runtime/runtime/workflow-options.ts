@@ -6,6 +6,7 @@
 import { toolRegistry } from "@runwield/tools";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import type { PlanWriter } from "@runwield/plan-store";
 import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/workflow/state";
 import type { EpicContinuation, SemanticRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
 import type { PlanDecompositionApproval } from "@runwield/workflow/events";
@@ -33,6 +34,11 @@ export type RuntimeTriageInput = RuntimeTriageFields | TriageMeta;
 /** The action requested of a Planner or Architect. Only resume can consume a saved Sequence Run. */
 export type PlanningRequestIntent = "plan" | "review" | "resume";
 
+export interface PlanningPlanWriter {
+    projectId: string;
+    writer: PlanWriter;
+}
+
 /** Inputs for a Planner or Architect turn in an existing Session. */
 export interface RuntimePlanningOptions {
     agentName?: string;
@@ -41,6 +47,7 @@ export interface RuntimePlanningOptions {
     images?: Pick<ImageAttachment, "base64" | "mimeType">[];
     /** The Plan already known to a resume, re-review, or Epic child continuation. */
     planName?: string;
+    planningWriter?: PlanningPlanWriter;
     /** Plan and review start a planning turn. Resume may recover a Run for the named Plan. */
     intent?: PlanningRequestIntent;
     associationPurpose?: AssociationPurpose;

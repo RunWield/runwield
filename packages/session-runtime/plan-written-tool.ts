@@ -211,10 +211,10 @@ export function createPlanWrittenTool({
             const selected = saved;
             const writerOwner = `${agentName} Session ${identity?.runwieldSessionId || "review"}`;
             try {
-                return await withReviewWriter(plans, selected, writerOwner, confirm, async (writer) => {
+                const review = async (writer: PlanWriter) => {
                     signal?.throwIfAborted();
                     capability?.assertLive();
-                    let plan = await plans.get(selected.id);
+                    let plan = await plans.checkWriter(writer);
                     if (params.expectedRevision && body !== undefined) {
                         if (exactRevision(plan.body) !== params.expectedRevision)
                             return textResult("The saved Plan changed. Read the latest revision before replacing it.");
@@ -439,7 +439,11 @@ export function createPlanWrittenTool({
                             outcome.images,
                         );
                     });
-                });
+                };
+                const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
+                return retained
+                    ? await review(retained)
+                    : await withReviewWriter(plans, selected, writerOwner, confirm, review);
             } catch (error) {
                 if (error instanceof PlanInUse)
                     return textResult(error.message, { planName: selected.name, outcome: "canceled" });

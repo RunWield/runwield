@@ -1,5 +1,6 @@
 /** Per-conversation runtime state owned by a Session Host entry. */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
     WorkflowOutcomeAttribution,
     WorkflowOutcomeScope,
@@ -33,6 +34,7 @@ import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workf
 import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
 import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { McpRequestServer } from "./mcp/host.ts";
+import type { PlanningPlanWriter } from "./runtime/workflow-options.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { RuntimeExecutePlanOptions } from "./runtime/workflow-options.ts";
@@ -283,6 +285,7 @@ export class HostedSession implements HostedInteractionSession {
     #eventSink: HostedSessionOptions["eventSink"];
     readonly #eventObservers = new Set<(event: HostedRuntimeEventObservation) => void>();
     declare readonly planReviewConversations: PlanReviewConversationOwner;
+    readonly #planningWriter = new AsyncLocalStorage<PlanningPlanWriter>();
     #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
@@ -510,6 +513,15 @@ export class HostedSession implements HostedInteractionSession {
     /** Read the capability held by the current managed operation. */
     getManagedOperationCapability() {
         return this.managedOperationCapability;
+    }
+
+    withPlanningWriter<T>(writer: PlanningPlanWriter, operation: () => Promise<T>): Promise<T> {
+        return this.#planningWriter.run(writer, operation);
+    }
+
+    getPlanningWriter(projectId: string, planId: string) {
+        const current = this.#planningWriter.getStore();
+        if (current?.projectId === projectId && current.writer.id === planId) return current.writer;
     }
 
     #assertManagedWritableCapability(capability: ManagedOperationCapability | null) {

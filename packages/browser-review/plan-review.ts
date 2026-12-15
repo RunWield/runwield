@@ -66,7 +66,6 @@ export async function submitPlanForReview({
             const current = await refreshPlanReview();
             if (current.displayedVersion?.documentRevision !== decision.documentRevision)
                 throw new Error("The Plan changed. Reload the review and read the current text.");
-            reviewedBody = current.planContent ?? planContent;
             reviewedChange = current.changed;
         });
     const server = await startPlanReviewSurface<ReviewDecision>({
@@ -90,6 +89,9 @@ export async function submitPlanForReview({
             checkDecision &&
             (async () => {
                 const latest = await refreshPlanReview();
+                // Only a page refresh replaces the text shown to the user. A later disk check
+                // can have the same approval hash and different line wrapping.
+                reviewedBody = latest.planContent ?? planContent;
                 return {
                     plan: latest.planContent ?? planContent,
                     planPath: latest.planPath,

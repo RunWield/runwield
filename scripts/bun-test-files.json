@@ -532,6 +532,7 @@
     "packages/session-runtime/user-interview-tool-combinations.test.ts",
     "packages/session-runtime/user-interview-tool.test.ts",
     "packages/session-runtime/validation-repair-checkpoint.test.ts",
+    "packages/session-runtime/workflow-context-recovery.test.ts",
     "packages/session-runtime/workflow-context-session.test.ts",
     "packages/terminal-theme/theme-discovery.test.ts",
     "packages/terminal-theme/theme-json.test.ts",

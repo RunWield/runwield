@@ -11,6 +11,7 @@ import {
     planRevision,
     openPlanStore,
     PlanInUse,
+    PlanReviewConflict,
     type Entry,
     type Plan,
     type PlanWriter,
@@ -90,6 +91,58 @@ function memory(): StorageAdapter {
 async function fixture() {
     return projects.open(await mkdtemp(join(tmpdir(), "store-")));
 }
+
+test("a Sequence reply checks all revisions and writers and holds every lock through all edits", async () => {
+    const project = await fixture();
+    try {
+        const { plans } = openPlanStore(project);
+        const parent = await plans.write({ name: "sequence", body: "Original parent", type: "sequence" });
+        const child = await plans.write({ name: "child", body: "Original child", parentId: parent.id });
+        const parentWriter = await plans.lock(parent.id, "Review");
+        const childWriter = await plans.lock(child.id, "Review");
+        const documents = [
+            { writer: parentWriter, expectedRevision: planRevision(parent), body: "Edited parent" },
+            { writer: childWriter, expectedRevision: planRevision(child), body: "Edited child" },
+        ];
+
+        const newWriter = await plans.lock(child.id, "Other Session", () => Promise.resolve(true));
+        await expect(plans.saveReview({ documents })).rejects.toThrow("Plan lock lost");
+        expect((await plans.get(parent.id)).body).toBe(parent.body);
+        documents[1].writer = newWriter;
+        const changed = await plans.write({ id: child.id, body: "Child changed by its new writer" }, newWriter);
+        await expect(plans.saveReview({ documents })).rejects.toBeInstanceOf(PlanReviewConflict);
+        expect((await plans.get(parent.id)).body).toBe(parent.body);
+        expect((await plans.get(child.id)).body).toBe(changed.body);
+
+        const storage = filesystemStorage(project);
+        const held = new Set<string>();
+        const edits: string[] = [];
+        const { plans: reviewPlans } = openPlanStore(project, () => ({
+            ...storage,
+            runExclusive: (key, run) =>
+                storage.runExclusive(key, async () => {
+                    held.add(key);
+                    try {
+                        return await run();
+                    } finally {
+                        held.delete(key);
+                    }
+                }),
+            save: async (document, previous) => {
+                expect([...held]).toEqual(["catalog", ...[parent.id, child.id].sort()]);
+                edits.push(document.id);
+                await storage.save(document, previous);
+            },
+        }));
+        documents[1].expectedRevision = planRevision(changed);
+        await reviewPlans.saveReview({ documents });
+        expect(edits).toEqual([parent.id, child.id]);
+        expect((await plans.get(parent.id)).body).toBe("Edited parent");
+        expect((await plans.get(child.id)).body).toBe("Edited child");
+    } finally {
+        await rm(project.root, { recursive: true, force: true });
+    }
+});
 
 for (const backend of ["filesystem", "memory"]) {
     const open = async () => {

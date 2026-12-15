@@ -1,5 +1,6 @@
 import { planWorkspace, type Project } from "@runwield/projects";
 import type { Entry, Plan, PlanWriter, StorageAdapter } from "./adapter.ts";
+import { withPlanLocks } from "./adapter.ts";
 
 export interface PruneCandidate {
     id: string;
@@ -38,22 +39,14 @@ export function management(
     availableName: (name: string, siblings: Entry[]) => string,
 ) {
     const workspace = planWorkspace(project);
-    function exclusive<T>(ids: string[], operation: () => Promise<T>) {
-        const keys = [...new Set(ids)].sort();
-        function next(index: number): Promise<T> {
-            if (index === keys.length) return operation();
-            return storage.runExclusive(keys[index], () => next(index + 1));
-        }
-        return next(0);
-    }
-
     function move(ref: string, name?: string, archived?: boolean, expectedStatus?: Plan["state"]["status"]) {
         return storage.runExclusive("catalog", async () => {
             const entry = await find(ref);
             if (archived !== undefined && entry.parentId) throw new Error("Archive or restore the parent Plan.");
             const entries = await storage.list("plan", entry.archived);
             const family = entries.filter((e) => e.id === entry.id || e.parentId === entry.id);
-            return exclusive(
+            return withPlanLocks(
+                storage,
                 family.map((e) => e.id),
                 async () => {
                     for (const member of family) await assertWriter(member.id);
@@ -117,7 +110,7 @@ export function management(
 
     async function removeLocked(ref: string, options: DeleteOptions, family?: Plan[]) {
         const preview = await impact(ref, Boolean(options.cascade));
-        return exclusive([...preview.selected, ...preview.detached.map((p) => p.id)], async () => {
+        return withPlanLocks(storage, [...preview.selected, ...preview.detached.map((p) => p.id)], async () => {
             const result = await impact(ref, Boolean(options.cascade));
             if (family && familyContents(family) !== familyContents(result.removed))
                 throw new Error("Archive changed. Review pruning again.");
