@@ -65,12 +65,18 @@ interface ShareOptions {
 export interface UnsharedPlan {
     planId: string;
     planName: string;
+    serverUrl: string;
     spaceId: string;
     alreadyDeleted: boolean;
 }
 
+export interface UnshareConfirmation extends UnsharedPlan {
+    revision: number;
+    status: NonNullable<SharedSpaceMetadata["status"]> | "gone";
+}
+
 export interface UnshareOptions extends ShareOptions {
-    confirm?: (space: UnsharedPlan & { revision: number }) => boolean | Promise<boolean>;
+    confirm?: (space: UnshareConfirmation) => boolean | Promise<boolean>;
 }
 
 const noRedirect = { redirect: "error" } as const;
@@ -107,14 +113,12 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
             if (stored) {
                 pending = stored;
             } else {
-                const payload = planPayload(plan);
-                const prepared = await connection.prepareSharedSpace(payload);
+                const prepared = await connection.prepareSharedSpace(planPayload(plan));
                 pending = {
                     ...prepared,
                     phase: "creating",
                     requestId: randomUUID(),
                     serverUrl: url,
-                    payloadHash: digest(JSON.stringify(payload)),
                     bodyHash: digest(plan.body),
                 };
                 shares.set(id, pending);
@@ -134,7 +138,6 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
                 spaceId: remote.spaceId,
                 revision: remote.latestRevision,
                 serverUrl: pending.serverUrl,
-                payloadHash: pending.payloadHash,
                 bodyHash: pending.bodyHash,
                 contentKey: pending.contentKey,
                 reviewerCapability: pending.reviewerCapability,
@@ -153,12 +156,12 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
             if (plan.archived) throw new Error("Restore the archived Plan before pushing.");
             let state = await activeShare(plan, options);
             const payload = planPayload(plan, state.remotePlanId);
-            const payloadHash = digest(JSON.stringify(payload));
+            const bodyHash = digest(payload.body);
             const pending = state.pendingPush;
             if (pending) {
                 state = await publish(id, state, pending);
-                if (pending.payloadHash === payloadHash) return shareResult(plan, state);
-            } else if (state.payloadHash === payloadHash) {
+                if (pending.bodyHash === bodyHash) return shareResult(plan, state);
+            } else if (state.bodyHash === bodyHash) {
                 const remote = await remoteSpace(state);
                 if (remote.latestRevision !== state.revision) {
                     throw new Error("The Shared Space has a different revision. Pull before pushing again.");
@@ -166,7 +169,7 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
                 return shareResult(plan, state, true);
             }
             const payloadCiphertext = await encryptJsonPayload(payload, await importContentKey(state.contentKey));
-            const next = await publish(id, state, { payloadCiphertext, payloadHash, bodyHash: digest(plan.body) });
+            const next = await publish(id, state, { payloadCiphertext, bodyHash });
             return shareResult(plan, next);
         });
     }
@@ -211,7 +214,6 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
             ...state,
             revision: revision.revision,
             bodyHash: pending.bodyHash,
-            payloadHash: pending.payloadHash,
             pendingPush: undefined,
         };
         shares.set(id, next);
@@ -243,7 +245,6 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
                 ...state,
                 revision: remote.latestRevision,
                 bodyHash,
-                payloadHash: digest(JSON.stringify(payload)),
                 expiresAt: remote.expiresAt,
                 pendingPush: remote.latestRevision > state.revision ? undefined : state.pendingPush,
             });
@@ -255,36 +256,54 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
         const link = parseCollaborationUrl(url);
         if (link.role !== MAINTAINER_SCOPE) throw new Error("Pull requires a maintainer URL.");
         return shares.exclusive(`remote:${link.serverUrl}/${link.spaceId}`, async () => {
-            const existing = await shares.find(link.serverUrl, link.spaceId);
-            if (existing) return pull(existing);
+            const matches = await shares.find(link.serverUrl, link.spaceId);
+            const matchingCredentials = matches.filter(
+                (state) => state.maintainerCapability === link.bearerCapability && state.contentKey === link.contentKey,
+            );
+            if (matches.length && !matchingCredentials.length) {
+                throw new Error("The maintainer URL does not match the saved sharing credentials.");
+            }
+            if (matchingCredentials.length) {
+                const [active, archived] = await Promise.all([plans.list(), plans.list(true)]);
+                const savedIds = new Set([...active, ...archived].map(({ id }) => id));
+                const existing = matchingCredentials.find(({ id }) => savedIds.has(id));
+                if (existing) return pull(existing.id);
+            }
             const credentials = {
                 serverUrl: link.serverUrl,
                 spaceId: link.spaceId,
                 contentKey: link.contentKey,
                 maintainerCapability: link.bearerCapability,
+                reviewerCapability: matchingCredentials.find((state) => state.reviewerCapability)?.reviewerCapability,
             };
             const remote = normalizeSpaceResponse(
                 await ownerClient(credentials).getSharedSpace(link.spaceId, noRedirect),
             );
-            if (remote.spaceId !== link.spaceId) throw new Error("The Plan Server returned a different Shared Space.");
+            if (
+                remote.spaceId !== link.spaceId ||
+                matchingCredentials.some((state) => state.remotePlanId !== remote.planId)
+            ) {
+                throw new Error("The Plan Server returned a different Shared Space.");
+            }
+            if (matchingCredentials.some((state) => remote.latestRevision < state.revision)) {
+                throw new Error("The Plan Server returned an older revision.");
+            }
             const state: ActiveShare = {
                 ...credentials,
                 phase: "shared",
                 remotePlanId: remote.planId,
                 revision: remote.latestRevision,
                 bodyHash: "",
-                payloadHash: "",
                 expiresAt: remote.expiresAt,
             };
             const { payload, comments } = await readReview(state, remote);
             const remoteType = payload.metadata.type;
             const type = remoteType === "epic" || remoteType === "sequence" ? remoteType : "change";
             const plan = await plans.import({ name: name ?? payload.title, body: payload.body, type });
-            shares.set(plan.id, {
-                ...state,
-                bodyHash: digest(payload.body),
-                payloadHash: digest(JSON.stringify(payload)),
-            });
+            shares.set(plan.id, { ...state, bodyHash: digest(payload.body) });
+            for (const orphan of matchingCredentials) {
+                await shares.exclusive(orphan.id, () => shares.remove(orphan.id));
+            }
             return pullResult(plan, state.serverUrl, remote, payload, comments, "created");
         });
     }
@@ -292,38 +311,50 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
     async function unshare(ref: string, options: UnshareOptions = {}): Promise<UnsharedPlan> {
         const plan = await plans.get(ref);
         const state = await activeShare(plan, options);
-        const remote = await remoteSpace(state).catch((error) => {
-            if (!apiStatus(error, 404)) throw error;
-            return undefined;
-        });
-        const result = {
+        const remote = await remoteSpaceIfPresent(state);
+        if (remote && !remote.status) throw new Error("The Plan Server did not report the Shared Space status.");
+        const result: UnsharedPlan = {
             planId: plan.id,
             planName: plan.name,
+            serverUrl: state.serverUrl,
             spaceId: state.spaceId,
             alreadyDeleted: remote === undefined,
         };
-        if (
-            options.confirm &&
-            !(await options.confirm({ ...result, revision: remote?.latestRevision ?? state.revision }))
-        ) {
-            throw new Error("Unshare canceled.");
-        }
+        const confirmation: UnshareConfirmation = {
+            ...result,
+            revision: remote?.latestRevision ?? state.revision,
+            status: remote?.status ?? "gone",
+        };
+        if (options.confirm && !(await options.confirm(confirmation))) throw new Error("Unshare canceled.");
+
         return shares.exclusive(plan.id, async () => {
-            const current = await activeShare(plan, options);
+            const current = await shares.get(plan.id);
+            const changed = () =>
+                new Error("The Shared Space changed after unshare confirmation. Confirm unshare again.");
             if (
+                current?.phase !== "shared" ||
                 current.serverUrl !== state.serverUrl ||
                 current.spaceId !== state.spaceId ||
-                current.maintainerCapability !== state.maintainerCapability
+                current.remotePlanId !== state.remotePlanId ||
+                current.maintainerCapability !== state.maintainerCapability ||
+                current.contentKey !== state.contentKey ||
+                current.revision !== state.revision
             ) {
-                throw new Error("The Shared Space changed after confirmation. Confirm unshare again.");
+                throw changed();
             }
-            if (remote) {
-                if (!remote.status) throw new Error("The Plan Server did not report the Shared Space status.");
-                await ownerClient(current).deleteSharedSpace(state.spaceId, {
-                    planId: remote.planId,
-                    latestRevision: remote.latestRevision,
-                    status: remote.status,
-                });
+            if (remote?.status) {
+                try {
+                    await ownerClient(current).deleteSharedSpace(state.spaceId, {
+                        planId: remote.planId,
+                        latestRevision: remote.latestRevision,
+                        status: remote.status,
+                    });
+                } catch (error) {
+                    if (apiStatus(error, 404) || apiStatus(error, 412)) throw changed();
+                    throw error;
+                }
+            } else if (await remoteSpaceIfPresent(current)) {
+                throw changed();
             }
             await shares.remove(plan.id);
             return result;
@@ -353,6 +384,20 @@ async function remoteSpace(state: ActiveShare) {
         throw new Error("The Shared Space no longer matches the saved Plan.");
     }
     return remote;
+}
+
+async function remoteSpaceIfPresent(state: ActiveShare) {
+    try {
+        return await remoteSpace(state);
+    } catch (error) {
+        if (error instanceof CollaborationApiError && error.status === 404) {
+            const payload = error.payload;
+            if (payload && typeof payload === "object" && !Array.isArray(payload) && payload.error === "not_found") {
+                return undefined;
+            }
+        }
+        throw error;
+    }
 }
 
 async function remoteRevision(state: ActiveShare, revision: number) {
@@ -400,7 +445,12 @@ function checkServer(saved: string, provided?: string) {
 }
 
 function planPayload(plan: Plan, planId = plan.id): EncryptedPlanPayload {
-    return { planId, title: plan.name, metadata: { type: plan.type, status: plan.state.status }, body: plan.body };
+    return normalizeEncryptedPlanPayload({
+        planId,
+        title: plan.name,
+        metadata: { type: plan.type, status: plan.state.status },
+        body: plan.body,
+    });
 }
 
 function shareResult(plan: Plan, state: ActiveShare, existing = false): ShareResult {

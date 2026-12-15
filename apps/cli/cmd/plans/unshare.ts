@@ -43,10 +43,12 @@ export async function unsharePlan(options: UnsharePlanOptions) {
         serverUrl: options.planServer,
         confirm: options.force
             ? undefined
-            : ({ spaceId, revision, planName, alreadyDeleted }) => {
-                  const message = alreadyDeleted
-                      ? `Clear saved sharing credentials for ${planName}? Shared Space ${spaceId} is already gone.`
-                      : `Delete Shared Space ${spaceId} at revision ${revision} for ${planName}? Review links will stop working.`;
+            : ({ serverUrl, spaceId, revision, status, planName }) => {
+                  const space = `Shared Space ${spaceId} on ${serverUrl}`;
+                  const message =
+                      status === "gone"
+                          ? `Clear saved sharing credentials for ${planName}? ${space} is gone. The last saved revision was ${revision}.`
+                          : `Delete ${space} for ${planName}? Revision ${revision} is ${status}. Review links will stop working.`;
                   return (options.confirm ?? confirm)(message);
               },
     });

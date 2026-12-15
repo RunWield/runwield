@@ -18,7 +18,6 @@ interface ShareCredentials {
     contentKey: string;
     maintainerCapability: string;
     reviewerCapability?: string;
-    payloadHash: string;
     bodyHash: string;
 }
 
@@ -30,7 +29,6 @@ export interface PendingShare extends ShareCredentials {
 
 export interface PendingPush {
     payloadCiphertext: string;
-    payloadHash: string;
     bodyHash: string;
 }
 
@@ -49,7 +47,7 @@ export function digest(value: string) {
     return createHash("sha256").update(value).digest("hex");
 }
 
-export function isMissingFile(error: Error) {
+function isMissingFile(error: Error) {
     return "code" in error && error.code === "ENOENT";
 }
 
@@ -74,13 +72,15 @@ export function sharingState(projectPath: string) {
         },
         async find(serverUrl: string, spaceId: string) {
             ensurePrivateDir(directory);
+            const matches: (ActiveShare & { id: string })[] = [];
             for (const name of await readdir(directory)) {
                 if (!name.endsWith(".json")) continue;
                 const entry = await read(join(directory, name));
                 if (entry?.phase === "shared" && entry.serverUrl === serverUrl && entry.spaceId === spaceId) {
-                    return entry.id;
+                    matches.push(entry);
                 }
             }
+            return matches;
         },
         async exclusive<Result>(id: string, run: () => Promise<Result>) {
             ensurePrivateDir(directory);
@@ -106,7 +106,6 @@ function parseState(value: JsonValue) {
             raw.reviewerCapability === undefined
                 ? undefined
                 : assertNonEmptyString(raw.reviewerCapability, "reviewerCapability"),
-        payloadHash: assertNonEmptyString(raw.payloadHash, "payloadHash"),
         bodyHash: assertNonEmptyString(raw.bodyHash, "bodyHash"),
     };
 
@@ -130,7 +129,6 @@ function parseState(value: JsonValue) {
         expiresAt: raw.expiresAt === undefined ? undefined : assertNonEmptyString(raw.expiresAt, "expiresAt"),
         pendingPush: push && {
             payloadCiphertext: normalizeAppendRevisionPayload(push).payloadCiphertext,
-            payloadHash: assertNonEmptyString(push.payloadHash, "payloadHash"),
             bodyHash: assertNonEmptyString(push.bodyHash, "bodyHash"),
         },
     };
