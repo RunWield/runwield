@@ -4,6 +4,7 @@ import type { WorkflowTaskCompletionHost } from "./events.ts";
 import type { WorkflowOutcomeSession } from "./host-contract.ts";
 import { executionGit } from "./execution-git.ts";
 import { executionLocation } from "./workflow-source.ts";
+import { workflowMetrics } from "./metrics.ts";
 
 export type ImplementationCompletionHost = WorkflowTaskCompletionHost & WorkflowOutcomeSession;
 
@@ -65,5 +66,18 @@ export async function finalizePlanImplementation(
             planRevision(plan),
         );
     await plans.advance(writer, { type: "implement", commit: implementationCommit }, planRevision(plan));
+    await workflowMetrics.outcomes
+        .capture(project.root, {
+            event: "implementation_finished",
+            category: "execution",
+            operationId: executionId,
+            transitionId: executionId,
+            attemptId: executionId,
+            planId: plan.id,
+            planName: plan.name,
+            outcome: "succeeded",
+            session: options.hostedSession,
+        })
+        .catch(() => {});
     return implementationCommit ? { implementationCommit } : {};
 }

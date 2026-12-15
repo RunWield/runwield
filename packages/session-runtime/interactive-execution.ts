@@ -2,6 +2,7 @@ import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store"
 import { projects } from "@runwield/projects";
 import type { WorkflowAttempt } from "@runwield/workflow";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { workflowMetrics } from "@runwield/workflow/metrics";
 import { acknowledgeTaskCompletion, releaseTaskCompletion } from "@runwield/workflow/completion-outbox";
 import { executionRoles, type PostExecutionReport } from "@runwield/workflow/decisions";
 import { loadPlanActionEvidence, planActionEvidenceMismatch } from "@runwield/workflow/plan-actions";
@@ -62,6 +63,21 @@ async function settle(
     const executionContext = attempt.state;
     if (!result.completed) {
         const { paused, pauseReason, checkpointId, checkpointPending, error } = result;
+        const { executionId, projectRoot, planName, triageMeta } = executionContext;
+        if (executionId && projectRoot && triageMeta.planId) {
+            await workflowMetrics.outcomes
+                .capture(projectRoot, {
+                    category: "execution",
+                    event: "plan_execution_result",
+                    operationId: executionId,
+                    attemptId: executionId,
+                    planId: triageMeta.planId,
+                    planName,
+                    session,
+                    outcome: "ongoing",
+                })
+                .catch(() => {});
+        }
         return {
             executionComplete: false,
             repairRequired: false,
@@ -215,24 +231,55 @@ export async function executePreparedPlanSegmentHandoff(
     session.getManagedOperationCapability?.()?.assertLive();
     const active = continuation.activeWorkflow;
     const project = projects.inspect(session.cwd);
-    if (!active.writer || !project || project.id !== active.project?.id)
-        return stopped("The execution Project or writer changed.");
-    const current = await openPlanStore(project).plans.checkWriter(active.writer);
-    if (
-        planRevision(current) !== continuation.preparedEvidence.revision ||
-        current.state.approvedHash !== approvalHash(continuation.plan.markdown) ||
-        current.id !== continuation.plan.planId ||
-        current.state.executionId !== active.executionId
-    )
-        return stopped("The prepared Plan changed. Refresh the Plan before continuing.");
-    const workflow = await openCheckoutWorkflow({
-        cwd: session.cwd,
-        planName: current.name,
-        planId: current.id,
-        projectId: project.id,
+    if (!project || project.id !== (active.project?.id ?? session.getManagedMetadata()?.projectId))
+        return stopped("The execution Project changed.");
+    const { plans } = openPlanStore(project);
+    let writer = active.writer;
+    if (writer) {
+        try {
+            await plans.checkWriter(writer);
+        } catch (error) {
+            if (!(error instanceof Error) || error.message !== "Plan lock lost") throw error;
+            writer = undefined;
+        }
+    }
+    const needsWriter = !writer;
+    const host = sessionExecutionPreparationHost(session);
+    writer ??= await plans.lock(continuation.plan.planId, "execution continuation", async (owner) => {
+        const response = await host.requestInteraction({
+            type: "select",
+            prompt: `Plan ${continuation.plan.planName} is in use by ${owner}. Take over its writer?`,
+            options: [
+                { value: "proceed", label: "Take over Plan" },
+                { value: "cancel", label: "Cancel execution" },
+            ],
+        });
+        host.assertLive();
+        return response.outcome === "selected" && response.value === "proceed";
     });
-    const attempt = await workflow.resumeSavedAttempt({ workflow: active, hostedSession: session });
-    session.setActiveExecutionWorkflow(attempt.state);
-    announce(session, attempt.state);
-    return settle(session, attempt, await runEngineerWithSegmentHandoff(options));
+    let adopted = false;
+    try {
+        host.assertLive();
+        const current = await plans.checkWriter(writer);
+        if (
+            planRevision(current) !== continuation.preparedEvidence.revision ||
+            current.state.approvedHash !== approvalHash(continuation.plan.markdown) ||
+            current.id !== continuation.plan.planId ||
+            current.state.executionId !== active.executionId
+        )
+            return stopped("The prepared Plan changed. Refresh the Plan before continuing.");
+        const workflow = await openCheckoutWorkflow({
+            cwd: session.cwd,
+            planName: current.name,
+            planId: current.id,
+            projectId: project.id,
+        });
+        const attempt = await workflow.resumeSavedAttempt({ workflow: { ...active, writer }, hostedSession: session });
+        session.setActiveExecutionWorkflow(attempt.state);
+        adopted = true;
+        announce(session, attempt.state);
+        return settle(session, attempt, await runEngineerWithSegmentHandoff(options));
+    } finally {
+        if (needsWriter && !adopted) await plans.unlock(writer).catch(() => {});
+    }
 }

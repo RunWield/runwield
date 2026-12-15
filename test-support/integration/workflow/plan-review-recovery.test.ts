@@ -27,15 +27,16 @@ test("Plan Review returns substantive answers intact without prompting for recov
 });
 
 test("Plan Review recovers unanswered results instead of treating cancellation text as feedback", async () => {
-    for (const response of [
-        { outcome: "canceled" },
-        { outcome: "blocked", feedback: "blocked" },
-        { outcome: "unsupported", feedback: "unsupported" },
+    const responses: Array<Awaited<ReturnType<Parameters<typeof requestRecoverablePlanReview>[0]["requestReview"]>>> = [
+        { outcome: "canceled" as const },
+        { outcome: "blocked" as const, feedback: "blocked" },
+        { outcome: "unsupported" as const, feedback: "unsupported" },
         { canceled: true, feedback: "Cancelled by user (Esc)" },
         { exit: true, feedback: "Exited" },
         { approved: false, feedback: "" },
-    ]) {
-        const approved = { _meta: { approved: true, approvalAction: "later" as const } };
+    ];
+    for (const response of responses) {
+        const approved = { _meta: { approved: true, approvalAction: "save" as const } };
         const reviews = [response, approved];
         const result = await requestRecoverablePlanReview({
             requestReview: () => Promise.resolve(reviews.shift()),

@@ -1,9 +1,9 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import type { ValidationLocalCIResult } from "@runwield/workflow/host-contract";
-import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
-import { approvePlanForExecution } from "../plans/testing/ready-plan-fixture.ts";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertExists, assertStringIncludes } from "../../assertions.ts";
@@ -464,7 +464,7 @@ test("planned work with no Plan declaration stays with the real Planner", async 
         });
 
         assertEquals(fixture.hostedSession.getRootAgentName(), "planner");
-        assertEquals(await checkoutPlanDocuments.open(projectRoot).list(), []);
+        assertEquals(await openPlanStore(await projects.open(projectRoot)).plans.list(), []);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);
         fixture.hostedSession.dispose();
@@ -531,13 +531,18 @@ test("Router-to-Planner dispatch sends Planner system instructions despite Route
 
 test("PROJECT approval runs the real readiness transition and Slicer", async () => {
     await withRuntimeCommandFixture("orchestrator-project-", async ({ projectRoot, setModelMessages }) => {
-        await seedPlan(projectRoot, "epic-a", "# Epic A", {
-            classification: "PROJECT",
-            complexity: "HIGH",
-            summary: "Epic A",
-            affectedPaths: ["src/project.ts"],
-            status: "ready_for_decomposition",
-        });
+        await makeValidationProjectRoot(
+            "epic-a",
+            {
+                classification: "PROJECT",
+                complexity: "HIGH",
+                summary: "Epic A",
+                affectedPaths: ["src/project.ts"],
+                status: "ready_for_decomposition",
+            },
+            "# Epic A",
+            projectRoot,
+        );
         const fixture = createSessionFixture(projectRoot, (request) => {
             if (request.type !== "plan_review") return { outcome: "canceled" };
             return {
@@ -567,7 +572,7 @@ test("PROJECT approval runs the real readiness transition and Slicer", async () 
         });
 
         assertEquals(
-            (await checkoutPlanDocuments.open(projectRoot).load("epic-a"))?.attrs.status,
+            (await openPlanStore(await projects.open(projectRoot)).plans.get("epic-a")).state.status,
             "ready_for_decomposition",
         );
         assertEquals(fixture.hostedSession.getRootAgentName(), "slicer");
@@ -578,15 +583,19 @@ test("PROJECT approval runs the real readiness transition and Slicer", async () 
 
 test("approved planned work executes through real lifecycle machinery and pauses with Plan Engineer", async () => {
     await withRuntimeCommandFixture("orchestrator-feature-", async ({ projectRoot, setModelMessages }) => {
-        await seedPlan(projectRoot, "feature-a", "# Feature A", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            summary: "Feature A",
-            affectedPaths: ["src/feature.ts"],
-            status: "ready_for_work",
-            executionAgent: "engineer",
-        });
-        await approvePlanForExecution(projectRoot, "feature-a");
+        await makeValidationProjectRoot(
+            "feature-a",
+            {
+                classification: "PLANNED_CHANGE",
+                complexity: "MEDIUM",
+                summary: "Feature A",
+                affectedPaths: ["src/feature.ts"],
+                status: "ready_for_work",
+                executionAgent: "engineer",
+            },
+            "# Feature A",
+            projectRoot,
+        );
         const interactions: RuntimeInteractionRequest[] = [];
         const fixture = createSessionFixture(projectRoot, (request) => {
             interactions.push(request);
@@ -617,9 +626,9 @@ test("approved planned work executes through real lifecycle machinery and pauses
             localCI: ci.port,
         });
 
-        const plan = await checkoutPlanDocuments.open(projectRoot).load("feature-a");
-        assertEquals(plan?.attrs.status, "in_progress");
-        assertEquals(plan?.attrs.executionMode, "non_git_in_place");
+        const plan = await openPlanStore(await projects.open(projectRoot)).plans.get("feature-a");
+        assertEquals(plan.state.status, "in_progress");
+        assertEquals(plan.state.execution?.mode, "non_git_in_place");
         assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "feature-a");
         assertEquals(
@@ -633,16 +642,20 @@ test("approved planned work executes through real lifecycle machinery and pauses
 
 test("a Pair checkpoint keeps Plan Engineer active while waiting for feedback", async () => {
     await withRuntimeCommandFixture("orchestrator-pair-", async ({ projectRoot, setModelMessages }) => {
-        await seedPlan(projectRoot, "feature-a", "# Feature A", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            summary: "Feature A",
-            affectedPaths: ["src/feature.ts"],
-            status: "ready_for_work",
-            executionAgent: "engineer",
-            collaborationRecommendation: "pair",
-        });
-        await approvePlanForExecution(projectRoot, "feature-a");
+        await makeValidationProjectRoot(
+            "feature-a",
+            {
+                classification: "PLANNED_CHANGE",
+                complexity: "MEDIUM",
+                summary: "Feature A",
+                affectedPaths: ["src/feature.ts"],
+                status: "ready_for_work",
+                executionAgent: "engineer",
+                collaborationRecommendation: "pair",
+            },
+            "# Feature A",
+            projectRoot,
+        );
         const interactions: RuntimeInteractionRequest[] = [];
         const fixture = createSessionFixture(projectRoot, (request) => {
             interactions.push(request);
@@ -673,9 +686,9 @@ test("a Pair checkpoint keeps Plan Engineer active while waiting for feedback", 
             localCI: ci.port,
         });
 
-        const plan = await checkoutPlanDocuments.open(projectRoot).load("feature-a");
-        assertEquals(plan?.attrs.status, "in_progress");
-        assertEquals(plan?.attrs.executionMode, "non_git_in_place");
+        const plan = await openPlanStore(await projects.open(projectRoot)).plans.get("feature-a");
+        assertEquals(plan.state.status, "in_progress");
+        assertEquals(plan.state.execution?.mode, "non_git_in_place");
         assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "feature-a");
         assertEquals(
@@ -695,16 +708,20 @@ test("completed planned work runs the real validation lifecycle around external 
             `${projectRoot}/.wld/settings.json`,
             JSON.stringify({ codereview: "none", workRecords: { autoGenerateOnPlanCompletion: false } }),
         );
-        await seedPlan(projectRoot, "feature-validated", "# Validated Feature", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            summary: "Validated Feature",
-            collaborationRecommendation: "autonomous",
-            affectedPaths: ["implemented.txt"],
-            status: "ready_for_work",
-            executionAgent: "engineer",
-        });
-        await approvePlanForExecution(projectRoot, "feature-validated");
+        await makeValidationProjectRoot(
+            "feature-validated",
+            {
+                classification: "PLANNED_CHANGE",
+                complexity: "MEDIUM",
+                summary: "Validated Feature",
+                collaborationRecommendation: "autonomous",
+                affectedPaths: ["implemented.txt"],
+                status: "ready_for_work",
+                executionAgent: "engineer",
+            },
+            "# Validated Feature",
+            projectRoot,
+        );
         const fixture = createSessionFixture(projectRoot, (request) => {
             if (request.type === "plan_review") {
                 return { outcome: "accepted", _meta: { approved: true, approvalAction: "run" } };
@@ -721,6 +738,7 @@ test("completed planned work runs the real validation lifecycle around external 
                 }),
             ),
             taskCompleted("Implemented and checked the fixture feature."),
+            fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
             fauxAssistantMessage(
                 fauxToolCall("manual_qa_completed", {
                     checklistMarkdown: "Manual verification steps\n- [ ] Inspect implemented.txt.",
@@ -746,7 +764,7 @@ test("completed planned work runs the real validation lifecycle around external 
 
         assertEquals(result?.kind, "verified");
         assertEquals(
-            (await checkoutPlanDocuments.open(projectRoot).load("feature-validated"))?.attrs.status,
+            (await openPlanStore(await projects.open(projectRoot)).plans.get("feature-validated")).state.status,
             "verified",
         );
         assertEquals(await fsReadFile(`${projectRoot}/implemented.txt`, "utf8"), "implemented\n");

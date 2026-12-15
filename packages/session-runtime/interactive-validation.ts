@@ -166,7 +166,12 @@ export async function continueWorkflowValidation(
         });
     const confirm = async (planName: string, owner: string) => {
         const request = planTakeoverRequest(planName, owner);
-        const response = await requestHostedSessionInteraction(args.hostedSession, request);
+        const response = await requestHostedSessionInteraction(
+            args.hostedSession,
+            request,
+            undefined,
+            args.hostedSession.getManagedOperationCapability(),
+        );
         return acceptedTakeover(request, response);
     };
     const existing =

@@ -1,5 +1,6 @@
 import { openPlanStore, PlanInUse, planRevision, type PlanStatus } from "@runwield/plan-store";
 import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
+import { captureWorkflowOutcome } from "./outcome-observations.ts";
 
 export type PlanWorktreeExpectation =
     { kind: "none" } | { kind: "attempt"; id: string; planId: string; branch: string };
@@ -221,6 +222,23 @@ export async function executePlanAction(
                 }
             };
             const plan = await update();
+            const executionId = plan.state.executionId;
+            if (
+                request.action === "close_without_verification" &&
+                evidence.status !== "closed_without_verification" &&
+                plan.state.status === "closed_without_verification" &&
+                executionId
+            ) {
+                await captureWorkflowOutcome(project.root, {
+                    category: "recovery",
+                    event: "workflow_abandoned",
+                    operationId: executionId,
+                    attemptId: executionId,
+                    planId: plan.id,
+                    ts: at,
+                    outcome: "abandoned",
+                }).catch(() => {});
+            }
             return {
                 kind: "success",
                 message: `Plan is now ${plan.state.status}.`,

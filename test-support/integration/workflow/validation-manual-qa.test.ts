@@ -1,4 +1,11 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { planTriage } from "@runwield/workflow/state";
+import { attachRecorder, makeUi, runValidationLoop } from "./validation-test-helpers.ts";
 import { mkdir, rename } from "node:fs/promises";
 import { test } from "node:test";
 import {
@@ -205,64 +212,83 @@ test("Manual QA cannot publish a checklist or Workflow report when the root tran
         },
     );
 });
-import {
-    makeRecordedSession,
-    makeUi,
-    makeValidationProjectRoot,
-    runValidationLoop,
-} from "./validation-test-helpers.ts";
-
 test("Epic child Manual QA failure does not block verified delivery or continuation", async () => {
-    const projectRoot = await makeValidationProjectRoot("epic", { classification: "PROJECT", status: "draft" });
-    await makeValidationProjectRoot(
-        "epic/01-one",
-        {
-            classification: "PLANNED_CHANGE",
-            status: "reviewed",
-            parentPlan: "epic",
-            humanReviewMode: "none",
-            humanReviewDecision: "not_required",
-        },
-        "# One\n\nimplemented child",
-        projectRoot,
-    );
-    const uiAPI = makeUi();
-    const hostedSession = makeRecordedSession("manual-qa-failure", uiAPI);
-    hostedSession.setActiveExecutionWorkflow({
-        planName: "epic/01-one",
-        triageMeta: {
-            classification: "PLANNED_CHANGE",
-            status: "reviewed",
-            parentPlan: "epic",
-            humanReviewMode: "none",
-            humanReviewDecision: "not_required",
-        },
-        executionAgent: "engineer",
-        projectRoot,
-        executionCwd: projectRoot,
-        nonGitInPlace: true,
+    await withRuntimeCommandFixture("validation-epic-qa-", async ({ projectRoot, setModelResponseFactory }) => {
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const parent = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
+        const first = await plans.write({ name: "first", parentId: parent.id, body: "# First\n\nFeature to check." });
+        const next = await plans.write({
+            name: "next",
+            parentId: parent.id,
+            dependencies: [first.id],
+            body: "# Next",
+        });
+        const writer = await plans.lock(first.id, "validation");
+        const approved = await plans.approve(first.id, approvalHash(first.body), writer);
+        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
+        const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+        await plans.advance(writer, { type: "implement" }, planRevision(started));
+        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+        const reviewed = await plans.advance(writer, { type: "set_status", status: "reviewed" });
+        await plans.saveValidationCheckpoint(
+            writer,
+            JSON.stringify({
+                version: 1,
+                attemptId: reviewed.state.executionId,
+                approval: reviewed.state.approvedHash,
+                generation: crypto.randomUUID(),
+                step: "publish",
+                state: "ready",
+                expectedStatus: "reviewed",
+                updatedAt: new Date().toISOString(),
+                rounds: 1,
+                repairs: 0,
+                ledger: { items: [], sequence: 0 },
+            }),
+            planRevision(reviewed),
+        );
+        await plans.unlock(writer);
+        setExactProjectCustomSetting("codereview", "none", projectRoot);
+        await workflowExecutionPreferences.update(projectRoot, "project", {
+            key: "autoGenerateWorkRecords",
+            enabled: false,
+        });
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planId: first.id, planName: first.name });
+        const attempt = await workflow.resumeAttempt();
+        const ui = makeUi();
+        const session = attachRecorder(new HostedSession({ id: "manual-qa-failure", cwd: projectRoot }), ui);
+        const validationWriter = await plans.lock(first.id, "resumed validation");
+        session.setActiveExecutionWorkflow({ ...attempt.state, writer: validationWriter });
+        let checklistRequested = false;
+        setModelResponseFactory((context) => {
+            checklistRequested ||= JSON.stringify(context).includes("qa_checklist_generated");
+            return fauxAssistantMessage(fauxText("I could not prepare a checklist."));
+        });
+        try {
+            const result = await runValidationLoop({
+                hostedSession: session,
+                planName: first.name,
+                planContent: first.body,
+                triageMeta: planTriage(await plans.get(first.id)),
+            });
+            assertEquals(result.kind, "verified", JSON.stringify(result));
+            const saved = await plans.get(first.id);
+            assertEquals(saved.state.status, "verified");
+            assertEquals(saved.manualQaAttachment, undefined);
+            assert(checklistRequested);
+            assert(ui.systemCalls.some((call) => call.message.includes("RunWield could not make the test list")));
+            const continuation = await resolveEpicContinuation({
+                cwd: projectRoot,
+                completedPlanId: first.id,
+                completedPlanName: first.name,
+            });
+            assertEquals(continuation.kind, "plan");
+            assertEquals(continuation.childPlanName, next.name);
+        } finally {
+            await session.dispose();
+            await plans.unlock(validationWriter).catch(() => undefined);
+            await attempt.release();
+        }
     });
-
-    const result = await runValidationLoop({
-        hostedSession,
-        planName: "epic/01-one",
-        planContent: "# One\n\nimplemented child",
-        triageMeta: {
-            classification: "PLANNED_CHANGE",
-            status: "reviewed",
-            parentPlan: "epic",
-            humanReviewMode: "none",
-            humanReviewDecision: "not_required",
-        },
-        semanticReviewPort: { runIsolatedAgentSession: () => Promise.resolve([]) },
-    });
-
-    assertEquals(result.kind, "verified");
-    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("epic/01-one"))?.attrs.status, "verified");
-    assert(
-        uiAPI.systemCalls.some(
-            (call: { level: string; message: string }) =>
-                call.level === "warning" && call.message.includes("RunWield could not save the test note"),
-        ),
-    );
 });

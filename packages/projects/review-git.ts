@@ -52,6 +52,8 @@ export async function captureWorktreeTree(cwd: string) {
             if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
         }
         await git(root, ["add", "-A", "--", "."], env);
+        // Re-read tracked bytes even when a change leaves the cached size and timestamps intact.
+        await git(root, ["add", "--renormalize", "--", "."], env);
         return (await git(root, ["write-tree"], env)).trim();
     } finally {
         await rm(directory, { recursive: true, force: true });

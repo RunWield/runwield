@@ -820,7 +820,7 @@ test("another process cannot settle an initial history capture after a populated
             `
 const { workflowMetrics } = await import(${JSON.stringify(import.meta.resolve("@runwield/workflow/metrics"))});
 // Finish cold module loading before the stale-write attempt starts its deadline.
-await import(${JSON.stringify(new URL("../../../packages/plans/collaboration/settings.ts", import.meta.url).href)});
+await import(${JSON.stringify(import.meta.resolve("@runwield/pi-ai/settings"))});
 const state = workflowMetrics.journal.resolveEpoch(${JSON.stringify(path)}, true);
 console.log(state.historyEpoch);
 await (await import("node:events")).once(process.stdin, "data");

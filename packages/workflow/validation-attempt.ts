@@ -45,6 +45,7 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     repair?: ValidationRepair;
     lastRepairReport?: string;
     rounds: number;
+    humanReviewRounds?: number;
     repairs: number;
     ledger: ReviewLedger;
     recordSections?: string;

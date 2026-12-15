@@ -272,6 +272,7 @@ export function legacyWorkflowAttemptKey(workflow: ActiveExecutionWorkflow | nul
 
 /** Build an event key from the recorded execution context, or return an empty string if it has no identifier. */
 export function workflowAttemptKey(workflow: ActiveExecutionWorkflow | null): string {
+    if (workflow?.executionId) return `execution:${workflow.executionId}`;
     return (
         legacyWorkflowAttemptKey(workflow) || (workflow?.packageAttemptId ? `package:${workflow.packageAttemptId}` : "")
     );
@@ -283,6 +284,14 @@ export function compareWorkflowAttempts(
     active: ActiveExecutionWorkflow,
     recordedKey = legacyWorkflowAttemptKey(recorded),
 ): "match" | "mismatch" | "unidentified" {
+    const recordedExecutionId =
+        recorded.executionId ||
+        (recordedKey?.startsWith("execution:") ? recordedKey.slice("execution:".length) : undefined);
+    const activeExecutionId = active.executionId;
+    if (recordedExecutionId || activeExecutionId) {
+        if (!recordedExecutionId || !activeExecutionId) return "unidentified";
+        return recordedExecutionId === activeExecutionId ? "match" : "mismatch";
+    }
     if (recorded.inPlaceAttemptId || active.inPlaceAttemptId)
         return recorded.inPlaceAttemptId === active.inPlaceAttemptId ? "match" : "mismatch";
     if (recorded.packageAttemptId && active.packageAttemptId)
@@ -292,8 +301,8 @@ export function compareWorkflowAttempts(
             ? recordedKey
             : legacyWorkflowAttemptKey(recorded);
     const activeLegacyKey = legacyWorkflowAttemptKey(active);
-    if (recordedLegacyKey === activeLegacyKey) return "match";
-    return recordedLegacyKey && activeLegacyKey ? "mismatch" : "unidentified";
+    if (!recordedLegacyKey || !activeLegacyKey) return "unidentified";
+    return recordedLegacyKey === activeLegacyKey ? "match" : "mismatch";
 }
 
 function matchesOptions(event: WorkflowToolEvent, options: ClaimWorkflowToolEventOptions): boolean {

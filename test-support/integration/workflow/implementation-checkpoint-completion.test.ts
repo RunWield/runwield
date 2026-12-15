@@ -2,7 +2,9 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { readFile } from "node:fs/promises";
 import type { WorkflowMetricFixtureRecord } from "../tools/testing/tool-metrics-fixture.ts";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { compareWorkflowAttempts, workflowAttemptKey } from "@runwield/workflow/events";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
@@ -26,11 +28,14 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
         executionMode: "non_git_in_place",
     });
     await setCustomSetting("workflowMetrics", true, "project", projectRoot);
-    const before = await checkoutPlanDocuments.open(projectRoot).load("p");
-    ok(before?.attrs.planId);
-    const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName: "p", planId: before.attrs.planId });
+    const { plans } = openPlanStore(await projects.open(projectRoot));
+    const before = await plans.get("p");
+    const plan = await openCheckoutWorkflow({ cwd: projectRoot, planName: "p", planId: before.id });
     const current = (await plan.resumeAttempt()).state;
-    ok(current.packageAttemptId);
+    ok(current.executionId);
+    const stale = { ...current, executionId: crypto.randomUUID() };
+    equal(compareWorkflowAttempts(stale, current), "mismatch");
+    equal(workflowAttemptKey(current), `execution:${current.executionId}`);
 
     const sessionDir = join(projectRoot, "sessions");
     const manager = SessionManager.create(projectRoot, sessionDir);
@@ -45,7 +50,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
     old.setRootAgentSession(oldRoot);
     old.setActiveExecutionWorkflow({
         ...current,
-        packageAttemptId: undefined,
+        executionId: undefined,
         worktreeId: undefined,
         executionStarted: true,
         executionAttemptStartedAtMs: 1234,
@@ -82,7 +87,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
             plan.resumeSavedAttempt({ workflow: unverified.workflow, hostedSession: session }),
             SavedExecutionOriginError,
         );
-        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.revision, before.revision);
+        equal(planRevision(await plans.get(before.id)), planRevision(before));
         equal(listPendingTaskCompletions(session).length, 1);
 
         session.setActiveExecutionWorkflow({ ...current, executionStarted: true });
@@ -116,10 +121,14 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
             ({ report, completionId }) => report === fresh.report && completionId !== fresh.completionId,
         );
         ok(other?.completionId);
+        await rejects(
+            plan.resumeSavedAttempt({ workflow: stale, hostedSession: session }),
+            /recorded execution attempt changed/,
+        );
         const attempt = await plan.resumeSavedAttempt({ workflow: fresh.workflow, hostedSession: session });
         await attempt.acceptCompletion({ executionReport: fresh.report });
-        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.status, "implemented");
-        equal((await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.executionReport, fresh.report);
+        equal((await plans.get(before.id)).state.status, "implemented");
+        equal((await plans.get(before.id)).state.progress, fresh.report);
         await attempt.acceptCompletion({ executionReport: fresh.report });
         await workflowMetrics.recording.drain();
         const journal = await readFile(workflowMetrics.projects.journalPath(projectRoot), "utf8");
@@ -133,7 +142,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
         ok(typeof observation.transitionId === "string");
         equal(observation.operationId, observation.transitionId);
         equal(observation.eventId, workflowMetrics.outcomes.eventId(observation.event, observation.transitionId));
-        equal(observation.planId, before.attrs.planId);
+        equal(observation.planId, before.id);
         equal(observation.outcome, "succeeded");
         const replay = new HostedSession({
             id: "verified-report-replay",

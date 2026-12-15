@@ -293,6 +293,7 @@ export function initialPlanSettings(input: TriageMeta): Plan["initialSettings"] 
 
 export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
     const {
+        classification,
         executionAgent,
         collaborationRecommendation,
         summary,
@@ -317,7 +318,8 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         status: plan.state.status,
         revision: approvalHash(plan.body),
         type: plan.type,
-        classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
+        classification:
+            plan.type === "change" ? (classification === "QUICK_FIX" ? "QUICK_FIX" : "PLANNED_CHANGE") : "PROJECT",
         parentPlan: plan.parentId,
         dependencies: plan.dependencies,
         publication: plan.state.publication,
