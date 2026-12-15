@@ -1282,6 +1282,93 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
     });
 });
 
+for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Workspace chat"]) {
+    test(`saved Plan review keeps its writer through real Planner work after ${entry}`, async () => {
+        const conversationTurn = entry.endsWith("chat");
+        let rounds = 0;
+        await withRuntimeCommandFixture(
+            "review-feedback-writer-",
+            async ({ projectRoot, setModelResponseFactories }) => {
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const plan = await plans.write({ name: "proposal", body: "Draft" });
+                const body = "Clarified draft";
+                const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+                try {
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        async requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            equal(request._meta?.planId, plan.id);
+                            await rejects(plans.lock(plan.id, "Another Session during review"), PlanInUse);
+                            if (++rounds === 2 && entry === "Workspace chat")
+                                return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                            equal(rounds, 1);
+                            return {
+                                outcome: "accepted",
+                                _meta: { approved: false, feedback: "Clarify this draft.", conversationTurn },
+                            };
+                        },
+                    });
+                    setModelResponseFactories([
+                        async () => {
+                            await rejects(plans.lock(plan.id, "Another Session during Planner turn"), PlanInUse);
+                            return fauxAssistantMessage(
+                                fauxToolCall("write_plan", {
+                                    id: plan.id,
+                                    body,
+                                    expectedHash: createHash("sha256").update(plan.body).digest("hex"),
+                                }),
+                            );
+                        },
+                        () => fauxAssistantMessage(fauxText("I clarified the draft.")),
+                    ]);
+                    if (entry.startsWith("Workspace")) {
+                        await plans.approve(plan.id, approvalHash(plan.body));
+                        await runtime.reviewSavedPlan(sessionId, plan.id);
+                    } else if (conversationTurn) {
+                        const result = await runtime.continuePlanReviewConversation(sessionId, plan.name, "planner");
+                        equal(result.outcome, "saved");
+                    } else {
+                        await runLoadPlanCommand([plan.id], {
+                            sessionRuntime: runtime,
+                            sessionId,
+                            uiAPI: {
+                                appendSystemMessage(message, isError) {
+                                    assert(!isError, message);
+                                },
+                                appendAgentMessageStart() {
+                                    throw new Error("Planner messages belong to the Session.");
+                                },
+                                requestRender() {},
+                                promptSelect(prompt) {
+                                    equal(prompt, `Work on ${plan.name}`);
+                                    return Promise.resolve("review");
+                                },
+                                promptText: () => Promise.resolve(null),
+                                showModelSelector() {},
+                                abortActivePrompt() {},
+                            },
+                        });
+                    }
+                    equal((await plans.get(plan.id)).body, body);
+                    if (entry === "Workspace chat") {
+                        equal(rounds, 2);
+                        equal((await plans.get(plan.id)).state.approvedHash, approvalHash(body));
+                        await plans.unlock(await plans.lock(plan.id, "Another Session after approval"));
+                    } else {
+                        await rejects(plans.lock(plan.id, "Another Session after Planner turn"), PlanInUse);
+                    }
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                }
+                await plans.unlock(await plans.lock(plan.id, "Another Session after exit"));
+            },
+        );
+    });
+}
+
 test("Engineer follow-up holds the Plan writer through the next turn after confirmed takeover", async () => {
     await withRuntimeCommandFixture("execution-follow-up-writer-", async ({ projectRoot, setModelResponseFactory }) => {
         await git(projectRoot, ["init", "-b", "main"]);

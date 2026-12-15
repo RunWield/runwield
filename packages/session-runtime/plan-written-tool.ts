@@ -446,7 +446,14 @@ export function createPlanWrittenTool({
                     });
                 };
                 const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
-                if (!retained) return await withReviewWriter(plans, selected, writerOwner, confirm, review);
+                if (!retained) {
+                    return await withReviewWriter(plans, selected, writerOwner, confirm, async (writer, retain) => {
+                        const result = await review(writer);
+                        if (result.details?.outcome === "feedback" || result.details?.outcome === "conversation")
+                            await hostedSession.keepDraftOpen(project, { projectId: project.id, writer, retain });
+                        return result;
+                    });
+                }
                 const result = await review(retained);
                 if (result.terminate) await hostedSession.leaveDraft?.();
                 return result;

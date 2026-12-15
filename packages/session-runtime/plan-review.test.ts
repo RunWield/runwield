@@ -3,10 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
-import { reviewLoadedPlanDirectly } from "./direct-plan-review.ts";
 import { HostedSession } from "./hosted-session.ts";
 import { createPlanWrittenTool } from "./plan-written-tool.ts";
 import { projects } from "@runwield/projects";
@@ -150,52 +149,3 @@ test("plan_written reviews and saves a Sequence and dispatches its first approve
         await rm(cwd, { recursive: true, force: true });
     }
 });
-
-for (const conversationTurn of [false, true]) {
-    test(`direct review keeps its writer when sending ${conversationTurn ? "a question" : "feedback"} to the Planner`, async () => {
-        const root = await mkdtemp(join(tmpdir(), "review-writer-"));
-        const session = new HostedSession({ id: crypto.randomUUID(), cwd: root });
-        try {
-            const project = await projects.open(root);
-            const { plans } = openPlanStore(project);
-            const plan = await plans.write({ name: "proposal", body: "Draft" });
-            const unexpected = () => {
-                throw new Error("Unexpected handoff.");
-            };
-            const result = await reviewLoadedPlanDirectly({
-                projectRoot: root,
-                plan,
-                agentName: "planner",
-                activatePlanningAgent: false,
-                uiAPI: { appendSystemMessage: unexpected, promptSelect: unexpected },
-                session: {
-                    switchAgent: unexpected,
-                    executePlan: unexpected,
-                    runSlicerAgent: unexpected,
-                    reviewPlan: () =>
-                        Promise.resolve({
-                            canceled: false,
-                            approved: false,
-                            feedback: "Explain the change.",
-                            conversationTurn,
-                        }),
-                    async runPlanningAgent({ planningWriter }) {
-                        await rejects(plans.lock(plan.id, "another client"), PlanInUse);
-                        if (!planningWriter) throw new Error("Missing Planner writer.");
-                        await plans.write({ id: plan.id, body: "Clarification" }, planningWriter.writer);
-                        await session.keepDraftOpen(project, planningWriter);
-                        return { outcome: "no_call" };
-                    },
-                },
-            });
-            equal(result.keepPlanAgentActive, true);
-            equal((await plans.get(plan.id)).body, "Clarification");
-            await rejects(plans.lock(plan.id, "another client"), PlanInUse);
-            await session.leaveDraft();
-            await plans.unlock(await plans.lock(plan.id, "another client"));
-        } finally {
-            await session.leaveDraft();
-            await rm(root, { recursive: true, force: true });
-        }
-    });
-}

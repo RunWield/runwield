@@ -1,3 +1,5 @@
+import type { Project } from "@runwield/projects";
+import type { PlanningPlanWriter } from "../runtime/workflow-options.ts";
 import type { WorkflowEventHost } from "@runwield/workflow/events";
 import type { PlanWriter } from "@runwield/plan-store";
 import type { HostedInteractionSession } from "../interaction-broker.ts";
@@ -24,6 +26,7 @@ export interface NativePlanSubmissionSession extends HostedInteractionSession, W
     >;
     getManagedMetadata(): PlanSubmissionSessionIdentity | null;
     getWorkflowContext(): PlanSubmissionWorkflowContext | null;
+    keepDraftOpen(project: Project, lease: PlanningPlanWriter): Promise<void>;
     leaveDraft?(): Promise<void>;
     getPlanningWriter?(projectId: string, planId: string): PlanWriter | undefined;
     recordPlanAssociation(association: Pick<PlanAssociation, "planId" | "planName" | "purpose">): void;
