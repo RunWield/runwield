@@ -1478,10 +1478,13 @@ export class HostedSession implements HostedInteractionSession {
         for (const resolve of this.agentSteeringPreparationWaiters) resolve();
         this.agentSteeringPreparationWaiters.clear();
         this.disposed = true;
-        await Promise.all(pendingDisposals);
-        await this.closeMcpIntegration();
-        this.mcpRequestServers = [];
-        this.managed = null;
-        await this.releasePlanWriter(workflow);
+        try {
+            await Promise.all(pendingDisposals);
+            await this.closeMcpIntegration();
+        } finally {
+            this.mcpRequestServers = [];
+            this.managed = null;
+            await this.releasePlanWriter(workflow);
+        }
     }
 }

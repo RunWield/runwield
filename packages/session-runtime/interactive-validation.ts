@@ -1,6 +1,6 @@
 import { projects, type projectGit } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
-import { acceptedTakeover, planTakeoverRequest, planTriage, withReviewWriter } from "./plan-review.ts";
+import { acceptedTakeover, planTakeoverRequest, planTriage } from "./plan-review.ts";
 import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";
 import type { TriageMeta } from "@runwield/workflow/state";
 /** Bind a live Session to Workflow's validation engine and attempt supervisor. */
@@ -141,6 +141,15 @@ export async function continueWorkflowValidation(
     const plan = await validationPlan(args);
     const workflow = args.hostedSession.getActiveExecutionWorkflow();
     const active = workflow?.triageMeta.planId === plan.id ? workflow : undefined;
+    if (workflow?.writer && (!active || workflow.project?.id !== project.id)) {
+        return {
+            kind: "paused",
+            planName: plan.name,
+            projectRoot,
+            reason: `Leave ${workflow.planName} before validating ${plan.name} in this Session.`,
+            retainTaskCompletionClaim: true,
+        };
+    }
     const run = (writer: Parameters<typeof plans.checkWriter>[0]) =>
         runValidationAttempt({
             projectRoot,
@@ -168,17 +177,29 @@ export async function continueWorkflowValidation(
         ))
             ? active.writer
             : undefined;
-    const result = existing
-        ? await run(existing)
-        : await withReviewWriter(plans, plan, "RunWield Session", confirm, run).catch(
-              (error: Error) =>
-                  ({
-                      kind: "paused" as const,
-                      planName: plan.name,
-                      projectRoot,
-                      reason: error.message,
-                  }) as WorkflowValidationResult,
-          );
+    let result: WorkflowValidationResult;
+    if (existing) result = await run(existing);
+    else {
+        let writer;
+        try {
+            writer = await plans.lock(plan.id, "RunWield Session", (owner) => confirm(plan.name, owner));
+            result = await run(writer);
+        } catch (error) {
+            return {
+                kind: "paused",
+                planName: plan.name,
+                projectRoot,
+                reason: error instanceof Error ? error.message : String(error),
+                retainTaskCompletionClaim: true,
+            };
+        } finally {
+            // The supervisor adopts the lock when it installs the active workflow.
+            if (writer && args.hostedSession.getActiveExecutionWorkflow()?.writer?.token !== writer.token)
+                await plans.unlock(writer).catch((error: Error) => {
+                    if (error.message !== "Plan lock lost") throw error;
+                });
+        }
+    }
     if (
         result.recovery?.code !== "validation_owner_active" &&
         result.recovery?.code !== "task_completion_already_settled"
@@ -188,7 +209,8 @@ export async function continueWorkflowValidation(
             const progress = sessionValidationFeedback.getProgress(args.hostedSession);
             const active = args.hostedSession.getActiveExecutionWorkflow();
             const triageMeta = planTriage(settledPlan, args.triageMeta);
-            if (active) args.hostedSession.setActiveExecutionWorkflow({ ...active, triageMeta });
+            if (active?.triageMeta.planId === plan.id)
+                args.hostedSession.setActiveExecutionWorkflow({ ...active, triageMeta });
             args.hostedSession.setWorkflowExecutionContext?.({ planName: args.planName, triageMeta });
             if (progress) {
                 args.hostedSession.replaceWorkflowContext?.(

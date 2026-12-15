@@ -3,8 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { openPlanStore } from "@runwield/plan-store";
-import { projects } from "@runwield/projects";
+import { approvalHash, openPlanStore, planRevision, PlanInUse } from "@runwield/plan-store";
+import { projectGit, projects } from "@runwield/projects";
+import { continueWorkflowValidation } from "./interactive-validation.ts";
 import { HostedSession } from "./hosted-session.ts";
 
 async function fixture(t: TestContext) {
@@ -46,4 +47,44 @@ test("disposing a replaced Session preserves the current writer", async (t) => {
     const next = await plans.lock(plan.id, "replacement session", async () => true);
     await session.dispose();
     assert.equal((await plans.checkWriter(next)).id, plan.id);
+});
+
+test("paused validation keeps its writer and the Session cannot silently replace it with a second Plan", async (t) => {
+    const { session, plans, plan, writer } = await fixture(t);
+    t.after(() => session.dispose());
+    const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+    await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+    await plans.advance(writer, { type: "implement" });
+    await session.leaveActiveExecutionWorkflow();
+    const validate = (entry: typeof plan) =>
+        continueWorkflowValidation({
+            hostedSession: session,
+            planName: entry.name,
+            planContent: entry.body,
+            triageMeta: { planId: entry.id },
+            git: projectGit,
+            localCI: { run: async () => ({ kind: "canceled", output: "Canceled by user" }) },
+        });
+    const paused = await validate(plan);
+    assert.equal(paused.kind, "paused");
+    const resumed = session.getActiveExecutionWorkflow()?.writer;
+    assert.ok(resumed, paused.reason);
+    await plans.checkWriter(resumed);
+    await assert.rejects(plans.lock(plan.id, "second client"), PlanInUse);
+    const second = await plans.write({ name: "second", body: "Other work" });
+    assert.match((await validate(second)).reason ?? "", /Leave changes/);
+    assert.equal(session.getActiveExecutionWorkflow()?.writer?.token, resumed.token);
+    await plans.checkWriter(resumed);
+    await session.leaveActiveExecutionWorkflow();
+    await plans.unlock(await plans.lock(plan.id, "next client"));
+    await plans.unlock(await plans.lock(second.id, "another client"));
+});
+
+test("a shutdown failure still releases the Plan lock", async (t) => {
+    const { session, plan, plans } = await fixture(t);
+    session.closeMcpIntegration = async () => {
+        throw new Error("disconnect failed");
+    };
+    await assert.rejects(session.dispose(), /disconnect failed/);
+    await plans.unlock(await plans.lock(plan.id, "next client"));
 });
