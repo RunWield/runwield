@@ -69,7 +69,7 @@ async function runInteractive(cwd: string, args: string[], replies: PromptReply[
     }
 }
 
-async function checkout() {
+function checkout() {
     return mkdtemp(join(getHomeDir(), "plan-store-cli-"));
 }
 

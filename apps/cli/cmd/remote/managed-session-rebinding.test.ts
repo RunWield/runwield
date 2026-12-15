@@ -130,7 +130,7 @@ for (const retainIdentity of [true, false])
                     };
                 }
                 try {
-                    async function openRemoteProject() {
+                    const openRemoteProject = async () => {
                         const laptopHome = getHomeDir();
                         process.env.HOME = remoteHome;
                         try {
@@ -138,7 +138,7 @@ for (const retainIdentity of [true, false])
                         } finally {
                             process.env.HOME = laptopHome;
                         }
-                    }
+                    };
                     const admitted = await openRemoteProject();
                     const first = await connect();
                     const sessionId = crypto.randomUUID();

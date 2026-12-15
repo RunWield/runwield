@@ -41,7 +41,8 @@ function checkedName(name: string): string {
         !name ||
         name.endsWith(".") ||
         name.endsWith(" ") ||
-        /[<>:"/\\|?*\x00-\x1f]/.test(name) ||
+        /[<>:"/\\|?*]/.test(name) ||
+        Array.from(name).some((char) => char.charCodeAt(0) < 32) ||
         reservedDeviceName(name)
     ) {
         throw new Error(`Invalid document name: ${name}`);
@@ -110,7 +111,7 @@ function readMetadata(text: string, body: string): Metadata {
 }
 
 function serializeMetadata(document: StoredDocument): string {
-    const { body, ...metadata } = document;
+    const { body: _body, ...metadata } = document;
     return `${JSON.stringify(metadata, null, 2)}\n`;
 }
 
@@ -290,7 +291,7 @@ export function filesystemStorage(
             }
             await refresh();
         },
-        async previousBody(id) {
+        previousBody(id) {
             return optionalText(join(controlPath, "review", `${checkedId(id)}.json`));
         },
         async setPreviousBody(id, body) {

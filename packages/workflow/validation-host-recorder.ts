@@ -52,8 +52,8 @@ export async function writeDeliveryRecord(
     const recording = openWorkRecordRecording(project.root, {
         store,
         beforeWrite: assertCurrent,
-        async runRecorder() {
-            return { kind: "submitted", sections };
+        runRecorder() {
+            return Promise.resolve({ kind: "submitted" as const, sections });
         },
     });
     const result = await recording.delivery(plan);

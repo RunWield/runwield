@@ -71,8 +71,8 @@ test("a failed or canceled Recorder does not hide a Plan from backfill", async (
     equal((await recording.retry(plan.id)).status, "failed");
     deepEqual(await workRecords.list(true), []);
     const retry = openWorkRecordRecording(root, {
-        async runRecorder() {
-            return { kind: "submitted", sections: { title: "Passed", summary: "Saved on retry" } };
+        runRecorder() {
+            return Promise.resolve({ kind: "submitted", sections: { title: "Passed", summary: "Saved on retry" } });
         },
     });
     deepEqual(
@@ -126,8 +126,8 @@ test("exiting immediately after the Recorder accepts a submission leaves one rec
     equal(saved.length, 1);
     match(saved[0].body, /Saved before disconnect/);
     const retry = openWorkRecordRecording(root, {
-        async runRecorder() {
-            throw Error("Unexpected second turn");
+        runRecorder() {
+            return Promise.reject(new Error("Unexpected second turn"));
         },
     });
     const result = await retry.retry(plan.id);

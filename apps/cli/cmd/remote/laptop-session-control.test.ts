@@ -579,7 +579,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
         const primary = await projects.open(f.root);
         const linked = await projects.open(linkedRoot);
         assertEquals(primary.id, linked.id);
-        async function bind(control: LaptopSessionControl, target: ResolvedRemoteTarget) {
+        function bind(control: LaptopSessionControl, target: ResolvedRemoteTarget) {
             const checkoutRoot = target.gitRoot!;
             const checkout = statSync(checkoutRoot, { bigint: true });
             control.bindProjectIdentity({
@@ -591,7 +591,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
                 personalOwner: { kind: "managed-remote", identity: target.home },
             });
         }
-        await bind(f.control, f.target);
+        bind(f.control, f.target);
         const linkedTarget = {
             ...f.target,
             cwd: linkedRoot,
@@ -603,7 +603,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             target: linkedTarget,
             targetLabel: "linked",
         });
-        await bind(linkedControl, linkedTarget);
+        bind(linkedControl, linkedTarget);
         try {
             const primarySessionId = crypto.randomUUID();
             const first = await f.control.handle({

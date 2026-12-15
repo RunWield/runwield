@@ -29,8 +29,8 @@ test("only accepted changes appear in delivery evidence, in the order the user a
     await plans.advance(writer, { type: "user_verify", at: "2026-12-15T01:02:03Z", note: "Checked on device" });
     await plans.unlock(writer);
     const recording = openWorkRecordRecording(project.root, {
-        async runRecorder() {
-            return { kind: "submitted", sections: { title: "Delivered", summary: "Windows support" } };
+        runRecorder() {
+            return Promise.resolve({ kind: "submitted", sections: { title: "Delivered", summary: "Windows support" } });
         },
     });
     const result = await recording.retry(draft.id);

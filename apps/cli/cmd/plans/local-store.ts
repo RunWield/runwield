@@ -26,7 +26,7 @@ export async function inspectLocalPlanStore(projectId?: string) {
         return project && openPlanStore(project);
     } catch (error) {
         if (!(error instanceof ProjectChoiceRequiredError)) throw error;
-        return openLocalPlanStore();
+        return await openLocalPlanStore();
     }
 }
 

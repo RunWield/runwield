@@ -151,11 +151,11 @@ async function runIsolatedRequest(
 }
 
 /** Returned messages are presentation only; only an accepted tool can complete repair. */
-async function acceptedRepairOutcome(
+function acceptedRepairOutcome(
     hostedSession: HostedSession,
     event: import("@runwield/workflow/events").WorkflowToolEvent | null,
     deferSettlement = false,
-): Promise<AgentTurnOutcome> {
+): AgentTurnOutcome {
     if (event?.kind !== "task_completed") {
         return {
             completed: false,

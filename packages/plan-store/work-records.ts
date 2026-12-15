@@ -51,7 +51,7 @@ export function records(storage: StorageAdapter) {
         );
     }
     const current = (record: WorkRecord) => !record.archived && !record.supersededBy;
-    async function get(ref: string) {
+    function get(ref: string) {
         return storage.runExclusive("work-records", async () => {
             const all = await entries();
             const record = await read(resolve(all, ref));
@@ -70,7 +70,7 @@ export function records(storage: StorageAdapter) {
         const documents = await storage.runExclusive("work-records", history);
         return all ? documents : documents.filter(current);
     }
-    async function write(input: WriteWorkRecord) {
+    function write(input: WriteWorkRecord) {
         return storage.runExclusive("work-records", async () => {
             if (input.id === undefined && input.sourceKey) {
                 const prior = (await history()).find((record) => record.sourceKey === input.sourceKey);
@@ -151,7 +151,7 @@ export function records(storage: StorageAdapter) {
             await storage.save({ ...record, proposals }, record);
         });
     }
-    async function importRecord(input: Omit<WriteWorkRecord, "id"> | WorkRecord) {
+    function importRecord(input: Omit<WriteWorkRecord, "id"> | WorkRecord) {
         if (!("kind" in input)) return write({ ...input, id: undefined });
         return storage.runExclusive("work-records", async () => {
             const all = await entries();

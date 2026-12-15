@@ -121,20 +121,20 @@ test("Slicer resolves forward child dependencies and publishes a child to the Ep
         emitStatus() {},
         registerActiveInteraction() {},
         unregisterActiveInteraction() {},
-        requestInteraction: async () => ({ outcome: "canceled" }),
-        async runReviewer(request) {
+        requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
+        runReviewer(request) {
             assert.equal(request.reviewerMode, "integration");
             assert.match(request.review?.fullDiff ?? "", /delivered to Epic/);
             inspected = true;
             const { report } = toolRegistry.get("review_complete").prepare({ approved: true });
             assert.ok(report.accepted);
-            return {
+            return Promise.resolve({
                 kind: "reviewer",
                 outcome: "completed",
                 reviewOutcome: report.details,
                 usedDiffTool: false,
                 trustedOpaqueMcpReview: false,
-            };
+            });
         },
     };
     const gate = await runEpicIntegrationGate({
@@ -208,7 +208,7 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
                 emitStatus() {},
                 registerActiveInteraction() {},
                 unregisterActiveInteraction() {},
-                requestInteraction: async () => ({ outcome: "canceled" }),
+                requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
                 async runReviewer(request) {
                     const answer = await review(request);
                     const report = answer && toolRegistry.get("review_complete").prepare(answer).report;
@@ -230,7 +230,7 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
                 },
             },
         });
-    const unanswered = await gate(async () => undefined);
+    const unanswered = await gate(() => Promise.resolve(undefined));
     assert.equal(unanswered.kind, "paused");
     assert.equal((await plans.get(epic.id)).validationCheckpoint, undefined);
     const stale = await gate(async () => {
@@ -241,10 +241,10 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
     assert.match(stale.reason, /changed during review/);
     assert.equal((await plans.get(epic.id)).validationCheckpoint, undefined);
     const oldHead = await git(tree.path, ["rev-parse", "HEAD"]);
-    const first = await gate(async (request) => {
+    const first = await gate((request) => {
         assert.equal(request.reviewerMode, "integration");
         assert.match(request.review?.fullDiff ?? "", /broken integration/);
-        return { approved: false, findings: [reviewItem] };
+        return Promise.resolve({ approved: false, findings: [reviewItem] });
     });
     assert.equal(first.kind, "findings", JSON.stringify(first));
     const checkpoint = (await plans.get(epic.id)).validationCheckpoint;
@@ -262,20 +262,22 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
     await git(tree.path, ["commit", "-m", "Deliver the repair"]);
     await finishChild(repair.id);
     let calls = 0;
-    const second = await gate(async (request) => {
+    const second = await gate((request) => {
         assert.equal(request.reviewerMode, "integration_verify");
         assert.match(request.userRequest, /R1-1/);
         assert.match(request.review?.repairDiff ?? "", /repair.txt/);
         assert.doesNotMatch(request.review?.repairDiff ?? "", /diff --git a\/feature.txt/);
         calls++;
-        return calls === 1
-            ? { approved: true }
-            : {
-                  approved: true,
-                  findings: [
-                      { ...reviewItem, id: "R1-1", status: "fix_confirmed", evidence: "The repair connects it." },
-                  ],
-              };
+        return Promise.resolve(
+            calls === 1
+                ? { approved: true }
+                : {
+                      approved: true,
+                      findings: [
+                          { ...reviewItem, id: "R1-1", status: "fix_confirmed", evidence: "The repair connects it." },
+                      ],
+                  },
+        );
     });
     assert.equal(second.kind, "passed", JSON.stringify(second));
     assert.equal(calls, 2);

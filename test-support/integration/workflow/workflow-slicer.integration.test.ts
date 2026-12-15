@@ -2,7 +2,7 @@ import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { ok as assert, rejects } from "node:assert/strict";
+import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";

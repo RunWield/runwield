@@ -66,7 +66,13 @@ export interface StorageAdapter {
 
 export function availableName(name: string | undefined, siblings: Entry[]) {
     const base = name?.trim();
-    if (!base || base === "." || base === ".." || /[\/\\\x00-\x1f]/.test(base)) {
+    if (
+        !base ||
+        base === "." ||
+        base === ".." ||
+        /[\/\\]/.test(base) ||
+        Array.from(base).some((char) => char.charCodeAt(0) < 32)
+    ) {
         throw new Error("A document needs a valid name.");
     }
     const taken = new Set(siblings.map((e) => e.name.toLowerCase()));

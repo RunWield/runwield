@@ -13,10 +13,10 @@ import { openValidationLog, formatValidationOutput, VALIDATION_OUTPUT_LIMIT_BYTE
 export type ValidationCommandSettingsPolicy = "ordinary-project" | "exact-project";
 
 /** Resolve the command with the Project preference as a fallback. */
-async function resolveValidationCommand(
+function resolveValidationCommand(
     projectRoot: string,
     settingsPolicy: ValidationCommandSettingsPolicy = "ordinary-project",
-): Promise<string> {
+): string {
     const existingCommand =
         settingsPolicy === "exact-project"
             ? getExactProjectCustomSetting("verification_command", projectRoot)
@@ -74,7 +74,7 @@ async function runValidationCommand({
     onCommandStart,
 }: ValidationCommandOptions): Promise<ValidationCommandResult> {
     if (!cwd) throw new Error("runValidationCommand: cwd is required");
-    const command = await resolveValidationCommand(cwd, settingsPolicy);
+    const command = resolveValidationCommand(cwd, settingsPolicy);
     if (signal?.aborted) return { kind: "canceled", output: "Validation canceled." };
     if (!command) return { kind: "command_missing" };
 

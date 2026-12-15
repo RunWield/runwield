@@ -58,7 +58,7 @@ function executionHost(cwd: string, choose: ExecutionPreparationHost["requestInt
         emitStatus() {},
         requestInteraction: choose,
         setupInteraction: {
-            requestCommand: async () => null,
+            requestCommand: () => Promise.resolve(null),
             emitStatus() {},
             trackCancellation: () => () => {},
         },
@@ -115,19 +115,23 @@ describe("execution with the Plan Store", () => {
         const first = await startActiveExecutionWorkflow({
             project,
             planId: a.id,
-            host: executionHost(cwd, async () => proceed),
+            host: executionHost(cwd, () => Promise.resolve(proceed)),
         });
         const second = await startActiveExecutionWorkflow({ project, planId: b.id });
         expect(first.executionId).not.toBe(second.executionId);
         const workflow = await openCheckoutWorkflow({ cwd, planName: a.name, planId: a.id });
         const attempt = await workflow.resumeSavedAttempt({ workflow: first });
         await expect(
-            startActiveExecutionWorkflow({ project, planId: a.id, host: executionHost(cwd, async () => cancel) }),
+            startActiveExecutionWorkflow({
+                project,
+                planId: a.id,
+                host: executionHost(cwd, () => Promise.resolve(cancel)),
+            }),
         ).rejects.toBeInstanceOf(PlanInUse);
         const takeover = await startActiveExecutionWorkflow({
             project,
             planId: a.id,
-            host: executionHost(cwd, async () => proceed),
+            host: executionHost(cwd, () => Promise.resolve(proceed)),
         });
         expect(takeover.executionId).toBe(first.executionId);
         await expect(attempt.acceptCompletion({})).rejects.toThrow("Plan lock lost");
@@ -163,10 +167,10 @@ describe("execution with the Plan Store", () => {
         setExactProjectCustomSetting("worktree_setup_command", "exit 7", cwd);
         await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow("failed (exit 7)");
         expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
-        const host = executionHost(cwd, async () => proceed);
-        host.setupInteraction.requestCommand = async (request) => {
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        host.setupInteraction.requestCommand = (request) => {
             expect(request.defaultValue).toBe("exit 7");
-            return "";
+            return Promise.resolve("");
         };
         const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
         expect(workflow.executionStarted).toBe(true);
@@ -392,9 +396,10 @@ describe("execution with the Plan Store", () => {
                 landingBranch: "main",
                 sourceCommit: source,
                 remote: { name: "upstream", ref: "refs/heads/main" },
-                async assertCurrent() {
+                assertCurrent() {
                     checks++;
                     if (checks === 2) git(remote, "update-ref", "refs/heads/main", external, base);
+                    return Promise.resolve();
                 },
             }),
         ).rejects.toThrow("stale info");

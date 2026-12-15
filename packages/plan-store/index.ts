@@ -231,10 +231,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (event.type === "approve" || event.type === "accept_deviation") await storage.setPreviousBody(plan.id);
         return next;
     }
-    async function approve(ref: string, reviewedHash: string, writer?: PlanWriter) {
+    function approve(ref: string, reviewedHash: string, writer?: PlanWriter) {
         return mutate(ref, writer, (plan) => apply(plan, { type: "approve", body: plan.body, reviewedHash }));
     }
-    async function decideDeviation(ref: string, reviewedHash: string, reason: string | null, writer?: PlanWriter) {
+    function decideDeviation(ref: string, reviewedHash: string, reason: string | null, writer?: PlanWriter) {
         return mutate(ref, writer, (plan) =>
             apply(
                 plan,
@@ -273,22 +273,18 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             dependencies: await dependencyStates(plan),
         };
     }
-    async function checkStart(writer: PlanWriter, expectedRevision?: string) {
+    function checkStart(writer: PlanWriter, expectedRevision?: string) {
         return mutate(writer.id, writer, async (plan) => {
             transition(plan.state, await startEvent(plan, expectedRevision));
             return plan;
         });
     }
-    async function start(writer: PlanWriter, expectedRevision?: string, execution?: PlanExecution) {
+    function start(writer: PlanWriter, expectedRevision?: string, execution?: PlanExecution) {
         return mutate(writer.id, writer, async (plan) =>
             apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
     }
-    async function saveValidationCheckpoint(
-        writer: PlanWriter,
-        checkpoint: string | undefined,
-        expectedRevision: string,
-    ) {
+    function saveValidationCheckpoint(writer: PlanWriter, checkpoint: string | undefined, expectedRevision: string) {
         return mutate(writer.id, writer, async (plan) => {
             checkRevision(plan, expectedRevision);
             if (plan.state.approvedHash !== approvalHash(plan.body))
@@ -298,7 +294,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return next;
         });
     }
-    async function advance(writer: PlanWriter, event: ProgressEvent, expectedRevision?: string) {
+    function advance(writer: PlanWriter, event: ProgressEvent, expectedRevision?: string) {
         return mutate(writer.id, writer, (plan) => {
             checkRevision(plan, expectedRevision);
             const recovery =
@@ -324,7 +320,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
     async function saveManualQa(writer: PlanWriter, markdown: string): Promise<boolean> {
         if (!markdown.trim()) throw new Error("The checklist is empty.");
-        return mutate(writer.id, writer, async (plan) => {
+        return await mutate(writer.id, writer, async (plan) => {
             if (plan.manualQaAttachment) return false;
             const bytes = new TextEncoder().encode(markdown);
             const digest = createHash("sha256").update(bytes).digest("hex");
@@ -354,7 +350,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         approve,
         review,
         decideDeviation,
-        checkWriter: (writer: PlanWriter) => mutate(writer.id, writer, async (plan) => plan),
+        checkWriter: (writer: PlanWriter) => mutate(writer.id, writer, (plan) => Promise.resolve(plan)),
         saveValidationCheckpoint,
         checkStart,
         start,

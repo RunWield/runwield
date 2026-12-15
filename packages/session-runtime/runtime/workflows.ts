@@ -902,7 +902,9 @@ ${outcome.feedback || ""}`,
         sessionId: string,
         result: RuntimeValidationResult | SettledSemanticRepair | null,
     ): Promise<RuntimeValidationResult | null> {
-        return result && "nextValidation" in result ? this.runValidation(sessionId, result.nextValidation) : result;
+        return result && "nextValidation" in result
+            ? await this.runValidation(sessionId, result.nextValidation)
+            : result;
     }
 
     async continueEpicAfterValidation(

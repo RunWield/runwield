@@ -44,7 +44,7 @@ test("disposing a Session releases its active Plan writer", async (t) => {
 
 test("disposing a replaced Session preserves the current writer", async (t) => {
     const { plans, plan, session } = await fixture(t);
-    const next = await plans.lock(plan.id, "replacement session", async () => true);
+    const next = await plans.lock(plan.id, "replacement session", () => Promise.resolve(true));
     await session.dispose();
     assert.equal((await plans.checkWriter(next)).id, plan.id);
 });
@@ -63,7 +63,7 @@ test("paused validation keeps its writer and the Session cannot silently replace
             planContent: entry.body,
             triageMeta: { planId: entry.id },
             git: projectGit,
-            localCI: { run: async () => ({ kind: "canceled", output: "Canceled by user" }) },
+            localCI: { run: () => Promise.resolve({ kind: "canceled", output: "Canceled by user" }) },
         });
     const paused = await validate(plan);
     assert.equal(paused.kind, "paused");
@@ -82,9 +82,7 @@ test("paused validation keeps its writer and the Session cannot silently replace
 
 test("a shutdown failure still releases the Plan lock", async (t) => {
     const { session, plan, plans } = await fixture(t);
-    session.closeMcpIntegration = async () => {
-        throw new Error("disconnect failed");
-    };
+    session.closeMcpIntegration = () => Promise.reject(new Error("disconnect failed"));
     await assert.rejects(session.dispose(), /disconnect failed/);
     await plans.unlock(await plans.lock(plan.id, "next client"));
 });

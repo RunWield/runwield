@@ -60,7 +60,7 @@ export async function captureWorktreeTree(cwd: string) {
     }
 }
 
-export async function diffTrees(cwd: string, base: string, tree: string) {
+export function diffTrees(cwd: string, base: string, tree: string) {
     return git(cwd, [
         "diff",
         "--no-color",

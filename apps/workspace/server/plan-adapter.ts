@@ -766,12 +766,12 @@ export async function loadPlanSummaryCatalog(cwd: string) {
     return { plans, diagnostics };
 }
 
-export async function loadPlanDetail(cwd: string, planId: string) {
+export function loadPlanDetail(cwd: string, planId: string) {
     return loadWorkspaceDetail(cwd, planId);
 }
 
 export async function loadWorkspaceDetail(cwd: string, planId: string, options: WorkspacePlanDetailOptions = {}) {
-    return loadProjectWorkspaceDetail(openWorkspaceProject(cwd), planId, options);
+    return await loadProjectWorkspaceDetail(openWorkspaceProject(cwd), planId, options);
 }
 
 export async function loadRegisteredWorkspaceDetail(
@@ -780,7 +780,12 @@ export async function loadRegisteredWorkspaceDetail(
     planId: string,
     options: WorkspacePlanDetailOptions = {},
 ) {
-    return loadProjectWorkspaceDetail(openRegisteredWorkspaceProject(projectId, registry), planId, options, false);
+    return await loadProjectWorkspaceDetail(
+        openRegisteredWorkspaceProject(projectId, registry),
+        planId,
+        options,
+        false,
+    );
 }
 
 async function loadProjectWorkspaceDetail(
@@ -839,7 +844,7 @@ export async function saveWorkspacePlanBody(
     } finally {
         await store.plans.unlock(writer);
     }
-    return loadProjectWorkspaceDetail(project, planId, {});
+    return await loadProjectWorkspaceDetail(project, planId, {});
 }
 
 export interface ResumeCheck {
@@ -854,7 +859,7 @@ export async function runWorkspaceResumeCheck(
     attrs: Pick<WorkspacePlanMetadata, "planId" | "status" | "heldFromStatus">,
 ): Promise<ResumeCheck> {
     if (!attrs.planId) throw new Error("A Plan ID is required for the Resume Check.");
-    return checkPlanResume(openWorkspaceProject(cwd), attrs.planId);
+    return await checkPlanResume(openWorkspaceProject(cwd), attrs.planId);
 }
 
 export interface WorkspaceLifecycleRequest {

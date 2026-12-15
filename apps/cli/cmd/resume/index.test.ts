@@ -16,8 +16,6 @@ import {
     createInteractiveSessionRuntime as createSessionRuntime,
     resolveSessionContinuation,
 } from "@runwield/session-runtime/services";
-import { startInteractiveSession } from "../../../tui/chat-session.ts";
-import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";

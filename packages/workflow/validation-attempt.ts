@@ -8,8 +8,9 @@ import {
     type ProgressEvent,
 } from "@runwield/plan-store";
 import { projects, type Project } from "@runwield/projects";
+import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
-import type { ValidationHostRequest, ValidationHostResume, WorkflowValidationResult } from "./host-contract.ts";
+import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
 import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
 
 export interface ValidationPlanReference {
@@ -21,7 +22,8 @@ export interface ValidationPlanReference {
     writer?: PlanWriter;
 }
 
-export type ValidationStep = "ci" | "review" | "offer" | "human" | "repair" | "publish" | "record";
+export type ValidationStep =
+    "ci" | "review" | "offer" | "human" | "repair" | "publication_repair" | "publish" | "record";
 
 export type ValidationRepairTrigger = "ci" | "review" | "human";
 
@@ -34,6 +36,12 @@ interface ValidationRepair {
     baselineTree?: string;
 }
 
+interface PublicationRepair {
+    generation: string;
+    evidence: PublicationRepairEvidence;
+    commit?: string;
+}
+
 export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     approval: string;
     step: ValidationStep;
@@ -43,6 +51,7 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     autoRecord?: boolean;
     pending?: ValidationHostRequest;
     repair?: ValidationRepair;
+    publicationRepair?: PublicationRepair;
     lastRepairReport?: string;
     rounds: number;
     humanReviewRounds?: number;
@@ -132,7 +141,12 @@ export class ValidationAttempt {
     async save(patch: Partial<ValidationAttemptCheckpoint>): Promise<void> {
         await this.assertCurrent();
         const next = { ...this.checkpoint, ...patch };
-        next.state = next.step === "repair" ? "awaiting_repair" : next.pending ? "paused" : "ready";
+        next.state =
+            next.step === "repair" || next.step === "publication_repair"
+                ? "awaiting_repair"
+                : next.pending
+                  ? "paused"
+                  : "ready";
         next.nextPhase =
             next.step === "ci" || next.step === "repair"
                 ? "mechanical"

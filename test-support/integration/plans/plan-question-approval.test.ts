@@ -11,7 +11,7 @@ import {
     saveReviewDecision,
     withReviewWriter,
 } from "@runwield/session-runtime/plan-review";
-import { settlePlanQuestions } from "../../../packages/browser-review/react/plan-questions.ts";
+import { settlePlanQuestions } from "@runwield/browser-review/react/plan-questions";
 
 const body =
     '# Plan\n\nBefore.\n\n```wld-question\n{"id":"scope","type":"multiple_choice","prompt":"Who can export?","choices":[{"value":"admins","label":"Admins only"},{"value":"all","label":"All members"}],"default":"admins"}\n```\n\nBetween.\n\n```wld-question\n{"id":"keep","type":"yes_no","prompt":"Keep old links?","default":true}\n```\n\nAfter.\n';
@@ -24,7 +24,7 @@ test("review answers become part of the approved body and cannot be applied twic
         plans,
         draft,
         "reviewer",
-        async () => false,
+        () => Promise.resolve(false),
         async (writer) => {
             const snapshot = await capturePlanReview(plans, draft.id);
             const writers = new Map([[draft.id, writer]]);
@@ -60,7 +60,7 @@ test("answering an older question cannot replace later instructions", async () =
         plans,
         draft,
         "reviewer",
-        async () => false,
+        () => Promise.resolve(false),
         async (writer) => {
             const answer = { canceled: false, approved: true, plan: settlePlanQuestions(body, []) };
             await rejects(saveReviewDecision(plans, snapshot, answer, new Map([[draft.id, writer]])), ReviewChanged);

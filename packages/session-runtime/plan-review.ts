@@ -251,7 +251,7 @@ export async function withReviewWriter<T>(
     }
 }
 
-export async function withSequenceWriters<T>(
+export function withSequenceWriters<T>(
     plans: Plans,
     children: Plan[],
     primary: PlanWriter,

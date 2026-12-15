@@ -13,6 +13,7 @@
         "./react/ArtifactReadSurface": "./react/ArtifactReadSurface.tsx",
         "./react/CodeReviewSurface": "./react/CodeReviewSurface.tsx",
         "./react/PlanReviewSurface": "./react/PlanReviewSurface.tsx",
+        "./react/plan-questions": "./react/plan-questions.ts",
         "./react/RunWieldAnnotationToolstrip": "./react/RunWieldAnnotationToolstrip.tsx",
         "./react/StandaloneCodeReviewActions": "./react/StandaloneCodeReviewActions.tsx",
         "./react/WorkspaceHeaderActionsPortal": "./react/WorkspaceHeaderActionsPortal.tsx",

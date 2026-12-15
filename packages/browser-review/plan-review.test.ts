@@ -162,8 +162,9 @@ test("a reused review serves one previous draft and clears it for an outside edi
         let opened = false;
         const thirdAnswer = await submitPlanForReview({
             ...third,
-            browser: reviewBrowser(async () => {
+            browser: reviewBrowser(() => {
                 opened = true;
+                return Promise.resolve();
             }),
             onSurfaceReady: async ({ url }) => {
                 const page = await reviewPage(url);
@@ -196,8 +197,9 @@ test("a reused review serves one previous draft and clears it for an outside edi
         const changedAnswer = await submitPlanForReview({
             ...external,
             changed: true,
-            browser: reviewBrowser(async () => {
+            browser: reviewBrowser(() => {
                 opened = true;
+                return Promise.resolve();
             }),
             onSurfaceReady: async ({ url }) => {
                 const page = await reviewPage(url);

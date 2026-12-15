@@ -115,9 +115,12 @@ test("Recorder uses published completion evidence and skips a Plan awaiting publ
         let invoked = false;
         const recording = openWorkRecordRecording(root, {
             store,
-            async runRecorder() {
+            runRecorder() {
                 invoked = true;
-                return { kind: "submitted", sections: { title: "Update GET /service", summary: "The result." } };
+                return Promise.resolve({
+                    kind: "submitted",
+                    sections: { title: "Update GET /service", summary: "The result." },
+                });
             },
         });
         assert.equal((await recording.automatic(plan.id)).status, "skipped");

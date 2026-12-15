@@ -132,12 +132,14 @@ test("a short Plan lock blocks the same key and leaves other keys available", as
         });
         await acquired.promise;
         let sameKeyEntered = false;
-        const sameKey = second.runExclusive("plan:first", async () => {
+        const sameKey = second.runExclusive("plan:first", () => {
             sameKeyEntered = true;
+            return Promise.resolve();
         });
         try {
-            await second.runExclusive("plan:second", async () => {
+            await second.runExclusive("plan:second", () => {
                 expect(sameKeyEntered).toBe(false);
+                return Promise.resolve();
             });
         } finally {
             release.resolve();

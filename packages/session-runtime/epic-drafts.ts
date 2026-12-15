@@ -5,8 +5,8 @@ import { planTriage } from "@runwield/workflow/state";
 import { toolRegistry } from "@runwield/tools";
 import type { Static } from "typebox";
 
-const parameters = toolRegistry.get("slicer_finalize_decomposition").definition.parameters;
-type Draft = NonNullable<Static<typeof parameters>["children"]>[number];
+const _parameters = toolRegistry.get("slicer_finalize_decomposition").definition.parameters;
+type Draft = NonNullable<Static<typeof _parameters>["children"]>[number];
 
 export interface EpicIdentity {
     projectId: string;

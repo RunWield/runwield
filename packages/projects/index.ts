@@ -373,11 +373,11 @@ export const projects = {
     relinkSync,
     byIdSync,
     list: () => list(),
-    async open(folder: string, options?: OpenProjectOptions) {
-        return openSync(folder, options);
+    open(folder: string, options?: OpenProjectOptions) {
+        return Promise.resolve().then(() => openSync(folder, options));
     },
-    async byId(id: string) {
-        return byIdSync(id);
+    byId(id: string) {
+        return Promise.resolve().then(() => byIdSync(id));
     },
 };
 

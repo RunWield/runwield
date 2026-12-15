@@ -146,7 +146,7 @@ test("failed CI requires a matching repair completion and a passing rerun before
 test("a replaced writer and an answer to changed Plan text leave publication pending", async (t) => {
     const { store, plan, advance } = await fixture(t, "true");
     const reviewer = request(await advance(), "reviewer");
-    const newer = await store.plans.lock(plan.id, "replacement", async () => true);
+    const newer = await store.plans.lock(plan.id, "replacement", () => Promise.resolve(true));
     const approval = {
         kind: "reviewer" as const,
         identity: reviewer.identity,

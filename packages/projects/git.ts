@@ -20,18 +20,29 @@ export async function isSameFilesystemPath(left: string, right: string) {
     }
 }
 
-async function branchHead(root: string, branch: string) {
+function branchHead(root: string, branch: string) {
     return git(root, "rev-parse", "--verify", "--end-of-options", `refs/heads/${branch}^{commit}`);
 }
 
 async function worktree(project: Project, planId: string) {
     const registered = await openRegistry(project).get(planId);
     if (!registered?.worktree) return;
-    return inspectWorktree(project, planId, join(project.path, registered.worktree));
+    const path = join(project.path, registered.worktree);
+    const folder = await lstat(path).catch((error: Error & { code?: string }) => {
+        if (error.code === "ENOENT") return undefined;
+        throw new Error("The saved worktree folder could not be read.");
+    });
+    if (!folder) return;
+    if (!folder.isDirectory()) throw new Error("The saved worktree is not a directory.");
+    try {
+        return await inspectWorktree(project, planId, path);
+    } catch {
+        throw new Error("The saved worktree and its branch could not be verified.");
+    }
 }
 
 async function inspectWorktree(project: Project, planId: string, path: string) {
-    const common = async (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const common = (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
     if (
         !(await isSameFilesystemPath(path, await git(path, "rev-parse", "--show-toplevel"))) ||
         !(await isSameFilesystemPath(await common(project.root), await common(path)))

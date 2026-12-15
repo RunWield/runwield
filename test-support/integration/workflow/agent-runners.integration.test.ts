@@ -61,11 +61,11 @@ test("planning runs the real plan_written machinery with the supplied triage con
                 }),
             ),
         ]);
-        const fixture = createAgentSession(projectRoot, [], async (request) => {
+        const fixture = createAgentSession(projectRoot, [], (request) => {
             if (request.type === "plan_review") {
-                return { outcome: "accepted", _meta: { approved: true, approvalAction: "run" } };
+                return Promise.resolve({ outcome: "accepted", _meta: { approved: true, approvalAction: "run" } });
             }
-            return { outcome: "canceled" };
+            return Promise.resolve({ outcome: "canceled" });
         });
 
         try {

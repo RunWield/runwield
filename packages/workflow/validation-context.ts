@@ -1,5 +1,5 @@
 import { readValidationPlan } from "./validation-attempt.ts";
-import type { PhaseContext, ValidationLoopArgs } from "./validation-types.ts";
+import type { ValidationLoopArgs } from "./validation-types.ts";
 import { planTriage } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
 

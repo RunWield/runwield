@@ -102,22 +102,22 @@ export function bindAttempt(
             ),
         async advanceHostValidation(options) {
             assertHostValidationLive(options?.signal);
-            return withWriter(async (current) => (await host(current)).advanceHostValidation(options));
+            return await withWriter(async (current) => (await host(current)).advanceHostValidation(options));
         },
         async continueHostValidation(report, options) {
             assertHostValidationLive(options?.signal);
-            return withWriter(async (current) => (await host(current)).continueHostValidation(report, options));
+            return await withWriter(async (current) => (await host(current)).continueHostValidation(report, options));
         },
         async answerInteraction(answer, options) {
             assertHostValidationLive(options?.signal);
-            return withWriter(async (current) => (await host(current)).answerInteraction(answer, options));
+            return await withWriter(async (current) => (await host(current)).answerInteraction(answer, options));
         },
         async preflightHostValidation(response, options) {
             assertHostValidationLive(options?.signal);
             await withWriter(async (current) => (await host(current)).preflightHostValidation(response, options));
         },
         async readHostRepairDiff(identity) {
-            return withWriter(async (current) => (await host(current)).readHostRepairDiff(identity));
+            return await withWriter(async (current) => (await host(current)).readHostRepairDiff(identity));
         },
     };
 }

@@ -38,7 +38,7 @@ async function chooseSupersessionDecision(
     return answer === "confirm" || answer === "reject" || answer === "later" ? answer : null;
 }
 
-async function reviewProposals(
+function reviewProposals(
     store: PlanStore,
     successorId: string,
     proposals: WorkRecordProposal[],

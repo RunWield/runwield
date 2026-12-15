@@ -32,25 +32,28 @@ function scenario(selections: string[], text?: string) {
             appendSystemMessage: (message: string) => {
                 messages.push(message);
             },
-            promptSelect: async (prompt: string, options: { value: string }[]) => {
+            promptSelect: (prompt: string, options: { value: string }[]) => {
                 prompts.push(prompt);
                 const selected = selections.shift();
                 if (selected) expect(options.map(({ value }) => value)).toContain(selected);
-                return selected ?? null;
+                return Promise.resolve(selected ?? null);
             },
-            promptText: async () => text ?? null,
+            promptText: () => Promise.resolve(text ?? null),
         },
         workflows: {
-            review: async (plan: Plan) => {
+            review: (plan: Plan) => {
                 reviewed.push(plan.id);
+                return Promise.resolve();
             },
-            execute: async (_plan: Plan, evidence: PlanActionEvidence) => {
+            execute: (_plan: Plan, evidence: PlanActionEvidence) => {
                 executed.push(evidence);
+                return Promise.resolve();
             },
-            validate: async (plan: Plan) => {
+            validate: (plan: Plan) => {
                 validated.push(plan.id);
+                return Promise.resolve();
             },
-            integrate: async () => {},
+            integrate: () => Promise.resolve(),
         },
     };
 }

@@ -17,7 +17,7 @@ import type {
 import type { FileSessionManifest } from "./file-session-store-types.ts";
 import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { open, readdir, realpath, stat as fsStat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
 import {
     ensureProject,
     isCatalogedPlanningTranscript,
@@ -406,7 +406,6 @@ export async function classifyRootSessionLocator(
         if (!inspected.activation) return { kind: "blocked", reason: "missing_activation_row" };
         return { kind: "managed", session: cataloged, project: { projectId: project.projectId, cwd: realCwd } };
     }
-    const requestedSessionPath = sessionStoragePath(String(options.sessionPath), baseDir);
     const saved = projects.byIdSync(project.projectId);
     const locatorSessionDir = saved && projectSessionDirectory(saved);
     if (!locatorSessionDir) return { kind: "blocked", reason: "invalid_transcript_locator" };

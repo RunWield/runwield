@@ -87,14 +87,14 @@ test("one Project copy opens in a fresh clone after the original machine disappe
                 planIds: [prior.id],
                 completionMode: "user_verified",
             });
-            async function begin(name: string) {
+            const begin = async (name: string) => {
                 const plan = await plans.write({ name, body: name });
                 await plans.approve(plan.id, approvalHash(plan.body));
                 const writer = await plans.lock(plan.id, "test");
                 await plans.start(writer);
                 await plans.unlock(writer);
                 return plans.get(plan.id);
-            }
+            };
             const active = await begin("active");
             const pending = await begin("pending");
             const writer = await plans.lock(pending.id, "test");

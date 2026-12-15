@@ -94,9 +94,9 @@ test("validation records the root completion before a command start can fail", a
             session: createValidationSessionPort(hostedSession),
             git: projectGit,
             localCI: {
-                async run() {
+                run() {
                     calls++;
-                    throw new Error("The validation command could not start.");
+                    return Promise.reject(new Error("The validation command could not start."));
                 },
             },
         }),

@@ -10,7 +10,7 @@ import { realpath, readFile as fsReadFile, writeFile as fsWriteFile } from "node
 
 import { defineTool, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 const multiFileEdit = toolRegistry.get("multi_file_edit");
 

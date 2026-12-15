@@ -26,47 +26,53 @@ function memory(): StorageAdapter {
     const previous = new Map<string, string>();
     const locks = new Map<string, Promise<void>>();
     return {
-        async list(kind, archived) {
-            return [...documents.values()]
+        list(kind, archived) {
+            const entries = [...documents.values()]
                 .filter((d) => d.kind === kind && d.archived === archived)
                 .map(({ kind, id, name, archived, parentId }) => ({ kind, id, name, archived, parentId }));
+            return Promise.resolve(entries);
         },
-        async read(entry) {
+        read(entry) {
             const doc = documents.get(entry.id);
-            if (!doc) throw new Error("Missing document");
-            return structuredClone(doc);
+            if (!doc) return Promise.reject(new Error("Missing document"));
+            return Promise.resolve(structuredClone(doc));
         },
-        async save(doc) {
+        save(doc) {
             documents.set(doc.id, structuredClone(doc));
             for (const child of documents.values()) if (child.parentId === doc.id) child.archived = doc.archived;
+            return Promise.resolve();
         },
-        async remove(entry) {
+        remove(entry) {
             documents.delete(entry.id);
             for (const child of documents.values()) if (child.parentId === entry.id) documents.delete(child.id);
+            return Promise.resolve();
         },
-        async putAttachment(entry, digest, bytes) {
+        putAttachment(entry, digest, bytes) {
             files.set(entry.id + "/" + digest, bytes.slice());
+            return Promise.resolve();
         },
-        async readAttachment(entry, digest) {
+        readAttachment(entry, digest) {
             const bytes = files.get(entry.id + "/" + digest);
-            if (!bytes) throw new Error("Missing attachment");
-            return bytes.slice();
+            if (!bytes) return Promise.reject(new Error("Missing attachment"));
+            return Promise.resolve(bytes.slice());
         },
-        async previousBody(id) {
-            return previous.get(id);
+        previousBody(id) {
+            return Promise.resolve(previous.get(id));
         },
-        async setPreviousBody(id, body) {
+        setPreviousBody(id, body) {
             if (body === undefined) previous.delete(id);
             else previous.set(id, body);
+            return Promise.resolve();
         },
-        async writer(id) {
-            return writers.get(id);
+        writer(id) {
+            return Promise.resolve(writers.get(id));
         },
-        async setWriter(id, writer) {
+        setWriter(id, writer) {
             if (writer) writers.set(id, writer);
             else writers.delete(id);
+            return Promise.resolve();
         },
-        async runExclusive(key, operation) {
+        runExclusive(key, operation) {
             const pending = locks.get(key) ?? Promise.resolve();
             const run = pending.then(operation);
             locks.set(
@@ -86,12 +92,12 @@ async function fixture() {
 }
 
 for (const backend of ["filesystem", "memory"]) {
-    async function open() {
+    const open = async () => {
         const project = await fixture();
         const adapter = backend === "memory" ? memory() : undefined;
         const reopen = () => openPlanStore(project, adapter ? () => adapter : undefined);
         return { ...reopen(), project, reopen, adapter: adapter ?? filesystemStorage(project) };
-    }
+    };
     test(backend + " retries a completed Work Record without overwriting edits or reversing decisions", async () => {
         const { workRecords, reopen } = await open();
         const source = {
@@ -240,7 +246,7 @@ for (const backend of ["filesystem", "memory"]) {
         const plan = await plans.write({ name: "changes", body: "text" });
         const first = await plans.lock(plan.id, "app");
         const other = reopen().plans;
-        await expect(other.lock(plan.id, "editor", async () => false)).rejects.toBeInstanceOf(PlanInUse);
+        await expect(other.lock(plan.id, "editor", () => Promise.resolve(false))).rejects.toBeInstanceOf(PlanInUse);
         await plans.write({ id: plan.id, body: "still mine" }, first);
         await expect(
             other.clearLock(plan.id, async (owner) => {
@@ -263,7 +269,7 @@ for (const backend of ["filesystem", "memory"]) {
         const other = reopen().plans;
         await expect(other.lock(a.id, "desktop")).rejects.toBeInstanceOf(PlanInUse);
         await expect(other.write({ id: a.id, body: "overwrite" })).rejects.toThrow();
-        const takeover = await other.lock(a.id, "desktop", async () => true);
+        const takeover = await other.lock(a.id, "desktop", () => Promise.resolve(true));
         await other.write({ id: a.id, body: "saved by desktop" }, takeover);
         await expect(plans.unlock(first)).rejects.toThrow("Plan lock lost");
         await expect(plans.write({ id: a.id, body: "late" }, first)).rejects.toThrow("Plan lock lost");
@@ -427,7 +433,7 @@ async function startClient(source: string, args: string[]) {
     return child;
 }
 
-async function startWriter(root: string, id: string) {
+function startWriter(root: string, id: string) {
     const source = `
         import { projects } from ${JSON.stringify(projectsModule)};
         import { openPlanStore } from ${JSON.stringify(storeModule)};
@@ -460,9 +466,9 @@ test("filesystem excludes concurrent operations for the same lock across process
         [project.path, project.id],
     );
     const storage = filesystemStorage(project);
-    const sameKey = storage.runExclusive("plan-one", async () => "entered");
+    const sameKey = storage.runExclusive("plan-one", () => Promise.resolve("entered"));
     try {
-        await storage.runExclusive("plan-two", async () => {});
+        await storage.runExclusive("plan-two", () => Promise.resolve());
         expect(await Promise.race([sameKey, Bun.sleep(100).then(() => "waiting")])).toBe("waiting");
     } finally {
         child.stdin.end();
@@ -481,7 +487,7 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
         await expect(plans.lock(plan.id, "parent process")).rejects.toMatchObject({ owner: "child process" });
         expect((await plans.get(plan.id)).body).toBe("saved by child");
         await plans.write({ id: other.id, body: "independent edit" });
-        const takeover = await plans.lock(plan.id, "parent process", async () => true);
+        const takeover = await plans.lock(plan.id, "parent process", () => Promise.resolve(true));
         await plans.write({ id: plan.id, body: "saved after takeover" }, takeover);
         child.stdin.end();
         expect(await child.exited).toBe(0);
@@ -498,7 +504,7 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
     const recovered = openPlanStore(await projects.open(project.root)).plans;
     expect((await recovered.get(plan.id)).body).toBe("saved by child");
     await expect(recovered.lock(plan.id, "recovery")).rejects.toBeInstanceOf(PlanInUse);
-    const writer = await recovered.lock(plan.id, "recovery", async () => true);
+    const writer = await recovered.lock(plan.id, "recovery", () => Promise.resolve(true));
     await recovered.write({ id: plan.id, body: "resumed after crash" }, writer);
     await recovered.unlock(writer);
     expect((await plans.get(plan.id)).body).toBe("resumed after crash");
@@ -544,12 +550,12 @@ for (const marker of [false, true]) {
             const { plans, workRecords } = openPlanStore(project);
             const draft = await plans.write({ name: "draft", body: "draft content" });
             const digest = await plans.attach(draft.id, new Uint8Array([0, 254, 255]));
-            async function start(name: string) {
+            const start = async (name: string) => {
                 const plan = await plans.write({ name, body: name });
                 await plans.approve(plan.id, approvalHash(plan.body));
                 const writer = await plans.lock(plan.id, "source process");
                 return { plan: await plans.start(writer), writer };
-            }
+            };
             const running = await start("running");
             await plans.unlock(running.writer);
             const pending = await start("awaiting-publication");
@@ -605,7 +611,7 @@ for (const marker of [false, true]) {
                 }
                 console.log(JSON.stringify(snapshot));
             `;
-            function onDestination(action: "edit" | "reopen"): MovedProjectSnapshot {
+            const onDestination = (action: "edit" | "reopen"): MovedProjectSnapshot => {
                 const child = Bun.spawnSync({
                     cmd: [
                         execPath,
@@ -624,7 +630,7 @@ for (const marker of [false, true]) {
                 });
                 expect(child.exitCode).toBe(0);
                 return JSON.parse(child.stdout.toString());
-            }
+            };
 
             const moved = onDestination("edit");
             expect(moved.project).toEqual({ ...project, root: destination, path: destinationStore });

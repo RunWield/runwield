@@ -28,7 +28,7 @@ test("a review answer applies only to the displayed Plan and changed approval re
             plans,
             draft,
             "Planner",
-            async () => false,
+            () => Promise.resolve(false),
             async (writer) => {
                 const writers = new Map([[draft.id, writer]]);
                 const approved = await capturePlanReview(plans, draft.id);
@@ -68,10 +68,10 @@ test("review lock takeover asks the user and displaces only the confirmed writer
                 plans,
                 plan,
                 "Desktop",
-                async (name, owner) => {
+                (name, owner) => {
                     equal(name, plan.name);
                     equal(owner, other.owner);
-                    return false;
+                    return Promise.resolve(false);
                 },
                 () => {
                     throw new Error("Canceled takeover reached review.");
@@ -84,7 +84,7 @@ test("review lock takeover asks the user and displaces only the confirmed writer
             plans,
             plan,
             "Desktop",
-            async () => true,
+            () => Promise.resolve(true),
             async (writer) => {
                 await plans.write({ id: plan.id, body: "Desktop change" }, writer);
                 await rejects(plans.write({ id: plan.id, body: "Late TUI change" }, other), /lock lost/);

@@ -255,7 +255,7 @@ export function openPlanSharing(project: Project, plans: PlanStore["plans"] = op
     async function importSharedPlan(url: string, name: string | undefined) {
         const link = parseCollaborationUrl(url);
         if (link.role !== MAINTAINER_SCOPE) throw new Error("Pull requires a maintainer URL.");
-        return shares.exclusive(`remote:${link.serverUrl}/${link.spaceId}`, async () => {
+        return await shares.exclusive(`remote:${link.serverUrl}/${link.spaceId}`, async () => {
             const matches = await shares.find(link.serverUrl, link.spaceId);
             const matchingCredentials = matches.filter(
                 (state) => state.maintainerCapability === link.bearerCapability && state.contentKey === link.contentKey,

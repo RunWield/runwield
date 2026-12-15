@@ -33,7 +33,7 @@ test("validation reopens the exact approved Plan and attempt, including the curr
     );
     await writeFile(path, "A different requirement.");
     await expect(readValidationPlan(request)).rejects.toThrow("changed after approval");
-    const newWriter = await plans.lock(draft.id, "takeover", async () => true);
+    const newWriter = await plans.lock(draft.id, "takeover", () => Promise.resolve(true));
     await expect(readValidationPlan(request)).rejects.toThrow("lock lost");
     await plans.unlock(newWriter);
 });

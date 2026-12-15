@@ -38,7 +38,7 @@ export function management(
     availableName: (name: string, siblings: Entry[]) => string,
 ) {
     const workspace = planWorkspace(project);
-    async function exclusive<T>(ids: string[], operation: () => Promise<T>) {
+    function exclusive<T>(ids: string[], operation: () => Promise<T>) {
         const keys = [...new Set(ids)].sort();
         function next(index: number): Promise<T> {
             if (index === keys.length) return operation();
@@ -166,7 +166,7 @@ export function management(
         return eligible;
     }
 
-    async function prune(retentionDays: number, options?: { expected: PruneCandidate[] }) {
+    function prune(retentionDays: number, options?: { expected: PruneCandidate[] }) {
         return storage.runExclusive("catalog", async () => {
             const eligible = await previewPrune(retentionDays);
             const ids = (plans: PruneCandidate[]) => familyContents(plans.flatMap((p) => p.family));

@@ -52,9 +52,9 @@ function setupHost(cwd: string, answer: string | null): ExecutionPreparationHost
         setWorkflowContext() {},
         recordPlanAssociation() {},
         emitStatus() {},
-        requestInteraction: async () => ({ outcome: "canceled" }),
+        requestInteraction: () => Promise.resolve({ outcome: "canceled" }),
         setupInteraction: {
-            requestCommand: async () => answer,
+            requestCommand: () => Promise.resolve(answer),
             emitStatus() {},
             trackCancellation: () => () => {},
         },

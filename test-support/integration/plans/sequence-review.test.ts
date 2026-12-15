@@ -25,7 +25,7 @@ async function family() {
         dependencies: [first.id],
     });
     const snapshot = await capturePlanReview(plans, parent.id);
-    const decline = async () => false;
+    const decline = () => Promise.resolve(false);
     const review = (run: (writers: Map<string, PlanWriter>) => Promise<void>) =>
         withReviewWriter(plans, parent, "one", decline, (writer) =>
             withSequenceWriters(plans, [first, second], writer, "one", decline, run),
@@ -42,7 +42,7 @@ const approval = { canceled: false, approved: true };
 test("a child writer takeover invalidates the whole review before the first approval", async () => {
     const { parent, second, plans, other, review, snapshot, unapproved } = await family();
     await review(async (writers) => {
-        const replacement = await other.lock(second.id, "two", async (owner) => owner === "one");
+        const replacement = await other.lock(second.id, "two", (owner) => Promise.resolve(owner === "one"));
         try {
             await rejects(
                 saveReviewDecision(plans, snapshot, { ...approval, plan: "Change the overview" }, writers),
@@ -61,9 +61,7 @@ test("declining takeover on the last child releases all earlier review locks", a
     const [early, late] = [first, second].sort((a, b) => a.id.localeCompare(b.id));
     const owner = await other.lock(late.id, "other");
     await rejects(
-        review(async () => {
-            throw Error("should not start");
-        }),
+        review(() => Promise.reject(new Error("should not start"))),
         /in use/,
     );
     for (const plan of [parent, early]) await plans.unlock(await plans.lock(plan.id, "new"));
