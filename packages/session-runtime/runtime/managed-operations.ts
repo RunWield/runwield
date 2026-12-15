@@ -1,4 +1,5 @@
 import { liveSession } from "../live/host.ts";
+import { syncSessionPlanRegistry } from "../persistence/session-plan-registry.ts";
 import type { FileActivationProof } from "@runwield/session-runtime/persistence";
 import { sessionDirForCheckout } from "../persistence/file-session-storage.ts";
 import {
@@ -10,7 +11,7 @@ import {
     resolvePersistedExecutionRootConfiguration,
     restoreExecutionWorkflow,
 } from "../execution-workflow-recovery.ts";
-import { projects } from "@runwield/projects";
+import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import { stat as fsStat } from "node:fs/promises";
 import {
     readPersistedActiveAgentName,
@@ -288,6 +289,7 @@ export class RuntimeManagedOperations {
                 digestHex: evidence.digestHex,
                 currentSegmentId: managed.currentSegmentId,
             });
+            await syncSessionPlanRegistry(this.services.sessionStore, activeProof, 0);
             const managedModelState = normalizeManagedActiveModelState(
                 hostedSession.getActiveModelState?.() || {},
                 managed,
@@ -782,17 +784,11 @@ export class RuntimeManagedOperations {
                 isPathInside(transcriptPath, transcriptProjectSessionDir)
                     ? transcriptProjectSessionDir
                     : undefined;
-            const currentPlanningBinding =
-                generationSegment?.kind === "planning" &&
-                projects.storage
-                    .inspect(hostedSession.cwd)
-                    .some(
-                        (binding) =>
-                            (binding.historicalRoots ?? [binding.root]).includes(generationSegment.transcriptCwd) &&
-                            isPathInside(transcriptPath, binding.sessionDirectory),
-                    );
+            const planningCheckout = generationSegment?.kind === "planning"
+                ? admittedTranscriptCheckout(hostedSession.cwd, transcriptPath, generationSegment.transcriptCwd)
+                : undefined;
             const { sessionManager } = await openPersistedRootSession({
-                cwd: currentPlanningBinding ? hostedSession.cwd : generationSegment?.transcriptCwd || hostedSession.cwd,
+                cwd: planningCheckout || generationSegment?.transcriptCwd || hostedSession.cwd,
                 sessionId: generationSegment?.piSessionId || managed.piSessionId,
                 sessionPath: transcriptPath,
                 sessionDir: managedProjectSessionDir,
@@ -918,7 +914,7 @@ export class RuntimeManagedOperations {
             await syncTranscriptFileAndParent(transcriptPath);
             const evidence = await captureTranscriptEvidence({
                 transcriptPath,
-                transcriptCwd: hostedSession.cwd,
+                transcriptCwd: generationSegment?.transcriptCwd ?? hostedSession.cwd,
             });
             this.services.sessionStore.publishGenerationAndRelease(activeProof, {
                 generation: nextGeneration,
@@ -927,6 +923,7 @@ export class RuntimeManagedOperations {
                 digestHex: evidence.digestHex,
                 currentSegmentId: nextManaged.currentSegmentId,
             });
+            await syncSessionPlanRegistry(this.services.sessionStore, activeProof, nextGeneration);
             hostedSession.setManagedMetadata(nextManaged);
             await this.sync.synchronizeManagedSession(sessionId, { emitEvents: false });
             return result;

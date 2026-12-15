@@ -1,3 +1,4 @@
+import { syncSessionPlanRegistry } from "../persistence/session-plan-registry.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { captureTranscriptEvidence, toProjectionFailure } from "../session-transcript-projection.ts";
 import { projectAggregateTranscript } from "../session-transcript-manifest.ts";
@@ -300,13 +301,15 @@ export class RuntimeManagedSync {
         });
         try {
             proof = this.services.sessionStore.changeSessionActivationPhase(proof, "checkpointing");
-            return this.services.sessionStore.publishGenerationAndRelease(proof, {
+            const committed = this.services.sessionStore.publishGenerationAndRelease(proof, {
                 generation: 0,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
                 digestHex: evidence.digestHex,
                 currentSegmentId: segment.segmentId,
             });
+            await syncSessionPlanRegistry(this.services.sessionStore, proof, 0);
+            return committed;
         } catch (error) {
             this.services.sessionStore.markSessionReconcileRequiredWithProof(proof, {
                 reason: error instanceof Error ? error.message : String(error),

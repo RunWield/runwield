@@ -1,6 +1,6 @@
 import type { ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { SessionSegmentLineageEvidence } from "./segment-lineage.ts";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { ManifestPlanAssociation, PlanAssociation } from "../plan-association.ts";
 
 /**

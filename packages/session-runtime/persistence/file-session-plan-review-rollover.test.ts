@@ -1,10 +1,9 @@
-import { projects } from "@runwield/projects";
+import { getRunWieldSessionDir } from "./local-root-session.ts";
 import { assertEquals } from "../../../test-support/assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
-    realpath as fsRealpath,
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -30,7 +29,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
     const projectRoot = join(root, "project");
     const baseDir = join(root, "sessions");
     await fsMkdir(projectRoot);
-    const sessionDir = join(baseDir, projects.directory.sessionKey(await fsRealpath(projectRoot)));
+    const sessionDir = getRunWieldSessionDir(projectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const firstPath = join(sessionDir, "2026-01-01T00-00-00-000Z_first.jsonl");
     const nextPath = join(sessionDir, "2026-01-01T00-01-00-000Z_second.jsonl");

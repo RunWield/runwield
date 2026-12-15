@@ -103,7 +103,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
     function refreshLocalProject(path: string, manifest: FileSessionManifest): void {
         const project = readStoredProject(options.baseDir, sessionDirForManifestPath(path));
         if (project?.projectId === manifest.projectId && !project.remote)
-            requestWorkspaceSearchRefreshSync(manifest.transcriptCwd);
+            requestWorkspaceSearchRefreshSync(project.currentRoot);
     }
 
     function setArchiveState(runwieldSessionId: string, projectId: string | undefined, archived: boolean) {

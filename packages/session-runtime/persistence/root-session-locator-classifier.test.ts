@@ -13,8 +13,8 @@ async function makeRoot(name: string): Promise<string> {
     return await realpath(await mkdtemp(join(tmpdir(), `${name}-`)));
 }
 
-async function writeTranscript(cwd: string, piSessionId: string): Promise<string> {
-    const sessionDir = getRunWieldSessionDir(cwd);
+async function writeTranscript(cwd: string, piSessionId: string, projectRoot = cwd): Promise<string> {
+    const sessionDir = getRunWieldSessionDir(projectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
     const path = join(sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`);
@@ -214,7 +214,7 @@ test("classifyRootSessionLocator resumes a cataloged repair segment from the Pro
                 terminalEntryId: null,
             },
         });
-        const sessionPath = await writeTranscript(worktree, "repair-pi");
+        const sessionPath = await writeTranscript(worktree, "repair-pi", root);
         await store.appendSessionTranscriptSegment({
             runwieldSessionId: session.runwieldSessionId,
             projectId: project.projectId,
