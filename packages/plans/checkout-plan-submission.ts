@@ -14,6 +14,7 @@ import type { LoadedPlan } from "./project-plan-catalog.ts";
 import {
     requireRetainedCheckout,
     retainedCheckoutIdentity,
+    withoutRetainedCheckoutSource,
     type RetainedCheckoutWriteSource,
 } from "./retained-checkout.ts";
 import type { PlanAuthoringInput, ProjectPlanDocument } from "./store.ts";
@@ -71,11 +72,16 @@ export async function readPlanSubmissionRevision(
     name: string,
     { expectedPlanId, expectedProjectId }: Pick<PlanSubmissionOptions, "expectedPlanId" | "expectedProjectId">,
 ): Promise<Pick<ProjectPlanDocument, "name" | "revision" | "body"> | undefined> {
-    const store = checkoutPlanStore.open(cwd);
-    if (expectedProjectId && store?.projectId !== expectedProjectId)
-        throw new Error("Plan authoring belongs to another Session Project.");
-    const saved = await store?.resolveAuthoredPlan(name, expectedPlanId);
-    if (saved) return { name: saved.name, revision: saved.revision, body: saved.body };
+    // Check the Session directory before leaving the attempt scope. The store resolves the
+    // active document by Plan identity, including any original checkout that still owns it.
+    retainedCheckoutIdentity(cwd);
+    return await withoutRetainedCheckoutSource(async () => {
+        const store = checkoutPlanStore.open(cwd);
+        if (expectedProjectId && store?.projectId !== expectedProjectId)
+            throw new Error("Plan authoring belongs to another Session Project.");
+        const saved = await store?.resolveAuthoredPlan(name, expectedPlanId);
+        if (saved) return { name: saved.name, revision: saved.revision, body: saved.body };
+    });
 }
 
 /** Author through the canonical owner, then review or submit in the selected Plan's workflow when it exists. */

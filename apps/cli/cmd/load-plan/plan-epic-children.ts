@@ -1,4 +1,6 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
+import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { isRetainedOriginalDocument, withoutRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 /**
  * @module cmd/load-plan/plan-epic-children
@@ -56,7 +58,14 @@ export interface ListedPlan {
 /** A Plan the Epic views need identity and Front Matter for. */
 export interface EpicPlanRef {
     planName: string;
+    path: string;
     attrs: PlanFrontMatter;
+}
+
+/** The original checkout owns the child's attempt, not the Epic or its other children. */
+export function readChildParent(projectRoot: string, plan: EpicPlanRef, parent: string) {
+    const read = () => checkoutPlanDocuments.open(projectRoot).resolve(parent);
+    return isRetainedOriginalDocument(plan.path, plan.attrs.planId) ? withoutRetainedCheckoutSource(read) : read();
 }
 
 /** A child Plan as the Epic views listed it. */
@@ -266,11 +275,12 @@ export async function confirmChildFeatureDependencies(
     const dependencies = Array.isArray(plan.attrs.dependencies) ? plan.attrs.dependencies : [];
     if (dependencies.length === 0) return true;
 
-    const dependencyStates = await checkoutWorkflowPreparation.prepareSelectedDependencies(
-        projectRoot,
-        plan.attrs.parentPlan,
-        dependencies,
-    );
+    const parent = plan.attrs.parentPlan;
+    const dependencyStates = isRetainedOriginalDocument(plan.path, plan.attrs.planId)
+        ? await withoutRetainedCheckoutSource(() =>
+              checkoutPlanDocuments.open(projectRoot).siblingDependencies(parent, dependencies),
+          )
+        : await checkoutWorkflowPreparation.prepareSelectedDependencies(projectRoot, parent, dependencies);
     const unmetDependencies = dependencyStates.filter(
         (dependency) => dependency.state !== "verified" && dependency.state !== "user_verified",
     );

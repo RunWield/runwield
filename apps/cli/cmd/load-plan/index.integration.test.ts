@@ -634,6 +634,81 @@ test("load-plan browses a saved Epic and its children without preparing its bran
     });
 });
 
+test("the next imported Epic child reads its family and saved revision while resuming its original checkout", async () => {
+    await withRuntimeCommandFixture("runwield-imported-epic-child-", async ({ setModelResponseFactory }) => {
+        const fixture = await packageFixture();
+        const root = fixture.root;
+        const name = "epic/next";
+        const planId = "next-child";
+        const { runtime, sessionId } = await createRuntime(root);
+        try {
+            await createPlanPackageFixture(fixture.identity, {
+                name: "epic",
+                planId: "epic-parent",
+                definition: { classification: "PROJECT", status: "ready_for_work" },
+            });
+            await createPlanPackageFixture(fixture.identity, {
+                name: "epic/first",
+                planId: "first-child",
+                parentPlanId: "epic-parent",
+                definition: { classification: "PLANNED_CHANGE", status: "verified", order: 1 },
+            });
+            const path = join("docs/plans", `${name}.md`);
+            const header = `---\nplanId: ${planId}\nclassification: PLANNED_CHANGE\nstatus: draft\nparentPlan: epic\norder: 2\ndependencies: [first]\n---\n`;
+            await fsMkdir(join(root, "docs/plans/epic"), { recursive: true });
+            await fsWriteFile(join(root, path), `${header}# Saved Plan prose\n`);
+            await git(root, ["add", path]);
+            await git(root, ["commit", "-m", "Add child draft"]);
+            const attempt = await createTestWorktreeAttempt({ projectRoot: root, planName: name, planId });
+            await updateEntry(root, attempt.id, { status: "completed" });
+            const imported = await importPlans(root, join(root, path));
+            assertEquals(imported.kind, "committed");
+            const attemptPath = join(attempt.path, path);
+            const retained = `${header}# Original checkout prose\n`;
+            await fsWriteFile(attemptPath, retained);
+            await fsRm(join(root, path));
+            const saved = await checkoutPlanStore.open(root)?.resolveAuthoredPlan(name, planId);
+            if (!saved) throw new Error("The imported draft is missing from the Plan Store.");
+            assertEquals(saved.body.trim(), "# Original checkout prose");
+
+            let called = false;
+            setModelResponseFactory(() => {
+                if (called) return fauxAssistantMessage(fauxText("Read the saved draft."));
+                called = true;
+                return fauxAssistantMessage(fauxToolCall("plan_written", { planName: name, readForRevision: true }));
+            });
+            const replies: { isError: boolean; output: string }[] = [];
+            const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === "tool_end" && event.toolName === "plan_written") {
+                    replies.push({ isError: event.isError, output: event.output });
+                }
+            });
+            const ui = makeUi(["pick_child", "__next_child__", "resume"]);
+            try {
+                await runLoadPlanCommand(["epic"], { sessionRuntime: runtime, sessionId, uiAPI: ui.uiAPI });
+            } finally {
+                unsubscribe();
+            }
+
+            assertEquals(
+                ui.messages.some((message) => message.includes("Could not inspect parent Epic")),
+                false,
+            );
+            assertEquals(
+                replies.map(({ isError }) => isError),
+                [false],
+                JSON.stringify(replies),
+            );
+            assertStringIncludes(replies[0].output, "# Original checkout prose");
+            assertStringIncludes(replies[0].output, `expectedRevision: ${JSON.stringify(saved.revision)}`);
+            assertEquals(await fsReadFile(attemptPath, "utf8"), retained);
+        } finally {
+            runtime.closeAllSessions();
+            await fixture.cleanup();
+        }
+    });
+});
+
 test("load-plan resumes an older retained release draft before its unnamed Epic has a branch", async () => {
     await withRuntimeCommandFixture("runwield-legacy-release-draft-", async ({ setModelResponseFactory }) => {
         const root = await recoverableArchiveFixture.checkout();

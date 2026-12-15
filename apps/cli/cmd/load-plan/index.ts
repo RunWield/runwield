@@ -64,7 +64,7 @@ import {
     putPlanOnHold,
 } from "./plan-hold.ts";
 import { completeUserVerification } from "./user-verification-completion.ts";
-import { confirmChildFeatureDependencies, formatTopLevelPlanOption } from "./plan-epic-children.ts";
+import { confirmChildFeatureDependencies, formatTopLevelPlanOption, readChildParent } from "./plan-epic-children.ts";
 import { reopenPlanForReview } from "./plan-recovery-worktree.ts";
 import { resolveRecoveryWorktree } from "@runwield/plans/checkout-recovery-source";
 import { transitionRecovery, type TransitionReconciliation } from "@runwield/plans/transition-recovery";
@@ -639,7 +639,7 @@ export async function runLoadPlanCommand(
 
         if (plan.attrs.parentPlan) {
             try {
-                const parentPlan = await checkoutPlanDocuments.open(projectRoot).resolve(plan.attrs.parentPlan);
+                const parentPlan = await readChildParent(projectRoot, plan, plan.attrs.parentPlan);
                 if (parentPlan.attrs.status === "on_hold") {
                     uiAPI.appendSystemMessage(
                         `Parent Epic "${parentPlan.planName}" is on hold. Resume the parent before working on child Planned Change "${plan.planName}".`,
