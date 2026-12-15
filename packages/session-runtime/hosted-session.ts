@@ -291,6 +291,7 @@ export class HostedSession implements HostedInteractionSession {
     #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
+    #operationStop = new AbortController();
     declare liveCodeReviewUrl: string;
     readonly #rootAgent = new RootAgentState();
     declare rootAgentName: string | null;
@@ -806,6 +807,17 @@ export class HostedSession implements HostedInteractionSession {
     /** Read a snapshot of the pending interaction registry. */
     getActiveInteractions() {
         return new Map(this.activeInteractions);
+    }
+
+    /** Capture before asking a question so Stop also covers follow-up questions in the same run. */
+    get operationStopSignal() {
+        return this.#operationStop.signal;
+    }
+
+    signalOperationStop() {
+        const current = this.#operationStop;
+        this.#operationStop = new AbortController();
+        current.abort();
     }
 
     /** Set the review URL displayed across related interactions. */

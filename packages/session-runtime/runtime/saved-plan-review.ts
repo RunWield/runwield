@@ -77,10 +77,12 @@ export async function reopenSavedPlanReview(
             message: eligibility.message || `Plan ${reference.planName} cannot be reviewed in its current status.`,
         };
     }
+    const stopSignal = session.operationStopSignal;
     const uiAPI: DirectReviewPresentation = {
         appendSystemMessage: (message, isError, header) =>
             emitSystemStatus(session, message, { header, level: isError ? "error" : "info" }),
         promptSelect: async (prompt, options) => {
+            if (stopSignal.aborted) return null;
             const response = await runtime.requestInteraction(session.id, {
                 type: RuntimeInteractionTypes.SELECT,
                 prompt,

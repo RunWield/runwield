@@ -197,17 +197,23 @@ export async function confirmReviewedEpicDelivery(
     )
         return false;
     const landingBranch = execution.baseBranch;
-    const remote = await publicationUpstream(project.root, landingBranch, landingBranch);
-    const publication = {
-        status: "published" as const,
-        landingBranch,
-        commit: execution.implementationCommit,
-        ...(remote && { remote }),
+    const commit = execution.implementationCommit;
+    const delivery = async () => {
+        const remote = await publicationUpstream(project.root, landingBranch, landingBranch);
+        const publication = { status: "published" as const, landingBranch, commit, ...(remote && { remote }) };
+        return (await verifyPublication(project, publication)) ? publication : undefined;
     };
-    if (!(await verifyPublication(project, publication))) return false;
+    if (!(await delivery())) return false;
     const writer = await plans.lock(plan.id, "Epic delivery", confirmTakeover);
     try {
-        const published = await plans.advance(writer, { type: "publication", outcome: publication }, planRevision(plan));
+        // The target can change while the user decides whether to take over.
+        const publication = await delivery();
+        if (!publication) return false;
+        const published = await plans.advance(
+            writer,
+            { type: "publication", outcome: publication },
+            planRevision(plan),
+        );
         await plans.advance(writer, { type: "verify", at: new Date().toISOString() }, planRevision(published));
         return true;
     } finally {

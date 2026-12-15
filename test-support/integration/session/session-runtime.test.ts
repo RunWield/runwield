@@ -1191,11 +1191,11 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                     return fauxAssistantMessage(fauxToolCall("plan_written", { planName: plan.name }));
                 },
             ]);
-            const resume = () =>
+            const resume = (selected = plan) =>
                 reviewLoadedPlanDirectly({
                     intent: "resume",
                     projectRoot,
-                    plan,
+                    plan: selected,
                     agentName: "planner",
                     uiAPI: {
                         appendSystemMessage() {},
@@ -1221,9 +1221,9 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             confirmTakeover = true;
             equal((await resume()).keepPlanAgentActive, true);
             await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
-            const selectAction = async (action: "edit" | "hold", answer: string | null) => {
+            const selectAction = async (action: "edit" | "hold", answer: string | null, selected = plan) => {
                 let prompts = 0;
-                await runLoadPlanCommand([plan.id], {
+                await runLoadPlanCommand([selected.id], {
                     sessionRuntime: runtime,
                     sessionId,
                     uiAPI: {
@@ -1239,7 +1239,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                             return Promise.resolve(action);
                         },
                         async promptText() {
-                            await rejects(plans.lock(plan.id, "Concurrent Session during the prompt"), PlanInUse);
+                            await rejects(plans.lock(selected.id, "Concurrent Session during the prompt"), PlanInUse);
                             return answer;
                         },
                         showModelSelector() {},
@@ -1247,7 +1247,8 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                     },
                 });
                 equal(prompts, 1);
-                await rejects(plans.lock(plan.id, "Concurrent Session after the menu"), PlanInUse);
+                if (action === "edit" || answer === null)
+                    await rejects(plans.lock(selected.id, "Concurrent Session after the menu"), PlanInUse);
             };
             await selectAction("edit", null);
             equal((await plans.get(plan.id)).body, plan.body);
@@ -1265,6 +1266,16 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             const saved = await plans.get(plan.id);
             equal(saved.state.approvedHash, approvalHash("Updated draft"));
             await plans.unlock(await plans.lock(plan.id, "New Session"));
+
+            const draftToHold = await plans.write({ name: "hold-this", body: "Draft to hold", parentId: epic.id });
+            setModelResponseFactories([() => fauxAssistantMessage(fauxText("What would you like to change?"))]);
+            equal((await resume(draftToHold)).keepPlanAgentActive, true);
+            await rejects(plans.lock(draftToHold.id, "Concurrent Session before Hold"), PlanInUse);
+            await selectAction("hold", "Waiting for feedback.", draftToHold);
+            const held = await plans.get(draftToHold.id);
+            equal(held.state.status, "on_hold");
+            equal(held.state.holdReason, "Waiting for feedback.");
+            await plans.unlock(await plans.lock(draftToHold.id, "New Session after Hold"));
         } finally {
             await runtime.closeAllSessionsWhenIdle();
         }
@@ -1291,15 +1302,20 @@ test("Engineer follow-up holds the Plan writer through the next turn after confi
         const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
         try {
             const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
-            const followUp = (confirm: boolean) =>
+            const followUp = (
+                confirm: boolean,
+                expectedRevision = planRevision(plan),
+                beforeTakeover?: () => Promise<void>,
+            ) =>
                 runtime.replaceSessionForExecutionFollowUp(
                     sessionId,
                     { ...attempt.state, executionStarted: true },
                     {
-                        expectedRevision: planRevision(plan),
-                        confirmTakeover: (owner) => {
+                        expectedRevision,
+                        confirmTakeover: async (owner) => {
                             equal(owner, "Another Session");
-                            return Promise.resolve(confirm);
+                            await beforeTakeover?.();
+                            return confirm;
                         },
                     },
                 );
@@ -1307,8 +1323,19 @@ test("Engineer follow-up holds the Plan writer through the next turn after confi
             equal(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
             await plans.checkWriter(previous);
 
-            equal(await followUp(true), sessionId);
+            await rejects(
+                followUp(true, planRevision(plan), async () => {
+                    await plans.advance(previous, { type: "validation", outcome: { status: "passed" } });
+                }),
+                /The saved Plan changed/,
+            );
+            equal(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
             await rejects(plans.checkWriter(previous), /Plan lock lost/);
+            const refreshedWriter = await plans.lock(plan.id, "Another Session");
+            const refreshed = await plans.checkWriter(refreshedWriter);
+            assert(planRevision(refreshed) !== planRevision(plan));
+            equal(await followUp(true, planRevision(refreshed)), sessionId);
+            await rejects(plans.checkWriter(refreshedWriter), /Plan lock lost/);
             await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
             let enteredEngineer = false;
             setModelResponseFactory(async () => {

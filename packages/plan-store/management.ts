@@ -1,6 +1,6 @@
 import { planWorkspace, type Project } from "@runwield/projects";
 import type { Entry, Plan, PlanWriter, StorageAdapter } from "./adapter.ts";
-import { withPlanLocks } from "./adapter.ts";
+import { planRevision, withPlanLocks } from "./adapter.ts";
 
 export interface PruneCandidate {
     id: string;
@@ -37,7 +37,6 @@ export function management(
     read: (entry: Entry) => Promise<Plan>,
     assertWriter: (id: string, writer?: PlanWriter) => Promise<void>,
     availableName: (name: string, siblings: Entry[]) => string,
-    planRevision: (plan: Plan) => string,
 ) {
     const workspace = planWorkspace(project);
     function move(ref: string, name?: string, archived?: boolean, expected?: Plan) {

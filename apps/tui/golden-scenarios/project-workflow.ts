@@ -235,6 +235,7 @@ export const twoChildProjectContinuationScenario = {
         { type: "select", promptIncludes: "Work on child-one", value: "plan" },
         { type: "select", promptIncludes: "Session complete", value: null },
         { type: "select", promptIncludes: "Work on epic", value: "confirm_delivery" },
+        { type: "select", promptIncludes: "in use by Interrupted Session", value: "takeover" },
     ],
     // Three real Plan Reviews: the Architect defers the Epic, then each child is
     // approved for execution. The second child's review is reached only through the
@@ -543,6 +544,7 @@ export const twoChildProjectContinuationScenario = {
         // and generate the Work Record through the actual lifecycle.
         { type: "mergeReviewedEpicToFinalTarget", planName: "epic" },
         { type: "restartTui", sessionStartMode: "new" },
+        { type: "leavePlanWriter", planName: "epic" },
         { type: "type", text: "/load-plan epic" },
         { type: "enter" },
         { type: "enter" },

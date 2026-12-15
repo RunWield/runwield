@@ -4,6 +4,17 @@ status: proposed
 
 # Home Project State and Launch-Mode Ownership
 
+## Scope of this decision
+
+The launch-mode table below still describes which account owns the personal store and which host performs Git
+operations. The [Core requirements](../prd/runwield-core-prd.md#projects-plans-and-work-records) supersede the
+original proposal for Project identity, checkout admission, migration, Session paths, document storage, review
+history, archive and retention. The earlier descriptions of those mechanisms below record the original proposal.
+
+The current checkout marker is `.wld/project.json`. A saved Plan has `body.md` and `<plan-id>.json`. RunWield
+keeps the approved body hash and can show one temporary previous draft during review. Archiving moves the whole
+Plan folder. The [Plan Store](../../packages/plan-store/index.ts) owns local Plan and Work Record operations.
+
 ## Context and Constraints
 
 Local and manual-SSH Plans, runtime and Sessions live in personal home storage. Managed remote launch uses the
@@ -148,10 +159,6 @@ and direct Plan persistence in consumers; behavioral tests must still prove conc
 Review acceptance and execution capture have different comparisons. Review tolerates changes that render identically;
 reserved execution input retains exact bytes. Neither comparison permits instructions, links or execution policy to
 change without the corresponding review/readiness evidence.
-
-The [current store requirements](../prd/runwield-core-prd.md#projects-plans-and-work-records) supersede the checkout
-admission and migration rules in this decision. The [Plan Store](../../packages/plan-store/index.ts)
-owns local Plan and Work Record operations. The public interface has concurrency and stale-input tests.
 
 ## Decision and Rationale
 

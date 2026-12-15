@@ -379,8 +379,12 @@ for (const backend of ["filesystem", "memory"]) {
         await plans.approve(plan.id, approvalHash(plan.body));
         await expect(plans.archive(plan.id, plan)).rejects.toThrow("Plan changed");
         const observed = await plans.get(plan.id);
-        await plans.rename(plan.id, "renamed");
+        const edited = await plans.write({ id: plan.id, body: "edited outside the archive menu" });
+        expect(edited.state.status).toBe(observed.state.status);
         await expect(plans.archive(plan.id, observed)).rejects.toThrow("Plan changed");
+        expect((await plans.get(plan.id)).archived).toBe(false);
+        await plans.rename(plan.id, "renamed");
+        await expect(plans.archive(plan.id, edited)).rejects.toThrow("Plan changed");
         await plans.rename(plan.id, plan.name);
         expect((await plans.get(plan.id)).archived).toBe(false);
         await plans.archive(plan.id, await plans.get(plan.id));

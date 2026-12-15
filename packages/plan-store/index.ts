@@ -9,10 +9,9 @@ import {
     type PlanDependency,
 } from "@runwield/plan-lifecycle";
 import type { Project } from "@runwield/projects";
-import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { records } from "./work-records.ts";
-import { availableName, resolve, checkBody, withPlanLocks } from "./adapter.ts";
+import { availableName, resolve, checkBody, withPlanLocks, planRevision, reviewDigest } from "./adapter.ts";
 import { filesystemStorage } from "./filesystem.ts";
 import { management } from "./management.ts";
 
@@ -26,6 +25,7 @@ export type {
     StoredDocument,
     WorkRecord,
 } from "./adapter.ts";
+export { planRevision } from "./adapter.ts";
 export { readWorkRecordSource } from "./filesystem.ts";
 export { approvalHash } from "@runwield/plan-lifecycle";
 export type { PlanEvent, PlanExecution, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
@@ -69,14 +69,6 @@ export class PlanInUse extends Error {
     ) {
         super(`Plan ${id} is in use by ${owner}. Confirm takeover to continue.`);
     }
-}
-
-function reviewDigest(body: string) {
-    return createHash("sha256").update(body).digest("hex");
-}
-
-export function planRevision(plan: Plan): string {
-    return reviewDigest(canonicalJson(JSON.stringify(plan)));
 }
 
 export function canResetPlanExecution(plan: Plan): boolean {
@@ -469,7 +461,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         start,
         resetExecution,
         advance,
-        ...management(project, storage, find, readPlan, assertWriter, availableName, planRevision),
+        ...management(project, storage, find, readPlan, assertWriter, availableName),
     };
     const workRecords = records(storage);
     return { plans, workRecords };

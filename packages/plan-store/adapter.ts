@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@runwield/resources/canonical-json";
 import type { PlanState } from "@runwield/plan-lifecycle";
 
 export type DocumentKind = "plan" | "work-record";
@@ -22,6 +24,14 @@ export interface Plan extends Entry {
     manualQaAttachment?: string;
     archivedAt?: string;
     sourceKey?: string;
+}
+
+export function reviewDigest(body: string) {
+    return createHash("sha256").update(body).digest("hex");
+}
+
+export function planRevision(plan: Plan): string {
+    return reviewDigest(canonicalJson(JSON.stringify(plan)));
 }
 
 export interface WorkRecordProposal {

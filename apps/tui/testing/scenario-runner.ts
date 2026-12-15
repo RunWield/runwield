@@ -226,6 +226,7 @@ export interface GoldenPlanAction {
     type:
         | "runSlicerDecomposition"
         | "captureProjectDurability"
+        | "leavePlanWriter"
         | "mergeReviewedEpicToFinalTarget"
         | "removePlanRemote"
         | "installPlanWorktreeFailingPreCommitHook"
@@ -2377,6 +2378,12 @@ async function runComposedTuiScenarioInScope(
                     };
                     events.push("project:epic:evidence");
                     await writeHeartbeat();
+                } else if (typed.type === "leavePlanWriter") {
+                    const project = projects.inspect(getCwd());
+                    assert(project && typed.planName, "Expected a saved Project and Plan name.");
+                    const { plans } = openPlanStore(project);
+                    const plan = await plans.get(typed.planName);
+                    await plans.lock(plan.id, "Interrupted Session");
                 } else if (typed.type === "mergeReviewedEpicToFinalTarget") {
                     const projectRoot = getCwd();
                     const planName = String(typed.planName || "");

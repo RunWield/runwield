@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
 import { captureWorktreeTree, projectGit, projects } from "@runwield/projects";
 import { createSlicerFinalizeTool } from "@runwield/session-runtime/slicer";
 import { toolRegistry, type ReviewFindingInput } from "@runwield/tools";
@@ -153,6 +153,27 @@ test("Slicer resolves forward child dependencies and publishes a child to the Ep
     assert.equal(inspected, true);
     assert.equal((await plans.get(epic.id)).state.status, "reviewed");
     assert.equal(await confirmReviewedEpicDelivery(root, epic.id), false);
+    await git(root, ["merge", "--ff-only", tree.branch]);
+    const reviewed = await plans.get(epic.id);
+    const reviewer = await plans.lock(epic.id, "Other Session");
+    await assert.rejects(
+        confirmReviewedEpicDelivery(root, epic.id, (owner) => {
+            assert.equal(owner, "Other Session");
+            return Promise.resolve(false);
+        }),
+        PlanInUse,
+    );
+    assert.deepEqual(await plans.checkWriter(reviewer), reviewed);
+
+    assert.equal(
+        await confirmReviewedEpicDelivery(root, epic.id, async (owner) => {
+            assert.equal(owner, "Other Session");
+            await git(root, ["reset", "--hard", originalHead]);
+            return true;
+        }),
+        false,
+    );
+    assert.deepEqual(await plans.get(epic.id), reviewed);
     await git(root, ["merge", "--ff-only", tree.branch]);
     assert.equal(await confirmReviewedEpicDelivery(root, epic.id), true);
     assert.equal((await plans.get(epic.id)).state.status, "verified");

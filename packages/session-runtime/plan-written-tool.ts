@@ -134,8 +134,13 @@ export function createPlanWrittenTool({
             if (!name) return textResult("Give the Plan a name or stable ID.");
             const capability = hostedSession.getManagedOperationCapability();
             capability?.assertLive();
-            const request = (interaction: Parameters<typeof requestHostedSessionInteraction>[1]) =>
-                requestHostedSessionInteraction(hostedSession, interaction, signal, capability);
+            const stopSignal = hostedSession.operationStopSignal;
+            const request = async (
+                interaction: Parameters<typeof requestHostedSessionInteraction>[1],
+            ): ReturnType<typeof requestHostedSessionInteraction> => {
+                if (stopSignal.aborted) return { outcome: "canceled" };
+                return await requestHostedSessionInteraction(hostedSession, interaction, signal, capability);
+            };
             const confirm = async (planName: string, owner: string) => {
                 const prompt = planTakeoverRequest(planName, owner);
                 return acceptedTakeover(prompt, await request(prompt));

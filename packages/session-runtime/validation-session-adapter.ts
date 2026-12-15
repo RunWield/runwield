@@ -252,6 +252,7 @@ export function createValidationSessionPort(
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
     const runReviewer = createHostedValidationReviewer(hostedSession, isolatedSessions, reviewerInput);
     const segmentSessionId = hostedSession.getManagedMetadata()?.runwieldSessionId;
+    const stopSignal = hostedSession.operationStopSignal;
     return {
         assertLive: () => hostedSession.getManagedOperationCapability?.()?.assertLive(),
         cwd: hostedSession.cwd,
@@ -294,7 +295,10 @@ export function createValidationSessionPort(
             emitAssistantMessage(hostedSession, agentName, text, options);
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
-        requestInteraction: (request) => requestValidationInteraction(hostedSession, request),
+        async requestInteraction(request) {
+            if (stopSignal.aborted) return { outcome: "canceled" };
+            return await requestValidationInteraction(hostedSession, request);
+        },
         registerActiveInteraction: (id, abortController) => hostedSession.addActiveInteraction(id, { abortController }),
         unregisterActiveInteraction: (id) => hostedSession.removeActiveInteraction(id),
         ...(segmentSessionId && {

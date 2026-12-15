@@ -144,16 +144,16 @@ export async function reviewLoadedPlanDirectly({
         }
     }
     const children = await sequenceChildren(plans, plan);
-    let answer: PlanReviewOutcome | undefined;
+    let answered = false;
     let outcome: PlanWrittenEventPayload | undefined;
     try {
-        await withReviewWriter(
+        outcome = await withReviewWriter(
             plans,
             plan,
             owner,
             confirm,
-            (writer) =>
-                withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
+            async (writer, retain) => {
+                const decision = await withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
                     const current = await plans.checkWriter(writer);
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
                     await session.activateForPlan?.(current.name);
@@ -199,50 +199,55 @@ export async function reviewLoadedPlanDirectly({
                                         writers,
                                     );
                                 }
-                                answer = review.response;
-                                return;
+                                return { answer: review.response };
                             }
                             const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
-                            answer = review.response;
-                            if (answer.approved) {
-                                outcome = await approvedPlanOutcome(
+                            if (!review.response.approved) return { answer: review.response };
+                            return {
+                                approved: await approvedPlanOutcome(
                                     projectRoot,
                                     plans,
                                     saved,
-                                    answer,
+                                    review.response,
                                     snapshot.version.operationId,
-                                );
-                            }
-                            return;
+                                ),
+                            };
                         } catch (error) {
                             if (!(error instanceof ReviewChanged)) throw error;
                             uiAPI.appendSystemMessage(error.message, false, "RunWield");
                         }
                     }
-                }),
+                });
+                if (!decision) return;
+                answered = true;
+                if (decision.approved) {
+                    if (retained) await session.leaveDraft?.();
+                    return decision.approved;
+                }
+                const { answer } = decision;
+                const feedback = reviewFeedback(answer);
+                if (!feedback && !answer.images?.length) return;
+                const latest = await plans.checkWriter(writer);
+                return session.runPlanningAgent({
+                    agentName,
+                    planName: latest.name,
+                    initialRequest: answer.conversationTurn
+                        ? buildPlanConversationRequest({ planName: latest.name, feedback })
+                        : buildReReviewRevisionRequest(latest.name, feedback),
+                    triageMeta: planTriage(latest),
+                    images: answer.images,
+                    intent: "review",
+                    planningWriter: { projectId: project.id, writer, retain },
+                });
+            },
             retained,
         );
     } catch (error) {
         if (!(error instanceof PlanInUse)) throw error;
         uiAPI.appendSystemMessage(error.message, false, "RunWield");
     }
-    if (!answer) return { keepPlanAgentActive: false, reviewUnanswered: true };
-    if (answer.approved && outcome && retained) await session.leaveDraft?.();
-
-    if (!outcome) {
-        const feedback = reviewFeedback(answer);
-        if (!feedback && !answer.images?.length) return { keepPlanAgentActive: false };
-        outcome = await session.runPlanningAgent({
-            agentName,
-            planName: plan.name,
-            initialRequest: answer.conversationTurn
-                ? buildPlanConversationRequest({ planName: plan.name, feedback })
-                : buildReReviewRevisionRequest(plan.name, feedback),
-            triageMeta: planTriage(plan),
-            images: answer.images,
-            intent: "review",
-        });
-    }
+    if (!outcome) return { keepPlanAgentActive: false, ...(!answered && { reviewUnanswered: true }) };
+    if (outcome.outcome === "no_call") return { keepPlanAgentActive: true };
     return finishPlanning(outcome, plans, session, uiAPI, deferExecution);
 }
 

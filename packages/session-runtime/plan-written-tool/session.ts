@@ -17,6 +17,7 @@ interface PlanSubmissionWorkflowContext {
 
 /** The live Session capabilities used by native Plan submission and review handoff. */
 export interface NativePlanSubmissionSession extends HostedInteractionSession, WorkflowEventHost {
+    readonly operationStopSignal: AbortSignal;
     readonly planReviewConversations: Pick<
         PlanReviewConversationOwner,
         "getReviewBase" | "isCapturing" | "rememberReviewBase" | "stopCapture"

@@ -693,6 +693,7 @@ export class RuntimeTurns {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: false, aborted: false, error: "not_found" };
         session.planReviewConversations.canceled = true;
+        session.signalOperationStop();
         const hasBackgroundWork =
             session.backgroundTasks.activeCount > 0 || session.backgroundTasks.pendingCompletions().length > 0;
         void session.backgroundTasks.cancelAllAndSuppress();
