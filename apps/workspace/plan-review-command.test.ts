@@ -1,5 +1,5 @@
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { assertEquals } from "../../test-support/assertions.ts";
 // @ts-nocheck: Owner-service result records have implicit types.
 import { test } from "node:test";
@@ -18,13 +18,12 @@ test("owner Plan review command opens a saved review through the authorized rout
             const store = fixture.openStore();
             let app;
             try {
-                await seedPlan(fixture.projectRoot, "saved", "# Saved\n\n## Context\n\nReview this plan.", {
-                    planId: "saved-id",
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    affectedPaths: [],
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const plan = await plans.write({
+                    name: "saved",
+                    body: "# Saved\n\n## Context\n\nReview this plan.",
                 });
-                const plan = await ensurePlanIdentity(fixture.projectRoot, "saved");
                 const activation = store.inspectSessionActivation(fixture.session.runwieldSessionId);
                 const proof = store.acquireSessionActivation({
                     runwieldSessionId: fixture.session.runwieldSessionId,
@@ -35,7 +34,7 @@ test("owner Plan review command opens a saved review through the authorized rout
                     expectedCurrentSegmentId: activation.generation.currentSegmentId,
                 });
                 store.recordLastPlanReview(proof, {
-                    planId: plan.attrs.planId,
+                    planId: plan.id,
                     planName: "saved",
                     planningAgentName: "planner",
                 });
@@ -91,7 +90,7 @@ test("owner Plan review command opens a saved review through the authorized rout
                     await new Promise((resolve) => setTimeout(resolve, 10));
                 }
                 assert(
-                    review?.reviewUrl?.startsWith(`/projects/${fixture.project.projectId}/plans/saved-id?`),
+                    review?.reviewUrl?.startsWith(`/projects/${fixture.project.projectId}/plans/${plan.id}?`),
                     JSON.stringify({
                         review,
                         plan,

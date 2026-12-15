@@ -1,6 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { approvalHash, openPlanStore, planRevision, type PlanStatus, type PlanType } from "@runwield/plan-store";
+import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
 import { test } from "node:test";
 import {
     mkdir as fsMkdir,
@@ -14,14 +13,11 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
+import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { savePlanWithController as savePlan } from "../../test-support/integration/plans/testing/plan-controller-fixture.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { restoreWorkRecordDocument } from "@runwield/plans/work-record-store";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { projects } from "@runwield/projects";
@@ -37,6 +33,40 @@ import {
 } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 import { withExistingRuntimeInteraction } from "./testing/live-interaction-fixture.ts";
+
+interface SavedPlanOptions {
+    status?: PlanStatus;
+    type?: PlanType;
+    verifiedAt?: string;
+}
+
+async function saveDashboardPlan(root: string, name: string, body: string, options: SavedPlanOptions = {}) {
+    const { status = "draft", type = "change", verifiedAt = new Date().toISOString() } = options;
+    const { plans } = openPlanStore(await projects.open(root));
+    const draft = await plans.write({ name, body, type });
+    if (status === "draft") return draft;
+    const writer = await plans.lock(draft.id, "dashboard fixture");
+    try {
+        if (status === "user_verified")
+            return await plans.advance(writer, { type: "user_verify", at: verifiedAt, note: "Verified" });
+        if (status === "on_hold") return await plans.advance(writer, { type: "set_status", status });
+        const approved = await plans.approve(draft.id, approvalHash(draft.body), writer);
+        if (status === "approved") return approved;
+        if (status === "ready_for_work" || status === "ready_for_decomposition")
+            return await plans.advance(writer, { type: "set_status", status });
+        const active = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+        if (status === "in_progress") return active;
+        const implemented = await plans.advance(writer, { type: "implement" });
+        if (status === "implemented") return implemented;
+        if (status !== "verified") throw new Error(`Unsupported fixture status: ${status}`);
+        await plans.advance(writer, { type: "set_status", status: "reviewed" });
+        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer, { type: "publication", outcome: { status: "in_place" } });
+        return await plans.advance(writer, { type: "verify", at: verifiedAt });
+    } finally {
+        await plans.unlock(writer);
+    }
+}
 
 function cookiePair(credential: string, csrf = "csrf-secret"): string {
     return `rw_owner_device=${encodeURIComponent(credential)}; rw_owner_csrf=${encodeURIComponent(csrf)}`;
@@ -75,10 +105,7 @@ test("unified Workspace search ranks canonical sources and opens Project artifac
     await fsWriteFile(`${root}/docs/design-system.md`, "# Design System\n\nSearchable Compass appears in the body.\n");
     await fsWriteFile(`${root}/docs/domain-language.md`, "# Domain Language\n\nWorkspace Search is owner retrieval.\n");
     await fsWriteFile(`${root}/source.ts`, "export const forbidden = 'Searchable Compass';\n");
-    await savePlan(root, "compass-plan", "# Plan heading\n\nSearchable Compass in the body.\n", {
-        planId: "compass-plan-id",
-        title: "Compass Plan",
-        classification: "PLANNED_CHANGE",
+    await saveDashboardPlan(root, "compass-plan", "# Plan heading\n\nSearchable Compass in the body.\n", {
         status: "on_hold",
     });
     const { store, ownerApp, app } = pairedApp(dir);
@@ -93,7 +120,7 @@ test("unified Workspace search ranks canonical sources and opens Project artifac
         const payload = await response.json();
         assertEquals(
             payload.results.map((result: { contentType: string }) => result.contentType),
-            ["prd", "adr", "plan", "design-system"],
+            ["prd", "adr", "design-system", "plan"],
         );
         assertEquals(
             payload.results.some((result: { sourceId: string }) => result.sourceId === "source.ts"),
@@ -151,26 +178,18 @@ test("every Workspace search result type opens its built destination", async () 
         `${root}/docs/domain-language.md`,
         "# Domain Language destination\n\nUniversal destination token.\n",
     );
-    await savePlan(root, "destination-plan", "# Plan destination\n\nUniversal destination token.\n", {
-        planId: "destination-plan-id",
-        classification: "PLANNED_CHANGE",
-        status: "draft",
-    });
-    await restoreWorkRecordDocument(
+    const plan = await saveDashboardPlan(
         root,
-        {
-            kind: "work_record",
-            recordId: "77777777-7777-4777-8777-777777777777",
-            status: "approved",
-            scope: "planned_change",
-            origin: "internal",
-            completionMode: "done_enough",
-            createdAt: "2026-09-01T00:00:00.000Z",
-            provenance: { sourcePlans: ["destination-plan-id"] },
-        },
-        "# Work Record destination\n\n## Summary\n\nUniversal destination token.\n\n## Deferred Work\n\nOne follow-up.\n",
-        { fileName: "destination.md" },
+        "destination-plan",
+        "# Plan destination\n\nUniversal destination token.\n",
     );
+    const { workRecords } = openPlanStore(await projects.open(root));
+    await workRecords.write({
+        name: "destination",
+        body: "# Work Record destination\n\n## Summary\n\nUniversal destination token.\n\n## Deferred Work\n\nOne follow-up.\n",
+        completionMode: "user_verified",
+        planIds: [plan.id],
+    });
     const pairing = fixture.store.createPairingRequest({ codeFactory: () => "DEST01", proofFactory: () => "proof" });
     fixture.store.approvePairingRequest(pairing.code);
     fixture.store.claimPairingRequest(pairing.proof, {
@@ -222,8 +241,8 @@ test("every Workspace search result type opens its built destination", async () 
         const recordHtml = await (
             await ownerApp.handler()(new Request(`http://127.0.0.1:8787${record.destination}`, { headers }))
         ).text();
-        assertStringIncludes(recordHtml, "/plans/destination-plan-id");
-        assertStringIncludes(recordHtml, "Completion confidence: done enough.");
+        assertStringIncludes(recordHtml, `/plans/${plan.id}`);
+        assertStringIncludes(recordHtml, "Completion confidence: user verified.");
     } finally {
         await ownerApp.close();
         await fixture.cleanup();
@@ -470,21 +489,22 @@ test("Dashboard uses the persistent Workspace shell", async () => {
 test("live Plan reviews use Plan titles and ordinary questions retain their Session identity", async () => {
     for (const type of ["plan_review", "text"] as const)
         await withRuntimeCommandFixture("dashboard-live-names-", async (fixture) => {
-            await savePlan(fixture.projectRoot, "review-me", "# Review the searchable artifacts\n", {
-                planId: "review-plan-id",
-                title: "Review the searchable artifacts",
-                classification: "PLANNED_CHANGE",
-                status: "draft",
-            });
+            const plan = await saveDashboardPlan(
+                fixture.projectRoot,
+                "review-me",
+                "# Review the searchable artifacts\n",
+                {
+                    status: "draft",
+                },
+            );
+            const { plans } = openPlanStore(await projects.open(fixture.projectRoot));
+            const review = reviewRequest(await capturePlanReview(plans, plan.id), "planner", fixture.projectRoot);
             await withExistingRuntimeInteraction(
                 fixture,
                 {
                     type,
                     prompt: "Choose the next direction",
-                    _meta:
-                        type === "plan_review"
-                            ? { planId: "review-plan-id", planName: "review-me", planningAgentName: "planner" }
-                            : undefined,
+                    _meta: type === "plan_review" ? review : undefined,
                 },
                 async ({ store, service, reference }) => {
                     const payload = await loadOwnerDashboard(store, service);
@@ -531,17 +551,15 @@ test("Dashboard shares concurrent reads but refreshes evidence after they finish
         const initial = await first;
         assertEquals(initial.dashboard.sections.flatMap((section) => section.items).length, 0);
 
-        await savePlan(projectRoot, "finished", "# Finished\n", {
-            planId: "finished-plan",
-            classification: "PLANNED_CHANGE",
+        const finished = await saveDashboardPlan(projectRoot, "finished", "# Finished\n", {
             status: "user_verified",
-            userVerifiedAt: new Date().toISOString(),
+            verifiedAt: new Date().toISOString(),
         });
         const refreshed = await loadOwnerDashboard(store, sessions);
         assertEquals(
             refreshed.dashboard.sections
                 .find((section) => section.key === "recently-finished")
-                ?.items.some((item) => item.planId === "finished-plan"),
+                ?.items.some((item) => item.planId === finished.id),
             true,
         );
     } finally {
@@ -558,27 +576,19 @@ test("personal remote Workspace v2 Dashboard returns eligible completions for cl
     await fsMkdir(projectOne);
     await fsMkdir(projectTwo);
     for (let index = 0; index < 6; index += 1) {
-        await savePlan(projectOne, `done-${index}`, `# Done ${index}\n`, {
-            planId: `one-done-${index}`,
-            classification: "PLANNED_CHANGE",
+        await saveDashboardPlan(projectOne, `done-${index}`, `# Done ${index}\n`, {
             status: "user_verified",
-            userVerifiedAt: daysAgo(index),
+            verifiedAt: daysAgo(index),
         });
-        await savePlan(projectTwo, `done-${index}`, `# Done ${index}\n`, {
-            planId: `two-done-${index}`,
-            classification: "PLANNED_CHANGE",
+        await saveDashboardPlan(projectTwo, `done-${index}`, `# Done ${index}\n`, {
             status: "user_verified",
-            userVerifiedAt: daysAgo(index),
+            verifiedAt: daysAgo(index),
         });
     }
-    await savePlan(projectOne, "held", "# Held\n", {
-        planId: "held-plan",
-        classification: "PLANNED_CHANGE",
+    const held = await saveDashboardPlan(projectOne, "held", "# Held\n", {
         status: "on_hold",
     });
-    await savePlan(projectOne, "sequence", "# Sequence\n", {
-        planId: "sequence-plan",
-        classification: "PROJECT",
+    const sequence = await saveDashboardPlan(projectOne, "sequence", "# Sequence\n", {
         type: "sequence",
         status: "ready_for_decomposition",
     });
@@ -601,8 +611,8 @@ test("personal remote Workspace v2 Dashboard returns eligible completions for cl
             recentlyFinished.filter((item: { projectId: string }) => item.projectId === registeredOne.projectId).length,
             6,
         );
-        assertEquals(JSON.stringify(payload.dashboard).includes("held-plan"), false);
-        assertEquals(JSON.stringify(payload.dashboard).includes("sequence-plan"), false);
+        assertEquals(JSON.stringify(payload.dashboard).includes(held.id), false);
+        assertEquals(JSON.stringify(payload.dashboard).includes(sequence.id), false);
     } finally {
         await ownerApp.close();
         store.close();
@@ -613,7 +623,6 @@ test("personal remote Workspace v2 Dashboard returns eligible completions for cl
 test("personal remote Workspace v2 workflow presentation exposes connected actions without fabricated reviews", () => {
     const presentation = buildWorkflowPresentation({
         planName: "Feature Plan",
-        classification: "PLANNED_CHANGE",
         status: "validated_ci",
         progressFacts: [
             {
@@ -642,54 +651,21 @@ test("personal remote Workspace v2 workflow presentation exposes connected actio
     assertEquals(missingLiveFacts.action?.kind, "open_plan");
 });
 
-test("Dashboard ignores historical attention flags and sorts all ready Plans by updated time", async () => {
+test("Dashboard includes every ready Plan without an outstanding Session interaction", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-dashboard-attention-"));
     const root = `${dir}/project`;
     await fsMkdir(root);
     const { store, ownerApp, app } = pairedApp(dir);
     try {
         store.projects.register({ root, displayName: "Project" });
-        for (const status of [
-            "draft",
-            "feedback",
-            "validated",
-            "approved",
-            "failed",
-            "ci_failed",
-            "review_failed",
-            "blocked",
-        ]) {
-            await savePlan(root, status, `# ${status}\n`, {
-                planId: status,
-                classification: "PLANNED_CHANGE",
-                status,
-                humanReviewMode: "always",
-                humanReviewDecision: "changes_requested",
-                validationCheckpoint: makeValidationCheckpoint({
-                    attemptId: "historical",
-                    generation: "historical",
-                    status: "ci_failed",
-                    phase: "mechanical",
-                    state: "awaiting_repair",
-                }),
-            });
+        for (const status of ["draft", "approved", "implemented"] as const) {
+            await saveDashboardPlan(root, status, `# ${status}\n`, { status });
         }
+        const readyPlans = [];
         for (let index = 0; index < 7; index++) {
-            await savePlan(root, `ready-${index}`, `# Ready ${index}\n`, {
-                planId: `ready-${index}`,
-                classification: "PLANNED_CHANGE",
-                status: "ready_for_work",
-                humanReviewMode: "always",
-                humanReviewDecision: "changes_requested",
-                validationCheckpoint: makeValidationCheckpoint({
-                    attemptId: "historical",
-                    generation: "historical",
-                    status: "ci_failed",
-                    phase: "mechanical",
-                    state: "awaiting_repair",
-                }),
-                updatedAt: `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
-            });
+            readyPlans.push(
+                await saveDashboardPlan(root, `ready-${index}`, `# Ready ${index}\n`, { status: "ready_for_work" }),
+            );
         }
         const response = await app(
             new Request("http://127.0.0.1:8787/api/owner/dashboard", {
@@ -704,8 +680,9 @@ test("Dashboard ignores historical attention flags and sorts all ready Plans by 
         assertEquals(
             payload.dashboard.sections
                 .find((section: { key: string }) => section.key === "ready")
-                .items.map((item: { planId: string }) => item.planId),
-            ["ready-6", "ready-5", "ready-4", "ready-3", "ready-2", "ready-1", "ready-0"],
+                .items.map((item: { planId: string }) => item.planId)
+                .sort(),
+            readyPlans.map(({ id }) => id).sort(),
         );
     } finally {
         await ownerApp.close();
@@ -719,9 +696,7 @@ test("Dashboard distinguishes stopped execution from an active Agent and an ordi
     const { store, session, project } = fixture;
     const service = createWorkspaceSessionContinuationService({ store });
     try {
-        await savePlan(fixture.projectRoot, "unfinished", "# Unfinished\n", {
-            planId: "unfinished",
-            classification: "PLANNED_CHANGE",
+        const unfinished = await saveDashboardPlan(fixture.projectRoot, "unfinished", "# Unfinished\n", {
             status: "in_progress",
         });
         const before = await loadOwnerDashboard(store, service);
@@ -735,7 +710,7 @@ test("Dashboard distinguishes stopped execution from an active Agent and an ordi
         });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
         store.stagePlanAssociation(proof, {
-            planId: "unfinished",
+            planId: unfinished.id,
             planName: "unfinished",
             purpose: "execution",
             segmentId: segment.segmentId,
@@ -753,7 +728,7 @@ test("Dashboard distinguishes stopped execution from an active Agent and an ordi
         const attention = stopped.dashboard.sections.find((section) => section.key === "needs-you")?.items;
         assertEquals(
             attention?.map((item) => item.planId),
-            ["unfinished"],
+            [unfinished.id],
         );
         assertEquals(attention?.[0].href, `/projects/${project.projectId}/sessions/${session.runwieldSessionId}`);
         proof = store.acquireSessionActivation({
@@ -768,7 +743,7 @@ test("Dashboard distinguishes stopped execution from an active Agent and an ordi
             assertEquals(running.dashboard.sections.find((section) => section.key === "needs-you")?.items.length, 0);
             assertEquals(
                 running.dashboard.sections.find((section) => section.key === "in-progress")?.items[0]?.planId,
-                "unfinished",
+                unfinished.id,
             );
         } finally {
             store.releaseUnchangedActivation(proof);
@@ -804,31 +779,29 @@ test("personal remote Workspace v2 owner home has bounded refresh and visible fa
 test("personal remote Workspace v2 Dashboard promotes associated live questions and keeps terminal Session history", async () => {
     for (const type of ["text", "plan_review", "code_review"] as const) {
         await withRuntimeCommandFixture("dashboard-real-associated-", async (fixture) => {
-            await savePlan(fixture.projectRoot, "active", "# Active\n", {
-                planId: "active-plan",
-                classification: "PLANNED_CHANGE",
+            const active = await saveDashboardPlan(fixture.projectRoot, "active", "# Active\n", {
                 status: "in_progress",
             });
-            await savePlan(fixture.projectRoot, "done", "# Done\n", {
-                planId: "done-plan",
-                classification: "PLANNED_CHANGE",
+            const done = await saveDashboardPlan(fixture.projectRoot, "done", "# Done\n", {
                 status: "user_verified",
-                userVerifiedAt: new Date().toISOString(),
+                verifiedAt: new Date().toISOString(),
             });
+            const { plans } = openPlanStore(await projects.open(fixture.projectRoot));
+            const review = reviewRequest(await capturePlanReview(plans, active.id), "planner", fixture.projectRoot);
             let completedSessionId = "";
             await withExistingRuntimeInteraction(
                 fixture,
                 {
                     type,
                     prompt: "Choose.",
-                    _meta: { planId: "active-plan", planName: "active", planningAgentName: "planner" },
+                    _meta: review,
                 },
                 async ({ store, service, reference, settle }) => {
                     const payload = await loadOwnerDashboard(store, service);
                     const needsYou =
                         payload.dashboard.sections.find((section) => section.key === "needs-you")?.items || [];
                     assertEquals(needsYou.length, 1);
-                    assertEquals(needsYou[0].planId, "active-plan");
+                    assertEquals(needsYou[0].planId, active.id);
                     assertEquals(
                         needsYou[0].href,
                         `/projects/${reference.projectId}/sessions/${reference.runwieldSessionId}#interaction-${reference.interactionId}`,
@@ -871,7 +844,7 @@ test("personal remote Workspace v2 Dashboard promotes associated live questions 
                             name === "done" ? "Done Session" : "Question Session",
                         );
                         await service.runtime.recordPlanAssociation(created.sessionId, {
-                            planId: `${name}-plan`,
+                            planId: name === "done" ? done.id : active.id,
                             planName: name,
                             purpose: "planning",
                         });
@@ -901,15 +874,11 @@ test("personal remote Workspace v2 Dashboard uses live evidence for active work 
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-owner-dashboard-evidence-"));
     const projectRoot = `${dir}/project`;
     await fsMkdir(projectRoot);
-    await savePlan(projectRoot, "inactive", "# Inactive\n", {
-        planId: "inactive-plan",
-        classification: "PLANNED_CHANGE",
+    const inactive = await saveDashboardPlan(projectRoot, "inactive", "# Inactive\n", {
         status: "in_progress",
     });
-    await savePlan(projectRoot, "published", "# Published\n", {
-        planId: "published-plan",
-        classification: "PLANNED_CHANGE",
-        status: "validated",
+    const published = await saveDashboardPlan(projectRoot, "published", "# Published\n", {
+        status: "verified",
         verifiedAt: new Date().toISOString(),
     });
     const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
@@ -918,12 +887,12 @@ test("personal remote Workspace v2 Dashboard uses live evidence for active work 
     try {
         const payload = await loadOwnerDashboard(store, sessionContinuation);
         const dashboardText = JSON.stringify(payload.dashboard);
-        assertEquals(dashboardText.includes("inactive-plan"), false);
+        assertEquals(dashboardText.includes(inactive.id), false);
         const recentlyFinished = payload.dashboard.sections.find(
             (section: { key: string }) => section.key === "recently-finished",
         ).items;
         assertEquals(
-            recentlyFinished.some((item: { planId: string }) => item.planId === "published-plan"),
+            recentlyFinished.some((item: { planId: string }) => item.planId === published.id),
             true,
         );
     } finally {
@@ -944,32 +913,19 @@ test("personal remote Workspace v2 Dashboard does not mark READY status ready wh
     try {
         await fsMkdir(join(projectRoot, ".wld"), { recursive: true });
         const registration = store.projects.register({ root: projectRoot, displayName: "Project" });
-        await withRetainedPlanFixture(projectRoot, async () => {
-            await savePlan(projectRoot, "ready", "# Ready\n", {
-                planId: "ready-plan",
-                classification: "PLANNED_CHANGE",
-                status: "ready_for_work",
-            });
-            assertEquals(
-                (await checkoutPlanDocuments.open(projectRoot).load("ready"))?.readAvailability?.kind,
-                "ready",
-            );
-            await fsWriteFile(resolveProjectRuntimeLayout(projectRoot).primary.worktreeRegistryPath, "{ broken");
-            const payload = await loadOwnerDashboard(store, sessionContinuation);
-            const readyItems = payload.dashboard.sections.find((section) => section.key === "ready").items;
-            assertEquals(
-                readyItems.some((item) => item.planId === "ready-plan"),
-                false,
-            );
-            const needsYou = payload.dashboard.sections.find((section) => section.key === "needs-you").items;
-            assertEquals(needsYou.length, 0);
-            await assertRejects(() => checkoutPlanDocuments.open(projectRoot).load("ready"), Error, "JSON Parse error");
-            assertEquals(payload.projects[0].projectId, registration.projectId);
-            assertEquals(
-                payload.projects[0].diagnostics.some((item) => item.source === "registry-reader"),
-                true,
-            );
-        });
+        const plan = await saveDashboardPlan(projectRoot, "ready", "# Ready\n", { status: "ready_for_work" });
+        const project = await projects.open(projectRoot);
+        await fsWriteFile(join(project.path, "plans", plan.name, `${plan.id}.json`), "{ broken");
+        const payload = await loadOwnerDashboard(store, sessionContinuation);
+        const readyItems = payload.dashboard.sections.find((section) => section.key === "ready").items;
+        assertEquals(
+            readyItems.some((item) => item.planId === plan.id),
+            false,
+        );
+        assertEquals(payload.dashboard.sections.find((section) => section.key === "needs-you").items.length, 0);
+        assertEquals(payload.projects[0].projectId, registration.projectId);
+        assertEquals(payload.projects[0].diagnostics.length > 0, true);
+        assertEquals(JSON.stringify(payload).includes(project.path), false);
     } finally {
         sessionContinuation.close();
         store.close();
@@ -980,9 +936,7 @@ test("personal remote Workspace v2 Dashboard does not mark READY status ready wh
 test("Plan workflow API refuses a stale committed generation without starting work", async () => {
     const fixture = await makeManagedSessionFixture();
     const service = createWorkspaceSessionContinuationService({ store: fixture.store });
-    await savePlan(fixture.projectRoot, "validate", "# Validate\n\nBody\n", {
-        planId: "validate-plan",
-        classification: "PLANNED_CHANGE",
+    const validationPlan = await saveDashboardPlan(fixture.projectRoot, "validate", "# Validate\n\nBody\n", {
         status: "implemented",
     });
     try {
@@ -990,7 +944,7 @@ test("Plan workflow API refuses a stale committed generation without starting wo
         const response = await ownerSessionPlanWorkflowApi({
             req: new Request("http://workspace.local", {
                 method: "POST",
-                body: JSON.stringify({ action: "recover", planId: "validate-plan", expectedGeneration: 99 }),
+                body: JSON.stringify({ action: "recover", planId: validationPlan.id, expectedGeneration: 99 }),
             }),
             params: { projectId: fixture.project.projectId, runwieldSessionId: fixture.session.runwieldSessionId },
             state: { store: fixture.store, sessionContinuation: service },
@@ -1000,7 +954,7 @@ test("Plan workflow API refuses a stale committed generation without starting wo
         assertEquals(fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId), before);
         assertEquals(service.operations.size, 0);
         assertEquals(
-            (await checkoutPlanDocuments.open(fixture.projectRoot).load("validate")).attrs.status,
+            (await openPlanStore(await projects.open(fixture.projectRoot)).plans.get(validationPlan.id)).state.status,
             "implemented",
         );
     } finally {

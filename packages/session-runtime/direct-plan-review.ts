@@ -152,15 +152,26 @@ export async function reviewLoadedPlanDirectly({
                         uiAPI.appendSystemMessage(review.message, false, "RunWield");
                         return;
                     }
-                    if (review.response.conversationTurn) {
-                        answer = review.response;
-                        return;
-                    }
                     try {
                         const revision = review.response.documentRevision;
                         if (revision && revision !== snapshot.version.documentRevision) {
                             const current = await capturePlanReview(plans, plan.id);
                             if (current.version.documentRevision === revision) snapshot = current;
+                        }
+                        if (review.response.conversationTurn) {
+                            if (
+                                review.response.plan !== undefined ||
+                                review.response.sequenceDecision?.documents?.some(({ plan }) => plan !== undefined)
+                            ) {
+                                await saveReviewDecision(
+                                    plans,
+                                    snapshot,
+                                    { ...review.response, approved: undefined },
+                                    writers,
+                                );
+                            }
+                            answer = review.response;
+                            return;
                         }
                         const saved = await saveReviewDecision(plans, snapshot, review.response, writers);
                         answer = review.response;

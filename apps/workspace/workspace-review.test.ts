@@ -98,8 +98,6 @@ const TEST_PROJECT_ROOT = RUNWIELD_ROOT;
 const REVIEW_AGENT_PROJECT_ROOT = makeToolProjectFixture("runwield-workspace-review-agent-");
 const GUIDE_EVENT_PREFIX = "RUNWIELD_GUIDED_REVIEW_EVENT ";
 
-const UNUSED_MNEMOTECA_PORT = { run: () => Promise.reject(new Error("Fixture Mnemoteca command should not run.")) };
-
 const UNUSED_GUIDE_COMMAND = () => Promise.reject(new Error("Fixture guide command should not run."));
 
 function makeGuideJson(title = "Fixture guide") {
@@ -162,7 +160,7 @@ async function runReviewGuideJob(state: ReturnType<typeof createReviewAgentState
 }
 
 test("workspace static assets bypass token checks for tokenized pages", async () => {
-    const app = createWorkspaceApp({ cwd: getCwd(), token: "secret", mnemotecaPort: UNUSED_MNEMOTECA_PORT }).handler();
+    const app = createWorkspaceApp({ cwd: getCwd(), token: "secret" }).handler();
     for (const path of ["/tokens.css", "/components.css", "/workspace.css", "/theme.css", "/brand/logo.svg"]) {
         const response = await app(new Request(`http://localhost${path}`));
         assertEquals(response.status, 200);
@@ -1160,7 +1158,7 @@ test("invalid Plan approval execution policy leaves review open for retry", asyn
                     "x-runwield-review-token": token,
                 },
                 body: JSON.stringify({
-                    approvalAction: "later",
+                    approvalAction: "save",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
                 }),
@@ -1171,7 +1169,7 @@ test("invalid Plan approval execution policy leaves review open for retry", asyn
         assertEquals(await promise, {
             approved: true,
             annotations: [],
-            approvalAction: "later",
+            approvalAction: "save",
             executionAgent: "engineer",
             collaborationRecommendation: "autonomous",
             feedback: undefined,

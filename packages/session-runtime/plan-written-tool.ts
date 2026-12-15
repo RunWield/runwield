@@ -333,17 +333,6 @@ export function createPlanWrittenTool({
                                     details,
                                 );
                             }
-                            if (conversationTurn) {
-                                outcome = {
-                                    outcome: "conversation",
-                                    planName: plan.name,
-                                    triageMeta: meta,
-                                    feedback,
-                                    images: answer.images,
-                                };
-                                text = buildPlanConversationRequest({ planName: plan.name, feedback });
-                                break;
-                            }
                             capability?.assertLive();
                             signal?.throwIfAborted();
                             try {
@@ -354,6 +343,28 @@ export function createPlanWrittenTool({
                                     const current = await capturePlanReview(plans, plan.id);
                                     if (current.version.documentRevision === answer.documentRevision)
                                         snapshot = current;
+                                }
+                                if (conversationTurn) {
+                                    if (
+                                        answer.plan !== undefined ||
+                                        answer.sequenceDecision?.documents?.some(({ plan }) => plan !== undefined)
+                                    ) {
+                                        await saveReviewDecision(
+                                            plans,
+                                            snapshot,
+                                            { ...answer, approved: undefined },
+                                            writers,
+                                        );
+                                    }
+                                    outcome = {
+                                        outcome: "conversation",
+                                        planName: plan.name,
+                                        triageMeta: meta,
+                                        feedback,
+                                        images: answer.images,
+                                    };
+                                    text = buildPlanConversationRequest({ planName: plan.name, feedback });
+                                    break;
                                 }
                                 const accepted = await saveReviewDecision(plans, snapshot, answer, writers);
                                 if (approved) {
