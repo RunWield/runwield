@@ -1,4 +1,4 @@
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import type { SequenceReviewDecision } from "./interactions.ts";
 /**
  * @module @runwield/session-runtime/plan-review-recovery
  * Adapter-neutral recovery helpers for interrupted Plan Review flows.
@@ -19,7 +19,7 @@ interface ReviewItems {
     readonly length: number;
 }
 
-interface PlanReviewPayload extends Pick<SequenceReviewDecision, "approved" | "documents" | "feedback"> {
+interface PlanReviewPayload extends Partial<Pick<SequenceReviewDecision, "approved" | "documents" | "feedback">> {
     exit?: boolean;
     canceled?: boolean;
     remoteReview?: boolean;
@@ -98,6 +98,7 @@ export function isAnsweredPlanReview(response: PlanReviewResponse | null | undef
     if (payload.remoteReview === true) return true;
     if (payload.committedPlanReview) return true;
     if (payload.approved === true || payload.sequenceDecision?.approved === true) return true;
+    if (response?.outcome === RuntimeInteractionOutcomes.ACCEPTED && payload.approved === false) return true;
     const documents = payload.sequenceDecision?.documents || payload.documents;
     if (
         Array.isArray(documents) &&

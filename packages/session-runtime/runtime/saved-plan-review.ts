@@ -1,8 +1,5 @@
-import { checkoutPlanLocations, type CheckoutPlanLocation } from "@runwield/plans/checkout-plan-locations";
-import { agentRegistry } from "@runwield/agents";
-import { resolvePlanExecutionPolicy } from "@runwield/plans/format";
-import { decidePostExecution } from "@runwield/workflow/decisions";
-import { validatePostExecutionDecision, type PlanWorkflowPresentation } from "../plan-execution.ts";
+import { openPlanStore, type Plan } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { RuntimeInteractionTypes } from "../interactions.ts";
 import type { LastPlanReviewReference } from "../persistence.ts";
 import type { SessionRuntime } from "../session-runtime.ts";
@@ -10,7 +7,7 @@ import type { HostedSession } from "../host.ts";
 import { emitSystemStatus } from "../event-publication.ts";
 import { requestSessionPlanReview } from "../plan-review.ts";
 import { getDirectPlanReviewEligibility, reviewLoadedPlanDirectly } from "../direct-plan-review.ts";
-import type { DirectPlanReviewResult } from "../direct-plan-review.ts";
+import type { DirectPlanReviewResult, DirectReviewPresentation } from "../direct-plan-review.ts";
 
 interface SavedPlanReviewResult {
     kind: "complete" | "unanswered" | "missing_plan" | "identity_mismatch" | "not_reviewable";
@@ -30,31 +27,12 @@ export async function startReopenedPlanExecution(
     session: HostedSession,
     execution: NonNullable<DirectPlanReviewResult["executionToStart"]>,
 ): Promise<void> {
-    const { options, fallbackPlanContent } = execution;
-    const result = await runtime.executePlan(session.id, options);
-    const executionResult = {
-        ...result,
-        repairRequired: false,
-        executionComplete: result.executionComplete === true,
-    };
-    const policy = resolvePlanExecutionPolicy(options.triageMeta || {});
-    const decision = decidePostExecution(executionResult, {
-        planName: options.planName,
-        triageMeta: options.triageMeta || {},
-        executionAgentName: policy.ok ? policy.policy.executionAgent : agentRegistry.ids.primary.ENGINEER,
-    });
-    const workflowSession = bindPlanWorkflow(runtime, session);
-    await validatePostExecutionDecision({
-        executionDecision: decision,
-        executionResult,
-        fallbackPlanContent,
-        session: workflowSession,
-    });
+    await runtime.executeApprovedPlan(session.id, execution.options);
 }
 
 interface SavedPlanReviewLocation {
     kind: "found";
-    location: CheckoutPlanLocation;
+    plan: Plan;
 }
 
 /** Check the saved identity before preparing a planning checkout or reopening its review. */
@@ -62,24 +40,23 @@ export async function resolveSavedPlanReview(
     projectRoot: string,
     reference: Pick<LastPlanReviewReference, "planName" | "planId">,
 ): Promise<SavedPlanReviewLocation | SavedPlanReviewResult> {
-    let location: CheckoutPlanLocation;
     try {
-        location = await checkoutPlanLocations.inspect(projectRoot, reference.planName);
+        const project = projects.inspect(projectRoot);
+        if (!project) return { kind: "missing_plan", message: "The Session's Project is unavailable." };
+        const saved = await openPlanStore(project).plans.get(reference.planId);
+        if (saved.id !== reference.planId) {
+            return {
+                kind: "identity_mismatch",
+                message: `Plan ${reference.planName} no longer has the reviewed identity.`,
+            };
+        }
+        return { kind: "found", plan: saved };
     } catch (error) {
         return {
             kind: "missing_plan",
             message: error instanceof Error ? error.message : `Plan ${reference.planName} is unavailable.`,
         };
     }
-    const saved = location.plan;
-    if (!saved) return { kind: "missing_plan", message: `Plan ${reference.planName} is no longer available.` };
-    if (saved.attrs.planId !== reference.planId) {
-        return {
-            kind: "identity_mismatch",
-            message: `Plan ${reference.planName} no longer has the reviewed identity.`,
-        };
-    }
-    return { kind: "found", location };
 }
 
 /** Review the current saved document under the runtime's managed operation. */
@@ -92,7 +69,7 @@ export async function reopenSavedPlanReview(
     if (!projectRoot) return { kind: "missing_plan", message: "This Session's project is unavailable." };
     const resolved = await resolveSavedPlanReview(projectRoot, reference);
     if (resolved.kind !== "found") return resolved;
-    const saved = resolved.location.plan!;
+    const saved = resolved.plan;
     const eligibility = getDirectPlanReviewEligibility(saved);
     if (!eligibility.eligible) {
         return {
@@ -100,7 +77,7 @@ export async function reopenSavedPlanReview(
             message: eligibility.message || `Plan ${reference.planName} cannot be reviewed in its current status.`,
         };
     }
-    const uiAPI: PlanWorkflowPresentation = {
+    const uiAPI: DirectReviewPresentation = {
         appendSystemMessage: (message, isError, header) =>
             emitSystemStatus(session, message, { header, level: isError ? "error" : "info" }),
         promptSelect: async (prompt, options) => {
@@ -114,7 +91,7 @@ export async function reopenSavedPlanReview(
     };
     const outcome = await reviewLoadedPlanDirectly({
         projectRoot,
-        plan: { ...saved, planName: reference.planName },
+        plan: saved,
         agentName: reference.planningAgentName,
         activatePlanningAgent: false,
         deferExecution: true,

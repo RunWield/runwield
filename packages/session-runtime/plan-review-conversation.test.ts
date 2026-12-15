@@ -3,14 +3,13 @@ import { deepEqual, equal, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { RuntimeEventTypes } from "./events.ts";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
 import { HostedSession } from "@runwield/session-runtime/host";
 import { attachPlanReviewSurface } from "@runwield/session-runtime/plan-review";
 import { PlanReviewConversationOwner } from "./plan-review-conversation.ts";
 
 test("Plan Review selects its saved base and captures replies for the active Plan and Agent", async () => {
     const owner = new PlanReviewConversationOwner();
-    const base = parsePlanFrontMatter("---\nplanId: epic\nclassification: PROJECT\n---\n# Epic");
+    const base = { attrs: { planId: "epic", classification: "PROJECT" as const }, body: "# Epic" };
     owner.rememberReviewBase("epic", base);
     const epic = owner.select("epic", "architect");
     const events = epic.events;

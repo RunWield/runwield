@@ -8,7 +8,7 @@ import type { ActiveModelState } from "@runwield/pi-ai";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import { isArtifactKind } from "@runwield/resources/artifact-kind";
 
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { SequenceReviewPresentation } from "./interactions.ts";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
 import type {
     ValidationCheckResults,

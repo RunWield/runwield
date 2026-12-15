@@ -6,7 +6,7 @@
  * audit data only.
  */
 
-import type { ApprovedExecutionReceipt } from "@runwield/plans/checkout-plan-review";
+import type { PlanActionEvidence } from "./plan-actions.ts";
 import type { TriageOutcome } from "@runwield/tools";
 import { isRootOwnedSession, withWorkflowEventSource, workflowEventSource, type OwningSession } from "./event-owner.ts";
 import { isPlanExecutionWorkflow } from "./state.ts";
@@ -46,7 +46,7 @@ export interface PlanWrittenEventPayload {
         | "repair_required"
         | "no_call";
     planName?: string;
-    approval?: ApprovedExecutionReceipt;
+    approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
@@ -92,7 +92,7 @@ export type WorkflowToolEventPayloadByKind = {
     review_diff: ReviewDiffEventPayload;
     review_complete: ReviewCompleteEventPayload;
     qa_checklist_generated: QaChecklistGeneratedEventPayload;
-    work_record_completed: import("@runwield/plans/work-records").GeneratedWorkRecordSections;
+    work_record_completed: import("./work-record-recording.ts").GeneratedWorkRecordSections;
     manual_qa_completed: { checklistMarkdown: string };
 };
 
@@ -338,12 +338,6 @@ function isDurableAccepted(event: Partial<WorkflowEventJournalRecord>): event is
     );
 }
 
-function sequenceHandoffKey(kind: WorkflowToolEventKind, payload: WorkflowToolEventPayload): string | undefined {
-    if (kind !== "plan_written") return;
-    const approval = (payload as PlanWrittenEventPayload).approval?.sequenceReview;
-    return approval && `plan_written:sequence:${approval.operationId}`;
-}
-
 function isDurableSettled(event: WorkflowEventJournalRecord): event is DurableSettledEvent {
     return event.version === 1 && event.state === "settled" && "eventId" in event && typeof event.eventId === "string";
 }
@@ -459,23 +453,16 @@ function publishWorkflowToolEvent<K extends WorkflowToolEventKind>(
     const turnId = hostedSession.getActiveTurnId?.() || null;
     refreshDurableState(hostedSession);
     const state = stateFor(hostedSession);
-    // Plans retains Sequence delivery through the start. The active turn gets a live queue entry.
-    const handoffKey = sequenceHandoffKey(kind, payload);
-    const projectionId = handoffKey && `${handoffKey}:${turnId ?? toolCallId}`;
-    const reported = projectionId && state.events.find((event) => event.eventId === projectionId && !event.settled);
-
-    if (reported) return reported as WorkflowToolEvent<K>;
     const toolCallKey = workflowToolCallKey(turnId, toolCallId);
     if (
-        !handoffKey &&
-        (state.events.some((entry) => workflowToolCallKey(entry.turnId, entry.toolCallId) === toolCallKey) ||
-            readDurableToolCallKeys(hostedSession).has(toolCallKey))
+        state.events.some((entry) => workflowToolCallKey(entry.turnId, entry.toolCallId) === toolCallKey) ||
+        readDurableToolCallKeys(hostedSession).has(toolCallKey)
     ) {
         throw new Error(`Duplicate Workflow Tool Event tool call: ${toolCallId}`);
     }
     const event: WorkflowToolEvent<K> = {
         version: 1,
-        eventId: projectionId || (turnId ? `${kind}:${turnId}:${toolCallId}` : `${kind}:${toolCallId}`),
+        eventId: turnId ? `${kind}:${turnId}:${toolCallId}` : `${kind}:${toolCallId}`,
         toolCallId,
         kind,
         owner,
@@ -490,7 +477,7 @@ function publishWorkflowToolEvent<K extends WorkflowToolEventKind>(
         claimed: false,
         settled: false,
     };
-    if (owner === "root" && !handoffKey) {
+    if (owner === "root") {
         hostedSession.getWorkflowEventJournalWriter()?.append(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
             version: 1,
             state: "accepted",
@@ -608,8 +595,7 @@ function settleWorkflowToolEvent(
     if (!stored) throw new Error("The workflow event belongs to a different Session.");
     if (stored.settled) return;
     try {
-        const handoffKey = sequenceHandoffKey(stored.kind, stored.payload);
-        if (stored.owner === "root" && !(handoffKey && stored.eventId.startsWith(`${handoffKey}:`))) {
+        if (stored.owner === "root") {
             hostedSession.getWorkflowEventJournalWriter()?.append(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
                 version: 1,
                 state: "settled",

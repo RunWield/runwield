@@ -266,6 +266,11 @@ export class SessionRuntime implements SessionRuntimeContract {
         this.#ownPlanReviewRuntime(args[0]);
         return this.#workflows.executePlan(...args);
     }
+    /** Execute an approved Plan and validate the completed work. */
+    executeApprovedPlan(...args: Parameters<RuntimeWorkflows["executeApprovedPlan"]>) {
+        this.#ownPlanReviewRuntime(args[0]);
+        return this.#workflows.executeApprovedPlan(...args);
+    }
     /** Run the planning agent with the supplied input. */
     runPlanningAgent(...args: [sessionId: string, options: RuntimePlanningOptions]) {
         this.#ownPlanReviewRuntime(args[0]);

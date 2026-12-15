@@ -1,21 +1,13 @@
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { PlanAccessMismatchError } from "@runwield/plans/checkout-access";
-import { StalePlanWriteError } from "@runwield/plans/store";
-/**
- * @module plan-deviation
- * Confirmation tool for durable Plan requirement replacements.
- */
-
+import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { approvalHash, openPlanStore, PlanInUse, type PlanWriter } from "@runwield/plan-store";
+import type { PlanDeviation } from "@runwield/plan-lifecycle";
+import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
-import { defineTool } from "@earendil-works/pi-coding-agent";
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
-import { requestHostedSessionInteraction, supportsHostedSessionInteraction } from "../interaction-broker.ts";
 import type { HostedSession } from "../hosted-session.ts";
-import { syncEpicChildPlanDeviations } from "@runwield/plans/epic-review-context";
-import { formatPlanDeviationForPrompt, type PlanDeviation } from "@runwield/plans/format";
-import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
+import { requestHostedSessionInteraction, supportsHostedSessionInteraction } from "../interaction-broker.ts";
+import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "../interactions.ts";
+import { acceptedTakeover, planTakeoverRequest, withReviewWriter } from "../plan-review.ts";
 
 const planDeviation = toolRegistry.get("record_plan_deviation");
 const { definition } = planDeviation;
@@ -37,204 +29,188 @@ function deviationResult(text: string, details: PlanDeviationDetails, terminate 
     return { content: [{ type: "text", text }], details, terminate };
 }
 
-async function syncEpicProjection(executionCwd: string, planName: string): Promise<string> {
-    try {
-        const path = await syncEpicChildPlanDeviations(executionCwd, planName);
-        return path ? ` Also recorded on the Epic (${path}).` : "";
-    } catch (error) {
-        return ` The child entry is saved, but the Epic projection could not be synchronized: ${error instanceof Error ? error.message : String(error)}. Publication will retry it before sealing.`;
-    }
-}
-
-function isActiveExecutionWorkflow(
-    workflow: ActiveExecutionWorkflow | null | undefined,
-): workflow is ActiveExecutionWorkflow {
+function active(workflow: ActiveExecutionWorkflow | null): workflow is ActiveExecutionWorkflow {
     return Boolean(
-        workflow &&
-        (workflow.executionAgent === "engineer" || workflow.executionAgent === "frontend-engineer") &&
-        workflow.executionStarted !== false &&
-        !workflow.pairPauseReason &&
-        !workflow.pairStopRequested,
-    );
-}
-
-function hasExecutionContext(workflow: ActiveExecutionWorkflow): boolean {
-    return Boolean(workflow.planName && workflow.executionCwd);
-}
-
-function sameExecutionIdentity(before: ActiveExecutionWorkflow, after: ActiveExecutionWorkflow | null | undefined) {
-    return Boolean(
-        after &&
-        before.planName === after.planName &&
-        before.executionCwd === after.executionCwd &&
-        before.worktreeId === after.worktreeId &&
-        before.worktreeBranch === after.worktreeBranch &&
-        before.executionMode === after.executionMode,
+        workflow && workflow.executionStarted !== false && !workflow.pairPauseReason && !workflow.pairStopRequested,
     );
 }
 
 export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOptions) {
-    if (!hostedSession) throw new Error("createPlanDeviationTool: hostedSession is required");
     return defineTool<typeof definition.parameters, PlanDeviationDetails>({
         ...definition,
-
         async execute(toolCallId, params, signal): Promise<PlanDeviationResult> {
-            const workflow = hostedSession.getActiveExecutionWorkflow?.();
-            if (!isActiveExecutionWorkflow(workflow)) {
-                return deviationResult("Plan Deviation recording is inactive. The approved Plan still applies.", {
+            const workflow = hostedSession.getActiveExecutionWorkflow();
+            if (!active(workflow))
+                return deviationResult("Plan Deviation recording requires an active execution.", {
                     decision: "inactive",
                     reason: "plan_execution_inactive",
                 });
-            }
-            if (!hasExecutionContext(workflow)) {
+            const planId = workflow.triageMeta.planId;
+            const project = workflow.project ?? projects.inspect(workflow.projectRoot || hostedSession.cwd);
+            if (!planId || !project)
                 return deviationResult(
-                    "Plan Deviation recording needs an active execution Plan and checkout. Pause; no deviation was recorded.",
-                    { decision: "inactive", reason: "missing_execution_context" },
+                    "The execution Plan is unavailable.",
+                    {
+                        decision: "inactive",
+                        reason: "missing_execution_context",
+                    },
                     true,
                 );
-            }
-            const executionCwd = workflow.executionCwd || "";
-            const planName = workflow.planName;
 
-            const documents = checkoutPlanDocuments.open(executionCwd);
-            const current = await documents.load(planName);
-            if (!current) {
-                return deviationResult(
-                    `Plan not found in the active execution checkout: ${planName}. Pause; no deviation was recorded.`,
-                    { decision: "inactive", reason: "missing_execution_context" },
-                    true,
-                );
-            }
-            const existing = current.attrs.planDeviations?.find((entry) => entry.id === toolCallId);
-            if (existing) {
-                const epicMessage = await syncEpicProjection(executionCwd, planName);
-                return deviationResult(
-                    `This Plan Deviation was already recorded.${epicMessage} Continue under it.\n\n${formatPlanDeviationForPrompt(
-                        existing,
-                        1,
-                    )}`,
-                    { decision: "recorded", entry: existing, alreadyCommitted: true },
-                );
-            }
-
-            if (!supportsHostedSessionInteraction(hostedSession, RuntimeInteractionTypes.PLAN_DEVIATION_CONFIRMATION)) {
-                if (workflow.collaborationStyle === "pair") {
-                    hostedSession.setActiveExecutionWorkflow({ ...workflow, pairPauseReason: "canceled" });
-                }
-                return deviationResult(
-                    "This session cannot confirm Plan Deviations. Pause and ask the user to continue in a host that supports confirmation; no deviation was recorded.",
-                    { decision: "unsupported", reason: "plan_deviation_confirmation_unavailable" },
-                    true,
-                );
-            }
-
+            const capability = hostedSession.getManagedOperationCapability();
+            const request = (prompt: Parameters<typeof requestHostedSessionInteraction>[1]) =>
+                requestHostedSessionInteraction(hostedSession, prompt, signal, capability);
+            const { plans } = openPlanStore(project);
             const { supersededRequirement, replacementRequirement, reason } = planDeviation.prepare(params);
-            const response = await requestHostedSessionInteraction(
-                hostedSession,
-                {
+            const confirmationReason = reason || `Replace "${supersededRequirement}" with "${replacementRequirement}".`;
+            const save = async (writer: PlanWriter) => {
+                const current = await plans.review(planId);
+                const body = current.plan.body;
+                const position = body.indexOf(supersededRequirement);
+                if (position === -1) {
+                    const existing = current.plan.state.deviations.find(
+                        (item) => item.acceptedHash === current.hash && item.reason === confirmationReason,
+                    );
+                    if (existing && body.includes(replacementRequirement))
+                        return deviationResult("This Plan Deviation was already recorded.", {
+                            decision: "recorded",
+                            entry: existing,
+                            alreadyCommitted: true,
+                        });
+                }
+                if (position === -1 || body.indexOf(supersededRequirement, position + 1) !== -1 || current.changed) {
+                    return deviationResult(
+                        "Read the current Plan and identify one exact requirement to replace. If the Plan has already changed, review the saved text first.",
+                        { decision: "stale", reason: "plan_revision_changed" },
+                        current.changed,
+                    );
+                }
+                const proposed =
+                    body.slice(0, position) +
+                    replacementRequirement +
+                    body.slice(position + supersededRequirement.length);
+                const proposedHash = approvalHash(proposed);
+                if (proposedHash === current.hash) {
+                    return deviationResult("The replacement leaves the approved Plan unchanged.", {
+                        decision: "canceled",
+                        reason: "deviation_confirmation_canceled",
+                    });
+                }
+                const unsupported = () => {
+                    if (workflow.collaborationStyle === "pair")
+                        hostedSession.setActiveExecutionWorkflow({ ...workflow, pairPauseReason: "canceled" });
+                    return deviationResult(
+                        "This Session cannot confirm a Plan Deviation. Pause the work.",
+                        {
+                            decision: "unsupported",
+                            reason: "plan_deviation_confirmation_unavailable",
+                        },
+                        true,
+                    );
+                };
+                if (
+                    !supportsHostedSessionInteraction(
+                        hostedSession,
+                        RuntimeInteractionTypes.PLAN_DEVIATION_CONFIRMATION,
+                    )
+                )
+                    return unsupported();
+                const response = await request({
                     type: RuntimeInteractionTypes.PLAN_DEVIATION_CONFIRMATION,
                     prompt: [
-                        "Confirm this Plan Deviation before I treat it as authority.",
+                        "Confirm the change to the approved Plan.",
                         `Superseded requirement: ${supersededRequirement}`,
                         `Replacement requirement: ${replacementRequirement}`,
                         reason ? `Reason: ${reason}` : "",
-                        "Confirmed text will be saved in the Plan, its Epic (for an Epic child), and the Work Record.",
                     ]
                         .filter(Boolean)
                         .join("\n\n"),
                     options: [
                         { value: "confirm", label: "Confirm Plan Deviation" },
-                        { value: "cancel", label: "Cancel; keep the original Plan requirement" },
+                        { value: "cancel", label: "Keep the approved Plan" },
                     ],
                     toolCallId,
                     _meta: {
-                        planName,
-                        planId: current.attrs.planId,
-                        expectedRevision: current.revision,
+                        planId,
+                        planName: current.plan.name,
+                        expectedRevision: current.hash,
                         supersededRequirement,
                         replacementRequirement,
-                        ...(reason ? { reason } : {}),
+                        reason,
                     },
-                },
-                signal,
-                hostedSession.getManagedOperationCapability?.() || null,
-            );
-
-            const selectedConfirmation =
-                response.outcome === RuntimeInteractionOutcomes.SELECTED && response.value === "confirm";
-            const canceledSelection =
-                response.outcome === RuntimeInteractionOutcomes.SELECTED && response.value === "cancel";
-            if (response.outcome === RuntimeInteractionOutcomes.CANCELED || canceledSelection) {
-                return deviationResult(
-                    "Plan Deviation confirmation was canceled. The original Plan requirement still applies.",
-                    { decision: "canceled", reason: "deviation_confirmation_canceled" },
-                );
-            }
-            if (
-                response.outcome === RuntimeInteractionOutcomes.UNSUPPORTED ||
-                response.outcome === RuntimeInteractionOutcomes.BLOCKED
-            ) {
-                if (workflow.collaborationStyle === "pair") {
-                    hostedSession.setActiveExecutionWorkflow({ ...workflow, pairPauseReason: "canceled" });
+                });
+                if (
+                    response.outcome === RuntimeInteractionOutcomes.UNSUPPORTED ||
+                    response.outcome === RuntimeInteractionOutcomes.BLOCKED
+                )
+                    return unsupported();
+                if (
+                    response.outcome !== RuntimeInteractionOutcomes.ACCEPTED &&
+                    !(response.outcome === RuntimeInteractionOutcomes.SELECTED && response.value === "confirm")
+                ) {
+                    return deviationResult("The original requirement still applies.", {
+                        decision: "canceled",
+                        reason: "deviation_confirmation_canceled",
+                    });
                 }
+                const latestWorkflow = hostedSession.getActiveExecutionWorkflow();
+                if (
+                    !active(latestWorkflow) ||
+                    latestWorkflow.triageMeta.planId !== planId ||
+                    latestWorkflow.executionCwd !== workflow.executionCwd ||
+                    latestWorkflow.writer?.token !== workflow.writer?.token
+                ) {
+                    return deviationResult(
+                        "The active execution changed. Ask the user to confirm the replacement again.",
+                        {
+                            decision: "stale",
+                            reason: "execution_context_changed",
+                        },
+                    );
+                }
+                const latest = await plans.get(planId);
+                if (latest.body !== body || latest.state.approvedHash !== current.plan.state.approvedHash) {
+                    return deviationResult(
+                        "The Plan changed during confirmation. Read the current Plan before making a new request.",
+                        {
+                            decision: "stale",
+                            reason: "plan_revision_changed",
+                        },
+                    );
+                }
+                capability?.assertLive();
+                signal?.throwIfAborted();
+                await plans.write({ id: planId, body: proposed, expectedBody: body }, writer);
+                const accepted = await plans.decideDeviation(planId, proposedHash, confirmationReason, writer);
+                const entry = accepted.state.deviations.at(-1);
+                if (!entry) throw new Error("The accepted Plan Deviation is missing.");
+                return deviationResult("Plan Deviation recorded. Continue with the confirmed replacement.", {
+                    decision: "recorded",
+                    entry,
+                    alreadyCommitted: false,
+                });
+            };
+            if (workflow.writer?.id === planId) return save(workflow.writer);
+            try {
+                const plan = await plans.get(planId);
+                return await withReviewWriter(
+                    plans,
+                    plan,
+                    "Plan Deviation",
+                    async (name, owner) => {
+                        const prompt = planTakeoverRequest(name, owner);
+                        return acceptedTakeover(prompt, await request(prompt));
+                    },
+                    save,
+                );
+            } catch (error) {
+                if (!(error instanceof PlanInUse)) throw error;
                 return deviationResult(
-                    "Plan Deviation confirmation is unavailable. Pause; no deviation was recorded and the original Plan requirement still applies.",
-                    { decision: "unsupported", reason: "plan_deviation_confirmation_unavailable" },
+                    error.message,
+                    { decision: "canceled", reason: "deviation_confirmation_canceled" },
                     true,
                 );
             }
-            if (response.outcome !== RuntimeInteractionOutcomes.ACCEPTED && !selectedConfirmation) {
-                return deviationResult(
-                    "Plan Deviation was not accepted. The original Plan requirement still applies.",
-                    { decision: "canceled", reason: "deviation_confirmation_canceled" },
-                );
-            }
-
-            const latestWorkflow = hostedSession.getActiveExecutionWorkflow?.();
-            if (!isActiveExecutionWorkflow(latestWorkflow) || !sameExecutionIdentity(workflow, latestWorkflow)) {
-                return deviationResult(
-                    "The active execution context changed before the Plan Deviation could be saved. Ask for confirmation again against the current Plan.",
-                    { decision: "stale", reason: "execution_context_changed" },
-                );
-            }
-            const latest = await documents.load(planName);
-            if (!latest || latest.revision !== current.revision || latest.attrs.planId !== current.attrs.planId) {
-                return deviationResult(
-                    "The Plan changed before the confirmed deviation could be saved. Reload the effective Plan and ask for confirmation again.",
-                    { decision: "stale", reason: "plan_revision_changed" },
-                );
-            }
-            let appended;
-            try {
-                appended = await checkoutPlanUpdates.recordDeviation(
-                    executionCwd,
-                    planName,
-                    {
-                        id: toolCallId,
-                        supersededRequirement,
-                        replacementRequirement,
-                        ...(reason ? { reason } : {}),
-                        approvedAt: new Date().toISOString(),
-                    },
-                    { expectedRevision: current.revision, expectedPlanId: current.attrs.planId },
-                );
-            } catch (error) {
-                if (error instanceof StalePlanWriteError || error instanceof PlanAccessMismatchError) {
-                    return deviationResult(
-                        "The Plan changed before the confirmed deviation could be saved. Reload the effective Plan and ask for confirmation again.",
-                        { decision: "stale", reason: "plan_revision_changed" },
-                    );
-                }
-                throw error;
-            }
-            const epicMessage = await syncEpicProjection(executionCwd, planName);
-            return deviationResult(
-                `Plan Deviation recorded in the execution Plan.${epicMessage} Reread the effective Plan projection and continue under this replacement.\n\n${formatPlanDeviationForPrompt(
-                    appended.entry,
-                    1,
-                )}`,
-                { decision: "recorded", entry: appended.entry, alreadyCommitted: appended.alreadyCommitted },
-            );
         },
     });
 }

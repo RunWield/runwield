@@ -20,13 +20,6 @@ import { projectLiveSessionInfo, type LiveSessionInfo } from "./projection.ts";
 import { recordHostedPlanReviewSubmission, type ActiveInteractionRecord } from "../interaction-broker.ts";
 import type { HostedSession } from "../hosted-session.ts";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
-import type { LegacyPlanReviewMetadata, SerializedPlanReviewVersion } from "@runwield/plans/live-review";
-import {
-    projectSequenceReviewDocument,
-    restoreLegacyPlanReviewVersion,
-    restorePlanReviewVersion,
-    serializePlanReviewVersion,
-} from "@runwield/plans/retained-plan-review";
 
 export interface LiveSessionCommandCatalog {
     templates: { name: string; description: string }[];
@@ -61,33 +54,10 @@ type LiveSessionSnapshot = {
     canRecordPlanReviewSubmission?: boolean;
 };
 
-type LiveSessionWireSnapshot = LiveSessionSnapshot & {
-    reviewVersion?: SerializedPlanReviewVersion;
-    interaction: (RuntimeInteractionRequest & { _meta?: LegacyPlanReviewMetadata }) | null;
-};
-
 function snapshotInteraction(active: ActiveInteractionRecord | undefined) {
-    const request = active?.request;
-    if (request?.type !== "plan_review" || !request._meta) return { interaction: request || null };
-    const { displayedVersion, ...meta } = request._meta;
     return {
-        interaction: { ...request, _meta: meta },
-        ...(displayedVersion && { reviewVersion: serializePlanReviewVersion(displayedVersion) }),
+        interaction: active?.request ?? null,
         ...(active?.planReviewSubmissionSource && { canRecordPlanReviewSubmission: true }),
-    };
-}
-
-function projectPreviousReviewEvents(event: SessionRuntimeEvent): SessionRuntimeEvent {
-    if (event.type !== "interaction_requested" || !event.review) return event;
-    const detail: Omit<typeof event.review, "sequenceDocuments"> &
-        Pick<LegacyPlanReviewMetadata, "sequenceDocuments" | "expectedWorktree"> = event.review;
-    const { sequenceDocuments, expectedWorktree: _worktree, ...review } = detail;
-    return {
-        ...event,
-        review: {
-            ...review,
-            sequenceDocuments: sequenceDocuments?.map(projectSequenceReviewDocument),
-        },
     };
 }
 
@@ -305,29 +275,8 @@ export function readLiveSessionConnection(
                             resolve(value);
                             return;
                         }
-                        const { reviewVersion, ...snapshot }: LiveSessionWireSnapshot = JSON.parse(body);
+                        const snapshot: LiveSessionSnapshot = JSON.parse(body);
                         if (snapshot.operationId !== operationId) throw new Error("The live operation changed.");
-                        snapshot.events = snapshot.events.map(projectPreviousReviewEvents);
-                        if (snapshot.interaction?.type === "plan_review" && snapshot.interaction._meta) {
-                            const {
-                                reviewedSource: _source,
-                                packageInput: _input,
-                                expectedWorktree: _worktree,
-                                ...meta
-                            } = snapshot.interaction._meta;
-                            const restored = reviewVersion
-                                ? { displayedVersion: restorePlanReviewVersion(reviewVersion, sessionId) }
-                                : restoreLegacyPlanReviewVersion(
-                                      snapshot.interaction._meta,
-                                      sessionId,
-                                      snapshot.interaction.id,
-                                  );
-                            snapshot.interaction._meta = {
-                                ...meta,
-                                ...(!reviewVersion && { sequenceDocuments: undefined }),
-                                ...restored,
-                            };
-                        }
                         resolve(snapshot);
                     } catch (error) {
                         reject(error);

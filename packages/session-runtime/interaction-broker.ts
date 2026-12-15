@@ -1,15 +1,13 @@
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { emitHostedSessionRuntimeEvent, type HostedSessionEventPublisher } from "./event-publication.ts";
 import { RuntimeEventTypes, type NotificationSurface } from "./events.ts";
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interactions.ts";
 
-import type { ParsePlanFrontMatterResult } from "@runwield/plans";
-import { planReviewSubmissionMatchesInteraction, type PlanReviewSubmissionSource } from "@runwield/plans/live-review";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { LastPlanReviewReference, PlanReviewImages } from "@runwield/session-runtime/persistence";
 import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { PlanReviewConversationOwner } from "./plan-review-conversation.ts";
 import type {
+    PlanReviewVersion,
     ReviewConversation,
     RuntimeInteractionAdapter,
     RuntimeInteractionRequest,
@@ -22,7 +20,7 @@ export interface ActiveInteractionRecord {
     request?: RuntimeInteractionRequest;
     abortController?: AbortController;
     lastPlanReview?: LastPlanReviewReference;
-    planReviewSubmissionSource?: PlanReviewSubmissionSource;
+    planReviewSubmissionSource?: PlanReviewVersion;
     answer?: (response: RuntimeInteractionResponse, source?: NotificationSurface) => void;
 }
 
@@ -107,7 +105,11 @@ export function recordHostedPlanReviewSubmission(
         capability.signal?.aborted
     )
         return false;
-    if (!planReviewSubmissionMatchesInteraction(displayed, submission))
+    if (
+        displayed.planId !== submission.planId ||
+        displayed.operationId !== submission.operationId ||
+        displayed.documentRevision !== submission.documentRevision
+    )
         throw new Error("Plan review submission does not match the live Session review.");
     capability.assertLive();
     const { planId, planName, planningAgentName, submission: prior, ...review } = active.lastPlanReview;
@@ -139,23 +141,6 @@ export async function requestHostedSessionInteraction(
     signal?: AbortSignal,
     capability: ManagedOperationCapability | null = null,
 ): Promise<RuntimeInteractionResponse> {
-    if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
-        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-        const reference = request._meta?.reviewContainerPlanId || request._meta?.planId || request._meta?.planName;
-        if (typeof reference === "string")
-            return await checkoutPlanAccess.withWorkflow(hostedSession.cwd, reference, () =>
-                requestHostedSessionInteractionInScope(hostedSession, request, signal, capability),
-            );
-    }
-    return await requestHostedSessionInteractionInScope(hostedSession, request, signal, capability);
-}
-
-async function requestHostedSessionInteractionInScope(
-    hostedSession: HostedInteractionSession,
-    request: RuntimeInteractionRequest,
-    signal?: AbortSignal,
-    capability: ManagedOperationCapability | null = null,
-): Promise<RuntimeInteractionResponse> {
     const currentCapability = hostedSession.getManagedOperationCapability?.() || null;
     if (hostedSession.getManagedMetadata?.() && (!capability || currentCapability !== capability)) {
         return {
@@ -168,57 +153,9 @@ async function requestHostedSessionInteractionInScope(
     capability?.assertLive?.();
     const id = request.id || createInteractionId();
     const interaction = { ...request, id };
-    let reviewBase: ParsePlanFrontMatterResult | undefined;
-    const reviewRequest = request.type === RuntimeInteractionTypes.PLAN_REVIEW ? request._meta : undefined;
-    const reviewCwd = reviewRequest?.cwd || hostedSession.cwd;
-    const runwieldSessionId = hostedSession.getManagedMetadata?.()?.runwieldSessionId;
-    if (reviewRequest?.sequenceDocuments && !reviewRequest.displayedVersion) {
-        const { prepareSequenceReviewVersion } = await import("@runwield/plans/retained-plan-review");
-        const [parent] = reviewRequest.sequenceDocuments;
-        if (!parent) throw new Error("Review the Sequence and every child together.");
-        const documentRoot =
-            reviewRequest.cwd ?? (await checkoutPlanLocations.inspect(reviewCwd, parent.planName)).documentRoot;
-        const displayedVersion = await prepareSequenceReviewVersion(
-            documentRoot,
-            parent.planName,
-            reviewRequest.sequenceDocuments,
-            runwieldSessionId,
-        );
-        interaction._meta = { ...reviewRequest, displayedVersion };
-    } else if (reviewRequest && !reviewRequest.displayedVersion) {
-        const { preparePlanReviewVersion } = await import("@runwield/plans/retained-plan-review");
-        const meta = reviewRequest;
-        const planId = meta.reviewContainerPlanId || meta.planId || meta.triageMeta?.planId;
-        const planName = meta.reviewContainerPlanName || meta.planName || planId;
-        if (!planId || !planName) {
-            throw new Error("The Plan identity changed before review. Reload the Plan and review again.");
-        }
-        const { displayedVersion, document, markdown, planPath } = await preparePlanReviewVersion(
-            reviewCwd,
-            planName,
-            meta.planPath,
-            {
-                triage: meta.triageMeta,
-                runwieldSessionId,
-            },
-        );
-        if (document.attrs.planId !== planId) {
-            throw new Error("The Plan identity changed before review. Reload the Plan and review again.");
-        }
-        const { parsePlanFrontMatter } = await import("@runwield/plans/format");
-        reviewBase = parsePlanFrontMatter(markdown);
-        interaction._meta = {
-            ...meta,
-            planPath,
-            expectedRevision: displayedVersion.revision,
-            expectedStatus: document.attrs.status,
-            displayedVersion,
-        };
-    }
-
     let reviewContainerPlanId: string | null = null;
     let lastPlanReview: LastPlanReviewReference | undefined;
-    let planReviewSubmissionSource: PlanReviewSubmissionSource | undefined;
+    let planReviewSubmissionSource: PlanReviewVersion | undefined;
     if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
         const meta = { ...interaction._meta };
         interaction._meta = meta;
@@ -240,12 +177,8 @@ async function requestHostedSessionInteractionInScope(
                 !capability.recordLastPlanReview
             )
                 throw new Error("Plan review requires a Plan ID, name, and planning Agent with writer authority");
-            // Verify the writer proof after the reviewed source and revision checks.
             lastPlanReview = capability.recordLastPlanReview({ planId, planName, planningAgentName });
-            if (meta.displayedVersion) {
-                const { getPlanReviewSubmissionSource } = await import("@runwield/plans/retained-plan-review");
-                planReviewSubmissionSource = getPlanReviewSubmissionSource(meta.displayedVersion);
-            }
+            planReviewSubmissionSource = meta.displayedVersion;
         }
         if (
             typeof planId === "string" &&
@@ -261,8 +194,11 @@ async function requestHostedSessionInteractionInScope(
                         body: doc.body,
                     });
                 }
-            } else if (reviewBase) {
-                hostedSession.planReviewConversations.rememberReviewBase(planId, reviewBase);
+            } else if (meta.planContent !== undefined) {
+                hostedSession.planReviewConversations.rememberReviewBase(planId, {
+                    attrs: meta.triageMeta || {},
+                    body: meta.planContent,
+                });
             }
             const conversation = hostedSession.getPlanReviewConversation({ planId, planningAgentName });
             interaction._meta = { ...meta, reviewConversation: conversation, agentLabel: conversation.agentLabel };
