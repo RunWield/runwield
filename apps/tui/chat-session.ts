@@ -36,7 +36,7 @@ import {
     EMPTY_PROJECT_DIRECTORY_PROMPT_NOTE,
     EMPTY_PROJECT_DIRECTORY_WELCOME_BODY,
     isEmptyProjectDirectory,
-} from "@runwield/project-runtime/empty-project";
+} from "./empty-project.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
     setCustomSetting,
@@ -161,17 +161,24 @@ export async function startInteractiveSession(
     if (!(await confirmProjectDirectory(getCwd(), false, options.startupNotice))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
-    let suppressAutomaticProjectOffers = projects.directory.inspect(getCwd()).classified;
+    const startupCwd = getCwd();
+    const primaryRoot = projects.primaryRoot(startupCwd);
+    let suppressAutomaticProjectOffers =
+        projects.directory.inspect(startupCwd).classified || projects.directory.inspect(primaryRoot).classified;
     const chatBuiltinSlashNames = new Set<string>();
     for (const command of getSlashCommandDefinitions()) chatBuiltinSlashNames.add(command.name);
     const sessionStartMode = options.sessionStartMode || "new";
     const shouldDeferManagedActivation = sessionStartMode === "new";
-    if (!(await confirmProjectDirectory(projects.primaryRoot(getCwd()), false, options.startupNotice))) {
+    if (!(await confirmProjectDirectory(primaryRoot, false, options.startupNotice))) {
+        throw new DirectoryStartupCanceled("Project startup canceled");
+    }
+    const opensLocalProject = !options.remoteSessionControl && !suppressAutomaticProjectOffers;
+    if (opensLocalProject && !(await admitProjectWithIdentityChoice(startupCwd))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
     const continuation =
         !options.remoteSessionControl && sessionStartMode === "continue"
-            ? await resolveSessionContinuation(getCwd(), options.resumeSessionId)
+            ? await resolveSessionContinuation(startupCwd, options.resumeSessionId)
             : null;
     if (continuation?.kind === "checkout_unavailable") throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
     if (continuation) {
@@ -185,13 +192,7 @@ export async function startInteractiveSession(
             ).classified;
         }
     }
-    const sessionCwd = continuation?.resumeCwd ?? getCwd();
-    if (
-        (initialUserRequest || sessionStartMode === "continue") &&
-        !(await admitProjectWithIdentityChoice(sessionCwd))
-    ) {
-        throw new DirectoryStartupCanceled("Project startup canceled");
-    }
+    const sessionCwd = continuation?.resumeCwd ?? startupCwd;
     const sessionStore =
         options.remoteSessionControl || shouldDeferManagedActivation ? null : openLocalFileSessionStore();
     const sessionRuntime = createSessionRuntime({
@@ -268,7 +269,7 @@ export async function startInteractiveSession(
         let sessionStartedEmptyProjectDirectory = false;
         try {
             sessionStartedEmptyProjectDirectory =
-                !suppressAutomaticProjectOffers && (await isEmptyProjectDirectory(getCwd()));
+                !suppressAutomaticProjectOffers && (await isEmptyProjectDirectory(primaryRoot));
         } catch {
             sessionStartedEmptyProjectDirectory = false;
         }

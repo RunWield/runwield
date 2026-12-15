@@ -147,14 +147,18 @@ export async function checkPlanResume(project: Project, planId: string) {
     return { ok: !failures.length, warnings, failures, message: failures[0] ?? warnings[0] ?? "Resume Check passed." };
 }
 
-export async function executePlanAction(projectRoot: string, request: PlanActionRequest): Promise<PlanActionResult> {
+export async function executePlanAction(
+    projectRoot: string,
+    request: PlanActionRequest,
+    confirmTakeover?: (owner: string) => Promise<boolean>,
+): Promise<PlanActionResult> {
     const error = validatePlanActionRequest(request);
     if (error) return { kind: "invalid_action", message: error };
     const project = projects.inspect(projectRoot);
     if (!project) return { kind: "invalid_action", message: "No saved Project for this folder." };
     const { plans } = openPlanStore(project);
     try {
-        const writer = await plans.lock(request.planId, "Plan action");
+        const writer = await plans.lock(request.planId, "Plan action", confirmTakeover);
         try {
             const observed = await loadPlanActionEvidence(projectRoot, request.planId);
             if (observed.kind !== "success") return observed;

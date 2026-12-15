@@ -342,10 +342,9 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         aliases: ["load-plans"],
         displayName: "Load Plan",
         description: "Load and continue a saved plan",
-        summary: "Load a saved plan by name or file path and continue work on it.",
+        summary: "Open a saved Plan by name or ID and continue work.",
         usage: [
             `${bin("load-plan <plan-name-or-id>")}`,
-            `${bin("load-plan docs/plans/<plan>.md")}`,
             "/load-plan                         Open the interactive Plan selector",
             "/load-plan <plan-name-or-id>",
             `${bin("load-plan --help")}`,

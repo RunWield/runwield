@@ -5,7 +5,7 @@
  * Usage:
  *   wld "<user request>"
  *   wld router "<user request>"
- *   wld load-plan <plan-name-or-path>
+ *   wld load-plan <plan-name-or-id>
  *   wld plans
  *   wld sleep
  *   wld help
@@ -64,17 +64,6 @@ if (
         console.error("[RunWield] Remote entry failed:", error);
         exit(1);
     }
-}
-try {
-    const { configureShellPlanStore, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
-        await import("@runwield/resources/personal");
-    configureShellPlanStore(env[PERSONAL_PLAN_STORE_ROOT_ENV], env[PERSONAL_PLAN_STORE_OWNER_ENV]);
-} catch (error) {
-    console.error(
-        "[RunWield] Could not open personal Plan Store.",
-        error instanceof Error ? error.message : String(error),
-    );
-    exit(1);
 }
 const { cleanupAgentBrowserSessionSync, initializeAgentBrowserSession } =
     await import("@runwield/resources/agent-browser-session");
@@ -295,8 +284,6 @@ try {
     }
     if (err instanceof Error && err.message.includes("Mnemoteca binary not found")) {
         console.error(err.message);
-    } else if (err instanceof Error && err.name === "ProjectRuntimeEntryRefusedError") {
-        console.error(`[RunWield] Could not prepare project storage. ${err.message}`);
     } else {
         console.error("[RunWield] Fatal error:", err instanceof Error ? (err.stack ?? err.message) : String(err));
     }

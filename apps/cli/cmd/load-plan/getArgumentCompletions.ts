@@ -1,27 +1,24 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { compareChildPlansByOrder } from "@runwield/plans/format";
-
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
 import type { CommandCompletionItem } from "../registry.ts";
 
 export async function getLoadPlanCompletions(argumentPrefix: string, cwd = getCwd()): Promise<CommandCompletionItem[]> {
-    // Completion is an optional hint. A malformed or unreadable Plan must not
-    // reject the editor's background lookup; command execution reports it.
-    const plans = await checkoutPlanDocuments
-        .open(cwd)
-        .selectable()
-        .catch(() => []);
-    // A complete Plan name is ready to submit. Offering it again makes the
-    // editor consume Enter as argument completion, depending on lookup timing.
-    if (plans.some((plan) => plan.name === argumentPrefix)) return [];
-    const matches = plans.filter((plan) => plan.name.startsWith(argumentPrefix));
-    const parent = matches[0]?.attrs.parentPlan;
-    if (parent && matches.every((plan) => plan.attrs.parentPlan === parent)) {
-        matches.sort(compareChildPlansByOrder);
+    try {
+        const project = projects.inspect(cwd);
+        if (!project) return [];
+        const entries = await openPlanStore(project).plans.list();
+        const counts = new Map<string, number>();
+        for (const { name } of entries) counts.set(name, (counts.get(name) ?? 0) + 1);
+        if (counts.get(argumentPrefix) === 1 || entries.some(({ id }) => id === argumentPrefix)) return [];
+        return entries
+            .filter(({ name, id }) => name.startsWith(argumentPrefix) || id.startsWith(argumentPrefix))
+            .map(({ id, name, parentId }) => ({
+                value: counts.get(name) === 1 && name.startsWith(argumentPrefix) ? name : id,
+                label: name,
+                description: parentId ? entries.find((entry) => entry.id === parentId)?.name : undefined,
+            }));
+    } catch {
+        return [];
     }
-    return matches.map((plan) => ({
-        value: plan.name,
-        label: plan.name,
-        description: `${plan.attrs.classification} - ${plan.attrs.status}`,
-    }));
 }

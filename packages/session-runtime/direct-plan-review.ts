@@ -102,8 +102,6 @@ export async function reviewLoadedPlanDirectly({
     const plan = await plans.get(selected.id);
     const eligibility = getDirectPlanReviewEligibility(plan);
     if (!eligibility.eligible) throw new Error(eligibility.message);
-    await session.activateForPlan?.(plan.name);
-    if (activatePlanningAgent) await session.switchAgent(agentName);
     const children = await sequenceChildren(plans, plan);
     const owner = `${agentName} Session ${session.managedRunwieldSessionId || "review"}`;
     const confirm = async (name: string, currentOwner: string) => {
@@ -115,6 +113,9 @@ export async function reviewLoadedPlanDirectly({
     try {
         await withReviewWriter(plans, plan, owner, confirm, (writer) =>
             withSequenceWriters(plans, children, writer, owner, confirm, async (writers) => {
+                const current = await plans.checkWriter(writer);
+                await session.activateForPlan?.(current.name);
+                if (activatePlanningAgent) await session.switchAgent(agentName);
                 while (true) {
                     let snapshot = await capturePlanReview(plans, plan.id);
                     const review = await requestRecoverablePlanReview({

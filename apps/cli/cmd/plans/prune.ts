@@ -7,9 +7,8 @@ interface PlanRetentionSettings {
     archiveRetentionDays?: number;
 }
 
-async function configuredRetention(): Promise<number> {
+export async function configuredRetention(cwd = getCwd()): Promise<number> {
     const { getCustomSetting } = await import("@runwield/pi-ai/settings");
-    const cwd = getCwd();
     const project = getCustomSetting("plans", "project", cwd) as PlanRetentionSettings | undefined;
     const global = getCustomSetting("plans", "global", cwd) as PlanRetentionSettings | undefined;
     return project?.archiveRetentionDays ?? global?.archiveRetentionDays ?? 30;
