@@ -1,5 +1,5 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import { normalizeServerUrl } from "../format/collaboration.ts";
+import { normalizeServerUrl } from "./server-url.ts";
 import { redactSecrets } from "./capabilities.ts";
 import {
     normalizeAppendCommentPayload,

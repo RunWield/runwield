@@ -3,7 +3,7 @@ import { CLI_BIN } from "@runwield/resources/cli-name";
 import { getCwd } from "@runwield/resources/home";
 import { parseArgs } from "../../args.ts";
 import { pullPlanForRevision } from "@runwield/plans/checkout-plan-sharing";
-import { redactCollaborationUrl } from "@runwield/plans/plan-server";
+import { redactCollaborationUrl } from "@runwield/plan-server";
 import type { OwnedPlanPullResult } from "@runwield/plans/checkout-plan-sharing";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import {

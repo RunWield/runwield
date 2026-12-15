@@ -1,6 +1,5 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { PlanFrontMatter } from "../document.ts";
-import { normalizePlanServerUrl } from "../format/collaboration.ts";
+import { normalizePlanServerUrl } from "./server-url.ts";
 import { generateBearerCapability, hashCapability, MAINTAINER_SCOPE, REVIEWER_SCOPE } from "./capabilities.ts";
 import { createCollaborationClient, SYSTEM_COLLABORATION_FETCH } from "./client.ts";
 import { encryptJsonPayload, exportContentKey, generateContentKey } from "./crypto.ts";
@@ -23,7 +22,7 @@ export interface PreparedSharedSpace {
 
 /** The selected Plan Server and credential mode used for sharing. */
 export interface PlanServerConnection {
-    prepareSharedSpace(payload: EncryptedPlanPayload<ProtocolRecord | PlanFrontMatter>): Promise<PreparedSharedSpace>;
+    prepareSharedSpace(payload: EncryptedPlanPayload<ProtocolRecord>): Promise<PreparedSharedSpace>;
     replaySharedSpace(payload: CreateSharedSpacePayload, requestId: string): Promise<SharedSpaceMetadata>;
 }
 

@@ -1,6 +1,6 @@
 import { CLI_BIN } from "@runwield/resources/cli-name";
 import { parseArgs } from "../../args.ts";
-import { redactCollaborationUrl } from "@runwield/plans/plan-server";
+import { redactCollaborationUrl } from "@runwield/plan-server";
 import { sharePlanForReview } from "@runwield/plans/checkout-plan-sharing";
 
 type PlansShareArgs =

@@ -1,4 +1,4 @@
-import { normalizeServerUrl } from "../format/collaboration.ts";
+import { normalizeServerUrl } from "./server-url.ts";
 import { assertCapabilityScope, type CapabilityScope, redactSecrets } from "./capabilities.ts";
 import { assertNonEmptyString } from "./protocol.ts";
 

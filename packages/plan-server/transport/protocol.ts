@@ -1,6 +1,5 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { PlanFrontMatter } from "../document.ts";
-import { normalizePlanServerUrl } from "../format/collaboration.ts";
+import { normalizePlanServerUrl } from "./server-url.ts";
 import { assertCapabilityScope, type CapabilityScope } from "./capabilities.ts";
 
 export const SHARED_SPACE_IDEMPOTENCY_HEADER = "Idempotency-Key";
@@ -48,7 +47,7 @@ export interface RevisionMetadata {
     payloadCiphertext: string;
 }
 
-export interface EncryptedPlanPayload<Metadata extends ProtocolRecord | PlanFrontMatter = ProtocolRecord> {
+export interface EncryptedPlanPayload<Metadata extends ProtocolRecord = ProtocolRecord> {
     planId: string;
     title: string;
     metadata: Metadata;

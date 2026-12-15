@@ -6,7 +6,5 @@
         ".": "./index.ts",
         "./observation-id": "./observation-id.ts"
     },
-    "dependencies": {
-        "@runwield/plan-storage-format": "workspace:*"
-    }
+    "dependencies": {}
 }

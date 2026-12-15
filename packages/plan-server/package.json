@@ -1,0 +1,12 @@
+{
+    "name": "@runwield/plan-server",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./index.ts"
+    },
+    "dependencies": {
+        "@runwield/plan-store": "workspace:*",
+        "@runwield/parsing": "workspace:*"
+    }
+}
