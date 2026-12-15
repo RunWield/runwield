@@ -1,5 +1,6 @@
 import { openPlanStore, planRevision, type Plan, type PlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import type { TriageMeta } from "@runwield/workflow/state";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import {
@@ -17,10 +18,11 @@ export async function approvedPlanOutcome(
     plan: Plan,
     answer: PlanReviewOutcome,
     operationId: string,
+    fallback?: TriageMeta,
 ): Promise<PlanWrittenEventPayload> {
     const common = {
         planName: plan.name,
-        triageMeta: planTriage(plan),
+        triageMeta: planTriage(plan, fallback),
         feedback: reviewFeedback(answer),
         images: answer.images,
     };
@@ -43,7 +45,7 @@ export async function approvedPlanOutcome(
     return {
         ...common,
         planName: execution.name,
-        triageMeta: planTriage(execution),
+        triageMeta: execution.id === plan.id ? common.triageMeta : planTriage(execution),
         outcome: "approved_execute",
         approval: { ...evidence.evidence, reviewOperationId: operationId },
     };

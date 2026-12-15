@@ -371,6 +371,7 @@ export function createPlanWrittenTool({
                                         accepted,
                                         answer,
                                         snapshot.version.operationId,
+                                        triageMeta,
                                     );
                                     text =
                                         outcome.outcome === "approved_execute"

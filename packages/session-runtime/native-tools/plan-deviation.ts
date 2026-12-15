@@ -65,6 +65,16 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
             const confirmationReason = reason || `Replace "${supersededRequirement}" with "${replacementRequirement}".`;
             const save = async (writer: PlanWriter) => {
                 const current = await plans.review(planId);
+                if (workflow.executionId && current.plan.state.executionId !== workflow.executionId) {
+                    return deviationResult(
+                        "The Plan is now running in a different execution.",
+                        {
+                            decision: "stale",
+                            reason: "execution_context_changed",
+                        },
+                        true,
+                    );
+                }
                 const body = current.plan.body;
                 const position = body.indexOf(supersededRequirement);
                 if (position === -1) {
@@ -157,6 +167,7 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                 if (
                     !active(latestWorkflow) ||
                     latestWorkflow.triageMeta.planId !== planId ||
+                    latestWorkflow.executionId !== workflow.executionId ||
                     latestWorkflow.executionCwd !== workflow.executionCwd ||
                     latestWorkflow.writer?.token !== workflow.writer?.token
                 ) {
@@ -169,7 +180,11 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                     );
                 }
                 const latest = await plans.get(planId);
-                if (latest.body !== body || latest.state.approvedHash !== current.plan.state.approvedHash) {
+                if (
+                    latest.body !== body ||
+                    latest.state.executionId !== current.plan.state.executionId ||
+                    latest.state.approvedHash !== current.plan.state.approvedHash
+                ) {
                     return deviationResult(
                         "The Plan changed during confirmation. Read the current Plan before making a new request.",
                         {
