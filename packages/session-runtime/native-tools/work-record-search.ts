@@ -27,12 +27,19 @@ export function createWorkRecordSearchTool({ cwd, accessMode = "current" }: Work
                 const text = query.trim();
                 if (!text) throw new Error("Enter a Work Record search query.");
                 const project = projects.inspect(cwd);
-                const matches = project ? await openPlanStore(project).workRecords.search(text, accessMode === "all") : [];
+                const matches = project
+                    ? await openPlanStore(project).workRecords.search(text, accessMode === "all")
+                    : [];
                 const records = matches.map(({ id, name, archived, supersededBy, planIds }) => ({
-                    id, name, archived, supersededBy, planIds,
+                    id,
+                    name,
+                    archived,
+                    supersededBy,
+                    planIds,
                 }));
-                const lines = records.map(({ name, id, archived, supersededBy }) =>
-                    `- ${name} (${id})${archived ? " [archived]" : ""}${supersededBy ? ` [superseded by ${supersededBy}]` : ""}`,
+                const lines = records.map(
+                    ({ name, id, archived, supersededBy }) =>
+                        `- ${name} (${id})${archived ? " [archived]" : ""}${supersededBy ? ` [superseded by ${supersededBy}]` : ""}`,
                 );
                 return {
                     content: [{ type: "text", text: lines.join("\n") || "No matching Work Records found." }],

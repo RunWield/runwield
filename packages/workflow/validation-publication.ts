@@ -299,25 +299,8 @@ async function runLockedPublicationPhase(
             context.projectRoot,
         );
         if (manualQa.kind === "blocked") return manualQa.outcome;
-        const recording =
-            args.hostTurn &&
-            !checkoutPlanAccess.hasCanonicalAccess() &&
-            isPlannedChangeClassification(args.triageMeta?.classification)
-                ? await runHostRecorder(args, context.executionCwd || context.projectRoot, true)
-                : undefined;
-        const workRecordSource = context.nonGitInPlace
-            ? recording?.recordingPlanId && recording.recordingPlanId !== args.triageMeta.planId
-                ? {
-                      planId: recording.recordingPlanId,
-                      recordId: "recordId" in recording ? recording.recordId : undefined,
-                  }
-                : await checkoutWorkRecords.bindRetainedInPlaceSource(
-                      context.executionCwd || context.projectRoot,
-                      args.planName,
-                  )
-            : undefined;
         const deliveryEvidence: DeliveryEvidence = context.nonGitInPlace
-            ? { version: 1, mode: "non_git_in_place", ...(workRecordSource && { workRecordSource }) }
+            ? { version: 1, mode: "non_git_in_place" }
             : null;
         await recordValidationLifecycleEvent(args, context.projectRoot, "validation_passed", "reviewed", undefined, {
             executionMode: context.nonGitInPlace ? "non_git_in_place" : undefined,
@@ -348,7 +331,7 @@ async function runLockedPublicationPhase(
                     expectedAttemptId: args.triageMeta.inPlaceAttemptId ?? undefined,
                 },
             );
-        } else await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot);
+        } else await runPostVerificationHandoffs(args, context.executionCwd || context.projectRoot, true);
         return { recorded: true, result: await buildVerifiedResult(args, context.projectRoot) };
     }
 
@@ -735,16 +718,6 @@ async function runLockedPublicationPhase(
                 });
             }
             const publicationPolicy = workflowExecutionPreferences.read(context.executionCwd).publication;
-            if (checkoutPlanAccess.hasCanonicalAccess()) {
-                const recordingPending = await checkoutPlanPublication.prepareRecording(
-                    args.planName,
-                    worktreeId,
-                    candidate.commit,
-                    targetBranch,
-                    publicationPolicy,
-                );
-                if (recordingPending) await runPostVerificationHandoffs(args, context.executionCwd, true);
-            }
             publicationAttempt = await attemptReference.start({
                 planName: args.planName,
                 targetBranch,
@@ -797,20 +770,11 @@ async function runLockedPublicationPhase(
                 "candidate_sealing",
                 async () => await syncEpicChildPlanDeviations(context.executionCwd, args.planName),
             );
-            const { source: recordSource } = await checkoutWorkRecords.resolveSource(
-                context.executionCwd,
-                args.planName,
-                true,
-            );
-            const workRecordPath = recordSource?.attrs.workRecord?.path;
             const planPaths = staging.planPaths.length > 0 ? staging.planPaths : [planPath];
             const additionalArtifactPaths = [
                 ...new Set([
                     ...(manualQa.relativePath ? [manualQa.relativePath] : []),
                     ...(deviationPath ? [deviationPath] : []),
-                    ...(workRecordPath && /^docs\/work-records\/[^/]+\.md$/.test(workRecordPath)
-                        ? [workRecordPath]
-                        : []),
                 ]),
             ];
             const artifactCandidate = await atStage(
@@ -969,7 +933,7 @@ export async function runPostVerificationHandoffs(
     if (!isPlannedChangeClassification(args.triageMeta?.classification) && !checkoutPlanAccess.hasCanonicalAccess())
         return;
     if (args.hostTurn) {
-        await runHostRecorder(args, projectRoot, pendingPublication);
+        if (!pendingPublication) await runHostRecorder(args, projectRoot, args.triageMeta.planId ?? args.planName);
         return;
     }
     await args.session.runPostVerificationHandoffs({
@@ -977,6 +941,8 @@ export async function runPostVerificationHandoffs(
         planContent: args.planContent,
         projectRoot,
         pendingPublication,
+        planId: args.triageMeta.planId ?? undefined,
+        recordOnly: !pendingPublication,
     });
 }
 
@@ -994,6 +960,7 @@ export async function buildVerifiedResult(
     targetBranch?: string,
     publication?: PublicationAttempt,
 ): Promise<ValidationPhaseResult> {
+    await runPostVerificationHandoffs(args, projectRoot);
     const workRecordFailed = publication
         ? await openPublication(projectRoot).resume(publication).retainFailedWorkRecord()
         : (await checkoutWorkRecords.resolveSource(projectRoot, args.planName)).source?.attrs.workRecord?.status ===

@@ -24,8 +24,9 @@ export function createWorkRecordReadTool({ cwd, accessMode = "current" }: WorkRe
             try {
                 const project = projects.inspect(cwd);
                 if (!project) throw new Error("No saved Project for this folder.");
-                const record = await openPlanStore(project).workRecords.get(recordId.trim());
-                if (record.id !== recordId.trim() || (accessMode === "current" && (record.archived || record.supersededBy)))
+                const id = recordId.trim().toLowerCase();
+                const record = await openPlanStore(project).workRecords.get(id);
+                if (record.id !== id || (accessMode === "current" && (record.archived || record.supersededBy)))
                     throw new Error(`No accessible Work Record with ID "${recordId}".`);
                 const details = [
                     `Work Record: ${record.name} (${record.id})`,

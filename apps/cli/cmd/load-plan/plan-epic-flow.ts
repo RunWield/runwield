@@ -22,7 +22,6 @@ import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { isInValidation } from "@runwield/plans/lifecycle";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../../tui/work-record-supersession.ts";
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
 import { readEpicDeliveryState } from "@runwield/plans/checkout-epic-delivery";
 import { confirmReviewedEpicDelivery, reconcileEpicDelivery } from "@runwield/workflow/epic-integration";
@@ -422,7 +421,6 @@ export async function handleEpicPlan({
                     projectRoot,
                     successorRecordId: workRecordResult.recordId,
                     proposals: workRecordResult.supersessionProposals,
-                    mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                     uiAPI,
                 });
             }

@@ -1,102 +1,246 @@
 import {
-    checkoutWorkRecords,
-    type WorkRecordBackfillEligible,
-    type WorkRecordRecordingIntent,
-    type WorkRecordRecordingOptions,
-    type WorkRecordRecordingResult,
-    type WorkRecordRecordingStage,
-} from "@runwield/plans/checkout-work-records";
-import { withLocalWorkRecordIndexProcess, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
+    openPlanStore,
+    type Plan,
+    type PlanStore,
+    type WorkRecord,
+    type WorkRecordProposal,
+} from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import type { ToolParameters } from "@runwield/tools";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { ValidationHostRejected, ValidationHostShutdown, ValidationHostWait } from "./host-contract.ts";
 
-/** Canonical recording outcome with a message for the invoking host. */
-export type WorkRecordResult = WorkRecordRecordingResult & { message: string };
+export interface GeneratedWorkRecordSections extends ToolParameters<"work_record_completed"> {
+    deviationsFromPlan?: string;
+    deferredWork?: string;
+}
 
-/** Recorder execution and optional local index process supplied at host composition. */
-export type WorkRecordRecordingHost = WorkRecordRecordingOptions & {
-    /** Process override for local indexing; Plans selects the database and collection. */
-    localIndexProcess?: WorkRecordMnemotecaPort;
-};
+export interface WorkRecordRecorderTask {
+    cwd: string;
+    prompt: string;
+    plan: Plan;
+    acceptSections(sections: GeneratedWorkRecordSections): Promise<GeneratedWorkRecordSections>;
+}
 
-/** Recording operations bound to the host and its checkout. */
+export type WorkRecordRecorderResult =
+    { kind: "submitted"; sections: GeneratedWorkRecordSections } | { kind: "failed"; error: string };
+
+export type WorkRecordRecorder = (
+    task: WorkRecordRecorderTask,
+    signal?: AbortSignal,
+) => Promise<WorkRecordRecorderResult>;
+
+export interface WorkRecordRecordingHost {
+    runRecorder: WorkRecordRecorder;
+    signal?: AbortSignal;
+    store?: PlanStore;
+}
+
+export type WorkRecordResult = { planName: string; message: string } & (
+    | { status: "disabled" }
+    | { status: "skipped"; reason: string }
+    | { status: "failed"; error: string }
+    | {
+          status: "generated" | "linked";
+          recordId: string;
+          supersessionProposals: WorkRecordProposal[];
+      }
+);
+
 export interface WorkRecordRecording {
-    /** Record a completed Plan or prepare the record during publication. */
-    automatic(planName: string, stage?: WorkRecordRecordingStage): Promise<WorkRecordResult>;
-    /** Reconcile the named delivery and run a Recorder if it still needs sections. */
-    retry(planName: string): Promise<WorkRecordResult>;
-    /** Recheck and apply one eligible row from an approved backfill preview. */
-    backfill(reviewed: WorkRecordBackfillEligible): Promise<WorkRecordResult>;
+    automatic(planRef: string): Promise<WorkRecordResult>;
+    retry(planRef: string): Promise<WorkRecordResult>;
+    previewBackfill(): Promise<Plan[]>;
+    backfill(reviewed: Plan): Promise<WorkRecordResult>;
 }
 
-function conciseError(value: Error | string): string {
-    const message = value instanceof Error ? value.message : value || "Unknown Work Record generation failure.";
-    return message.replace(/\s+/g, " ").trim().slice(0, 240) || "Unknown Work Record generation failure.";
-}
-
-/** Format the retry command so the delivered Plan name is one literal POSIX shell argument. */
 export function formatWorkRecordRetryCommand(planName: string): string {
     const argument = /^[a-zA-Z0-9_./+-]+$/.test(planName) ? planName : `'${planName.replaceAll("'", "'\\''")}'`;
     return `wld wr retry ${planName.startsWith("-") ? "-- " : ""}${argument}`;
 }
 
-function formatWorkRecordResult(result: WorkRecordRecordingResult): string {
-    if (result.status === "disabled") return "Work Record auto-generation disabled by settings.";
-    if (result.status === "skipped") {
-        if (result.reason === "parent_not_terminal") {
-            return "Work Record auto-generation skipped: parent Epic is not terminal yet.";
-        }
-        return `Work Record auto-generation skipped: ${result.reason || "not eligible"}.`;
-    }
-    if (result.status === "failed") {
-        const diagnostic = /[.!?]$/.test(result.error) ? result.error : `${result.error}.`;
-        return `Work Record generation failed for ${result.targetPlanName || result.planName}: ${diagnostic} Code delivery is unchanged. Retry this delivery with ${formatWorkRecordRetryCommand(result.planName)}. The wld wr backfill command regenerates missing or failed records across completed Plans.`;
-    }
-    const verb = result.status === "linked" ? "linked" : "generated";
-    const warning = result.indexWarning ? ` Warning: ${result.indexWarning}` : "";
-    const proposals = result.supersessionProposals?.length
-        ? ` Pending supersession proposals: ${result.supersessionProposals
-              .map((candidate) => `${candidate.recordId} (${candidate.reason})`)
-              .join(", ")}. Run wld wr supersede ${result.recordId}.`
-        : "";
-    return `Work Record ${verb}: ${result.path || result.recordId || "record available"}.${proposals}${warning}`;
+function completionMode(plan: Plan): WorkRecord["completionMode"] {
+    return plan.state.status === "verified" || plan.state.status === "user_verified" ? plan.state.status : undefined;
 }
 
-/** Bind a checkout and Recorder executor for completion, targeted retry or reviewed backfill. */
+function formatCompletion(plan: Plan): string {
+    const { completion, publication } = plan.state;
+    if (completion?.kind === "user") return `User verified on ${completion.at}.\n\n${completion.note}`;
+    if (completion?.kind === "runwield") {
+        const delivery =
+            publication.status === "published"
+                ? ` Published commit ${publication.commit} on ${publication.landingBranch}.`
+                : "";
+        return `RunWield verified on ${completion.at}.${delivery}`;
+    }
+    return plan.state.status === "user_verified" ? "User verified." : "RunWield verified.";
+}
+
+function recorderPrompt(plan: Plan): string {
+    return [
+        `Prepare a Work Record for ${plan.name} (${plan.id}).`,
+        formatCompletion(plan),
+        "Summarize the delivered work using the saved Plan and available Project evidence. Include limitations and follow-up work where relevant. Use Work Record search and read before proposing supersession. Call work_record_completed to submit the record.",
+        "## Saved Plan",
+        plan.body,
+    ].join("\n\n");
+}
+
+function recordBody(plan: Plan, sections: GeneratedWorkRecordSections): string {
+    return (
+        [
+            `# ${sections.title}`,
+            `## Summary\n\n${sections.summary}`,
+            `## Completion\n\n${formatCompletion(plan)}`,
+            ...(sections.outOfScope ? [`## Out of scope\n\n${sections.outOfScope}`] : []),
+            ...(sections.deviationsFromPlan ? [`## Deviations from the Plan\n\n${sections.deviationsFromPlan}`] : []),
+            ...(sections.deferredWork ? [`## Deferred work\n\n${sections.deferredWork}`] : []),
+            ...(sections.futurePlanningNotes ? [`## Future planning notes\n\n${sections.futurePlanningNotes}`] : []),
+        ].join("\n\n") + "\n"
+    );
+}
+
+function sourceKey(plan: Plan) {
+    return `plan:${plan.id}`;
+}
+
+function matchesSource(reviewed: Plan, current: Plan) {
+    return (
+        reviewed.name === current.name &&
+        reviewed.body === current.body &&
+        reviewed.state.status === current.state.status &&
+        JSON.stringify(reviewed.state.completion) === JSON.stringify(current.state.completion) &&
+        JSON.stringify(reviewed.state.publication) === JSON.stringify(current.state.publication)
+    );
+}
+
+function recorded(plan: Plan, record: WorkRecord, status: "generated" | "linked"): WorkRecordResult {
+    const supersessionProposals = record.proposals?.filter((proposal) => !proposal.decision) ?? [];
+    const pending = supersessionProposals.length
+        ? ` Run wld wr supersede ${record.id} to review pending proposals.`
+        : "";
+    return {
+        status,
+        planName: plan.name,
+        recordId: record.id,
+        supersessionProposals,
+        message: `Work Record ${status}: ${record.name} (${record.id}).${pending}`,
+    };
+}
+
 export function openWorkRecordRecording(
     checkout: string,
-    { runRecorder, signal, localIndexProcess }: WorkRecordRecordingHost,
+    { runRecorder, signal, store: providedStore }: WorkRecordRecordingHost,
 ): WorkRecordRecording {
-    async function record(planName: string, createIntent: () => WorkRecordRecordingIntent): Promise<WorkRecordResult> {
-        const run = () => checkoutWorkRecords.record(checkout, createIntent(), { runRecorder, signal });
-        let result: WorkRecordRecordingResult;
+    const store = () => {
+        if (providedStore) return providedStore;
+        const project = projects.inspect(checkout);
+        return project && openPlanStore(project);
+    };
+    const skip = (planName: string, reason: string): WorkRecordResult => ({
+        status: "skipped",
+        planName,
+        reason,
+        message: `Work Record skipped for ${planName}: ${reason}.`,
+    });
+
+    async function record(planRef: string, reviewed?: Plan, automatic = false): Promise<WorkRecordResult> {
+        let planName = reviewed?.name ?? planRef;
         try {
-            result = await (localIndexProcess ? withLocalWorkRecordIndexProcess(localIndexProcess, run) : run());
-        } catch (error) {
+            signal?.throwIfAborted();
+            if (automatic && !workflowExecutionPreferences.read(checkout).publication.autoGenerateRecords) {
+                return {
+                    status: "disabled",
+                    planName,
+                    message: "Automatic Work Record generation is disabled.",
+                };
+            }
+            const opened = store();
+            if (!opened) return skip(planName, "no saved Project for this folder");
+            const { plans, workRecords } = opened;
+            const plan = await plans.get(planRef);
+            planName = plan.name;
+            const mode = completionMode(plan);
+            if (!mode) return skip(planName, "the Plan has not been verified");
+            if (reviewed && !matchesSource(reviewed, plan)) return skip(planName, "the Plan changed after the preview");
+            const existing = (await workRecords.list(true)).find((entry) => entry.planIds.includes(plan.id));
+            if (existing) return recorded(plan, existing, "linked");
+
+            const acceptSections: WorkRecordRecorderTask["acceptSections"] = async (sections) => {
+                const title = sections.title.replace(/\s+/g, " ").trim();
+                const summary = sections.summary.trim();
+                if (!title || !summary) throw new Error("Provide a non-empty title and summary.");
+                const proposals: WorkRecordProposal[] = [];
+                for (const candidate of sections.supersessionProposals ?? []) {
+                    const recordId = candidate.recordId.trim().toLowerCase();
+                    const reason = candidate.reason.trim();
+                    if (!reason) throw new Error(`Give a reason for superseding ${recordId}.`);
+                    if (proposals.some((proposal) => proposal.recordId === recordId)) {
+                        throw new Error(`Propose supersession only once for ${recordId}.`);
+                    }
+                    const predecessor = await workRecords.get(recordId);
+                    if (predecessor.id !== recordId || predecessor.archived || predecessor.supersededBy) {
+                        throw new Error(`Work Record ${recordId} is no longer current.`);
+                    }
+                    proposals.push({ recordId, reason });
+                }
+                return { ...sections, title, summary, supersessionProposals: proposals };
+            };
+            const result = await runRecorder(
+                { cwd: checkout, prompt: recorderPrompt(plan), plan, acceptSections },
+                signal,
+            );
+            signal?.throwIfAborted();
+            if (result.kind === "failed") throw new Error(result.error);
+            const sections = await acceptSections(result.sections);
+            if (!matchesSource(plan, await plans.get(plan.id)))
+                return skip(planName, "the Plan changed during recording");
+            const saved = await workRecords.write({
+                name: plan.name,
+                body: recordBody(plan, sections),
+                planIds: [plan.id],
+                sourceKey: sourceKey(plan),
+                completionMode: mode,
+                proposals: sections.supersessionProposals,
+            });
+            return recorded(plan, saved, "generated");
+        } catch (caught) {
             if (
-                error instanceof ValidationHostWait ||
-                error instanceof ValidationHostRejected ||
-                error instanceof ValidationHostShutdown
+                caught instanceof ValidationHostWait ||
+                caught instanceof ValidationHostRejected ||
+                caught instanceof ValidationHostShutdown
             )
-                throw error;
-            result = {
+                throw caught;
+            const detail = caught instanceof Error ? caught.message : String(caught);
+            const error = signal?.aborted
+                ? "Recorder turn canceled."
+                : detail.replace(/\s+/g, " ").trim().slice(0, 240);
+            return {
                 status: "failed",
                 planName,
-                error: conciseError(error instanceof Error ? error : String(error)),
+                error,
+                message: `Work Record failed for ${planName}. ${error} Retry with ${formatWorkRecordRetryCommand(planRef)}.`,
             };
         }
-        return { ...result, message: formatWorkRecordResult(result) };
     }
 
     return {
-        automatic: (planName, stage = "completion") =>
-            record(planName, () => ({
-                kind: "automatic",
-                planName,
-                stage,
-                effectiveAutomatic: workflowExecutionPreferences.read(checkout).publication.autoGenerateRecords,
-            })),
-        retry: (planName) => record(planName, () => ({ kind: "retry", planName })),
-        backfill: (reviewed) => record(reviewed.planName, () => ({ kind: "backfill", reviewed })),
+        automatic: (planRef) => record(planRef, undefined, true),
+        retry: (planRef) => record(planRef),
+        async previewBackfill() {
+            const opened = store();
+            if (!opened) return [];
+            const { plans, workRecords } = opened;
+            const [active, archived, saved] = await Promise.all([
+                plans.list(),
+                plans.list(true),
+                workRecords.list(true),
+            ]);
+            const recordedSources = new Set(saved.flatMap((entry) => entry.planIds));
+            const candidates = [...active, ...archived].filter(({ id }) => !recordedSources.has(id));
+            const sources = await Promise.all(candidates.map(({ id }) => plans.get(id)));
+            return sources.filter(completionMode);
+        },
+        backfill: (reviewed) => record(reviewed.id, reviewed),
     };
 }

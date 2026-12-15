@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
-import type { Entry } from "@runwield/plan-store";
+import type { WorkRecord } from "@runwield/plan-store";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
 import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "../plans/local-store.ts";
@@ -9,21 +9,20 @@ import type { WorkRecordCommandOptions } from "./maintenance.ts";
 
 export type { WorkRecordCommandOptions } from "./maintenance.ts";
 
-function printRecords(records: Entry[]): void {
+function printRecords(records: WorkRecord[]): void {
     if (!records.length) {
         console.log("[RunWield] No Work Records found.");
         return;
     }
     console.log("[RunWield] Work Records:");
     for (const record of records.toSorted((left, right) => left.name.localeCompare(right.name))) {
-        console.log(`  ${record.name} (${record.id})`);
+        const archived = record.archived ? " [archived]" : "";
+        const superseded = record.supersededBy ? ` [superseded by ${record.supersededBy}]` : "";
+        console.log(`  ${record.name} (${record.id})${archived}${superseded}`);
     }
 }
 
-export async function runWorkRecordsCommand(
-    argv: string[],
-    options: Partial<WorkRecordCommandOptions> = {},
-): Promise<void> {
+export async function runWorkRecordsCommand(argv: string[], options: WorkRecordCommandOptions = {}): Promise<void> {
     const subcommand = argv[0] && !argv[0].startsWith("-") ? argv[0] : "list";
     const rest = argv[0] === subcommand ? argv.slice(1) : argv;
     const helpArgs = subcommand === "retry" && rest[0] === "--" ? [] : rest;
@@ -65,22 +64,28 @@ export async function runWorkRecordsCommand(
             const store = await inspectLocalPlanStore();
             if (!store) return printRecords([]);
             const { workRecords } = store;
-            printRecords(subcommand === "search" ? await workRecords.search(query) : await workRecords.list());
+            const all = Boolean(parsed.all);
+            printRecords(subcommand === "search" ? await workRecords.search(query, all) : await workRecords.list(all));
+            return;
+        }
+        case "archive":
+        case "restore": {
+            const parsed = parseStoreArgs(rest);
+            if (parsed._.length !== 1) throw new Error(`Usage: wld wr ${subcommand} <record-id-or-name>`);
+            const store = await inspectLocalPlanStore();
+            if (!store) throw new Error("No Work Records found.");
+            const record = await store.workRecords[subcommand](String(parsed._[0]));
+            console.log(
+                `[RunWield] ${subcommand === "archive" ? "Archived" : "Restored"} ${record.name} (${record.id}).`,
+            );
             return;
         }
         case "prune":
         case "retry":
         case "backfill":
-        case "supersede":
-        case "index": {
-            const [{ runWorkRecordMaintenanceCommand }, { SYSTEM_WORK_RECORD_MNEMOTECA_PORT }] = await Promise.all([
-                import("./maintenance.ts"),
-                import("@runwield/plans/work-record-mnemoteca"),
-            ]);
-            return runWorkRecordMaintenanceCommand(argv, {
-                ...options,
-                mnemotecaPort: options.mnemotecaPort ?? SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-            });
+        case "supersede": {
+            const { runWorkRecordMaintenanceCommand } = await import("./maintenance.ts");
+            return runWorkRecordMaintenanceCommand(argv, options);
         }
         default:
             throw new Error(`Unknown Work Records command: ${subcommand}. Try wld wr --help.`);

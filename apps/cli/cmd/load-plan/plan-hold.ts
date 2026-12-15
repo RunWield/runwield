@@ -17,7 +17,6 @@ import { listCommitsTouchingPathsSince } from "@runwield/project-runtime/git-sna
 import { runRecoveryTransition as runPlanRecoveryEffects } from "@runwield/plans/checkout-transitions";
 import { resolveWorkRecordSupersessionProposalsWithUi } from "../../../tui/work-record-supersession.ts";
 import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { getWorktreeStatus, inspectExecutionWorktreeMergeRisk } from "@runwield/project-runtime/retained-worktree-git";
 import { formatCommitHeadsUp } from "@runwield/session-runtime/plan-execution";
 import { buildPlanSummary } from "@runwield/workflow/plan-summary";
@@ -273,7 +272,6 @@ export async function markPlanUserVerified({
             projectRoot,
             successorRecordId: workRecordResult.recordId,
             proposals: workRecordResult.supersessionProposals,
-            mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
             uiAPI,
         });
     }

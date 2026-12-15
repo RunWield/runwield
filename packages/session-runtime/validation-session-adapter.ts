@@ -1,7 +1,6 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
@@ -248,7 +247,6 @@ async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string
 
 /** External services and reviewer input available to a live validation turn. */
 export interface ValidationSessionOptions {
-    workRecordMnemotecaPort?: WorkRecordMnemotecaPort;
     semanticReviewPort?: SemanticReviewPort;
     reviewerInput?: ReviewerInput;
 }
@@ -259,7 +257,6 @@ export function createValidationSessionPort(
     {
         semanticReviewPort,
         reviewerInput,
-        workRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
     }: ValidationSessionOptions = {},
 ): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
@@ -393,14 +390,15 @@ export function createValidationSessionPort(
                 forceRebuild: true,
             });
         },
-        runPostVerificationHandoffs: async ({ planName, planContent, projectRoot, pendingPublication }) => {
+        runPostVerificationHandoffs: async ({ planName, planId, planContent, projectRoot, pendingPublication, recordOnly }) => {
             await runFeaturePostVerificationHandoffs({
                 hostedSession,
                 planName,
                 planContent,
                 projectRoot,
-                mnemotecaPort: workRecordMnemotecaPort,
                 pendingPublication,
+                recordOnly,
+                planId,
             });
         },
     };

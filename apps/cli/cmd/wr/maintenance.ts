@@ -1,371 +1,167 @@
-/** Maintain the existing Work Record index, retention, and recording workflow. */
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { checkoutWorkRecords, type WorkRecordBackfillPreview } from "@runwield/plans/checkout-work-records";
-import { workRecordIndex } from "@runwield/plans/work-record-index";
-import { withLocalProjectAction, readLocalHomeStore } from "@runwield/plans/local-plan-owner";
-import { projectRetention } from "@runwield/plans/retention";
-import { WorkRecordReadError } from "@runwield/plans/work-record-files";
-import { openNativeWorkRecordRecording } from "@runwield/session-runtime/host/work-records";
-import type { WorkRecordResult } from "@runwield/workflow/work-record-recording";
-import { parseArgs } from "../../args.ts";
+import { stdin } from "node:process";
+import { getCustomSetting } from "@runwield/pi-ai/settings";
 import { getCwd } from "@runwield/resources/home";
+import type { PlanStore, WorkRecordProposal } from "@runwield/plan-store";
 import {
-    confirmWorkRecordSupersessionProposal,
-    listWorkRecordSupersessionProposals,
-    rejectWorkRecordSupersessionProposal,
-} from "@runwield/plans/work-record-supersession";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { printCommandHelp } from "../help/index.ts";
-import {
+    openNativeWorkRecordRecording,
     resolveWorkRecordSupersessionProposals,
     type WorkRecordSupersessionDecision,
 } from "@runwield/session-runtime/host/work-records";
-import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
+import type { WorkRecordResult } from "@runwield/workflow/work-record-recording";
+import type { UiAPI } from "../../../tui/api.ts";
+import { inspectLocalPlanStore, parseStoreArgs, readAnswer } from "../plans/local-store.ts";
 
 export interface WorkRecordCommandOptions {
-    uiAPI?: Pick<import("../../../tui/api.ts").UiAPI, "appendSystemMessage" | "promptSelect">;
-    mnemotecaPort: WorkRecordMnemotecaPort;
+    uiAPI?: Pick<UiAPI, "appendSystemMessage" | "promptSelect">;
+}
+
+interface WorkRecordSettings {
+    retentionDays?: number;
 }
 
 async function chooseSupersessionDecision(
-    proposal: WorkRecordSupersessionCandidate,
-    options: WorkRecordCommandOptions,
+    { recordId, reason }: WorkRecordProposal,
+    { uiAPI }: WorkRecordCommandOptions,
 ): Promise<WorkRecordSupersessionDecision | null> {
-    const promptText = `Supersede ${proposal.recordId}? Reason: ${proposal.reason}`;
-    if (options.uiAPI) {
-        const answer = await options.uiAPI.promptSelect(promptText, [
-            { value: "confirm", label: "Confirm supersession" },
-            { value: "reject", label: "Reject proposal" },
-            { value: "later", label: "Decide later" },
-        ]);
-        return ["confirm", "reject", "later"].includes(String(answer))
-            ? (answer as WorkRecordSupersessionDecision)
-            : null;
-    }
-    const answer = prompt(`${promptText}\nType confirm, reject, or later:`)?.trim().toLowerCase();
+    const question = `Supersede ${recordId}? ${reason}`;
+    const choices = [
+        { value: "confirm", label: "Confirm supersession" },
+        { value: "reject", label: "Reject proposal" },
+        { value: "later", label: "Decide later" },
+    ];
+    const answer = uiAPI
+        ? await uiAPI.promptSelect(question, choices)
+        : stdin.isTTY
+          ? await readAnswer(`${question} Type confirm, reject, or later:`)
+          : undefined;
     return answer === "confirm" || answer === "reject" || answer === "later" ? answer : null;
 }
 
-async function resolveCommandProposals(
-    successorRecordId: string,
-    proposals: WorkRecordSupersessionCandidate[],
+async function reviewProposals(
+    store: PlanStore,
+    successorId: string,
+    proposals: WorkRecordProposal[],
     options: WorkRecordCommandOptions,
-): Promise<void> {
-    await resolveWorkRecordSupersessionProposals({
+) {
+    return resolveWorkRecordSupersessionProposals({
         projectRoot: getCwd(),
-        successorRecordId,
+        successorRecordId: successorId,
+        store,
         proposals,
-        mnemotecaPort: options.mnemotecaPort,
         choose: (proposal) => chooseSupersessionDecision(proposal, options),
         notify: (message) => console.log(`[RunWield] ${message}`),
     });
 }
 
-function promptForBackfillConfirmation(message: string): boolean {
-    const answer = prompt(`${message}\nType BACKFILL to continue:`) || "";
-    return answer.trim() === "BACKFILL";
-}
-
-function rejectUnknownFlags(parsed: ReturnType<typeof parseArgs>, allowedFlags: string[] = []): void {
-    const allowed = new Set(["_", "help", "h", ...allowedFlags]);
-    for (const key of Object.keys(parsed)) {
-        if (!allowed.has(key)) throw new Error(`Unsupported flag: --${key}`);
+async function report(result: WorkRecordResult, store: PlanStore | undefined, options: WorkRecordCommandOptions) {
+    console.log(`[RunWield] ${result.message}`);
+    if (store && (result.status === "generated" || result.status === "linked") && result.supersessionProposals.length) {
+        await reviewProposals(store, result.recordId, result.supersessionProposals, options);
     }
 }
 
-function formatRebuildResult(result: Awaited<ReturnType<typeof workRecordIndex.rebuild>>): string {
-    const lines = [
-        `[RunWield] Rebuilt Work Record index: ${result.collection}`,
-        `  canonical records: ${result.total}`,
-        `  indexed: ${result.added}`,
-        `  failed: ${result.failed}`,
-    ];
-    for (const failure of result.failures || []) {
-        lines.push(`  WARNING: ${failure.recordId} (${failure.path}): ${failure.error}`);
+async function supersede(rest: string[], options: WorkRecordCommandOptions) {
+    const parsed = parseStoreArgs(rest, { string: ["confirm", "reject"] });
+    const [ref, extra] = parsed._;
+    const decisions = rest.filter((arg) => /^(--confirm|--reject)(=|$)/.test(arg));
+    const predecessor = parsed.confirm ?? parsed.reject;
+    if (extra !== undefined || decisions.length > 1 || (decisions.length && (!ref || !predecessor))) {
+        throw new Error(
+            "Usage: wld wr supersede [<successor-id> [--confirm <predecessor-id> | --reject <predecessor-id>]]",
+        );
     }
-    return lines.join("\n");
-}
-
-function formatWorkRecordBackfillPreview(result: WorkRecordBackfillPreview) {
-    const linkable = result.eligible.filter((source) => source.disposition.kind === "link_existing").length;
-    const generatable = result.eligible.length - linkable;
-    const lines = [
-        "[RunWield] Work Record backfill preview:",
-        `  eligible: ${result.eligible.length}`,
-        `  link existing: ${linkable}`,
-        `  generate new: ${generatable}`,
-        `  skipped: ${result.skipped.length}`,
-    ];
-    if (result.eligible.length) {
-        lines.push("", "Eligible sources:");
-        for (const source of result.eligible) {
-            const action =
-                source.disposition.kind === "link_existing" ? `link ${source.disposition.recordPath}` : "generate";
-            lines.push(
-                `  - ${source.planName} (${source.sourceKind}, ${source.completionMode}, ${source.scope}) -> ${action}`,
-            );
-            lines.push(`    path: ${source.planPath}`);
-        }
+    const store = await inspectLocalPlanStore();
+    if (!store) {
+        console.log("[RunWield] No pending Work Record supersession proposals.");
+        return;
     }
-    const skipCounts = result.skipped.reduce((acc, source) => {
-        const key = source.reason;
-        acc.set(key, (acc.get(key) || 0) + 1);
-        return acc;
-    }, new Map<string, number>());
-    if (skipCounts.size) {
-        lines.push("", "Skipped sources:");
-        for (const [reason, count] of skipCounts) lines.push(`  - ${reason}: ${count}`);
+    const { workRecords } = store;
+    const successorId = ref === undefined ? undefined : String(ref).toLowerCase();
+    if (successorId && predecessor) {
+        const decision = parsed.confirm ? "confirm" : "reject";
+        const recordId = String(predecessor).toLowerCase();
+        await workRecords.decide(successorId, recordId, decision);
+        console.log(
+            `[RunWield] ${decision === "confirm" ? "Confirmed" : "Rejected"} Work Record supersession: ${recordId} -> ${successorId}.`,
+        );
+        return;
     }
-    return lines.join("\n");
-}
-
-function formatWorkRecordBackfillOutcomes(outcomes: readonly WorkRecordResult[]) {
-    if (!outcomes.length) return "[RunWield] No Work Records generated or linked.";
-    const lines = ["[RunWield] Work Record backfill results:"];
-    for (const outcome of outcomes) {
-        if (outcome.status === "generated" || outcome.status === "linked") {
-            lines.push(
-                `  ${outcome.status === "linked" ? "Linked" : "Generated"} ${outcome.planName}: ${outcome.path}`,
-            );
-            if (outcome.supersessionProposals?.length) {
-                lines.push("    Pending supersession proposals:");
-                for (const candidate of outcome.supersessionProposals) {
-                    lines.push(`      - ${candidate.recordId}: ${candidate.reason}`);
-                }
-                lines.push(`    Run wld wr supersede ${outcome.recordId}.`);
-            }
-            if (outcome.indexWarning) lines.push(`    WARNING: ${outcome.indexWarning}`);
-        } else {
-            lines.push(
-                `  Failed ${outcome.planName}: ${outcome.status === "failed" ? outcome.error : outcome.message}`,
-            );
-        }
+    const pending = await workRecords.pendingProposals(successorId);
+    if (!pending.length) {
+        console.log("[RunWield] No pending Work Record supersession proposals.");
+        return;
     }
-    const failed = outcomes.filter((outcome) => outcome.status !== "generated" && outcome.status !== "linked").length;
-    lines.push(`[RunWield] ${outcomes.length - failed}/${outcomes.length} source(s) succeeded; ${failed} failed.`);
-    return lines.join("\n");
+    if (successorId) return reviewProposals(store, successorId, pending, options);
+    console.log("[RunWield] Pending Work Record supersession proposals:");
+    for (const { recordId, successorId, reason } of pending) console.log(`  ${recordId} -> ${successorId} (${reason})`);
 }
 
-function noWorkRecords(): void {
-    console.log("[RunWield] No Work Records found. Use wld wr import <path> to import existing records.");
-}
-
-export async function runWorkRecordMaintenanceCommand(
-    argv: string[],
-    options: WorkRecordCommandOptions,
-): Promise<void> {
-    const execute = () => runWorkRecordsCommandInOwner(argv, options);
-    if (argv[0] === "backfill") return await execute();
-    if (["index", "rebuild", "retry", "supersede"].includes(argv[0]))
-        return await withLocalProjectAction(getCwd(), execute);
-    return await readLocalHomeStore(getCwd(), execute, noWorkRecords);
-}
-async function runWorkRecordsCommandInOwner(argv: string[], options: WorkRecordCommandOptions): Promise<void> {
-    const mnemotecaPort = options.mnemotecaPort;
-    const [subcommand, ...rest] = argv;
-
-    if (subcommand === "prune") {
-        const flags = parseArgs(rest, { boolean: ["dry-run", "yes"] });
-        rejectUnknownFlags(flags, ["yes", "dry-run"]);
-        if (flags._.length) throw new Error("Usage: wld wr prune [--dry-run] [--yes]");
-        let approved = await projectRetention.pending(getCwd(), "records");
-        if (approved)
-            console.log(`[RunWield] Interrupted prune has ${approved.length} approved Work Record(s) remaining.`);
-        else {
-            const { due, policy } = await projectRetention.previewRecords(getCwd());
-            console.log(
-                `[RunWield] Work Record retention keeps the newest ${policy.keepLast} and records within ${policy.retentionDays} days. Due: ${due.length}`,
-            );
-            for (const record of due) console.log(`  ${record.recordId}  ${record.title}`);
-            approved = due.map(({ token, recordId }) => ({ token, label: recordId }));
-        }
-        if (flags["dry-run"] || !approved.length) return;
-        if (
-            !flags.yes &&
-            !/^(yes|y)$/i.test(prompt("Delete these Work Records? Type yes to continue:")?.trim() || "")
-        ) {
+async function prune(rest: string[]) {
+    const parsed = parseStoreArgs(rest, { boolean: ["dry-run", "yes"], string: ["retention-days"] });
+    if (parsed._.length || parsed["retention-days"] === "" || (parsed["dry-run"] && parsed.yes)) {
+        throw new Error("Usage: wld wr prune [--retention-days <days>] [--dry-run | --yes]");
+    }
+    const cwd = getCwd();
+    const project = getCustomSetting("workRecords", "project", cwd) as WorkRecordSettings | undefined;
+    const global = getCustomSetting("workRecords", "global", cwd) as WorkRecordSettings | undefined;
+    const days =
+        parsed["retention-days"] === undefined
+            ? (project?.retentionDays ?? global?.retentionDays ?? 30)
+            : Number(parsed["retention-days"]);
+    if (!Number.isFinite(days) || days < 0) throw new Error("Invalid retention period");
+    const workRecords = (await inspectLocalPlanStore())?.workRecords;
+    const due = workRecords ? await workRecords.previewPrune(days) : [];
+    console.log(`[RunWield] Archived Work Record retention: ${days} day(s). Due: ${due.length}.`);
+    for (const { id, name } of due) console.log(`  ${name} (${id})`);
+    if (!workRecords || parsed["dry-run"] || !due.length) return;
+    if (!parsed.yes) {
+        if (!stdin.isTTY) throw new Error("Confirm pruning archived Work Records with --yes.");
+        const answer = await readAnswer("Permanently delete these archived Work Records? [y/N]");
+        if (answer !== "yes" && answer !== "y") {
             console.log("[RunWield] Work Record prune canceled.");
             return;
         }
-        const { deleted, skipped } = await projectRetention.confirm(getCwd(), "records", approved, mnemotecaPort);
-        console.log(`[RunWield] Pruned ${deleted.length} Work Record(s). Skipped ${skipped.length}.`);
-        return;
     }
+    const removed = await workRecords.prune(days, { expected: due });
+    console.log(`[RunWield] Pruned ${removed.length} archived Work Record(s).`);
+}
+
+export async function runWorkRecordMaintenanceCommand(
+    [subcommand, ...rest]: string[],
+    options: WorkRecordCommandOptions,
+): Promise<void> {
+    if (subcommand === "supersede") return supersede(rest, options);
+    if (subcommand === "prune") return prune(rest);
 
     if (subcommand === "retry") {
         const delimited = rest[0] === "--";
-        const [planName, extra] = delimited ? rest.slice(1) : rest;
-        if (!planName || extra !== undefined || (!delimited && planName.startsWith("-")))
-            throw new Error("Usage: wld wr retry [--] <plan-name>");
-        const result = await openNativeWorkRecordRecording(getCwd(), mnemotecaPort).retry(planName);
-        console.log(result.message);
-        if ((result.status === "generated" || result.status === "linked") && result.supersessionProposals?.length) {
-            await resolveCommandProposals(result.recordId, result.supersessionProposals, options);
-        }
+        const [ref, extra] = delimited ? rest.slice(1) : rest;
+        if (!ref || extra !== undefined || (!delimited && ref.startsWith("-")))
+            throw new Error("Usage: wld wr retry [--] <plan-name-or-id>");
+        const store = await inspectLocalPlanStore();
+        const recording = openNativeWorkRecordRecording(getCwd(), { store });
+        return report(await recording.retry(ref), store, options);
+    }
+
+    const parsed = parseStoreArgs(rest, { boolean: ["yes", "dry-run"] });
+    if (parsed._.length || (parsed.yes && parsed["dry-run"]))
+        throw new Error("Usage: wld wr backfill [--dry-run | --yes]");
+    const store = await inspectLocalPlanStore();
+    if (!store) {
+        console.log("[RunWield] No saved Project for this folder.");
         return;
     }
-
-    if (subcommand === "backfill") {
-        const parsed = parseArgs(rest, {
-            boolean: ["help", "yes", "dry-run"],
-            alias: { h: "help", y: "yes" },
-        });
-        if (parsed.help) {
-            printCommandHelp("wr");
-            return;
-        }
-        rejectUnknownFlags(parsed, ["yes", "y", "dry-run"]);
-        if (parsed.yes && parsed["dry-run"]) throw new Error("Cannot combine --yes with --dry-run.");
-        let backfillFinished = false;
-        try {
-            const checkout = getCwd();
-            const preview = await checkoutWorkRecords.previewBackfill(checkout);
-            console.log(formatWorkRecordBackfillPreview(preview));
-            if (parsed["dry-run"]) {
-                console.log("[RunWield] Dry run only; no Work Records or Plan backlinks were written.");
-                return;
-            }
-            if (!preview.eligible.length) return;
-            const confirmed =
-                parsed.yes ||
-                promptForBackfillConfirmation(
-                    `[RunWield] Backfill will process ${preview.eligible.length} eligible source(s).`,
-                );
-            if (!confirmed) {
-                console.log("[RunWield] Backfill canceled; no Work Records or Plan backlinks were written.");
-                return;
-            }
-            const recordConfirmedSources = async () => {
-                const recording = openNativeWorkRecordRecording(checkout, mnemotecaPort);
-                const outcomes: WorkRecordResult[] = [];
-                for (const reviewed of preview.eligible) outcomes.push(await recording.backfill(reviewed));
-                backfillFinished = true;
-                console.log(formatWorkRecordBackfillOutcomes(outcomes));
-                for (const outcome of outcomes) {
-                    if (
-                        (outcome.status === "generated" || outcome.status === "linked") &&
-                        outcome.recordId &&
-                        outcome.supersessionProposals?.length
-                    ) {
-                        await resolveCommandProposals(outcome.recordId, outcome.supersessionProposals, options);
-                    }
-                }
-            };
-            if (checkoutPlanAccess.capture()) await recordConfirmedSources();
-            else await withLocalProjectAction(checkout, recordConfirmedSources);
-            return;
-        } catch (error) {
-            if (!(error instanceof WorkRecordReadError)) throw error;
-            console.log(
-                `[RunWield] Backfill stopped at ${error.filePath}. ${error.reason} ${
-                    backfillFinished ? "Saved records were kept." : "No files were changed."
-                } Fix this record, then run wld wr backfill again.`,
-            );
+    const recording = openNativeWorkRecordRecording(getCwd(), { store });
+    const plans = await recording.previewBackfill();
+    console.log(`[RunWield] Work Record backfill: ${plans.length} eligible Plan(s).`);
+    for (const { id, name, state } of plans) console.log(`  ${name} (${id}, ${state.status})`);
+    if (!plans.length || parsed["dry-run"]) return;
+    if (!parsed.yes) {
+        if (!stdin.isTTY) throw new Error("Confirm Work Record backfill with --yes.");
+        if ((await readAnswer("Generate Work Records for these Plans? Type BACKFILL to continue:")) !== "backfill") {
+            console.log("[RunWield] Work Record backfill canceled.");
             return;
         }
     }
-
-    if (subcommand === "supersede") {
-        const parsed = parseArgs(rest, {
-            boolean: ["help"],
-            string: ["confirm", "reject"],
-            alias: { h: "help" },
-        });
-        if (parsed.help) {
-            printCommandHelp("wr");
-            return;
-        }
-        rejectUnknownFlags(parsed, ["confirm", "reject"]);
-        const confirmCount = rest.filter((arg) => arg === "--confirm" || arg.startsWith("--confirm=")).length;
-        const rejectCount = rest.filter((arg) => arg === "--reject" || arg.startsWith("--reject=")).length;
-        if (confirmCount > 1 || rejectCount > 1) {
-            throw new Error("--confirm and --reject each accept exactly one predecessorRecordId.");
-        }
-        if (parsed.confirm && parsed.reject) throw new Error("Cannot combine --confirm with --reject.");
-        if (parsed._.length > 1) {
-            throw new Error(
-                "Usage: wld wr supersede [successorRecordId] [--confirm predecessorRecordId | --reject predecessorRecordId]",
-            );
-        }
-        const proposals = await listWorkRecordSupersessionProposals(getCwd());
-        const successorRecordId = parsed._.length === 1 ? String(parsed._[0]) : "";
-        if (!successorRecordId) {
-            if (parsed.confirm || parsed.reject) {
-                throw new Error("A successorRecordId is required with --confirm or --reject.");
-            }
-            if (!proposals.length) {
-                console.log("[RunWield] No pending Work Record supersession proposals.");
-                return;
-            }
-            console.log("[RunWield] Pending Work Record supersession proposals:");
-            for (const proposal of proposals) {
-                console.log(
-                    `  ${proposal.successorRecordId} may supersede ${proposal.predecessorRecordId}: ${proposal.reason}`,
-                );
-            }
-            return;
-        }
-        const candidates = proposals.filter(
-            (proposal) => proposal.successorRecordId.toLowerCase() === successorRecordId.toLowerCase(),
-        );
-        if (parsed.confirm || parsed.reject) {
-            const predecessorRecordId = String(parsed.confirm || parsed.reject);
-            const proposal = candidates.find(
-                (item) => item.predecessorRecordId.toLowerCase() === predecessorRecordId.toLowerCase(),
-            );
-            if (!proposal) {
-                throw new Error(
-                    `Supersession proposal is not pending: ${predecessorRecordId} -> ${successorRecordId}.`,
-                );
-            }
-            const decision = parsed.confirm ? "confirm" : "reject";
-            const canonicalSuccessorRecordId = proposal.successorRecordId;
-            const canonicalPredecessorRecordId = proposal.predecessorRecordId;
-            const result =
-                decision === "confirm"
-                    ? await confirmWorkRecordSupersessionProposal(getCwd(), {
-                          successorRecordId: canonicalSuccessorRecordId,
-                          predecessorRecordId: canonicalPredecessorRecordId,
-                          mnemotecaPort,
-                      })
-                    : await rejectWorkRecordSupersessionProposal(getCwd(), {
-                          successorRecordId: canonicalSuccessorRecordId,
-                          predecessorRecordId: canonicalPredecessorRecordId,
-                          mnemotecaPort,
-                      });
-            console.log(
-                `[RunWield] ${
-                    decision === "confirm" ? "Confirmed" : "Rejected"
-                } Work Record supersession proposal: ${canonicalPredecessorRecordId} -> ${canonicalSuccessorRecordId}.`,
-            );
-            if (result.indexWarning) console.log(`[RunWield] Warning: ${result.indexWarning}`);
-            return;
-        }
-        if (!candidates.length) {
-            console.log(`[RunWield] No pending supersession proposals for ${successorRecordId}.`);
-            return;
-        }
-        await resolveCommandProposals(
-            candidates[0].successorRecordId,
-            candidates.map((proposal) => ({ recordId: proposal.predecessorRecordId, reason: proposal.reason })),
-            options,
-        );
-        return;
-    }
-
-    if (subcommand === "index") {
-        const action = rest[0] || "";
-        if (action !== "rebuild") throw new Error("Usage: wld wr index rebuild");
-        const parsed = parseArgs(rest.slice(1), { boolean: ["help"], alias: { h: "help" } });
-        if (parsed.help) {
-            printCommandHelp("wr");
-            return;
-        }
-        rejectUnknownFlags(parsed);
-        if (parsed._.length) throw new Error("Usage: wld wr index rebuild");
-        console.log(formatRebuildResult(await workRecordIndex.rebuild(getCwd(), { mnemotecaPort })));
-        return;
-    }
-
-    throw new Error(`Unknown Work Records command: ${subcommand}. Try wld wr --help.`);
+    for (const plan of plans) await report(await recording.backfill(plan), store, options);
 }
