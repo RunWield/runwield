@@ -107,16 +107,17 @@ flowchart TB
     AgentFactory <--> ModelAPI
 ```
 
-The session runtime is the application boundary for interactive conversations. Plan persistence and lifecycle form a
-second core boundary used by Session workflows and Workspace. Workflow binds a Plan attempt, accepts structured reports, and uses recorded evidence to decide the next action. Project Runtime prepares checkout storage and uses Workflow's saved publication format during inspection and migration. [Workflow interface](../packages/workflow/index.ts) · [Validation execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/workflow-validation.md#validation-execution) · [Publication ownership](adr/015-proof-bearing-publication-state-machine.md)
+The Session runtime manages conversations. [Projects](../packages/projects/index.ts) resolves the checkout
+marker, Git URI and saved Project folder. Sessions, Plans and Work Records use that folder. The
+[registry](../packages/projects/registry.ts) associates each Plan ID with a worktree and Session IDs.
 
-Project Runtime supplies the Git subprocess port for branch reachability, tree snapshots and
-diffs. Workflow uses that evidence in validation and publication. [Git port](../packages/project-runtime/git-port.ts)
+The [Plan Store](../packages/plan-store/index.ts) exposes Plans and Work Records through one adapter.
+The [lifecycle](../packages/plan-lifecycle/index.ts) decides whether a transition is valid.
+[Plan Server](../packages/plan-server/index.ts) adds encrypted sharing. Local work can proceed offline.
 
-Plans owns managed execution recovery evidence and checks the host's transition journals against the pinned Project
-and Plan. Project Runtime inspects the worktree registry and Git attachment. The SSH host authenticates requests
-and dispatches observations through the same native Plans entry used by local recreation.
-[Managed execution recovery evidence](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/managed-execution-recovery-evidence.md)
+[Workflow](../packages/workflow/index.ts) binds an execution attempt to a Plan and its writer. Validation and
+publication compare the [Git candidate](../packages/projects/review-git.ts) with the reviewed work.
+The [store requirements](prd/project-and-plan-store-requirements.md) cover moves and recovery.
 
 Workflow owns worktree setup and checks its saved settings, Plan, and Git evidence before execution can retry.
 Session Runtime presents optional command confirmation and status and registers setup with the Session's Stop action.
@@ -131,10 +132,10 @@ Session Runtime presents optional command confirmation and status and registers 
 | Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                          | `packages/session-runtime/host.ts`                                                                                                                                                                                                                                                                                     |
 | Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots    | `packages/session-runtime/native-session.ts`                                                                                                                                                                                                                                                                           |
 | Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                                                                                                                                                                            |
-| Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `@runwield/plans/store`, `@runwield/plans/project-lifecycle`, `@runwield/plans/plan-server`                                                                                                                                                                                                                            |
-| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata                 | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/project-runtime/worktrees.ts`                                                                                                                                                                      |
-| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                       | `packages/agents/registry.ts`, `packages/plans/collaboration/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                                                                                                          |
-| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, runtime installation and helper checks | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
+| Plan domain | Plan and Work Record storage, lifecycle, and optional sharing | `@runwield/plan-store`, `@runwield/plan-lifecycle`, `@runwield/plan-server` |
+| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata                 | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/projects/git.ts`                                                                                                                                                                      |
+| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                       | `packages/agents/registry.ts`, `packages/pi-ai/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                                                                                                          |
+| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, runtime installation and helper checks | `packages/projects/review-git.ts`, `packages/projects/registry.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
 rendering are outside this boundary. They may call core services, subscribe to core events, or implement interaction
@@ -1180,8 +1181,8 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Validation and repair                     | `packages/session-runtime/interactive-validation.ts`                                            |
 | Plan lifecycle                            | `packages/plans/lifecycle.ts`                                                                   |
 | Plan persistence                          | `@runwield/plans/store`, `@runwield/plans/format`                                               |
-| Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`          |
-| Settings and models                       | `packages/plans/collaboration/settings.ts`, `src/shared/models/`                                |
+| Worktree operations and registry          | `packages/projects/git.ts`, `packages/projects/registry.ts`          |
+| Settings and models                       | `packages/pi-ai/settings.ts`, `src/shared/models/`                                |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions            |
 | TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                                       |
 | ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`     |

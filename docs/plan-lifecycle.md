@@ -1,8 +1,10 @@
 # Plan Lifecycle
 
-Plan status is the durable state machine for saved Plans. Workflow code records facts as Plan Events, and the Plan
-Lifecycle decides the next status and metadata updates. The [Plan store](../packages/plans/README.md) owns their
-persistence through `@runwield/plans/store`; lifecycle policy is not a second persistence interface.
+The [Plan lifecycle](../packages/plan-lifecycle/index.ts) decides which changes are valid.
+The [Plan Store](../packages/plan-store/index.ts) saves the resulting state alongside the Markdown.
+Use the [Project and Plan Store requirements](prd/project-and-plan-store-requirements.md) for current identity,
+approval, locking and archive behavior. References below to controller revisions and checkout copies describe
+the earlier storage model.
 
 The [Core completion requirement](prd/runwield-core-prd.md#execution-validation-and-recovery) distinguishes workflow
 conclusions from implementation statuses: delivery ends only after confirmed publication or deliberate user abandonment.

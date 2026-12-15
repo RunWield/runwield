@@ -186,13 +186,11 @@ under the repository's PRD policy. No implementing Plan exists yet.
 
 - Owner discussion: clarified Session movement rather than shell `cd`; requested harness-detected worktree and Epic
   context; approved same-Project scope and the four protected phases, including Plan and code review.
-- [Current Git prompt context](../../packages/project-runtime/git-probe.ts): `readGitPromptState` and `formatGitPromptState` report branch and
-  clean/dirty state, not Plan/Epic ownership.
+- [Project checkout resolution](../../packages/projects/index.ts) maps the active directory to a Project.
+  The [worktree registry](../../packages/projects/registry.ts) relates worktrees to Plan IDs.
 - [Existing Agent switching](../../packages/session-runtime/active-agent.ts): `switchActiveAgent` can rebuild for another
   cwd and rebind the Session. This is internal support, not proof of a complete Agent-facing movement capability.
-- [Epic child discovery](../../packages/plans/target-plan-read.ts): `readTargetBranchPlansByParent` can read the
-  committed target branch instead of uncommitted files in a separate Epic worktree. The reported incident was not
-  reproduced; the code supports the failure path.
+- [Epic child discovery](../../packages/plan-store/index.ts) uses the saved parent ID across worktrees.
 - [Core Plan store requirements](runwield-core-prd.md#plan-authoring-and-external-adoption) require one live Plan copy shared by all Sessions and worktrees.
   They do not select the code checkout that Planner should inspect.
 

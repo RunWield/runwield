@@ -149,11 +149,9 @@ Review acceptance and execution capture have different comparisons. Review toler
 reserved execution input retains exact bytes. Neither comparison permits instructions, links or execution policy to
 change without the corresponding review/readiness evidence.
 
-The [module contract](../../packages/plans/README.md) documents supported operations, opaque strict-action versus fresh-read
-contexts, the pre-admission runtime migration bridge, and explicit private/test membership. The mechanical CI boundary
-includes Workspace and forbids production fixture imports. Exact qualification exceptions preserve crash/corruption
-coverage without making private storage APIs available to consumers. Public-interface concurrency and stale-input tests
-remain required; consolidating files alone does not establish the behavior.
+The [current store requirements](../prd/project-and-plan-store-requirements.md) supersede the checkout
+admission and migration rules in this decision. The [Plan Store](../../packages/plan-store/index.ts)
+owns local Plan and Work Record operations. The public interface has concurrency and stale-input tests.
 
 ## Decision and Rationale
 
