@@ -7,6 +7,7 @@ import type {
     WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import type { Project } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
 import type {
     WorkflowEventJournalReader,
@@ -285,6 +286,7 @@ export class HostedSession implements HostedInteractionSession {
     #eventSink: HostedSessionOptions["eventSink"];
     readonly #eventObservers = new Set<(event: HostedRuntimeEventObservation) => void>();
     declare readonly planReviewConversations: PlanReviewConversationOwner;
+    #openDraft?: { project: Project; writer: PlanningPlanWriter["writer"] };
     readonly #planningWriter = new AsyncLocalStorage<PlanningPlanWriter>();
     #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
@@ -519,9 +521,29 @@ export class HostedSession implements HostedInteractionSession {
         return this.#planningWriter.run(writer, operation);
     }
 
+    async keepDraftOpen(project: Project, lease: PlanningPlanWriter) {
+        await this.leaveDraft();
+        this.assertActive();
+        this.#openDraft = { project, writer: lease.writer };
+        lease.retain();
+    }
+
+    async leaveDraft() {
+        const draft = this.#openDraft;
+        if (!draft) return;
+        this.#openDraft = undefined;
+        await openPlanStore(draft.project)
+            .plans.unlock(draft.writer)
+            .catch((error: Error) => {
+                if (error.message !== "Plan lock lost") throw error;
+            });
+    }
+
     getPlanningWriter(projectId: string, planId: string) {
         const current = this.#planningWriter.getStore();
         if (current?.projectId === projectId && current.writer.id === planId) return current.writer;
+        const draft = this.#openDraft;
+        if (draft?.project.id === projectId && draft.writer.id === planId) return draft.writer;
     }
 
     #assertManagedWritableCapability(capability: ManagedOperationCapability | null) {
@@ -1496,7 +1518,7 @@ export class HostedSession implements HostedInteractionSession {
         } finally {
             this.mcpRequestServers = [];
             this.managed = null;
-            await this.releasePlanWriter(workflow);
+            await Promise.all([this.releasePlanWriter(workflow), this.leaveDraft()]);
         }
     }
 }

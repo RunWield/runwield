@@ -238,16 +238,20 @@ export async function withReviewWriter<T>(
     plan: Pick<Plan, "id" | "name">,
     owner: string,
     confirm: (planName: string, currentOwner: string) => Promise<boolean>,
-    operation: (writer: PlanWriter) => Promise<T>,
+    operation: (writer: PlanWriter, retain: () => void) => Promise<T>,
 ) {
     const writer = await plans.lock(plan.id, owner, (currentOwner) => confirm(plan.name, currentOwner));
+    let retained = false;
     try {
-        return await operation(writer);
+        return await operation(writer, () => {
+            retained = true;
+        });
     } finally {
         // A confirmed takeover may already have replaced this writer.
-        await plans.unlock(writer).catch((error: Error) => {
-            if (error.message !== "Plan lock lost") throw error;
-        });
+        if (!retained)
+            await plans.unlock(writer).catch((error: Error) => {
+                if (error.message !== "Plan lock lost") throw error;
+            });
     }
 }
 

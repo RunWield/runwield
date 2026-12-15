@@ -1,5 +1,6 @@
 import { isComplete } from "@runwield/plan-lifecycle";
 import {
+    canResetPlanExecution,
     openPlanStore,
     PlanInUse,
     planRevision,
@@ -13,6 +14,7 @@ import {
     checkPlanResume,
     executePlanAction,
     loadPlanActionEvidence,
+    preparePlanWorktreeReset,
     type PlanActionEvidence,
     type PlanActionRequest,
 } from "@runwield/workflow/plan-actions";
@@ -23,10 +25,16 @@ type Plans = PlanStore["plans"];
 
 type LifecycleAction = Pick<
     PlanActionRequest,
-    "action" | "holdReason" | "acceptResumeWarnings" | "userVerificationNote" | "closedWithoutVerificationReason"
+    | "action"
+    | "holdReason"
+    | "acceptResumeWarnings"
+    | "userVerificationNote"
+    | "closedWithoutVerificationReason"
+    | "confirmedWorktreeRevision"
 >;
 
 interface PlanWorkflows {
+    leaveDraft?(): Promise<void>;
     review(plan: Plan, intent: "review" | "resume"): Promise<void>;
     execute(plan: Plan, evidence: PlanActionEvidence): Promise<void>;
     validate(plan: Plan): Promise<void>;
@@ -124,8 +132,11 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
         if (!plan.parentId) options.push({ value: "archive", label: "Archive Plan" });
         return options;
     }
-    if (plan.state.execution?.mode === "worktree")
+    if (plan.state.execution?.mode === "worktree") {
         options.push({ value: "inspect", label: "Inspect execution worktree" });
+        if (canResetPlanExecution(plan))
+            options.push({ value: "reset_worktree", label: "Reset execution worktree to baseline" });
+    }
 
     if (plan.type === "epic" && status === "ready_for_decomposition")
         options.push({ value: "slicer", label: "Split Epic into child Plans" });
@@ -212,6 +223,7 @@ export async function runSavedPlanMenu(
         plan = await plans.get(child);
     }
 
+    if (action !== "view" && action !== "inspect") await workflows.leaveDraft?.();
     switch (action) {
         case "view": {
             const current = await plans.get(plan.id);
@@ -264,6 +276,22 @@ export async function runSavedPlanMenu(
                 { value: "confirm", label: "Reset to draft" },
             ]);
             if (confirmed === "confirm") await runLifecycleAction(project, plan, ui, { action: "reset_to_draft" });
+            return;
+        }
+        case "reset_worktree": {
+            const { cwd, revision } = await preparePlanWorktreeReset(project, plan);
+            const confirmed = await ui.promptSelect(
+                `Reset ${plan.name}'s execution worktree to its saved baseline? This discards later commits and changes, including untracked files, in ${cwd}.`,
+                [
+                    { value: "cancel", label: "Keep worktree changes" },
+                    { value: "confirm", label: "Reset execution worktree" },
+                ],
+            );
+            if (confirmed === "confirm")
+                await runLifecycleAction(project, plan, ui, {
+                    action: "reset_worktree",
+                    confirmedWorktreeRevision: revision,
+                });
             return;
         }
         case "review":

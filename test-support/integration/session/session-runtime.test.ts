@@ -1170,6 +1170,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             equal((await runtime.reviewSavedPlan(sessionId, epic.id)).kind, "saved");
             equal(runtime.getSessionSnapshot(sessionId)?.workflowContext?.planId, epic.id);
             setModelResponseFactories([
+                () => fauxAssistantMessage(fauxText("Should I update this draft?")),
                 async () => {
                     providerCalls++;
                     await rejects(plans.lock(plan.id, "Concurrent Session"), PlanInUse);
@@ -1214,7 +1215,12 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             equal(providerCalls, 0);
             await plans.checkWriter(other);
             confirmTakeover = true;
-            await resume();
+            equal((await resume()).keepPlanAgentActive, true);
+            await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
+            const next = await runtime.promptUserTurn(sessionId, {
+                initialRequest: "Update the draft and request review.",
+            });
+            equal(next.ok, true);
             equal(takeoverPrompts, 2);
             equal(providerCalls, 2);
             equal(reviewCalls, 1);

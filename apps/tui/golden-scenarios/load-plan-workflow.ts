@@ -342,7 +342,7 @@ export const loadPlanInterruptedRecoveryScenario = {
             const childOptions = recoveryOptionValues(result, 1);
             assert(childOptions.has("children"), `Expected active child choice; got ${[...childOptions].join(", ")}`);
             const planRecoveryOptions = recoveryOptionValues(result, 3);
-            for (const expected of ["inspect", "execute", "review", "verify", "hold", "close"]) {
+            for (const expected of ["inspect", "reset_worktree", "execute", "review", "verify", "hold", "close"]) {
                 assert(
                     planRecoveryOptions.has(expected),
                     `Expected interrupted child Plan Recovery option ${expected}; got ${[...planRecoveryOptions].join(
@@ -372,24 +372,27 @@ export const loadPlanWorktreeInspectResetScenario = {
     ],
     script: [
         {
-            id: "engineer-completes-recover-reset-after-recreate",
+            id: "engineer-writes-implementation-after-baseline-reset",
             agent: "engineer",
             phase: "engineer",
             planName: "recover-reset",
             ordinal: 1,
-            requiredTools: ["bash", "task_completed"],
+            requiredTools: ["bash"],
             toolCalls: [
-                { name: "bash", arguments: { command: "printf after-reset > recover-reset.txt" } },
-                { name: "task_completed", arguments: { message: "- Completed after recovery reset." } },
+                {
+                    name: "bash",
+                    arguments: { command: "test ! -e before-reset.txt && printf after-reset > recover-reset.txt" },
+                },
             ],
         },
         {
-            id: "engineer-closes-recover-reset-after-recreate",
+            id: "engineer-completes-after-baseline-reset",
             agent: "engineer",
             phase: "engineer",
             planName: "recover-reset",
             ordinal: 2,
-            text: "Recovery reset completed.",
+            requiredTools: ["task_completed"],
+            toolCalls: [{ name: "task_completed", arguments: { message: "- Completed after recovery reset." } }],
         },
         {
             id: "reviewer-approves-recover-reset-after-recreate",
@@ -413,14 +416,41 @@ export const loadPlanWorktreeInspectResetScenario = {
     ],
     scriptedInteractions: [
         { type: "select", promptIncludes: "Work on recover-reset", value: "inspect" },
+        { type: "select", promptIncludes: "Work on recover-reset", value: "reset_worktree" },
+        { type: "select", promptIncludes: "Reset recover-reset's execution worktree", value: "cancel" },
+        { type: "select", promptIncludes: "Work on recover-reset", value: "inspect" },
+        { type: "select", promptIncludes: "Work on recover-reset", value: "reset_worktree" },
+        { type: "select", promptIncludes: "Reset recover-reset's execution worktree", value: "confirm" },
         { type: "select", promptIncludes: "Work on recover-reset", value: "execute" },
     ],
     actions: [
-        { type: "seedActiveWorktree", planName: "recover-reset" },
+        {
+            type: "seedActiveWorktree",
+            planName: "recover-reset",
+            files: [{ path: "before-reset.txt", text: "old attempt" }],
+        },
+        { type: "captureProjectState", planNames: ["recover-reset"], key: "beforeWorktreeReset" },
         { type: "type", text: "/load-plan recover-reset" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForScreen", text: "No implementation changes.", timeoutMs: 15000 },
+        { type: "waitForScriptedInteractions", remaining: 6, timeoutMs: 15000 },
+        { type: "waitForScreen", text: "before-reset.txt", timeoutMs: 15000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
+        { type: "type", text: "/load-plan recover-reset" },
+        { type: "enter" },
+        { type: "enter" },
+        { type: "waitForScriptedInteractions", remaining: 4, timeoutMs: 15000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
+        { type: "captureProjectState", planNames: ["recover-reset"], key: "afterCanceledWorktreeReset" },
+        { type: "type", text: "/load-plan recover-reset" },
+        { type: "enter" },
+        { type: "enter" },
+        { type: "waitForScriptedInteractions", remaining: 3, timeoutMs: 15000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
+        { type: "type", text: "/load-plan recover-reset" },
+        { type: "enter" },
+        { type: "enter" },
+        { type: "waitForScreen", text: "The execution worktree is back at its saved baseline.", timeoutMs: 15000 },
         { type: "waitForIdle", timeoutMs: 15000 },
         { type: "type", text: "/load-plan recover-reset" },
         { type: "enter" },
@@ -439,8 +469,16 @@ export const loadPlanWorktreeInspectResetScenario = {
     assertions: [
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "project:worktree-seeded:recover-reset");
-            assertScreenIncludes(result, "No implementation changes.");
+            assertScreenIncludes(result, "The execution worktree is back at its saved baseline.");
+            assertEventIncludes(result, "runtime:tool:result:bash:ok");
             assertEventIncludes(result, "runtime:tool:start:task_completed");
+            const before = (result.state.beforeWorktreeReset as CapturedProjectState).plans?.[0]?.controllerState
+                ?.executionId;
+            const canceled = (result.state.afterCanceledWorktreeReset as CapturedProjectState).plans?.[0]
+                ?.controllerState?.executionId;
+            assert(before);
+            assertEquals(canceled, before);
+            assert(projectState(result).plans?.[0]?.controllerState?.executionId !== before);
             assert(
                 planStatus(result, "recover-reset") === "verified",
                 `Expected recovery reset to re-run and validate the Plan; got ${planStatus(result, "recover-reset")}`,

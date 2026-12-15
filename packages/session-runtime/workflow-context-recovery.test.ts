@@ -55,7 +55,7 @@ test("passive Session status shows the saved outcome while the publishing remote
     }
 });
 
-test("a Session recognizes a registered worktree through a directory alias and rejects another checkout", async () =>
+test("a Session recognizes a registered worktree through a directory alias and rejects another checkout", () =>
     withProcessGlobalTestLock(async () => {
         const home = getHomeDir();
         const alias = join(await mkdtemp(join(tmpdir(), "session-alias-")), "home");

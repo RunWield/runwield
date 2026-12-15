@@ -1,6 +1,9 @@
 import { openPlanStore, PlanInUse, planRevision, type PlanStatus } from "@runwield/plan-store";
 import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
 import { captureWorkflowOutcome } from "./outcome-observations.ts";
+import { resetPlanWorktree } from "./worktree-reset.ts";
+
+export { preparePlanWorktreeReset } from "./worktree-reset.ts";
 
 export type PlanWorktreeExpectation =
     { kind: "none" } | { kind: "attempt"; id: string; planId: string; branch: string };
@@ -26,6 +29,7 @@ export type PlanActionName =
     | "put_on_hold"
     | "resume_from_hold"
     | "reset_to_draft"
+    | "reset_worktree"
     | "return_to_planning";
 
 export type PlanActionRequest = {
@@ -39,6 +43,7 @@ export type PlanActionRequest = {
     acceptResumeWarnings?: boolean;
     userVerificationNote?: string;
     closedWithoutVerificationReason?: string;
+    confirmedWorktreeRevision?: string;
 };
 
 export type PlanActionResult =
@@ -53,6 +58,8 @@ export function validatePlanActionRequest(request: PlanActionRequest): string | 
         return "Plan action requires current Plan evidence.";
     }
     if (!request.expectedWorktree) return "Plan action requires explicit worktree evidence.";
+    if (request.action === "reset_worktree" && !request.confirmedWorktreeRevision)
+        return "Confirm the current execution worktree before resetting it.";
     if (request.action === "move_status" && !request.targetStatus) return "Manual status move requires targetStatus.";
     if (request.action === "user_verify" && !request.userVerificationNote?.trim()) {
         return "A User Verification note is required.";
@@ -218,6 +225,10 @@ export async function executePlanAction(
                         return advance({ type: "reset_to_draft" });
                     case "return_to_planning":
                         return advance({ type: "return_to_planning" });
+                    case "reset_worktree":
+                        return plans.resetExecution(writer, evidence.revision, (plan) =>
+                            resetPlanWorktree(project, plan, request.confirmedWorktreeRevision!),
+                        );
                     case "move_status":
                         return advance({ type: "manual_move", status: request.targetStatus as PlanStatus });
                     default:
@@ -244,7 +255,10 @@ export async function executePlanAction(
             }
             return {
                 kind: "success",
-                message: `Plan is now ${plan.state.status}.`,
+                message:
+                    request.action === "reset_worktree"
+                        ? "The execution worktree is back at its saved baseline. Resume execution to start again."
+                        : `Plan is now ${plan.state.status}.`,
                 evidence: {
                     ...evidence,
                     revision: planRevision(plan),

@@ -112,7 +112,7 @@ export async function reviewLoadedPlanDirectly({
     if (intent === "resume") {
         if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
         try {
-            const outcome = await withReviewWriter(plans, plan, owner, confirm, async (writer) => {
+            const outcome = await withReviewWriter(plans, plan, owner, confirm, async (writer, retain) => {
                 const draft = await plans.checkWriter(writer);
                 if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
                 return await session.runPlanningAgent({
@@ -121,10 +121,10 @@ export async function reviewLoadedPlanDirectly({
                     triageMeta: planTriage(draft),
                     initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
                     intent: "resume",
-                    planningWriter: { projectId: project.id, writer },
+                    planningWriter: { projectId: project.id, writer, retain },
                 });
             });
-            if (outcome.outcome === "no_call") return {keepPlanAgentActive:true};
+            if (outcome.outcome === "no_call") return { keepPlanAgentActive: true };
             return await finishPlanning(outcome, plans, session, uiAPI, deferExecution);
         } catch (error) {
             if (!(error instanceof PlanInUse)) throw error;

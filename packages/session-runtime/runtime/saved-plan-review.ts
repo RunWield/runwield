@@ -89,6 +89,7 @@ export async function reopenSavedPlanReview(
             return response.outcome === "selected" ? String(response.value) : null;
         },
     };
+    await session.leaveDraft();
     const outcome = await reviewLoadedPlanDirectly({
         projectRoot,
         plan: saved,

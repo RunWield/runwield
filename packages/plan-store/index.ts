@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
     approvalHash,
+    canResetExecution,
     initialState,
     transition,
     type PlanEvent,
@@ -76,6 +77,10 @@ function reviewDigest(body: string) {
 
 export function planRevision(plan: Plan): string {
     return reviewDigest(canonicalJson(JSON.stringify(plan)));
+}
+
+export function canResetPlanExecution(plan: Plan): boolean {
+    return plan.type === "change" && canResetExecution(plan.state);
 }
 
 export type OpenStorage = (project: Project) => StorageAdapter;
@@ -238,7 +243,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (
             state.status === "draft" ||
             state.status === "user_verified" ||
-            state.status === "closed_without_verification"
+            state.status === "closed_without_verification" ||
+            event.type === "reset_execution"
         )
             delete next.validationCheckpoint;
         return next;
@@ -363,6 +369,22 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             apply(plan, await startEvent(plan, expectedRevision, execution)),
         );
     }
+    function resetExecution(
+        writer: PlanWriter,
+        expectedRevision: string,
+        restoreCheckout: (plan: Plan) => Promise<void>,
+    ) {
+        return mutate(writer.id, writer, async (plan) => {
+            checkRevision(plan, expectedRevision);
+            if (!canResetPlanExecution(plan)) throw new Error("This Plan cannot reset its execution worktree.");
+            if (approvalHash(plan.body) !== plan.state.approvedHash)
+                throw new Error("Confirm the changed Plan before resetting execution.");
+            const next = transitionPlan(plan, { type: "reset_execution", executionId: randomUUID() });
+            await restoreCheckout(plan);
+            await storage.save(next, plan);
+            return next;
+        });
+    }
     function saveValidationCheckpoint(writer: PlanWriter, checkpoint: string | undefined, expectedRevision: string) {
         return mutate(writer.id, writer, async (plan) => {
             checkRevision(plan, expectedRevision);
@@ -435,6 +457,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         saveValidationCheckpoint,
         checkStart,
         start,
+        resetExecution,
         advance,
         ...management(project, storage, find, readPlan, assertWriter, availableName),
     };
@@ -453,6 +476,6 @@ export interface ImportPlan extends NewPlan {
 }
 export type ProgressEvent = Exclude<
     PlanEvent,
-    { type: "start" | "approve" | "accept_deviation" | "decline_deviation" }
+    { type: "start" | "reset_execution" | "approve" | "accept_deviation" | "decline_deviation" }
 >;
 export type PlanStore = ReturnType<typeof openPlanStore>;

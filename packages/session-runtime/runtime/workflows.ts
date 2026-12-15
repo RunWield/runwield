@@ -724,8 +724,8 @@ ${outcome.feedback || ""}`,
                         sessionManager: isRuntimeRootSessionManager(manager) ? manager : undefined,
                     });
                 const { planningWriter } = options;
+                const project = planningWriter && projects.inspect(options.cwd ?? session.cwd);
                 if (planningWriter) {
-                    const project = projects.inspect(options.cwd ?? session.cwd);
                     if (!project || project.id !== planningWriter.projectId)
                         throw new Error("The planning Session belongs to a different Project.");
                     await openPlanStore(project).plans.checkWriter(planningWriter.writer);
@@ -733,7 +733,10 @@ ${outcome.feedback || ""}`,
                 const result = planningWriter
                     ? await session.withPlanningWriter(planningWriter, runTurn)
                     : await runTurn();
-                return session.planReviewConversations.canceled ? { outcome: "canceled" as const } : result;
+                if (session.planReviewConversations.canceled) return { outcome: "canceled" as const };
+                if (planningWriter && project && ["no_call", "feedback", "conversation"].includes(result.outcome))
+                    await session.keepDraftOpen(project, planningWriter);
+                return result;
             } catch (error) {
                 if (session.planReviewConversations.canceled) return { outcome: "canceled" as const };
                 throw error;

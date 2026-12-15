@@ -35,6 +35,7 @@ export type RuntimeTriageInput = RuntimeTriageFields | TriageMeta;
 export type PlanningRequestIntent = "plan" | "review" | "resume";
 
 export interface PlanningPlanWriter {
+    retain(): void;
     projectId: string;
     writer: PlanWriter;
 }

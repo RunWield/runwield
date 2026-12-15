@@ -76,6 +76,7 @@ export interface HeldWorktree {
 export type PlanEvent =
     | { type: "manual_move"; status: PlanStatus }
     | { type: "reset_to_draft" }
+    | { type: "reset_execution"; executionId: string }
     | { type: "return_to_planning" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
@@ -197,6 +198,16 @@ function publicationComplete(publication: PlanPublication): boolean {
     return publication.status === "published" || publication.status === "in_place";
 }
 
+export function canResetExecution(state: PlanState): boolean {
+    return Boolean(
+        state.execution?.mode === "worktree" &&
+        state.executionId &&
+        state.approvedHash &&
+        ["in_progress", "failed", "implemented", "reviewed"].includes(state.status) &&
+        !publicationComplete(state.publication),
+    );
+}
+
 export function transition(state: PlanState, event: PlanEvent): PlanState {
     switch (event.type) {
         case "approve":
@@ -239,6 +250,25 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "reset_to_draft":
             if (state.status !== "on_hold") throw new Error("Only a held Plan can be reset to draft.");
             return { ...initialState(), deviations: state.deviations };
+        case "reset_execution": {
+            const { execution, approvedHash, deviations } = state;
+            if (
+                execution?.mode !== "worktree" ||
+                !canResetExecution(state) ||
+                !event.executionId ||
+                event.executionId === state.executionId
+            )
+                throw new Error("This Plan cannot reset its execution worktree.");
+            const { implementationCommit: _implementationCommit, ...baseline } = execution;
+            return {
+                ...initialState(),
+                status: "in_progress",
+                execution: baseline,
+                executionId: event.executionId,
+                approvedHash,
+                deviations,
+            };
+        }
         case "return_to_planning": {
             if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
                 throw new Error("Only a ready Plan can return to planning.");

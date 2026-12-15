@@ -9,7 +9,7 @@ import type { ACTION_META, ResumeCheck, WorkspacePlanMetadata, WorkspacePlanSumm
 
 export interface PlanLifecycleActionIntent
     extends
-        Pick<PlanActionRequest, "planId" | "action">,
+        Pick<PlanActionRequest, "planId">,
         Partial<
             Pick<
                 PlanActionRequest,
@@ -21,6 +21,7 @@ export interface PlanLifecycleActionIntent
                 | "expectedRevision"
             >
         > {
+    action: keyof typeof ACTION_META;
     fromStatus?: string;
 }
 

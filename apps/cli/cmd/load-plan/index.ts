@@ -60,6 +60,7 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
         };
 
         await runSavedPlanMenu(project, ref, ui, {
+            leaveDraft: () => runtime.leaveDraft(id),
             review: async (plan, intent) => {
                 let selectedId = id;
                 if (intent === "resume" && options.replaceRuntimeSession) {

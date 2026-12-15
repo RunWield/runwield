@@ -99,6 +99,7 @@ const switchMetadata = new WeakMap<HostedSession, AgentSwitchMetadata>();
 const handlerMetadata = new WeakMap<AgentHandler, AgentHandlerMetadata>();
 
 async function releaseActiveWorkflowAfterUserSwitch(hostedSession: HostedSession, agentName: string) {
+    await hostedSession.leaveDraft?.();
     const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
     if (!workflow) return;
     const planName = typeof workflow.planName === "string" && workflow.planName ? workflow.planName : "quick-fix";

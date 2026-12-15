@@ -441,9 +441,10 @@ export function createPlanWrittenTool({
                     });
                 };
                 const retained = hostedSession.getPlanningWriter?.(project.id, selected.id);
-                return retained
-                    ? await review(retained)
-                    : await withReviewWriter(plans, selected, writerOwner, confirm, review);
+                if (!retained) return await withReviewWriter(plans, selected, writerOwner, confirm, review);
+                const result = await review(retained);
+                if (result.terminate) await hostedSession.leaveDraft?.();
+                return result;
             } catch (error) {
                 if (error instanceof PlanInUse)
                     return textResult(error.message, { planName: selected.name, outcome: "canceled" });

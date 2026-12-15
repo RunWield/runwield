@@ -1,15 +1,16 @@
-import { equal, deepEqual, ok } from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { equal, deepEqual, notEqual, ok, rejects } from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { projects, projectGit, openRegistry, planWorkspace } from "@runwield/projects";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import {
     executePlanAction,
     loadPlanActionEvidence,
     planActionEvidenceMismatch,
+    preparePlanWorktreeReset,
     type PlanActionEvidence,
 } from "./plan-actions.ts";
 
@@ -21,6 +22,93 @@ function expected(evidence: PlanActionEvidence) {
         expectedWorktree: evidence.worktree,
     };
 }
+
+test("a confirmed reset restores the recorded execution baseline and retires only the selected attempt", async () => {
+    const root = await mkdtemp(join(tmpdir(), "workflow-reset-"));
+    const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    try {
+        git(root, "init", "-b", "main");
+        git(root, "config", "user.name", "Fixture");
+        git(root, "config", "user.email", "fixture@example.test");
+        await writeFile(join(root, "tracked.txt"), "baseline\n");
+        await writeFile(join(root, "retired.txt"), "baseline file that will be restored\n");
+        await writeFile(join(root, ".gitignore"), "retired.txt\nignored.txt\n");
+        git(root, "add", "--force", "tracked.txt", "retired.txt", ".gitignore");
+        git(root, "commit", "-m", "Base");
+        const base = git(root, "rev-parse", "HEAD");
+        const baselineTree = git(root, "rev-parse", "HEAD^{tree}");
+        const project = await projects.open(root);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "reset", body: "Reset this Plan" });
+        const other = await plans.write({ name: "other", body: "Keep this work" });
+        const target = await projectGit.prepareWorktree(project, plan.id, "main");
+        const neighbor = await projectGit.prepareWorktree(project, other.id, "main");
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const writer = await plans.lock(plan.id, "Implementation");
+        await plans.start(writer, undefined, { mode: "worktree", baseBranch: "main", baseCommit: base, baselineTree });
+        await writeFile(join(target.path, "tracked.txt"), "committed work\n");
+        git(target.path, "rm", "retired.txt");
+        git(target.path, "commit", "-am", "Implementation");
+        const implemented = await plans.advance(writer, {
+            type: "implement",
+            commit: git(target.path, "rev-parse", "HEAD"),
+        });
+        const checked = await plans.saveValidationCheckpoint(writer, '{"step":"review"}', planRevision(implemented));
+        await plans.unlock(writer);
+        await writeFile(join(root, "tracked.txt"), "unrelated primary edit\n");
+        await writeFile(join(neighbor.path, "untracked.txt"), "other Plan's work\n");
+        await writeFile(join(target.path, "ignored.txt"), "ignored data must survive\n");
+        await writeFile(join(target.path, "untracked.txt"), "untracked work\n");
+        const observed = await loadPlanActionEvidence(root, plan.id);
+        ok(observed.kind === "success");
+        const request = { ...expected(observed.evidence), action: "reset_worktree" as const };
+        equal((await executePlanAction(root, request)).kind, "invalid_action");
+
+        await writeFile(join(target.path, "retired.txt"), "untracked ignored replacement\n");
+        await rejects(preparePlanWorktreeReset(project, checked), /ignored path retired.txt/);
+        equal(await readFile(join(target.path, "retired.txt"), "utf8"), "untracked ignored replacement\n");
+        await rm(join(target.path, "retired.txt"));
+        const stale = await preparePlanWorktreeReset(project, checked);
+        await writeFile(join(target.path, "tracked.txt"), "new staged text\n");
+        git(target.path, "add", "tracked.txt");
+        await writeFile(join(target.path, "tracked.txt"), "committed work\n");
+        equal(
+            (await executePlanAction(root, { ...request, confirmedWorktreeRevision: stale.revision })).kind,
+            "invalid_action",
+        );
+        equal(git(target.path, "show", ":tracked.txt"), "new staged text");
+
+        const confirmed = await preparePlanWorktreeReset(project, checked);
+        git(target.path, "switch", "-c", "outside-plan");
+        equal(
+            (await executePlanAction(root, { ...request, confirmedWorktreeRevision: confirmed.revision })).kind,
+            "refresh_required",
+        );
+        git(target.path, "switch", target.branch);
+        const fresh = await preparePlanWorktreeReset(project, checked);
+        const reset = await executePlanAction(root, { ...request, confirmedWorktreeRevision: fresh.revision });
+        ok(reset.kind === "success", reset.message);
+        equal(git(target.path, "rev-parse", "HEAD"), base);
+        equal(git(target.path, "status", "--porcelain=v1"), "");
+        equal(git(root, "rev-parse", "HEAD"), base);
+        equal(await readFile(join(root, "tracked.txt"), "utf8"), "unrelated primary edit\n");
+        equal(await readFile(join(neighbor.path, "untracked.txt"), "utf8"), "other Plan's work\n");
+        equal(await readFile(join(target.path, "ignored.txt"), "utf8"), "ignored data must survive\n");
+        const saved = await plans.get(plan.id);
+        notEqual(saved.state.executionId, checked.state.executionId);
+        equal(saved.state.status, "in_progress");
+        equal(saved.state.approvedHash, checked.state.approvedHash);
+        deepEqual(saved.state.execution, { mode: "worktree", baseBranch: "main", baseCommit: base, baselineTree });
+        equal(saved.validationCheckpoint, undefined);
+        equal(
+            (await executePlanAction(root, { ...request, confirmedWorktreeRevision: fresh.revision })).kind,
+            "refresh_required",
+        );
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
 test("holding, resuming and attesting to a Plan preserves decisions and refuses stale requests", async () => {
     const root = await mkdtemp(join(tmpdir(), "workflow-"));
     const project = await projects.open(root);
