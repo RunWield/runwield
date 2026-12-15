@@ -4,22 +4,15 @@ status: accepted
 
 # Plan Lifecycle Transitions Are Centralized
 
-## Local home-store activation
-
-Ordinary local and manual-SSH Plan and Work Record access now uses the executing account's personal Project store
-under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project catalog authority is separate from
-revision-checked workflow selection. Explicit import preserves original execution ownership until publication is proven
-or the user deliberately abandons the attempt; it never starts a replacement attempt or weakens publication evidence.
-Session bundle authority and managed-remote personal ownership retain their existing contracts.
+[ADR-019](019-home-project-state-and-launch-mode-ownership.md) defines Project identity, personal storage
+and ownership across hosts.
 
 ## Product constraints
 
-[Core execution and recovery](../prd/runwield-core-prd.md#execution-validation-and-recovery)
-owns the completion contract: delivery concludes only with confirmed publication
-or deliberate user abandonment. Internal inconsistencies, failed attempts,
-locks, settings, storage, and synchronization are RunWield's responsibility to
-repair automatically. These constraints guide the architecture; they do not
-certify that every existing failure path already conforms.
+[Core execution and recovery](../prd/runwield-core-prd.md#execution-validation-and-recovery) requires
+confirmed delivery for automatic verification, or verification in place for a Project without Git.
+A user can also verify the work personally. RunWield must keep a failed attempt recoverable and preserve
+the distinction between passing checks and successful publication.
 
 ## Decision
 
@@ -36,19 +29,9 @@ repository facts before proceeding; never guess success, blindly replay
 uncertain Git operations, or claim a rollback that did not occur. A failed
 transition remains an intermediate workflow condition.
 
-Metadata transitions compare front matter identity and preserve the latest
-user-written body. Writers that replace the body still compare the whole file to
-prevent overwriting concurrent edits. A compensating transition may restore only
-its owned front matter onto the latest body. Details live in the
-[Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption).
-
-Explicitly admitted canonical packages use those same event and review rules, with definition and controller metadata
-committed together beside the documents. Immutable input and complex-controller references preserve the evidence used
-by an action. Package metadata compensation never restores document bytes. The package owner takes catalog and sorted
-Plan-ID native locks before repository/attempt locks, with nested writes reusing ownership. A package-wide attempt
-binding prevents two linked clones from creating competing unfinished executions; the recorded repository registry
-continues to own physical Git facts. Neither a path nor a matching name admits package authority. This bounded internal
-path does not change ordinary public selection or the publication decision in ADR-016.
+The lifecycle decides whether an event can change a Plan. The Plan Store saves the result separately
+from the Markdown body. Recording progress cannot replace a user's edits. Replacing the body requires
+checking the text the writer saw. See [approval and editing](../plan-lifecycle.md#approval-and-editing).
 
 Diagnostics must inspect malformed stores without first requiring the invariants
 they diagnose. Retain per-item facts and corruption details; a migration must

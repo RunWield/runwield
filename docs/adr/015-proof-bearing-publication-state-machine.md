@@ -4,14 +4,8 @@ status: accepted
 
 # Publication Is a Proof-Bearing State Machine
 
-## Local home-store activation
-
-Ordinary local and manual-SSH Plan and Work Record access now uses the executing account's personal Project store
-under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project catalog authority is separate from
-revision-checked workflow selection. Explicit import preserves original execution ownership until publication is proven
-or the user deliberately abandons the attempt; it never starts a replacement attempt or weakens publication evidence.
-An SSH-launched process uses the same phase machine in its execution checkout. It freezes the repository's copy and recording policy, verifies Git against the retained candidate and target, and settles the result in the mounted personal store. The cleanup receipt binds the Project, repository, Plan and execution attempt so reconnect can recognize a completed push. [Mounted store decision](017-remote-ssh-local-personal-authority.md#plan-store-access-from-ssh)
-Session bundle authority retains its existing contract.
+[ADR-019](019-home-project-state-and-launch-mode-ownership.md) defines Project identity, personal storage
+and ownership across hosts.
 
 ## Runtime inspection during local metadata publication
 
@@ -26,80 +20,39 @@ rollback deleted it. Preserving data that hooks write inside disposable checkout
 
 Plan validation and Git publication are different facts.
 
-The [Core completion contract](../prd/runwield-core-prd.md#execution-validation-and-recovery) requires confirmed
-publication or deliberate user abandonment as the only delivery conclusions. A failed publication phase remains
-recoverable work. RunWield reconciles proof and repairs internal storage, locks, settings, and synchronization
-automatically; exposing an error and a repair command is not completion. Evidence requirements still forbid fabricated
-success, blind replay, or loss of user work.
+The [Core completion contract](../prd/runwield-core-prd.md#execution-validation-and-recovery)
+requires evidence before RunWield reports successful publication. A failed publication remains
+recoverable. Manual verification can complete a Plan while leaving its publication status unchanged.
 
-- Public Plan status separates finished implementation (`implemented`), passed review (`reviewed`), and confirmed
-  delivery (`verified`). CI success stays in controller `validationPhase`; it does not add a public status.
-- For legacy repository Plans, the sealed execution Plan remains `reviewed`. After merging its candidate into the publication target, RunWield
-  finalizes the owned Plan as `verified` and any prepared Work Record as approved in a target metadata commit. Remote
-  publication assembles that commit privately, then pushes and proves it before reporting delivery.
-- The matching worktree registry entry owns intermediate publication progress in one `publication` record.
-  Workflow owns the saved schema and evidence checks in its private publication format, and owns all phase transitions
-  in its state machine. Project Runtime uses the format to validate the record when inspecting or migrating storage.
-  The format uses Plans' private storage format for Plan ID, frozen publication reference, and copy policy validation.
+- A saved Plan remains reviewed while publication is pending. Workflow checks the execution checkout
+  and the selected target before updating the personal Plan and any prepared Work Record.
 - Git commits and refs supply proof. A status string, error, Session memory, or transition journal cannot substitute for
   delivery evidence. Candidate `validatedCommit` and the final published commit are distinct identities.
-- Confirmed delivery retains a permanent controller `publicationReceipt` identifying the candidate, published commit,
-  and target branch, plus `verifiedAt`. It survives attempt cleanup and preserves effective completion when a remote
-  publication leaves the user's primary checkout behind. The receipt records established proof; it does not authorize
-  overwriting later user changes or replaying publication.
-- Registry cleanup waits for confirmed publication and recoverable bookkeeping. Work Record indexing has durable retry
-  state and does not revoke successful code delivery. The attempt can be removed after cleanup settles; absence of an
-  attempt alone never proves delivery. There is no separate Plan `published` status. Non-Git completion verifies in
-  place after checks and review.
+- The saved Plan retains the landing branch, commit and delivery result after cleanup. This evidence
+  cannot authorize overwriting later edits or repeating a push.
+- Work Record failure cannot revoke successful delivery. Non-Git Projects verify in place after checks
+  and review. Manual verification records the user's decision independently of Git publication.
 
-Explicitly admitted home packages use the same phase machine with a typed retained-input variant. Their immutable
-manifest names owner, repository, Plan, attempt and reviewed candidate, and retains exact documents, metadata,
-family/Tickets, copy policy and destinations. Persistence and validation precede any reference. Empty payloads need no
-artifacts commit; Plan Markdown and prepared Work Record payloads compose into one artifacts-only commit. A subsequent
-delivery may replace a prior copy only when retained delivery evidence proves the same repository/Plan/path, published
-ancestry and unchanged prior bytes. An unchanged proven payload reuses the validated code boundary without an empty
-commit. Externally edited copies refuse replacement until their exact prior bytes are restored. Package
-publication skips the legacy target lifecycle-metadata commit. Fresh Git proof checks the candidate ancestry and exact
-copy bytes, then an atomic package write settles receipt/status and releases the attempt guard before registry pruning.
-The manifest remains Recorder authority after code cleanup, including after live edits or rename. Missing or foreign
-inputs are recoverable refusals, never permission to substitute repository documents. This bounded contract does not
-activate public package selection/copy settings, remote transport or pruning.
+Only the configured delivery copies belong in Git. The publisher keeps the validated candidate, intended
+target and selected copy contents together for the attempt. It must preserve independent edits to previous
+copies. A material change to the approved work requires another decision. A missing input pauses
+recovery. A Markdown import cannot take its place or prove publication.
 
-For admitted packages, Recorder preparation is a separately retained input to that same publisher. Source and copy
-policy are frozen before the turn; accepted sections and record identity become durable before the final manifest.
-This separation lets ordinary and Attached recording resume without another turn or newer live Plan input. Canonical
-records, native mutation locks and location provenance share explicit personal Project ownership. Each host builds its derived search index from those records. Project-level import does not need a dummy Plan. Basename namespaces and repository fallback would create a second
-authority, so neither participates in admitted retrieval.
-
-Default Work Record copies carry pending preparation confidence. Matching fresh publication proof settles the canonical
-record and its relationships, preserving body bytes and later edits, without another repository commit. Imports retain
-that confidence and do not stand in for proof. Recorder failure leaves the retained source for a post-delivery retry;
-a successful late retry creates canonical memory only. Version-1 manifests without recording policy retain their original
-payload and do not acquire default copies retroactively.
-
-Runtime checkpoints, receipts, and index retry state remain outside Plan Markdown. Legacy target verified status is
-portable in Git; a package's verified state lives in its personal metadata. The controller receipt supports recovery. Reopening for review or starting a new
-execution invalidates prior completion evidence. Legacy `validated_ci` resumes as implemented with semantic review
-ready; `validated_reviewer` becomes reviewed. Legacy `validated` means verified only with delivery evidence; an
-unfinished publication or unmerged Epic integration pass remains reviewed.
+The personal store retains the delivery evidence after checkout cleanup. If recording failed, Recorder can
+retry for that delivery without publishing the code again. Reopening the Plan for new work requires new
+evidence for the new attempt.
 
 An Epic integration gate records reviewed work and its final target. It becomes verified only after that checked work is
 proven on the final target. Explicit done-enough closure uses `closed_without_verification` with its completion mode; it
 does not manufacture publication proof.
-
-Older unstamped Plans can be recognized by exact completed document content already committed on their target; arbitrary
-working-copy status edits do not qualify. Committed archived history without an active attempt is not an instruction to
-restart publication when an old feature branch or pre-squash commit is no longer reachable. Doctor omits such
-non-actionable history rather than calling it broken. This diagnostic rule neither proves publication nor permits
-deleting unmerged commits.
 
 The record advances monotonically through these proven phases:
 
 | Phase                  | Required evidence                                                                              |
 | ---------------------- | ---------------------------------------------------------------------------------------------- |
 | `candidate_sealed`     | Reviewed implementation commit and target head observed at sealing                             |
-| `artifacts_committed`  | Legacy sealed Plan/artifacts, or package exact optional copies and validated code boundary     |
-| `target_integrated`    | Exact target base and assembled commit; legacy finalized metadata or package exact code/copies |
+| `artifacts_committed`  | Validated code and exact optional delivery copies     |
+| `target_integrated`    | Exact target base and assembled commit with the selected code and copies |
 | `target_published`     | Exact local or remote target commit and publication mode                                       |
 | `publication_verified` | A fresh Git read proves the target contains the finalized publication commit                   |
 | `cleanup_complete`     | Execution checkout, branch, and temporary publication clone are settled                        |
@@ -128,13 +81,9 @@ checks and sealing avoid carrying those stale identities forward. This costs ano
 retries retain their completed checks. Integrated and published records are excluded from this reset because a push may
 already have happened; losing ancestry after publication does not authorize replaying work removed from the target.
 
-On restart, RunWield reads the record and current Git facts. It may advance a missing receipt only when Git proves the
-external effect already happened—for example, the saved publication clone contains the candidate and all intended
-finalized Plan/Work Record metadata, or the remote target contains that recorded publication commit. Candidate ancestry
-alone cannot prove legacy metadata finalization or a package's exact frozen copy payload. Otherwise it retries the current phase. It never reruns validation or
-regenerates committed artifacts merely because publication was interrupted. Prepared records are reused for their exact
-attempt/source identity, and interrupted owned metadata writes are reconciled before ordinary dirty-checkout guards.
-Identity checks do not grant ownership over unrelated Plan or Work Record edits.
+On restart, RunWield compares saved publication progress with current Git facts. If a push succeeded
+before confirmation reached RunWield, the target can prove that it contains the intended commit and
+delivery copies. A retry preserves independent edits and reuses completed checks for unchanged work.
 
 Later target commits do not invalidate publication or cleanup. Recovery verifies ancestry against the recorded upstream
 (or the local target in local-only mode), preserving the original publication commit as the receipt. Remote checks use
@@ -172,7 +121,7 @@ primary checkout. It pushes the assembled commit with a lease.
 
 A repository without a remote has no second target authority that a primary checkout can later pull. In that explicit
 local-only mode, RunWield checks the target checkout, preserves unrelated work, merges the candidate locally, and
-commits its finalized lifecycle metadata for legacy Plans. Packages settle personal metadata after local Git proof.
+updates the saved Plan after confirming the local delivery.
 Unrelated unsaved tracked changes block that operation; exact RunWield-owned
 preparation and interrupted finalization writes are reconciled automatically. Non-overlapping untracked files are
 preserved. This is the sole primary-checkout exception; users who need publication while the checkout contains parallel
