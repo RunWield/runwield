@@ -4,7 +4,7 @@ import lockfile from "proper-lockfile";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withMetricsExportFixture } from "../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
 import type { MetricsExportFixture } from "../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
@@ -16,10 +16,7 @@ import {
 } from "@runwield/workflow/metrics-exporters";
 import { setCustomSetting, getCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants } from "../cli/metrics-export/metrics-export-grants.ts";
-import {
-    readMetricsExportStatus,
-    runMetricsExportCycle,
-} from "../cli/metrics-export/metrics-export-scheduler.ts";
+import { readMetricsExportStatus, runMetricsExportCycle } from "../cli/metrics-export/metrics-export-scheduler.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import type { OwnerUsageReport } from "./server/owner-usage.ts";
@@ -438,7 +435,12 @@ for (const surface of ["report", "settings"]) {
             const exporterKey = (await f.get()).exporters[0].exporterKey;
             const consent = getCustomSetting("metricsExport", "global");
             const path = workflowMetrics.projects.journalPath(f.project);
-            const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(f.project));
+            const root = projects.openSync(f.project).root;
+            const hash = await workflowMetrics.projects.hashRoot(root);
+            const label = basename(root)
+                .replace(/[^a-zA-Z0-9_-]/g, "_")
+                .slice(0, 40);
+            const legacy = join(dirname(dirname(path)), label + "-" + hash);
             await rename(dirname(path), legacy);
             const guard = openNativeFileLock(join(legacy, ".journal.guard"));
             assert(guard.tryLockSync(true));

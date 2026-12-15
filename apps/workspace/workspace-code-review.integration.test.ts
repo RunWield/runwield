@@ -186,7 +186,11 @@ test("Workspace Code Review reload reads the execution patch and only that revis
                 }
 
                 await runGit(projectRoot, ["update-ref", "-d", "refs/heads/target"]);
-                await assertRejects(() => service.getLiveCodeReview(reference), Error, "refs/heads/target");
+                await assertRejects(
+                    () => service.getLiveCodeReview(reference),
+                    Error,
+                    "Review target is unavailable: target",
+                );
                 await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
                 const accepted = await approve(currentRevision, "current");
                 assertEquals(accepted.status, 202);

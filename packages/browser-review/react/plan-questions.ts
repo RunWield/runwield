@@ -37,8 +37,7 @@ interface QuestionInput {
     choices?: QuestionChoice[];
 }
 
-function readQuestion(source: string): PlanQuestion | undefined {
-    const input: QuestionInput | null = JSON.parse(source);
+function readQuestion(input: QuestionInput | null): PlanQuestion | undefined {
     if (
         !input ||
         typeof input.id !== "string" ||
@@ -102,11 +101,15 @@ export function parsePlanQuestions(markdown: string): PlanQuestionBlock[] {
             end: ending.index + ending[0].trimEnd().length,
         };
         try {
-            const question = readQuestion(markdown.slice(match.index + header.length, ending.index));
+            const input: QuestionInput | null = JSON.parse(markdown.slice(match.index + header.length, ending.index));
+            const question = readQuestion(input);
             if (!question) {
                 blocks.push({
                     ...range,
-                    error: "The question must specify a valid id, prompt, type, and answer options.",
+                    error:
+                        typeof input?.id !== "string" || !input.id.trim()
+                            ? "Question needs an id."
+                            : "The question must specify a valid id, prompt, type, and answer options.",
                 });
             } else if (ids.has(question.id)) {
                 blocks.push({

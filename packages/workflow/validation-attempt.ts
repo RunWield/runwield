@@ -37,6 +37,7 @@ interface ValidationRepair {
 }
 
 interface PublicationRepair {
+    unresolvedCompletions?: number;
     generation: string;
     evidence: PublicationRepairEvidence;
     commit?: string;

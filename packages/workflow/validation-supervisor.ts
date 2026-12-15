@@ -90,6 +90,10 @@ async function getLocation(source: ValidationSource, ref: ValidationPlanReferenc
     return location;
 }
 
+const publicationRepairLimit = 2;
+const exhaustedRepairs =
+    "Two publication repairs left conflicts unresolved. The staging checkout is preserved for recovery.";
+
 async function candidate(location: Location): Promise<Candidate> {
     if (location.executionMode === "non_git_in_place") return { diff: "" };
     return await captureReviewCandidate(location.executionCwd, {
@@ -855,6 +859,8 @@ async function runSteps(
             case "publication_repair": {
                 const repair = saved.publicationRepair;
                 if (!repair || !saved.tree) return stop("The saved publication repair evidence is missing.");
+                const unresolved = repair.unresolvedCompletions ?? 0;
+                if (unresolved >= publicationRepairLimit) return pause(exhaustedRepairs);
                 const inputs = { ...source(), evidence: repair.evidence, expectedTree: saved.tree, signal };
                 const stage = await inspectPlanPublicationRepair(inputs);
                 const execution = await getExecution();
@@ -923,9 +929,14 @@ async function runSteps(
                 } catch (error) {
                     completed?.completionClaim?.release();
                     if (!(error instanceof PublicationRepairIncomplete)) throw error;
-                    return stop(error.message, "paused", {
-                        publicationRepair: { ...repair, generation: randomUUID() },
-                    });
+                    const unresolvedCompletions = unresolved + 1;
+                    return stop(
+                        unresolvedCompletions >= publicationRepairLimit ? exhaustedRepairs : error.message,
+                        "paused",
+                        {
+                            publicationRepair: { ...repair, unresolvedCompletions, generation: randomUUID() },
+                        },
+                    );
                 }
                 completed?.completionClaim?.settle();
                 await observe({

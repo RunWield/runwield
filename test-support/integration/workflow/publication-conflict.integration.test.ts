@@ -124,6 +124,27 @@ test("a fresh host publishes staged conflict resolutions after accepting the cur
     );
 });
 
+test("two unresolved completions persist across processes without offering a third repair", async (t) => {
+    const { repair, processTurn, store, planId, root, target } = await beforeConflict(t);
+    const first = await processTurn(complete(repair));
+    assert.equal(first.kind, "paused");
+    const second = hostRequest(await processTurn(), "repair");
+    assert.equal(second.cwd, repair.cwd);
+    assert.notEqual(second.repairGeneration, repair.repairGeneration);
+    assert.deepEqual(await processTurn(complete(repair)), first);
+    const exhausted = await processTurn(complete(second));
+    assert.equal(exhausted.kind, "paused");
+    assert.match(exhausted.reason, /Two publication repairs/);
+    assert.deepEqual(await processTurn(complete(second)), exhausted);
+    const resumed = await processTurn();
+    assert.equal(resumed.kind, "paused");
+    assert.match(resumed.reason, /Two publication repairs/);
+    assert.equal(resumed.hostRequest, undefined);
+    assert.equal((await store.plans.get(planId)).state.publication.status, "failed");
+    assert.equal(await git(root, ["rev-parse", "main"]), target);
+    assert.match(await git(repair.cwd, ["ls-files", "-u"]), /implementation.ts/);
+});
+
 test("publication resumes with an already committed conflict resolution after a push rejection", async (t) => {
     const { repair, root, processTurn, bare, target, store, planId } = await beforeConflict(t, true);
     assert.ok(bare);
