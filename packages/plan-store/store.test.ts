@@ -100,12 +100,15 @@ for (const backend of ["filesystem", "memory"]) {
         const writer = await plans.lock(a.id, "editor");
         await expect(plans.attach(a.id, bytes)).rejects.toThrow(PlanInUse);
         const digest = await plans.attach(a.id, bytes, writer);
+        const second = await plans.attach(a.id, new Uint8Array([99]), writer);
         await plans.unlock(writer);
         await plans.rename(a.id, "new");
         await plans.archive(a.id);
         const other = await plans.write({ name: a.id, body: "active" });
         expect((await plans.get(a.id)).name).toBe("new");
         expect(await reopen().plans.attachment(a.id, digest)).toEqual(bytes);
+        expect(await reopen().plans.attachment(a.id, second)).toEqual(new Uint8Array([99]));
+        await expect(plans.attachment(a.id, "0".repeat(64))).rejects.toThrow();
         await expect(plans.attachment(other.id, digest)).rejects.toThrow();
         await expect(plans.attachment(a.id, "../body.md")).rejects.toThrow();
         await plans.restore(a.id);
@@ -158,6 +161,24 @@ for (const backend of ["filesystem", "memory"]) {
             await expect(plans.write({ id: a.id, body: "new" })).rejects.toThrow();
         },
     );
+    test(backend + " cannot clear another client's lock if the owner changed during confirmation", async () => {
+        const { plans, reopen } = await open();
+        const plan = await plans.write({ name: "changes", body: "text" });
+        const first = await plans.lock(plan.id, "app");
+        const other = reopen().plans;
+        await expect(other.lock(plan.id, "editor", async () => false)).rejects.toBeInstanceOf(PlanInUse);
+        await plans.write({ id: plan.id, body: "still mine" }, first);
+        await expect(
+            other.clearLock(plan.id, async (owner) => {
+                expect(owner).toBe("app");
+                await plans.unlock(first);
+                await plans.lock(plan.id, "app");
+                return true;
+            }),
+        ).rejects.toThrow("Plan lock lost");
+        await expect(other.lock(plan.id, "editor")).rejects.toBeInstanceOf(PlanInUse);
+    });
+
     test(backend + " checks delivery and writer ownership across clients before advancing", async () => {
         const { plans, reopen } = await open();
         const a = await plans.write({ name: "A", body: "build" });
@@ -168,7 +189,7 @@ for (const backend of ["filesystem", "memory"]) {
         const other = reopen().plans;
         await expect(other.lock(a.id, "desktop")).rejects.toBeInstanceOf(PlanInUse);
         await expect(other.write({ id: a.id, body: "overwrite" })).rejects.toThrow();
-        const takeover = await other.lock(a.id, "desktop", true);
+        const takeover = await other.lock(a.id, "desktop", async () => true);
         await other.write({ id: a.id, body: "saved by desktop" }, takeover);
         await expect(plans.unlock(first)).rejects.toThrow("Plan lock lost");
         await expect(plans.write({ id: a.id, body: "late" }, first)).rejects.toThrow("Plan lock lost");
@@ -208,6 +229,18 @@ for (const backend of ["filesystem", "memory"]) {
         expect(await plans.prune(0)).toHaveLength(3);
         expect(await plans.list(true)).toEqual([]);
     });
+    test(backend + " pruning leaves active Plans and their prerequisites intact", async () => {
+        const { plans } = await open();
+        const a = await plans.write({ name: "A", body: "text" });
+        const b = await plans.write({ name: "B", body: "text", dependencies: [a.id] });
+        await plans.archive(a.id);
+        expect(await plans.prune(0)).toEqual([]);
+        expect((await plans.get(b.id)).dependencies).toEqual([a.id]);
+        expect((await plans.get(a.id)).archived).toBe(true);
+        await plans.write({ id: b.id, body: b.body, dependencies: [] });
+        expect(await plans.prune(0)).toEqual([a.id]);
+    });
+
     test(backend + " previews indirect dependents and honors both cascade choices", async () => {
         const { plans, reopen } = await open();
         const a = await plans.write({ name: "A", body: "A" });
@@ -339,7 +372,7 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
         await expect(plans.lock(plan.id, "parent process")).rejects.toMatchObject({ owner: "child process" });
         expect((await plans.get(plan.id)).body).toBe("saved by child");
         await plans.write({ id: other.id, body: "independent edit" });
-        const takeover = await plans.lock(plan.id, "parent process", true);
+        const takeover = await plans.lock(plan.id, "parent process", async () => true);
         await plans.write({ id: plan.id, body: "saved after takeover" }, takeover);
         child.stdin.end();
         expect(await child.exited).toBe(0);
@@ -356,7 +389,7 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
     const recovered = openPlanStore(await projects.open(project.root)).plans;
     expect((await recovered.get(plan.id)).body).toBe("saved by child");
     await expect(recovered.lock(plan.id, "recovery")).rejects.toBeInstanceOf(PlanInUse);
-    const writer = await recovered.lock(plan.id, "recovery", true);
+    const writer = await recovered.lock(plan.id, "recovery", async () => true);
     await recovered.write({ id: plan.id, body: "resumed after crash" }, writer);
     await recovered.unlock(writer);
     expect((await plans.get(plan.id)).body).toBe("resumed after crash");

@@ -1,6 +1,4 @@
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import { seedPlanAttemptReference } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import process from "node:process";
@@ -15,7 +13,6 @@ import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 
 import { archivePlan } from "@runwield/plans/testing/checkout-archive";
-import { listFixturePlanHistory } from "../../../../test-support/integration/plans/testing/plan-query-fixture.ts";
 
 import { runPlansCommand } from "./index.ts";
 import { addEntry } from "@runwield/project-runtime/test-fixtures";
@@ -379,27 +376,4 @@ plansTest("Plans list and read preserve unimported sources without live discover
             .catch(() => false),
         false,
     );
-});
-
-plansTest("plans history lists and shows the approved documents and restores their prose", async ({ projectRoot }) => {
-    const { recordPlanEvent } = await import("../../../../test-support/integration/plans/testing/plan-state-fixture.ts");
-    await authorCheckoutPlan(projectRoot, {
-        planName: "proposal",
-        contextMarkdown: "# Approved\n",
-        validationMarkdown: "Check it\n",
-    });
-    assertStringIncludes(
-        (await captureOutput(() => runPlansCommand(["history", "proposal"]))).join("\n"),
-        "No milestones",
-    );
-    await recordPlanEvent({ cwd: projectRoot, planName: "proposal", event: "review_approved", currentStatus: "draft" });
-    const history = await listFixturePlanHistory(projectRoot, "proposal");
-    const version = history.milestones[0].version;
-    assertStringIncludes((await captureOutput(() => runPlansCommand(["history", history.planId]))).join("\n"), version);
-    await checkoutPlanUpdates.saveProse(projectRoot, "proposal", "# Changed\n", history.revision);
-    const shown = (await captureOutput(() => runPlansCommand(["history", "show", "proposal", version]))).join("\n");
-    assertStringIncludes(shown, "validation.md");
-    assertStringIncludes(shown, "# Approved");
-    await captureOutput(() => runPlansCommand(["history", "restore", history.planId, version]));
-    assertEquals((await checkoutPlanDocuments.open(projectRoot).load("proposal"))!.body, "# Approved\n");
 });

@@ -1,18 +1,6 @@
-import { stdin, stdout } from "node:process";
-import { createInterface } from "node:readline";
+import { stdin } from "node:process";
 import { printCommandHelp } from "../help/index.ts";
-import { openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
-
-async function readAnswer(question: string): Promise<string | undefined> {
-    const input = createInterface({ input: stdin });
-    try {
-        stdout.write(`${question} `);
-        for await (const answer of input) return answer.trim().toLowerCase();
-        return undefined;
-    } finally {
-        input.close();
-    }
-}
+import { openLocalPlanStore, readAnswer, parseStoreArgs } from "./local-store.ts";
 
 export async function runPlansDeleteCommand(argv: string[]): Promise<void> {
     const parsed = parseStoreArgs(argv, { boolean: ["cascade", "no-cascade", "yes"] });

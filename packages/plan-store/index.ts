@@ -109,11 +109,14 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             return fn(plan);
         });
     }
-    async function lock(ref: string, owner: string, takeover = false) {
+    async function lock(ref: string, owner: string, confirm?: (owner: string) => Promise<boolean>) {
         const { id } = await find(ref);
+        const previous = await storage.writer(id);
+        // Never hold a filesystem lock while the user decides.
+        if (previous && !(await confirm?.(previous.owner))) throw new PlanInUse(id, previous.owner);
         return storage.runExclusive(id, async () => {
             if ((await find(id, true)).archived) throw new Error("Cannot lock an archived Plan.");
-            if (!takeover) await assertWriter(id);
+            await assertWriter(id, previous);
             const writer: PlanWriter = { id, owner, token: randomUUID() };
             await storage.setWriter(id, writer);
             return writer;
@@ -124,6 +127,13 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             await assertWriter(writer.id, writer);
             await storage.setWriter(writer.id);
         });
+    }
+
+    async function clearLock(ref: string, confirm: (owner: string) => Promise<boolean>) {
+        const writer = await storage.writer((await find(ref)).id);
+        if (!writer || !(await confirm(writer.owner))) return false;
+        await unlock(writer);
+        return true;
     }
 
     async function write(input: WritePlan, writer?: PlanWriter): Promise<Plan> {
@@ -269,6 +279,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         attachment,
         lock,
         unlock,
+        clearLock,
         approve,
         review,
         decideDeviation,

@@ -168,7 +168,11 @@ function projectFolder(folder: string, readRemote = true): ProjectFolder {
     }
     for (let current = absolute; ; current = dirname(current)) {
         const identity = readIdentity(checkoutIdentityPath(current));
-        if (identity) return { root: current, identity };
+        if (identity) {
+            // Opening home or a system folder explicitly must not absorb unrelated subfolders.
+            if (current !== absolute && directory.inspect(current).classified) return { root: absolute };
+            return { root: current, identity };
+        }
         if (dirname(current) === current) return { root: absolute };
     }
 }

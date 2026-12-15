@@ -1,4 +1,3 @@
-import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
 import { printPlans, runPlansArchiveCommand, runPlansRestoreCommand } from "./archive.ts";
 import { runPlansDeleteCommand } from "./delete.ts";
@@ -23,9 +22,13 @@ export async function runPlansCommand(argv: string[]): Promise<void> {
         case "read":
             return runPlansReadCommand(rest);
         case "doctor":
-        case "history":
-        case "ui":
-            return runOtherPlansCommand(subcommand, rest);
+            return (await import("./doctor.ts")).runPlansDoctorCommand(rest);
+        case "unlock":
+            return (await import("./doctor.ts")).runPlansUnlockCommand(rest);
+        case "ui": {
+            const { SYSTEM_BROWSER_PORT } = await import("@runwield/resources/browser");
+            return (await import("./ui.ts")).runPlansUiCommand(rest, { browser: SYSTEM_BROWSER_PORT });
+        }
         case "share":
             return (await import("./share.ts")).runPlansShareCommand(rest);
         case "pull":
@@ -43,21 +46,4 @@ export async function runPlansCommand(argv: string[]): Promise<void> {
     }
     if (parsed._.length) throw new Error(`Unknown Plans command: ${parsed._[0]}. Try wld plans --help.`);
     await printPlans(Boolean(parsed.archived));
-}
-
-async function runOtherPlansCommand(command: "doctor" | "history" | "ui", argv: string[]): Promise<void> {
-    const { readLocalHomeStore } = await import("@runwield/plans/local-plan-owner");
-    const run = async () => {
-        switch (command) {
-            case "doctor":
-                return (await import("./doctor.ts")).runPlansDoctorCommand(argv);
-            case "history":
-                return (await import("./history.ts")).runPlansHistoryCommand(argv);
-            case "ui": {
-                const { SYSTEM_BROWSER_PORT } = await import("@runwield/resources/browser");
-                return (await import("./ui.ts")).runPlansUiCommand(argv, { browser: SYSTEM_BROWSER_PORT });
-            }
-        }
-    };
-    await readLocalHomeStore(getCwd(), run, run);
 }

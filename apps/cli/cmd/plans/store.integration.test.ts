@@ -295,3 +295,64 @@ test("wld preserves the system-directory warning and serves help without acknowl
     assert.match((await run(home, ["plans", "--help"])).stdout, /wld plans delete/);
     assert.match((await run(home, ["--allow-system-directory", "plans"])).stdout, /No saved plans found/);
 });
+
+test("doctor reads without creating a marker and keeps damaged Plans visible", async () => {
+    const root = await checkout();
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const a = await plans.write({ name: "first", body: "draft" });
+    const b = await plans.write({ name: "second", body: "proposal" });
+    await plans.approve(b.id, (await plans.review(b.id)).hash);
+    await plans.write({ id: b.id, body: "external" });
+    const file = join(project.path, "plans", a.name, a.id + ".json");
+    await writeFile(file, "broken");
+    const marker = join(root, ".wld", "project.json");
+    await rm(marker);
+    const check = await run(root, ["plans", "doctor", "--check"]);
+    assert.match(check.stdout, /first .*needs attention/);
+    assert.match(check.stdout, /second .*changed after approval/);
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
+    await run(root, ["plans", "doctor", "--repair"]);
+    assert.equal(JSON.parse(await readFile(marker, "utf8")).id, project.id);
+    assert.equal(await readFile(file, "utf8"), "broken");
+});
+
+test(
+    "interactive unlock leaves the previous client in control until confirmed",
+    { skip: platform === "win32" },
+    async () => {
+        const root = await checkout();
+        const { plans } = openPlanStore(await projects.open(root));
+        const plan = await plans.write({ name: "draft", body: "original" });
+        const writer = await plans.lock(plan.id, "Desktop");
+        const args = ["plans", "unlock", plan.id];
+        await runInteractive(root, args, [{ prompt: "Desktop will lose write access", reply: "\r" }]);
+        await plans.write({ id: plan.id, body: "saved" }, writer);
+        await runInteractive(root, args, [{ prompt: "Desktop will lose write access", reply: "y\r" }]);
+        await assert.rejects(plans.write({ id: plan.id, body: "late" }, writer), /lock lost/);
+        assert.equal((await plans.get(plan.id)).body, "saved");
+        await plans.unlock(await plans.lock(plan.id, "TUI"));
+    },
+);
+
+test("a positive archive retention period removes only the older family", async () => {
+    const root = await checkout();
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const older = await plans.write({ name: "expired", type: "epic", body: "old" });
+    await plans.write({ name: "child", parentId: older.id, body: "child" });
+    const recent = await plans.write({ name: "recent", body: "new" });
+    await plans.archive(older.id);
+    await plans.archive(recent.id);
+    const file = join(project.path, "archive", "plans", older.name, older.id + ".json");
+    const metadata = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(
+        file,
+        JSON.stringify({ ...metadata, archivedAt: new Date(Date.now() - 35 * 86400000).toISOString() }),
+    );
+    await run(root, ["plans", "prune", "--retention-days", "30", "--yes"]);
+    assert.deepEqual(
+        (await plans.list(true)).map((entry) => entry.id),
+        [recent.id],
+    );
+});

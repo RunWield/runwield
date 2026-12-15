@@ -140,7 +140,8 @@ export function management(
             const plan = await read(entry);
             if (plan.archivedAt && Date.parse(plan.archivedAt) <= cutoff) {
                 const preview = await impact(plan.id, false);
-                if (!preview.unpublished.length) eligible.push(plan);
+                if (!preview.unpublished.length && !preview.detached.some((dependent) => !dependent.archived))
+                    eligible.push(plan);
             }
         }
         return eligible;

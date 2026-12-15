@@ -39,6 +39,7 @@ test("a later dependency or restore invalidates an earlier deletion decision", a
     await plans.write({ id: other.id, body: "more", dependencies: [draft.id] });
     await expect(plans.delete(draft.id, { expected, cascade: true })).rejects.toThrow("changed");
     expect(await plans.list()).toHaveLength(2);
+    await plans.write({ id: other.id, body: other.body, dependencies: [] });
     await plans.archive(draft.id);
     const expired = await plans.previewPrune(0);
     await plans.restore(draft.id);

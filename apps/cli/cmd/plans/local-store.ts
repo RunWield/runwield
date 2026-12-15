@@ -1,3 +1,5 @@
+import { stdin, stdout } from "node:process";
+import { createInterface } from "node:readline";
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
@@ -25,4 +27,15 @@ export function parseStoreArgs(argv: string[], options: CliArgumentOptions = {})
         if (!allowed.has(key)) throw new Error(`Unsupported flag: --${key}`);
     }
     return parsed;
+}
+
+export async function readAnswer(question: string): Promise<string | undefined> {
+    const input = createInterface({ input: stdin });
+    try {
+        stdout.write(`${question} `);
+        for await (const answer of input) return answer.trim().toLowerCase();
+        return undefined;
+    } finally {
+        input.close();
+    }
 }
