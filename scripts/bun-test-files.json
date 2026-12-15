@@ -53,6 +53,7 @@
     "apps/cli/cmd/attached/execution-recovery.test.ts",
     "apps/cli/cmd/attached/index.test.ts",
     "apps/cli/cmd/attached/plan-review-chat.test.ts",
+    "apps/cli/cmd/attached/plan-store.test.ts",
     "apps/cli/cmd/attached/plan-written.test.ts",
     "apps/cli/cmd/attached/planning-handoff.test.ts",
     "apps/cli/cmd/attached/presentation.test.ts",

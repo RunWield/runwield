@@ -1,10 +1,7 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { openRegistry, projects } from "@runwield/projects";
 import { test } from "node:test";
-import { mkdir, writeFile as fsWriteFile } from "node:fs/promises";
-import { join } from "node:path";
 import { ok as assert } from "node:assert/strict";
-import { listEntries } from "@runwield/project-runtime/test-fixtures";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import type { AttachedJsonObject } from "@runwield/workflow/attached-operations";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
@@ -33,33 +30,25 @@ import { readReviewPagePayload } from "../../../../test-support/browser-review/s
 
 test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes a changed child", async () => {
     await withProject(async (root) => {
-        await seedPlan(root, "browser-sequence", "# Sequence overview\n", {
-            classification: "PROJECT",
-            type: "sequence",
-            status: "draft",
-            affectedPaths: [],
-        });
-        for (const [name, order] of [
-            ["second", 2],
-            ["first", 1],
-        ] as const) {
-            await seedPlan(root, `browser-sequence/${name}`, `# ${name}\n\nOriginal child text.\n`, {
-                classification: "PLANNED_CHANGE",
-                parentPlan: "browser-sequence",
-                order,
-                dependencies: [],
-                status: "draft",
-                affectedPaths: [],
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
-            });
-        }
-        const parent = await checkoutPlanDocuments.open(root).load("browser-sequence");
-        assert(parent?.attrs.planId);
+        const { plans } = openPlanStore(await projects.open(root));
+        const parent = await plans.write({ name: "browser-sequence", body: "# Sequence overview\n", type: "sequence" });
+        const children = await Promise.all(
+            [
+                ["second", 2],
+                ["first", 1],
+            ].map(([name, order]) =>
+                plans.write({
+                    name: String(name),
+                    body: `# ${name}\n\nOriginal child text.\n`,
+                    parentId: parent.id,
+                    initialSettings: { order },
+                }),
+            ),
+        );
         const opened = await runOperation("open_sequence_review", root, {
             operationId: "open-browser-sequence",
             evidence: EVIDENCE,
-            payload: { planId: parent.attrs.planId },
+            payload: { planId: parent.id },
         });
         assert(opened.ok && opened.workflow.nextAction.kind === "review", JSON.stringify(opened));
         const workflowId = opened.workflow.workflowId;
@@ -72,7 +61,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
             assert(initial.sequenceDocuments);
             assertEquals(
                 initial.sequenceDocuments.map(({ planName }) => planName),
-                ["browser-sequence", "browser-sequence/first", "browser-sequence/second"],
+                ["browser-sequence", "first", "second"],
             );
             const submission = (page: Awaited<ReturnType<typeof readReviewPagePayload>>) => {
                 assert(page.documentRevision && page.reviewRevision !== undefined && page.sequenceDocuments);
@@ -106,12 +95,11 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
             assertEquals(polled.status, 200);
             assertStringIncludes(await polled.text(), replyText);
 
-            const changed = await checkoutPlanDocuments.open(root).load("browser-sequence/second");
-            assert(changed);
-            await fsWriteFile(
-                changed.path,
-                changed.markdown.replace("Original child text.", "Revised outside the page."),
-            );
+            const changed = children[0];
+            await plans.write({
+                id: changed.id,
+                body: changed.body.replace("Original child text.", "Revised outside the page."),
+            });
             const stale = await post("decision", { ...submission(initial), approvalAction: "later" });
             assertEquals(stale.status, 409, await stale.text());
             const refreshed = await readReviewPagePayload(url);
@@ -138,17 +126,21 @@ test("Codex browser review and restored chat identify the coordinating host", as
                 evidence,
             });
             assert(planned.ok && planned.workflow.nextAction.kind === "plan");
-            await mkdir(join(root, "docs/plans"), { recursive: true });
-            await seedPlan(root, "dark-mode-toggle", "# Toggle\n\nAdd a toggle.\n", {
-                classification: "PLANNED_CHANGE",
-            });
-            const submitted = await runOperation("plan_written", root, {
-                ...planWrittenInput({
-                    workflowId: planned.workflow.workflowId,
-                    actionId: planned.workflow.nextAction.actionId,
-                    expectedRevision: planned.workflow.revision,
-                }),
+            const { workflowId, revision, nextAction } = planned.workflow;
+            const started = await runOperation("start_planning", root, {
+                operationId: "start-planning",
+                workflowId,
+                expectedRevision: revision,
                 evidence,
+                payload: { actionId: nextAction.actionId },
+            });
+            assert(started.ok);
+            const submitted = await runOperation("plan_written", root, {
+                operationId: "write-plan",
+                workflowId,
+                expectedRevision: started.workflow.revision,
+                evidence,
+                payload: { actionId: nextAction.actionId, planName: "dark-mode-toggle", contextMarkdown: "# Toggle" },
             });
             assert(submitted.ok);
             for (let round = 0; round < 2; round++) {
@@ -189,7 +181,9 @@ test("the production decision route acknowledges only a committed Attached outco
             const conversation = await fetch(new URL(`/api/review/conversation${url.search}`, url));
             assertEquals(conversation.status, 200);
             await conversation.text();
-            const oldPlan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
+            const project = await projects.open(root);
+            const { plans } = openPlanStore(project);
+            const oldPlan = await plans.get(workflow.plan!.planId);
             assert(oldPlan);
             const oldView = await readReviewPagePayload(url);
             const response = await fetch(new URL(`/api/review/deny${url.search}`, url), {
@@ -208,14 +202,22 @@ test("the production decision route acknowledges only a committed Attached outco
             assertEquals(saved.record.review?.outcome?.feedback, "Revise the title.");
             const status = await runOperation("status", root, { workflowId: workflow.workflowId });
             assert(status.ok && status.workflow.nextAction.kind === "plan");
-            await fsWriteFile(oldPlan.path, oldPlan.markdown.replace("Add a toggle.", "Add a selector."));
+            const planning = { workflowId: workflow.workflowId, actionId: status.workflow.nextAction.actionId };
+            const started = await runOperation("start_planning", root, {
+                operationId: "prepare-second-review",
+                workflowId: planning.workflowId,
+                expectedRevision: status.workflow.revision,
+                evidence: EVIDENCE,
+                payload: { actionId: planning.actionId },
+            });
+            assert(started.ok);
+            await plans.write({ id: oldPlan.id, body: oldPlan.body.replace("Add a toggle.", "Add a selector.") });
             const next = await runOperation(
                 "plan_written",
                 root,
                 planWrittenInput({
-                    workflowId: workflow.workflowId,
-                    actionId: status.workflow.nextAction.actionId,
-                    expectedRevision: status.workflow.revision,
+                    ...planning,
+                    expectedRevision: started.workflow.revision,
                     operationId: "second-review",
                 }),
             );
@@ -234,15 +236,12 @@ test("the production decision route acknowledges only a committed Attached outco
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
                     reviewRevision: 0,
-                    plan: oldPlan.markdown,
+                    plan: oldPlan.body,
                 }),
             });
             assertEquals(staleTab.status, 409);
             await staleTab.text();
-            assertStringIncludes(
-                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.body ?? "",
-                "Add a selector.",
-            );
+            assertStringIncludes((await plans.get("dark-mode-toggle")).body, "Add a selector.");
             const approved = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
                 body: JSON.stringify({
@@ -255,10 +254,7 @@ test("the production decision route acknowledges only a committed Attached outco
             });
             assertEquals(approved.status, 200);
             await approved.text();
-            assertEquals(
-                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
-                "ready_for_work",
-            );
+            assertEquals((await plans.get("dark-mode-toggle")).state.status, "ready_for_work");
             const committed = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
             assert(committed.status === "found");
             assertEquals(committed.record.review?.outcome, { kind: "approved", approvalAction: "run" });
@@ -266,7 +262,7 @@ test("the production decision route acknowledges only a committed Attached outco
             const resumed = await spawnAttachedCli("status", root, { workflowId: workflow.workflowId });
             assert(resumed.result.ok);
             assertEquals(resumed.result.workflow.nextAction.kind, "plan_ready");
-            assertEquals(await listEntries(root), []);
+            assertEquals(await openRegistry(project).get(oldPlan.id), undefined);
         } finally {
             await stopHostedAttachedReviews();
         }
@@ -314,11 +310,12 @@ test("the production stale-review response preserves the pending durable round",
             const workflow = await submitReview(root);
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
-            const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
+            const { plans } = openPlanStore(await projects.open(root));
+            const plan = await plans.get(workflow.plan!.planId);
             assert(plan);
             const url = new URL(hosted.url);
             const oldView = await readReviewPagePayload(url);
-            await fsWriteFile(plan.path, plan.markdown.replace("Add a toggle.", "Delete the toggle."));
+            await plans.write({ id: plan.id, body: plan.body.replace("Add a toggle.", "Delete the toggle.") });
             const newView = await readReviewPagePayload(url);
             assertStringIncludes(newView.plan, "Delete the toggle.");
             assert(newView.documentRevision !== oldView.documentRevision);
@@ -362,10 +359,7 @@ test("the production stale-review response preserves the pending durable round",
             });
             assertEquals(accepted.status, 200);
             await accepted.text();
-            assertEquals(
-                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.status,
-                "ready_for_work",
-            );
+            assertEquals((await plans.get("dark-mode-toggle")).state.status, "ready_for_work");
         } finally {
             await stopHostedAttachedReviews();
         }
@@ -379,12 +373,9 @@ test("a Core-advanced browser reload returns its position without waiting on its
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
             const view = await readReviewPagePayload(hosted.url);
-            await recordPlanEvent({
-                cwd: root,
-                planName: "dark-mode-toggle",
-                event: "review_approved",
-                currentStatus: "draft",
-            });
+            const { plans } = openPlanStore(await projects.open(root));
+            const plan = await plans.get(workflow.plan!.planId);
+            await plans.approve(plan.id, approvalHash(plan.body));
             const url = new URL(hosted.url);
             const rejected = await fetch(new URL(`/api/review/decision${url.search}`, url), {
                 method: "POST",
@@ -445,11 +436,10 @@ for (const pollCompletesFirst of [false, true]) {
             };
             try {
                 // Keep the real implemented Plan and worktree intact while seeding the preceding browser round.
-                await seedPlan(fixture.root, "previous-plan", "# Previous Plan\n\nImplement the value.\n", {
-                    planId: "previous-plan",
-                    classification: "PLANNED_CHANGE",
-                    executionAgent: "engineer",
-                    collaborationRecommendation: "autonomous",
+                const { plans } = openPlanStore(await projects.open(fixture.root));
+                const previous = await plans.write({
+                    name: "previous-plan",
+                    body: "# Previous Plan\n\nImplement the value.\n",
                 });
                 const location = locateAttachedWorkflows(fixture.root);
                 const original = await loadAttachedWorkflowRecord(location, fixture.workflowId);
@@ -462,7 +452,7 @@ for (const pollCompletesFirst of [false, true]) {
                                 ...original.record,
                                 revision: original.record.revision + 1,
                                 state: "awaiting_review",
-                                plan: { planId: "previous-plan", planName: "previous-plan" },
+                                plan: { planId: previous.id, planName: previous.name },
                                 review: {
                                     round: 1,
                                     actionId: "previous-plan-review",

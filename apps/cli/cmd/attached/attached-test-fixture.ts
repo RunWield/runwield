@@ -1,4 +1,3 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { rm as fsRm, readFile as fsReadFile } from "node:fs/promises";
@@ -229,12 +228,27 @@ export async function spawnAttachedCli(
 /** Submit one FEATURE Plan through the real coordinator and return its pending review. */
 export async function submitReview(projectRoot: string) {
     const { planning } = await reachPlanning(projectRoot);
-    await seedPlan(projectRoot, "dark-mode-toggle", "# Toggle\n\nAdd a toggle.\n", {
-        classification: "PLANNED_CHANGE",
-        executionAgent: "engineer",
-        collaborationRecommendation: "pair",
+    const started = await runOperation("start_planning", projectRoot, {
+        operationId: "op-start-planning",
+        workflowId: planning.workflowId,
+        expectedRevision: planning.expectedRevision,
+        evidence: EVIDENCE,
+        payload: { actionId: planning.actionId },
     });
-    const submitted = await runOperation("plan_written", projectRoot, planWrittenInput(planning));
+    if (!started.ok) throw new Error(JSON.stringify(started));
+    const submitted = await runOperation("plan_written", projectRoot, {
+        operationId: "op-plan-written",
+        workflowId: planning.workflowId,
+        expectedRevision: started.workflow.revision,
+        evidence: EVIDENCE,
+        payload: {
+            actionId: planning.actionId,
+            planName: "dark-mode-toggle",
+            contextMarkdown: "# Toggle\n\nAdd a toggle.",
+            executionAgent: "engineer",
+            collaborationRecommendation: "pair",
+        },
+    });
     if (!submitted.ok) throw new Error(JSON.stringify(submitted));
     return submitted.workflow;
 }

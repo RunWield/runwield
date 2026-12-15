@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { projects } from "@runwield/projects";
-import type { PlanWriter } from "@runwield/plan-store";
+import type { PlanStatus, PlanWriter } from "@runwield/plan-store";
 import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { Dirent } from "node:fs";
 import { writeJsonAtomically } from "@runwield/resources/fs";
@@ -54,6 +54,8 @@ const LOCK_RETRY_MS = 20;
 /** Private evidence for the version displayed by the review carrier. */
 interface StoredAttachedReviewRound extends AttachedReviewRound {
     documentRevision?: string;
+    basisStatus?: PlanStatus;
+    basisApprovedHash?: string | null;
     submission?: AttachedReviewSubmission;
     approvalRevision?: string;
     approvalControllerEvidence?: string;
