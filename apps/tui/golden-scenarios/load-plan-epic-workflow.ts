@@ -12,7 +12,8 @@ interface InteractionRecord {
 
 interface CapturedPlan {
     name?: string;
-    attrs?: { status?: string; classification?: string; parentPlan?: string; epicCompletionMode?: string } | null;
+    archived?: boolean;
+    attrs?: { planId?: string; status?: string; classification?: string; parentPlan?: string; epicCompletionMode?: string } | null;
 }
 
 type EpicGoldenResult = Parameters<typeof assertEventIncludes>[0] & {
@@ -47,27 +48,27 @@ function planStatus(result: EpicGoldenResult, name: string): string {
 }
 
 const draftEpic = {
-    path: "docs/plans/draft-epic.md",
+    planName: "draft-epic",
     text: "---\nclassification: PROJECT\ncomplexity: HIGH\nsummary: Draft Epic menu\naffectedPaths: []\nstatus: draft\n---\n# Draft Epic\n",
 };
 
 const decompositionEpic = {
-    path: "docs/plans/decomposition-epic.md",
+    planName: "decomposition-epic",
     text: "---\nclassification: PROJECT\ncomplexity: HIGH\nsummary: Decomposition Epic menu\naffectedPaths: []\nstatus: ready_for_decomposition\n---\n# Decomposition Epic\n",
 };
 
 const readyEpic = {
-    path: "docs/plans/ready-epic.md",
+    planName: "ready-epic",
     text: "---\nclassification: PROJECT\ncomplexity: HIGH\nsummary: Ready Epic menu\naffectedPaths: []\nstatus: ready_for_work\n---\n# Ready Epic\n",
 };
 
 const readyChild = {
-    path: "docs/plans/ready-epic/01-child.md",
+    planName: "01-child",
     text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Ready child\naffectedPaths: []\nstatus: draft\nparentPlan: ready-epic\norder: 1\n---\n# Ready child\n",
 };
 
 const terminalChild = {
-    path: "docs/plans/terminal-epic/01-child.md",
+    planName: "01-child",
     text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Remaining terminal child\naffectedPaths: []\nstatus: draft\nparentPlan: terminal-epic\norder: 1\n---\n# Remaining child\n",
 };
 
@@ -82,19 +83,19 @@ const menuCases = [
         planName: "decomposition-epic",
         text: decompositionEpic.text,
         heading: "Decomposition Epic",
-        options: ["view", "hold", "verify", "review", "edit", "close"],
+        options: ["view", "slicer", "architect_re_review", "hold", "verify", "review", "edit", "close"],
     },
     {
         planName: "ready-epic",
         text: readyEpic.text,
         heading: "Ready Epic",
-        options: ["view", "children", "hold", "verify", "review", "edit", "close"],
+        options: ["view", "children", "architect_re_review", "hold", "verify", "review", "edit", "close"],
     },
     {
         planName: "terminal-epic",
         heading: "Terminal Epic",
         text: "---\nclassification: PROJECT\nstatus: user_verified\n---\n# Terminal Epic\n",
-        options: ["view", "children"],
+        options: ["view", "children", "archive"],
     },
 ];
 
@@ -136,12 +137,12 @@ export const loadPlanEpicSlicerScenario = {
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
-    initialProjectFiles: [decompositionEpic],
+    initialPlans: [decompositionEpic],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "slicer" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "pick_child" },
-        { type: "select", promptIncludes: "Load child Plan", value: "__next_child__" },
-        { type: "select", promptIncludes: "What would you like to do?", value: "resume" },
+        { type: "select", promptIncludes: "Work on ", value: "slicer" },
+        { type: "select", promptIncludes: "Work on ", value: "children" },
+        { type: "select", promptIncludes: "Open child Plan", optionLabel: "Loaded Epic child" },
+        { type: "select", promptIncludes: "Work on Loaded Epic child", value: "plan" },
     ],
     script: [
         {
@@ -190,7 +191,7 @@ export const loadPlanEpicSlicerScenario = {
         { type: "type", text: "/load-plan decomposition-epic" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForPlanStatus", planName: "decomposition-epic", statuses: ["ready_for_work"], timeoutMs: 60000 },
+        { type: "waitForPlanStatus", planName: "decomposition-epic", statuses: ["in_progress"], timeoutMs: 60000 },
         { type: "waitForIdle", timeoutMs: 30000 },
         { type: "type", text: "/load-plan decomposition-epic" },
         { type: "enter" },
@@ -199,7 +200,7 @@ export const loadPlanEpicSlicerScenario = {
         { type: "waitForIdle", timeoutMs: 30000 },
         {
             type: "captureProjectState",
-            planNames: ["decomposition-epic", "decomposition-epic/loaded-epic-child"],
+            planNames: ["decomposition-epic", "Loaded Epic child"],
         },
     ],
     assertions: [
@@ -215,11 +216,11 @@ export const loadPlanEpicSlicerScenario = {
                 ),
                 "Child loading must not resolve Slicer through top-level Agent discovery.",
             );
-            assert(planStatus(result, "decomposition-epic") === "ready_for_work", "Expected decomposed loaded Epic.");
+            assert(planStatus(result, "decomposition-epic") === "in_progress", "Expected decomposed loaded Epic.");
             const child = result.state.projectState?.plans?.find(
-                (entry) => entry.name === "decomposition-epic/loaded-epic-child",
+                (entry) => entry.name === "Loaded Epic child",
             );
-            assert(child?.attrs?.parentPlan === "decomposition-epic", "Expected loaded Epic child parent metadata.");
+            assert(child?.attrs?.parentPlan && child.attrs.parentPlan === result.state.projectState?.plans?.[0]?.attrs?.planId, "Expected loaded Epic child parent metadata.");
         },
     ],
 };
@@ -230,54 +231,39 @@ export const loadPlanEpicChildMenusScenario = {
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 60000,
-    initialProjectFiles: [
+    initialPlans: [
         readyEpic,
         {
-            path: "docs/plans/ready-epic/01-complete.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Completed child\naffectedPaths: []\nstatus: verified\nparentPlan: ready-epic\norder: 1\n---\n# Complete child\n",
+            planName: "01-complete",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Completed child\naffectedPaths: []\nstatus: user_verified\nparentPlan: ready-epic\norder: 1\n---\n# Complete child\n",
         },
         {
-            path: "docs/plans/ready-epic/02-next.md",
+            planName: "02-next",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Next child\naffectedPaths: []\nstatus: draft\nparentPlan: ready-epic\norder: 2\n---\n# Next child\n",
         },
     ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "pick_child" },
-        { type: "select", promptIncludes: "Load child Plan", value: "ready-epic/02-next" },
-        { type: "select", promptIncludes: "this Planned Change", value: "view" },
-        { type: "select", promptIncludes: "this Planned Change", value: "back" },
-        { type: "select", promptIncludes: "Load child Plan", value: "__next_child__" },
+        {type:"select",promptIncludes:"Work on ready-epic",value:"children"},
+        {type:"select",promptIncludes:"Open child Plan",optionLabel:"01-complete"},
+        {type:"select",promptIncludes:"Work on 01-complete",value:"view"},
+        {type:"select",promptIncludes:"Work on ready-epic",value:"children"},
+        {type:"select",promptIncludes:"Open child Plan",optionLabel:"02-next"},
+        {type:"select",promptIncludes:"Work on 02-next",value:"view"},
     ],
-    actions: [
+    actions: ["Complete child","Next child"].flatMap(heading => [
         { type: "type", text: "/load-plan ready-epic" },
-        { type: "enter" },
-        { type: "enter" },
-        { type: "waitForScreen", text: "Plan loaded: ready-epic/02-next", timeoutMs: 30000 },
-        { type: "waitForIdle", timeoutMs: 30000 },
-    ],
+        {type: "enter"}, {type:"enter"},
+        {type:"waitForScreen", text:heading,timeoutMs:15000},
+        {type:"waitForIdle",timeoutMs:15000},
+    ]),
     assertions: [
         (result: EpicGoldenResult) => {
-            assertExactOptions(selectedInteraction(result, "this Epic", "pick_child"), [
-                "pick_child",
-                "direct_review",
-                "architect_re_review",
-                "slicer",
-                "done_enough",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
-            assertExactOptions(selectedInteraction(result, "Load child Plan", "ready-epic/02-next"), [
-                "__next_child__",
-                "ready-epic/01-complete",
-                "ready-epic/02-next",
-            ]);
-            assertExactOptions(selectedInteraction(result, "this Planned Change", "view"), ["load", "view", "back"]);
-            assertScreenIncludes(result, "Planned Change: ready-epic/02-next");
-            assertScreenIncludes(result, "Plan loaded: ready-epic/02-next");
-        },
-    ],
+            assertScreenIncludes(result, "Complete child");
+            assertScreenIncludes(result, "Next child");
+            assert(!optionValues(selectedInteraction(result, "Work on 01-complete","view")).has("plan"));
+            assert(optionValues(selectedInteraction(result, "Work on 02-next","view")).has("plan"));
+        }
+    ]
 };
 
 export const loadPlanEpicDoneEnoughArchiveScenario = {
@@ -286,13 +272,11 @@ export const loadPlanEpicDoneEnoughArchiveScenario = {
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
-    initialProjectFiles: [readyEpic, readyChild],
+    initialPlans: [readyEpic, readyChild],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "done_enough" },
-        { type: "select", promptIncludes: "Mark this Epic done enough", value: "confirm" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "archive_epic" },
-        { type: "select", promptIncludes: "Archive this Epic and its child Plans", value: "confirm" },
+        {type:"select", promptIncludes:"Work on ready-epic", value:"close"},
+        {type:"text", promptIncludes:"without verification", value:"The remaining work can wait."},
+        {type:"select", promptIncludes:"Work on ready-epic", value:"archive"},
     ],
     actions: [
         { type: "type", text: "/load-plan ready-epic" },
@@ -309,17 +293,16 @@ export const loadPlanEpicDoneEnoughArchiveScenario = {
         { type: "enter" },
         { type: "enter" },
         { type: "waitForPlanAbsent", planName: "ready-epic", timeoutMs: 30000 },
-        { type: "waitForScreen", text: "Archived Epic and child Plans:", timeoutMs: 30000 },
+        { type: "waitForScreen", text: "Archived ready-epic.", timeoutMs: 30000 },
         { type: "waitForIdle", timeoutMs: 20000 },
-        { type: "captureProjectState", planNames: ["ready-epic", "ready-epic/01-child"] },
+        { type: "captureProjectState", planNames: ["ready-epic", "01-child"] },
     ],
     assertions: [
         (result: EpicGoldenResult) => {
-            assertScreenIncludes(result, "Epic marked done enough for now.");
-            assertScreenIncludes(result, "Archived Epic and child Plans:");
-            for (const name of ["ready-epic", "ready-epic/01-child"]) {
+            assertScreenIncludes(result, "Archived ready-epic.");
+            for (const name of ["ready-epic", "01-child"]) {
                 const plan = result.state.projectState?.plans?.find((entry) => entry.name === name);
-                assert(plan?.attrs === null, `Expected ${name} to be absent after Epic archive.`);
+                assert(plan?.archived && plan.attrs?.planId, `Expected ${name} to be absent after Epic archive.`);
             }
         },
     ],
@@ -332,9 +315,9 @@ export const loadPlanEpicDirectReviewScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     reviewDecisions: [{ approved: true, feedback: "Direct Epic review approved.", approvalAction: "decompose" }],
-    initialProjectFiles: [draftEpic],
+    initialPlans: [draftEpic],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "direct_review" },
+        { type: "select", promptIncludes: "Work on ", value: "review" },
     ],
     script: [
         {
@@ -369,24 +352,17 @@ export const loadPlanEpicDirectReviewScenario = {
         { type: "type", text: "/load-plan draft-epic" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForPlanStatus", planName: "draft-epic", statuses: ["ready_for_work"], timeoutMs: 60000 },
+        { type: "waitForPlanStatus", planName: "draft-epic", statuses: ["in_progress"], timeoutMs: 60000 },
         { type: "waitForIdle", timeoutMs: 30000 },
-        { type: "captureProjectState", planNames: ["draft-epic", "draft-epic/01-direct-review-child"] },
+        { type: "captureProjectState", planNames: ["draft-epic", "Direct review child"] },
     ],
     assertions: [
         (result: EpicGoldenResult) => {
-            assertExactOptions(selectedInteraction(result, "this Epic", "direct_review"), [
-                "direct_review",
-                "review",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
+            assertExactOptions(selectedInteraction(result, "Work on draft-epic", "review"), menuCases[0].options);
             assertEventIncludes(result, "runtime:agent:slicer");
             assertEventIncludes(result, "runtime:tool:start:slicer_finalize_decomposition");
             assert(
-                planStatus(result, "draft-epic") === "ready_for_work",
+                planStatus(result, "draft-epic") === "in_progress",
                 "Expected direct reviewed Epic to be decomposed.",
             );
         },
@@ -403,9 +379,9 @@ export const loadPlanEpicDirectReviewFeedbackScenario = {
         { approved: false, feedback: "Revise the Epic architecture before decomposition." },
         { approved: true, feedback: "Revised Epic approved for later.", approvalAction: "save" },
     ],
-    initialProjectFiles: [draftEpic],
+    initialPlans: [draftEpic],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "direct_review" },
+        { type: "select", promptIncludes: "Work on ", value: "review" },
     ],
     script: [
         {
@@ -428,14 +404,7 @@ export const loadPlanEpicDirectReviewFeedbackScenario = {
     ],
     assertions: [
         (result: EpicGoldenResult) => {
-            assertExactOptions(selectedInteraction(result, "this Epic", "direct_review"), [
-                "direct_review",
-                "review",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
+            assertExactOptions(selectedInteraction(result, "Work on draft-epic", "review"), menuCases[0].options);
             assertEventIncludes(result, "runtime:agent:architect");
             assertEventIncludes(result, "runtime:tool:start:plan_written");
             assert(
@@ -483,9 +452,9 @@ export const loadPlanEpicArchitectReviewScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     reviewDecisions: [{ approved: true, feedback: "Architect review approved for later.", approvalAction: "save" }],
-    initialProjectFiles: [draftEpic],
+    initialPlans: [draftEpic],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "review" },
+        { type: "select", promptIncludes: "Work on draft-epic", value: "plan" },
     ],
     script: [
         {
@@ -508,14 +477,7 @@ export const loadPlanEpicArchitectReviewScenario = {
     ],
     assertions: [
         (result: EpicGoldenResult) => {
-            assertExactOptions(selectedInteraction(result, "this Epic", "review"), [
-                "direct_review",
-                "review",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
+            assertExactOptions(selectedInteraction(result, "Work on draft-epic", "plan"), menuCases[0].options);
             assertEventIncludes(result, "runtime:agent:architect");
             assertEventIncludes(result, "runtime:tool:start:plan_written");
             assert(
@@ -532,11 +494,11 @@ export const loadPlanEpicArchitectReReviewScenario = {
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
-    initialProjectFiles: [decompositionEpic],
+    initialPlans: [decompositionEpic],
     reviewDecisions: [{ approved: true, feedback: "Architecture approved for later.", approvalAction: "save" }],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "architect_re_review" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
+        { type: "select", promptIncludes: "Work on ", value: "architect_re_review" },
+        { type: "select", promptIncludes: "Work on ", value: "cancel" },
     ],
     script: [
         {
@@ -583,7 +545,7 @@ export const loadPlanEpicArchitectReReviewScenario = {
             assertEventIncludes(result, "runtime:agent:architect");
             assertEventIncludes(result, "runtime:tool:start:plan_written");
             assertScreenIncludes(result, "Architect is ready to discuss the sent-back Epic.");
-            const reloaded = selectedInteraction(result, "this Epic", "cancel");
+            const reloaded = selectedInteraction(result, "Work on ", "cancel");
             assert(optionValues(reloaded).has("slicer"), "Reapproved Epic must still offer Slicer.");
             assert(
                 planStatus(result, "decomposition-epic") === "ready_for_decomposition",
@@ -601,34 +563,33 @@ export const loadPlanEpicArchitectReReviewScenario = {
 export const loadPlanEpicChildrenArchitectReReviewScenario = {
     ...loadPlanEpicArchitectReReviewScenario,
     name: "load-plan-epic-with-children-send-back-and-reapprove",
-    initialProjectFiles: [readyEpic, readyChild],
+    initialPlans: [readyEpic, readyChild],
     script: loadPlanEpicArchitectReReviewScenario.script.map((turn) => ({
         ...turn,
         toolCalls: turn.toolCalls?.map((call) => ({ ...call, arguments: { planName: "ready-epic" } })),
     })),
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "architect_re_review" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "view" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
+        { type: "select", promptIncludes: "Work on ", value: "architect_re_review" },
+        { type: "select", promptIncludes: "Work on ", value: "view" },
     ],
     actions: loadPlanEpicArchitectReReviewScenario.actions.map((action) => ({
         ...action,
         ...(action.text ? { text: action.text.replaceAll("decomposition-epic", "ready-epic") } : {}),
         ...(action.planName ? { planName: "ready-epic" } : {}),
-        ...(action.planNames ? { planNames: ["ready-epic", "ready-epic/01-child"] } : {}),
+        ...(action.planNames ? { planNames: ["ready-epic", "01-child"] } : {}),
     })),
     assertions: [
         (result: EpicGoldenResult) => {
             assertEventIncludes(result, "runtime:agent:architect");
             assertEventIncludes(result, "runtime:tool:start:plan_written");
-            assertScreenIncludes(result, "01-child [draft]");
+            assertScreenIncludes(result, "Ready Epic");
             assert(
                 planStatus(result, "ready-epic") === "ready_for_decomposition",
                 "Children must not restore readiness automatically.",
             );
-            assert(planStatus(result, "ready-epic/01-child") === "draft", "Keep the child unchanged.");
+            assert(planStatus(result, "01-child") === "draft", "Keep the child unchanged.");
             assert(
-                optionValues(selectedInteraction(result, "this Epic", "view")).has("slicer"),
+                optionValues(selectedInteraction(result, "Work on ", "view")).has("slicer"),
                 "Slicer remains available.",
             );
             assert(

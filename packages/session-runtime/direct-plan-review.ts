@@ -124,6 +124,7 @@ export async function reviewLoadedPlanDirectly({
                     planningWriter: { projectId: project.id, writer },
                 });
             });
+            if (outcome.outcome === "no_call") return {keepPlanAgentActive:true};
             return await finishPlanning(outcome, plans, session, uiAPI, deferExecution);
         } catch (error) {
             if (!(error instanceof PlanInUse)) throw error;

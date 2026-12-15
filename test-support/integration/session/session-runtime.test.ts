@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
 import { planTriage } from "@runwield/workflow/state";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { projects } from "@runwield/projects";
@@ -18,6 +18,8 @@ import type {
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { ExecutionSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { HostedSession, SessionHost, type AgentHandler, type DisposableLike } from "@runwield/session-runtime/host";
+import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
+import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 interface QueueFixtureEvent {
     type: "queue_update";
@@ -44,7 +46,8 @@ import {
 } from "node:fs/promises";
 import { mkdirSync as fsMkdirSync, statSync as fsStatSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import process from "node:process";
-import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { equal, match, ok as assert, rejects, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import {
     fauxAssistantMessage,
@@ -1126,6 +1129,102 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
             }
         },
     );
+});
+
+test("resuming a draft owns its writer before the Agent runs and reuses it for editing and review", async () => {
+    await withRuntimeCommandFixture("resume-plan-writer-", async ({ projectRoot, setModelResponseFactories }) => {
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "parent", body: "Parent Epic", type: "epic" });
+        await plans.approve(epic.id, approvalHash(epic.body));
+        const plan = await plans.write({ name: "existing", body: "Draft to resume", parentId: epic.id });
+        const other = await plans.lock(plan.id, "Another Session");
+        const runtime = new SessionRuntime({
+            sessionHost: new SessionHost(),
+            sessionStore: openFileSessionStore(),
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+            let providerCalls = 0;
+            let reviewCalls = 0;
+            let takeoverPrompts = 0;
+            let confirmTakeover = false;
+            runtime.setInteractionAdapter(sessionId, {
+                supportsInteraction: () => true,
+                async requestInteraction(request) {
+                    equal(request.type, "plan_review");
+                    if (request._meta?.planId === epic.id) {
+                        equal(reviewCalls, 0, "The child submission must never reopen the previous Epic.");
+                        return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                    }
+                    reviewCalls++;
+                    equal(request._meta?.planId, plan.id);
+                    equal(request._meta?.triageMeta?.classification, "PLANNED_CHANGE");
+                    equal(request._meta?.planContent, "Updated draft");
+                    await rejects(plans.lock(plan.id, "Concurrent Session"), PlanInUse);
+                    return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                },
+            });
+            equal((await runtime.reviewSavedPlan(sessionId, epic.id)).kind, "saved");
+            equal(runtime.getSessionSnapshot(sessionId)?.workflowContext?.planId, epic.id);
+            setModelResponseFactories([
+                async () => {
+                    providerCalls++;
+                    await rejects(plans.lock(plan.id, "Concurrent Session"), PlanInUse);
+                    return fauxAssistantMessage(
+                        fauxToolCall("write_plan", {
+                            id: plan.id,
+                            body: "Updated draft",
+                            expectedHash: createHash("sha256").update(plan.body).digest("hex"),
+                        }),
+                    );
+                },
+                () => {
+                    providerCalls++;
+                    return fauxAssistantMessage(fauxToolCall("plan_written", { planName: plan.name }));
+                },
+            ]);
+            const resume = () =>
+                reviewLoadedPlanDirectly({
+                    intent: "resume",
+                    projectRoot,
+                    plan,
+                    agentName: "planner",
+                    uiAPI: {
+                        appendSystemMessage() {},
+                        promptSelect(prompt) {
+                            takeoverPrompts++;
+                            match(prompt, /Another Session/);
+                            return Promise.resolve(confirmTakeover ? "confirm" : "cancel");
+                        },
+                    },
+                    session: {
+                        async switchAgent(agentName) {
+                            await runtime.switchAgent(sessionId, { agentName });
+                        },
+                        executePlan: (options) => runtime.executePlan(sessionId, options),
+                        runPlanningAgent: (options) => runtime.runPlanningAgent(sessionId, options),
+                        runSlicerAgent: (options) => runtime.runSlicerAgent(sessionId, options),
+                        reviewPlan: (request) => requestSessionPlanReview(runtime, sessionId, projectRoot, request),
+                    },
+                });
+            await resume();
+            equal(providerCalls, 0);
+            await plans.checkWriter(other);
+            confirmTakeover = true;
+            await resume();
+            equal(takeoverPrompts, 2);
+            equal(providerCalls, 2);
+            equal(reviewCalls, 1);
+            const saved = await plans.get(plan.id);
+            equal(saved.state.approvedHash, approvalHash("Updated draft"));
+            await plans.unlock(await plans.lock(plan.id, "New Session"));
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
 });
 
 test("SessionRuntime lazy materialization creates missing Project roots", async () => {

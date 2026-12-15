@@ -20,12 +20,14 @@ function scenario(selections: string[], text?: string) {
     const messages: string[] = [];
     const prompts: string[] = [];
     const reviewed: string[] = [];
+    const intents: string[] = [];
     const executed: PlanActionEvidence[] = [];
     const validated: string[] = [];
     return {
         messages,
         prompts,
         reviewed,
+        intents,
         executed,
         validated,
         ui: {
@@ -41,7 +43,9 @@ function scenario(selections: string[], text?: string) {
             promptText: () => Promise.resolve(text ?? null),
         },
         workflows: {
-            review: (plan: Plan) => {
+            decompose: () => Promise.resolve(),
+            review: (plan: Plan, intent: "resume" | "review") => {
+                intents.push(intent);
                 reviewed.push(plan.id);
                 return Promise.resolve();
             },
@@ -54,6 +58,7 @@ function scenario(selections: string[], text?: string) {
                 return Promise.resolve();
             },
             integrate: () => Promise.resolve(),
+            reconcileEpicDelivery: (plan: Plan) => Promise.resolve(plan),
         },
     };
 }
@@ -141,6 +146,11 @@ test("review and validation receive the selected Plan after a rename", async () 
         const review = scenario(["review"]);
         await runSavedPlanMenu(project, "new-name", review.ui, review.workflows);
         expect(review.reviewed).toEqual([plan.id]);
+        expect(review.intents).toEqual(["review"]);
+        const resume = scenario(["plan"]);
+        await runSavedPlanMenu(project, plan.id, resume.ui, resume.workflows);
+        expect(resume.reviewed).toEqual([plan.id]);
+        expect(resume.intents).toEqual(["resume"]);
 
         await plans.approve(plan.id, approvalHash(plan.body));
         const writer = await plans.lock(plan.id, "test execution");

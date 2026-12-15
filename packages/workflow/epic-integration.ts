@@ -10,7 +10,8 @@ import { agentRegistry } from "@runwield/agents";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { isComplete } from "@runwield/plan-lifecycle";
 import { projectGit, projects } from "@runwield/projects";
-import { gitContains } from "./publication-receipt.ts";
+import { gitContains, verifyPublication } from "./publication-receipt.ts";
+import { publicationUpstream } from "./publication-target.ts";
 import { planTriage, type ReviewLedger, type TriageMeta } from "./state.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import {
@@ -176,7 +177,11 @@ export async function reconcileEpicDelivery(cwd: string, name: string): Promise<
     };
 }
 
-export async function confirmReviewedEpicDelivery(cwd: string, name: string) {
+export async function confirmReviewedEpicDelivery(
+    cwd: string,
+    name: string,
+    confirmTakeover?: (owner: string) => Promise<boolean>,
+) {
     const project = projects.inspect(cwd);
     if (!project) return false;
     const { plans } = openPlanStore(project);
@@ -184,21 +189,25 @@ export async function confirmReviewedEpicDelivery(cwd: string, name: string) {
     const execution = plan.state.execution;
     if (
         plan.type !== "epic" ||
+        plan.archived ||
         plan.state.status !== "reviewed" ||
+        plan.state.approvedHash !== approvalHash(plan.body) ||
         execution?.mode !== "worktree" ||
         !execution.implementationCommit
     )
         return false;
     const landingBranch = execution.baseBranch;
-    const commit = await projectGit.branchHead(project.root, landingBranch);
-    if (!(await gitContains(project.root, execution.implementationCommit, commit))) return false;
-    const writer = await plans.lock(plan.id, "Epic delivery");
+    const remote = await publicationUpstream(project.root, landingBranch, landingBranch);
+    const publication = {
+        status: "published" as const,
+        landingBranch,
+        commit: execution.implementationCommit,
+        ...(remote && { remote }),
+    };
+    if (!(await verifyPublication(project, publication))) return false;
+    const writer = await plans.lock(plan.id, "Epic delivery", confirmTakeover);
     try {
-        const published = await plans.advance(
-            writer,
-            { type: "publication", outcome: { status: "published", landingBranch, commit } },
-            planRevision(plan),
-        );
+        const published = await plans.advance(writer, { type: "publication", outcome: publication }, planRevision(plan));
         await plans.advance(writer, { type: "verify", at: new Date().toISOString() }, planRevision(published));
         return true;
     } finally {

@@ -25,7 +25,8 @@ export type PlanActionName =
     | "close_without_verification"
     | "put_on_hold"
     | "resume_from_hold"
-    | "reset_to_draft";
+    | "reset_to_draft"
+    | "return_to_planning";
 
 export type PlanActionRequest = {
     planId: string;
@@ -215,6 +216,8 @@ export async function executePlanAction(
                         if (evidence.worktree.kind === "attempt")
                             throw new Error("Resolve the Plan worktree before resetting this Plan.");
                         return advance({ type: "reset_to_draft" });
+                    case "return_to_planning":
+                        return advance({ type: "return_to_planning" });
                     case "move_status":
                         return advance({ type: "manual_move", status: request.targetStatus as PlanStatus });
                     default:

@@ -17,9 +17,10 @@ interface GoldenScenarioResult {
 }
 
 interface CapturedPlan {
+    archived?: boolean;
     name?: string;
     attrs?: { status?: string; worktreeStatus?: string; planId?: string; failureReason?: string } | null;
-    controllerState?: { completion?: { note?: string } | null };
+    controllerState?: { completion?: { note?: string } | null; executionId?: string; validation?: { status: string } };
 }
 
 interface CapturedProjectState {
@@ -127,47 +128,42 @@ export const loadPlanResetReviewArchiveScenario = {
             ],
         },
     ],
-    initialProjectFiles: [
+    initialPlans: [
         {
-            path: "docs/plans/reset-held.md",
+            planName: "reset-held",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Reset held\naffectedPaths: []\nstatus: on_hold\nheldFromStatus: ready_for_work\n---\n# Reset held\n",
         },
         {
-            path: "docs/plans/re-review.md",
+            planName: "re-review",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Re-review\naffectedPaths: []\nstatus: ready_for_work\n---\n# Re-review\n",
         },
         {
-            path: "docs/plans/archive-me.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Archive me\naffectedPaths: []\nstatus: verified\n---\n# Archive me\n",
+            planName: "archive-me",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Archive me\naffectedPaths: []\nstatus: user_verified\n---\n# Archive me\n",
         },
     ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "This plan is on hold", value: "reset" },
-        { type: "select", value: "confirm" },
-        { type: "select", promptIncludes: "What would you like to do", value: "cancel" },
-        { type: "select", promptIncludes: "What would you like to do", value: "planner_re_review" },
-        { type: "select", promptIncludes: "What would you like to do", value: "archive" },
-        { type: "select", promptIncludes: "Load plan:", value: null },
+        { type: "select", promptIncludes: "Work on reset-held", value: "reset_draft" },
+        { type: "select", promptIncludes: "Reset reset-held to draft", value: "confirm" },
+        { type: "select", promptIncludes: "Work on re-review", value: "planner_re_review" },
+        { type: "select", promptIncludes: "Work on archive-me", value: "archive" },
     ],
     actions: [
         { type: "type", text: "/load-plan reset-held" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForIdle", timeoutMs: 12000 },
-        { type: "sleep", ms: 1000 },
+        { type: "waitForPlanStatus", planName: "reset-held", statuses: ["draft"], timeoutMs: 20000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
         { type: "type", text: "/load-plan re-review" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForIdle", timeoutMs: 60000 },
-        { type: "sleep", ms: 1000 },
-        { type: "waitForIdle", timeoutMs: 60000 },
-        { type: "sleep", ms: 1000 },
+        { type: "waitForPlanStatus", planName: "re-review", statuses: ["approved"], timeoutMs: 20000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
         { type: "type", text: "/load-plan archive-me" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForIdle", timeoutMs: 12000 },
-        { type: "waitForPlanAbsent", planName: "archive-me", timeoutMs: 12000 },
-        { type: "waitForScreen", text: "Archived archive-me to", timeoutMs: 12000 },
+        { type: "waitForScreen", text: "Archived archive-me.", timeoutMs: 15000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
         { type: "captureProjectState", planNames: ["reset-held", "re-review", "archive-me"] },
     ],
     assertions: [
@@ -175,12 +171,9 @@ export const loadPlanResetReviewArchiveScenario = {
             assertEventIncludes(result, "terminal:type:/load-plan reset-held");
             assertEventIncludes(result, "terminal:type:/load-plan re-review");
             assertEventIncludes(result, "terminal:type:/load-plan archive-me");
-            assertScreenIncludes(result, "Plan loaded: reset-held");
-            assertScreenIncludes(result, "Plan reset to draft");
+            assertScreenIncludes(result, "Plan is now draft.");
             assertEventIncludes(result, "runtime:tool:start:plan_written");
-            assertScreenIncludes(result, "Plan saved. Resume later with: wld resume re-review");
-            assertScreenIncludes(result, "Plan loaded: archive-me");
-            assertScreenIncludes(result, "Archived archive-me to");
+            assertScreenIncludes(result, "Archived archive-me.");
         }),
         assertsGoldenCoverage("durable:plan-lifecycle", (result: GoldenScenarioResult) => {
             assert(
@@ -188,15 +181,12 @@ export const loadPlanResetReviewArchiveScenario = {
                 `Expected reset-held to durably reset to draft; got ${planStatus(result, "reset-held")}`,
             );
             assert(
-                planStatus(result, "re-review") === "ready_for_work",
-                `Expected /load-plan planner re-review to leave durable ready_for_work Front Matter; got ${planStatus(
-                    result,
-                    "re-review",
-                )}`,
+                planStatus(result, "re-review") === "approved",
+                `Expected /load-plan planner re-review to save approval; got ${planStatus(result, "re-review")}`,
             );
             const archived = projectState(result).plans?.find((entry) => entry.name === "archive-me");
             assert(
-                archived?.attrs === null,
+                archived?.archived && archived.attrs?.planId,
                 `Expected archive-me to be removed from active Plan storage; got ${JSON.stringify(archived?.attrs)}`,
             );
         }),
@@ -207,19 +197,6 @@ export const loadPlanCanceledExecutionThenPlannerReviewScenario = {
     name: "load-plan-cancel-stale-execution-then-planner-re-review",
     composedTui: true,
     initialAgentName: "guide",
-    globalSettings: {
-        defaultProvider: "golden",
-        defaultModel: "faux",
-        activeModelPreset: "unavailable-planner",
-        modelPresets: {
-            "unavailable-planner": {
-                agents: { planner: { model: "missing/planner-model" } },
-            },
-            "available-planner": {
-                agents: { planner: { model: "golden/faux" } },
-            },
-        },
-    },
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     coverage: ["workflow:load-plan", "durable:plan-lifecycle"],
@@ -241,51 +218,44 @@ export const loadPlanCanceledExecutionThenPlannerReviewScenario = {
             ],
         },
     ],
-    committedProjectFiles: [
-        { path: "app.ts", text: "export const changedAfterPlanning = true;\n" },
+    committedProjectFiles: [{ path: "app.ts", text: "export const changedAfterPlanning = true;\n" }],
+    initialPlans: [
         {
-            path: "docs/plans/stale-then-review.md",
+            planName: "stale-then-review",
             text: '---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Cancel stale execution then review\naffectedPaths:\n  - app.ts\nupdatedAt: "2020-01-01T00:00:00.000Z"\nstatus: ready_for_work\n---\n# Cancel stale execution then review\n',
         },
     ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do", value: "proceed" },
-        { type: "select", promptIncludes: "Proceed with execution", value: "cancel" },
-        { type: "select", promptIncludes: "Settings", value: "model-presets" },
-        { type: "select", promptIncludes: "Model Presets", value: "preset:available-planner" },
-        { type: "select", promptIncludes: "Model Presets", value: "back" },
-        { type: "select", promptIncludes: "Settings", value: "done" },
-        { type: "select", promptIncludes: "What would you like to do", value: "planner_re_review" },
+        { type: "select", promptIncludes: "Work on stale-then-review", value: "execute" },
+        { type: "select", promptIncludes: "The Plan changed after approval", value: "cancel" },
+        { type: "select", promptIncludes: "Work on stale-then-review", value: "reset_draft" },
+        { type: "select", promptIncludes: "Reset stale-then-review to draft", value: "confirm" },
+        { type: "select", promptIncludes: "Work on stale-then-review", value: "plan" },
     ],
     actions: [
+        { type: "savePlan", planName: "stale-then-review", text: "# Updated Plan\n\nReview the changed text." },
         { type: "type", text: "/load-plan stale-then-review" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForIdle", timeoutMs: 20000 },
-        { type: "sleep", ms: 1000 },
-        { type: "type", text: "/settings" },
-        { type: "enter" },
-        { type: "waitForScreen", text: "Active model preset set to available-planner", timeoutMs: 20000 },
-        { type: "waitForIdle", timeoutMs: 20000 },
+        { type: "waitForPlanStatus", planName: "stale-then-review", statuses: ["on_hold"], timeoutMs: 20000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
+        { type: "captureProjectState", planNames: ["stale-then-review"], key: "afterExecutionCanceled" },
         { type: "type", text: "/load-plan stale-then-review" },
         { type: "enter" },
         { type: "enter" },
-        {
-            type: "waitForScreen",
-            text: "Plan saved. Resume later with: wld resume stale-then-review",
-            timeoutMs: 60000,
-        },
-        { type: "waitForIdle", timeoutMs: 60000 },
-        { type: "sleep", ms: 1000 },
-        { type: "waitForPlanStatus", planName: "stale-then-review", statuses: ["ready_for_work"], timeoutMs: 12000 },
+        { type: "waitForPlanStatus", planName: "stale-then-review", statuses: ["draft"], timeoutMs: 20000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
+        { type: "type", text: "/load-plan stale-then-review" },
+        { type: "enter" },
+        { type: "enter" },
+        { type: "waitForPlanStatus", planName: "stale-then-review", statuses: ["approved"], timeoutMs: 20000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
         { type: "captureProjectState", planNames: ["stale-then-review"] },
     ],
     assertions: [
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
-            assertScreenIncludes(result, "Execution canceled.");
-            assertScreenIncludes(result, "Active model preset set to available-planner");
+            assertScreenIncludes(result, "Plan is now draft.");
             assertEventIncludes(result, "runtime:tool:start:plan_written");
-            assertScreenIncludes(result, "Plan saved. Resume later with: wld resume stale-then-review");
             const output = `${result.scrollbackText || ""}\n${result.screenText}`;
             assert(
                 !output.includes("managed_operation_in_progress"),
@@ -293,12 +263,12 @@ export const loadPlanCanceledExecutionThenPlannerReviewScenario = {
             );
         }),
         assertsGoldenCoverage("durable:plan-lifecycle", (result: GoldenScenarioResult) => {
+            const canceled = result.state.afterExecutionCanceled as CapturedProjectState;
+            assertEquals(canceled.plans?.[0]?.attrs?.status, "on_hold");
+            assertEquals(canceled.registryEntries?.length, 0);
             assert(
-                planStatus(result, "stale-then-review") === "ready_for_work",
-                `Expected the re-reviewed Plan to remain ready_for_work; got ${planStatus(
-                    result,
-                    "stale-then-review",
-                )}`,
+                planStatus(result, "stale-then-review") === "approved",
+                `Expected the re-reviewed Plan to have new approval; got ${planStatus(result, "stale-then-review")}`,
             );
         }),
     ],
@@ -311,22 +281,12 @@ export const loadPlanInterruptedRecoveryScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
     coverage: ["recovery:interrupted-execution", "recovery:load-plan-worktree"],
-    initialProjectFiles: [
-        {
-            path: "docs/plans/epic.md",
-            text: "---\nclassification: PROJECT\ncomplexity: MEDIUM\nsummary: Interrupted Epic\naffectedPaths: []\nstatus: ready_for_decomposition\n---\n# Epic\n",
-        },
-        {
-            path: "docs/plans/epic/01-child.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Interrupted child\naffectedPaths: []\nstatus: ready_for_work\nparentPlan: epic\norder: 1\n---\n# Child\n",
-        },
-    ],
     script: [
         {
             id: "engineer-starts-child-without-completion",
             agent: "engineer",
             phase: "engineer",
-            planName: "epic/01-child",
+            planName: "01-child",
             ordinal: 1,
             requiredTools: ["bash"],
             thinking: "Start the child in its real execution worktree, but do not call task_completed.",
@@ -336,20 +296,29 @@ export const loadPlanInterruptedRecoveryScenario = {
             id: "engineer-stops-before-task-completed",
             agent: "engineer",
             phase: "engineer",
-            planName: "epic/01-child",
+            planName: "01-child",
             ordinal: 2,
             text: "Interrupted before task_completed.",
         },
     ],
+    initialPlans: [
+        {
+            planName: "epic",
+            text: "---\nclassification: PROJECT\ncomplexity: MEDIUM\nsummary: Interrupted Epic\naffectedPaths: []\nstatus: ready_for_decomposition\n---\n# Epic\n",
+        },
+        {
+            planName: "01-child",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Interrupted child\naffectedPaths: []\nstatus: ready_for_work\nparentPlan: epic\norder: 1\n---\n# Child\n",
+        },
+    ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do", value: "proceed" },
-        { type: "select", value: "pick_child" },
-        { type: "select", value: "epic/01-child" },
-        { type: "select", value: "load" },
-        { type: "select", value: "inspect" },
+        { type: "select", promptIncludes: "Work on 01-child", value: "execute" },
+        { type: "select", promptIncludes: "Work on epic", value: "children" },
+        { type: "select", promptIncludes: "Open child Plan", optionLabel: "01-child" },
+        { type: "select", promptIncludes: "Work on 01-child", value: "inspect" },
     ],
     actions: [
-        { type: "type", text: "/load-plan epic/01-child" },
+        { type: "type", text: "/load-plan 01-child" },
         { type: "enter" },
         { type: "enter" },
         { type: "waitForEvent", event: "runtime:tool:start:bash", timeoutMs: 30000 },
@@ -360,27 +329,20 @@ export const loadPlanInterruptedRecoveryScenario = {
         { type: "enter" },
         { type: "waitForScriptedInteractions", timeoutMs: 30000 },
         { type: "waitForIdle", timeoutMs: 20000 },
+        { type: "captureProjectState", planNames: ["01-child"] },
     ],
     assertions: [
         assertsGoldenCoverage("recovery:interrupted-execution", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "runtime:tool:start:bash");
             assertEventIncludes(result, "tui:restarted");
-            assertScreenIncludes(result, "active/implemented");
+            assertScreenIncludes(result, "interrupted-child.txt");
+            assertEquals(planStatus(result, "01-child"), "in_progress");
         }),
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
             const childOptions = recoveryOptionValues(result, 1);
-            assert(childOptions.has("pick_child"), `Expected active child choice; got ${[...childOptions].join(", ")}`);
-            const planRecoveryOptions = recoveryOptionValues(result, 4);
-            for (const expected of [
-                "inspect",
-                "continue",
-                "reset",
-                "abandon",
-                "review",
-                "user_verify",
-                "hold",
-                "cancel",
-            ]) {
+            assert(childOptions.has("children"), `Expected active child choice; got ${[...childOptions].join(", ")}`);
+            const planRecoveryOptions = recoveryOptionValues(result, 3);
+            for (const expected of ["inspect", "execute", "review", "verify", "hold", "close"]) {
                 assert(
                     planRecoveryOptions.has(expected),
                     `Expected interrupted child Plan Recovery option ${expected}; got ${[...planRecoveryOptions].join(
@@ -399,6 +361,7 @@ export const loadPlanInterruptedRecoveryScenario = {
 
 export const loadPlanWorktreeInspectResetScenario = {
     name: "load-plan-worktree-recovery-inspect-and-reset",
+    globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
@@ -406,12 +369,6 @@ export const loadPlanWorktreeInspectResetScenario = {
     coverage: ["recovery:load-plan-worktree"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
-    ],
-    initialProjectFiles: [
-        {
-            path: "docs/plans/recover-reset.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Reset recovery\naffectedPaths: []\nstatus: ready_for_work\nplanId: recover-reset-plan\n---\n# Recover reset\n",
-        },
     ],
     script: [
         {
@@ -444,20 +401,27 @@ export const loadPlanWorktreeInspectResetScenario = {
             toolCalls: [
                 { name: "review_diff", arguments: { command: "list" } },
                 { name: "review_diff", arguments: { command: "show", path: "recover-reset.txt" } },
-                { name: "review_diff", arguments: { command: "show", path: "docs/plans/recover-reset.md" } },
                 { name: "review_complete", arguments: { approved: true, feedback: "Recovery reset approved." } },
             ],
         },
     ],
+    initialPlans: [
+        {
+            planName: "recover-reset",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Reset recovery\naffectedPaths: []\nstatus: ready_for_work\nplanId: recover-reset-plan\n---\n# Recover reset\n",
+        },
+    ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "Plan recovery", value: "inspect" },
-        { type: "select", promptIncludes: "Plan recovery", value: "reset" },
-        { type: "select", promptIncludes: "Delete/recreate", value: "confirm" },
-        { type: "select", promptIncludes: "code review before merge", value: "skip" },
+        { type: "select", promptIncludes: "Work on recover-reset", value: "inspect" },
+        { type: "select", promptIncludes: "Work on recover-reset", value: "execute" },
     ],
     actions: [
         { type: "seedActiveWorktree", planName: "recover-reset" },
-        { type: "sleep", ms: 1000 },
+        { type: "type", text: "/load-plan recover-reset" },
+        { type: "enter" },
+        { type: "enter" },
+        { type: "waitForScreen", text: "No implementation changes.", timeoutMs: 15000 },
+        { type: "waitForIdle", timeoutMs: 15000 },
         { type: "type", text: "/load-plan recover-reset" },
         { type: "enter" },
         { type: "enter" },
@@ -470,18 +434,13 @@ export const loadPlanWorktreeInspectResetScenario = {
             statuses: ["verified"],
             timeoutMs: 60000,
         },
-        {
-            type: "waitForWorktreeRegistryStatus",
-            planName: "recover-reset",
-            statuses: ["absent"],
-            timeoutMs: 60000,
-        },
         { type: "captureProjectState", planNames: ["recover-reset"] },
     ],
     assertions: [
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "project:worktree-seeded:recover-reset");
-            assertScreenIncludes(result, "Completed after recovery reset.");
+            assertScreenIncludes(result, "No implementation changes.");
+            assertEventIncludes(result, "runtime:tool:start:task_completed");
             assert(
                 planStatus(result, "recover-reset") === "verified",
                 `Expected recovery reset to re-run and validate the Plan; got ${planStatus(result, "recover-reset")}`,
@@ -503,40 +462,47 @@ export const loadPlanAbandonProgressScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     coverage: ["block:abandon-progress", "recovery:load-plan-worktree"],
-    initialProjectFiles: [
+    initialPlans: [
         {
-            path: "docs/plans/recover-abandon.md",
+            planName: "recover-abandon",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Abandon recovery\naffectedPaths: []\nstatus: ready_for_work\nplanId: recover-abandon-plan\n---\n# Recover abandon\n",
         },
     ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "Plan recovery (in_progress)", value: "abandon" },
-        { type: "select", promptIncludes: "Delete/abandon worktree", value: "confirm" },
-        { type: "select", promptIncludes: "Plan recovery (in_progress)", value: "cancel" },
+        { type: "select", promptIncludes: "Work on recover-abandon", value: "close" },
+        {
+            type: "text",
+            promptIncludes: "Why are you closing this Plan without verification?",
+            value: "Preserve unfinished work.",
+        },
     ],
     actions: [
-        { type: "seedActiveWorktree", planName: "recover-abandon" },
+        {
+            type: "seedActiveWorktree",
+            planName: "recover-abandon",
+            files: [{ path: "unfinished.txt", text: "Keep this work." }],
+        },
         { type: "type", text: "/load-plan recover-abandon" },
         { type: "enter" },
         { type: "enter" },
-        { type: "sleep", ms: 1000 },
-        { type: "waitForScreen", text: "The recorded worktree and branch were deleted.", timeoutMs: 40000 },
-        { type: "waitForIdle", timeoutMs: 40000 },
+        {
+            type: "waitForPlanStatus",
+            planName: "recover-abandon",
+            statuses: ["closed_without_verification"],
+            timeoutMs: 20000,
+        },
+        { type: "waitForIdle", timeoutMs: 15000 },
         { type: "captureProjectState", planNames: ["recover-abandon"] },
     ],
     assertions: [
         assertsGoldenCoverage("block:abandon-progress", (result: GoldenScenarioResult) => {
-            assertScreenIncludes(result, "RunWield will now take out the worktree for recover-abandon.");
-            assertScreenIncludes(result, "The recorded worktree and branch were deleted.");
+            assertScreenIncludes(result, "Plan is now closed_without_verification.");
         }),
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
+            assertEquals(planStatus(result, "recover-abandon"), "closed_without_verification");
             assert(
-                planStatus(result, "recover-abandon") === "in_progress",
-                "Expected abandon to leave lifecycle status for explicit recovery.",
-            );
-            assert(
-                (projectState(result).nonTerminalRegistryEntries || []).length === 0,
-                "Expected abandon to drain live worktree registry entries.",
+                projectState(result).registryEntries?.find(({ planName }) => planName === "recover-abandon")?.path,
+                "Abandonment must preserve the checkout containing unfinished work.",
             );
         }),
     ],
@@ -545,16 +511,13 @@ export const loadPlanAbandonProgressScenario = {
 export const loadPlanImplementedFollowUpRepaintsScenario = {
     name: "load-plan-implemented-follow-up-repaints-execution-session",
     composedTui: true,
+    globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
     initialAgentName: "guide",
     terminal: { columns: 120, rows: 34 },
     timeoutMs: 150000,
     coverage: ["recovery:load-plan-worktree", "durable:session-replaced", "workflow:follow-up-validation"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
-        {
-            path: "docs/plans/follow-up-repaint.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Follow up repaint\naffectedPaths: []\nstatus: ready_for_work\nplanId: follow-up-repaint-plan\nhumanReviewMode: none\nhumanReviewDecision: not_required\n---\n# Follow up repaint\n",
-        },
     ],
     script: [
         {
@@ -588,12 +551,17 @@ export const loadPlanImplementedFollowUpRepaintsScenario = {
                 { name: "review_diff", arguments: { command: "list" } },
                 { name: "review_diff", arguments: { command: "show", path: "follow-up-repaint.txt" } },
                 { name: "review_diff", arguments: { command: "show", path: "follow-up-repaint-validation.txt" } },
-                { name: "review_diff", arguments: { command: "show", path: "docs/plans/follow-up-repaint.md" } },
                 { name: "review_complete", arguments: { approved: true, feedback: "Follow-up approved." } },
             ],
         },
     ],
-    scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery (implemented)", value: "follow_up" }],
+    initialPlans: [
+        {
+            planName: "follow-up-repaint",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Follow up repaint\naffectedPaths: []\nstatus: ready_for_work\nplanId: follow-up-repaint-plan\nhumanReviewMode: none\nhumanReviewDecision: not_required\n---\n# Follow up repaint\n",
+        },
+    ],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on follow-up-repaint", value: "follow_up" }],
     actions: [
         {
             type: "seedActiveWorktree",
@@ -610,7 +578,6 @@ export const loadPlanImplementedFollowUpRepaintsScenario = {
         { type: "enter" },
         { type: "enter" },
         { type: "waitForEvent", event: "runtime:session-replaced:execution_follow_up", timeoutMs: 30000 },
-        { type: "waitForScreen", text: "Plan Engineer", timeoutMs: 30000 },
         { type: "captureProjectState", planNames: ["follow-up-repaint"], key: "afterFollowUpReplacement" },
         { type: "waitForIdle", timeoutMs: 30000 },
         { type: "type", text: "Please finish the follow-up." },
@@ -625,7 +592,6 @@ export const loadPlanImplementedFollowUpRepaintsScenario = {
             assertEventIncludes(result, "terminal:type:/load-plan follow-up-repaint");
             assertEventIncludes(result, "runtime:session-replaced:execution_follow_up");
             assertEventIncludes(result, "runtime:tool:start:task_completed");
-            assertScreenIncludes(result, "Plan Engineer");
             assertScreenIncludes(result, "follow-up-repaint");
         }),
         assertsGoldenCoverage("durable:session-replaced", (result: GoldenScenarioResult) => {
@@ -658,10 +624,6 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
     coverage: ["workflow:load-plan", "recovery:load-plan-worktree"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
-        {
-            path: "docs/plans/continue-authority.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Continue from the execution Plan\naffectedPaths: []\nstatus: ready_for_work\nplanId: continue-authority-plan\n---\n# Continue authority\n",
-        },
     ],
     script: [
         {
@@ -694,12 +656,17 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
             toolCalls: [
                 { name: "review_diff", arguments: { command: "list" } },
                 { name: "review_diff", arguments: { command: "show", path: "continue-authority.txt" } },
-                { name: "review_diff", arguments: { command: "show", path: "docs/plans/continue-authority.md" } },
                 { name: "review_complete", arguments: { approved: true, feedback: "Continuation approved." } },
             ],
         },
     ],
-    scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery (in_progress)", value: "continue" }],
+    initialPlans: [
+        {
+            planName: "continue-authority",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Continue from the execution Plan\naffectedPaths: []\nstatus: ready_for_work\nplanId: continue-authority-plan\n---\n# Continue authority\n",
+        },
+    ],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on continue-authority", value: "execute" }],
     actions: [
         {
             type: "seedActiveWorktree",
@@ -712,20 +679,15 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
             },
         },
         {
-            type: "setPrimaryPlanStatus",
-            planName: "continue-authority",
-            status: "draft",
-            clearPrimaryWorktreeEvidence: true,
-        },
-        {
             type: "writeProjectFile",
             path: "docs/plans/continue-authority.md",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Main checkout edit\naffectedPaths: []\nstatus: draft\nplanId: continue-authority-plan\n---\n# Main checkout edit\n\nKeep this local text.\n",
         },
+        { type: "captureProjectState", planNames: ["continue-authority"], key: "beforeContinuation" },
         { type: "type", text: "/load-plan continue-authority" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 60000 },
+        { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 25000 },
         { type: "waitForRemotePlanStatus", planName: "continue-authority", statuses: ["verified"], timeoutMs: 90000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "captureProjectState", planNames: ["continue-authority"] },
@@ -737,13 +699,13 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
     ],
     assertions: [
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
-            assertEventIncludes(result, "project:primary-plan-status:continue-authority:draft");
+            assertEventIncludes(result, "project:worktree-seeded:continue-authority:in_progress");
             assertEventIncludes(result, "runtime:tool:start:task_completed");
             assert(
                 !`${result.scrollbackText || ""}\n${result.screenText}`.includes("Plan text in the main checkout"),
                 "The primary document is not execution authority and must not produce a mismatch warning.",
             );
-            assert(`${result.scrollbackText || ""}\n${result.screenText}`.includes("Status: in_progress"));
+            assertScreenIncludes(result, "continue-authority · in progress");
             assert(
                 typeof result.state.primaryPlanAfterExecutionAuthority === "string" &&
                     result.state.primaryPlanAfterExecutionAuthority.includes("Keep this local text."),
@@ -756,6 +718,10 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
         }),
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
             const captured = projectState(result);
+            const before = (result.state.beforeContinuation as CapturedProjectState).plans?.[0]?.controllerState;
+            assert(before?.executionId);
+            assertEquals(captured.plans?.[0]?.controllerState?.executionId, before.executionId);
+            assertEquals(planStatus(result, "continue-authority"), "verified");
             assert(
                 (captured.nonTerminalRegistryEntries || []).length === 0,
                 "Expected the continued worktree to publish and leave no live attempt.",
@@ -772,12 +738,6 @@ export const loadPlanMalformedFrontMatterScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 20000,
     coverage: ["recovery:malformed-plan-front-matter"],
-    initialProjectFiles: [
-        {
-            path: "docs/plans/broken.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Broken\naffectedPaths: []\nstatus: draft\n---\n# Broken\n",
-        },
-    ],
     actions: [
         { type: "type", text: "/load-plan broken" },
         {
@@ -796,9 +756,8 @@ export const loadPlanMalformedFrontMatterScenario = {
     assertions: [
         assertsGoldenCoverage("recovery:malformed-plan-front-matter", (result: GoldenScenarioResult) => {
             assert(
-                result.screenText.includes("Plan Front Matter could not be parsed") ||
-                    result.screenText.includes("Plan not found: broken"),
-                "Expected malformed or missing Plan Front Matter to fail closed on screen.",
+                `${result.scrollbackText || ""}\n${result.screenText}`.includes("Document not found: broken"),
+                "The malformed checkout file must not resolve as a saved Plan.",
             );
             assert(
                 result.state.brokenPlanTextBefore === result.state.brokenPlanTextAfter,
@@ -806,7 +765,7 @@ export const loadPlanMalformedFrontMatterScenario = {
             );
             const captured = projectState(result);
             assert(
-                captured.plans?.[0]?.attrs === null,
+                captured.plans?.[0]?.attrs === undefined,
                 "Malformed Plan must not be parsed as a mutated lifecycle Plan.",
             );
             assert(
@@ -830,12 +789,14 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
     coverage: ["workflow:load-plan", "recovery:workflow-validation"],
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
+    ],
+    initialPlans: [
         {
-            path: "docs/plans/no-custom-checks.md",
+            planName: "no-custom-checks",
             text: "---\nplanId: no-custom-checks-plan\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Validation without custom checks\naffectedPaths: []\nstatus: draft\n---\n# Validate without custom checks\n",
         },
     ],
-    scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on no-custom-checks", value: "validate" }],
     actions: [
         {
             type: "seedActiveWorktree",
@@ -843,30 +804,22 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
             status: "implemented",
             attrs: { executionMode: "worktree" },
         },
-        {
-            type: "setPrimaryPlanStatus",
-            planName: "no-custom-checks",
-            status: "ready_for_work",
-            clearPrimaryWorktreeEvidence: true,
-        },
         { type: "type", text: "/load-plan no-custom-checks" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForScreen", text: "Status: implemented", timeoutMs: 30000 },
-        { type: "waitForScreen", text: "Tests and CI passed.", timeoutMs: 90000 },
+        { type: "waitForScreen", text: "The execution worktree has no implementation diff.", timeoutMs: 15000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "captureProjectState", planNames: ["no-custom-checks"] },
     ],
     assertions: [
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
             assertEventIncludes(result, "terminal:type:/load-plan no-custom-checks");
-            assertScreenIncludes(result, "Tests and CI passed.");
-            assertScreenIncludes(result, "Validation failed");
+            assertScreenIncludes(result, "The execution worktree has no implementation diff.");
         }),
         assertsGoldenCoverage("recovery:workflow-validation", (result: GoldenScenarioResult) => {
             const plan = projectState(result).plans?.find((entry) => entry.name === "no-custom-checks");
             assert(plan?.attrs?.status === "implemented");
-            assert(String(plan?.attrs?.failureReason || "").includes("No implementation changes detected"));
+            assertEquals(plan?.controllerState?.validation?.status, "pending");
         }),
     ],
 };
@@ -874,18 +827,53 @@ export const loadPlanValidateWithoutCustomChecksScenario = {
 export const loadPlanValidateAfterLostCiRepairScenario = {
     name: "load-plan-validate-after-lost-ci-repair-reruns-ci",
     composedTui: true,
+    globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 120000,
     coverage: ["workflow:load-plan", "recovery:workflow-validation"],
     committedProjectFiles: [
-        { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
         {
-            path: "docs/plans/lost-ci-repair.md",
+            path: ".wld/settings.json",
+            text: `${JSON.stringify({ verification_command: "test -f recovered-ci.txt" }, null, 4)}\n`,
+        },
+    ],
+    initialPlans: [
+        {
+            planName: "lost-ci-repair",
             text: "---\nplanId: lost-ci-repair-plan\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Validation after a lost CI repair\naffectedPaths: []\nstatus: draft\n---\n# Validate after a lost CI repair\n",
         },
     ],
-    scriptedInteractions: [{ type: "select", promptIncludes: "Plan recovery", value: "validate" }],
+    script: [
+        {
+            id: "repair-engineer-restores-file-checked-by-ci",
+            agent: "engineer",
+            phase: "engineer",
+            ordinal: 1,
+            requiredTools: ["bash"],
+            toolCalls: [{ name: "bash", arguments: { command: "printf recovered > recovered-ci.txt" } }],
+        },
+        {
+            id: "repair-engineer-finishes-interrupted-ci-repair",
+            agent: "engineer",
+            phase: "engineer",
+            ordinal: 2,
+            requiredTools: ["task_completed"],
+            toolCalls: [{ name: "task_completed", arguments: { message: "Restored the file checked by CI." } }],
+        },
+        {
+            id: "reviewer-reads-recovered-code",
+            agent: "reviewer",
+            phase: "semantic_review",
+            ordinal: 1,
+            requiredTools: ["review_diff", "review_complete"],
+            toolCalls: [
+                { name: "review_diff", arguments: { command: "show", path: "recovered-ci.txt" } },
+                { name: "review_complete", arguments: { approved: true } },
+            ],
+        },
+    ],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on lost-ci-repair", value: "validate" }],
     actions: [
         // The process that dispatched the CI repair ended before the repair
         // reported back, so the checkpoint still waits for that repair.
@@ -897,17 +885,10 @@ export const loadPlanValidateAfterLostCiRepairScenario = {
             interruptedCiRepair: true,
             attrs: { executionMode: "worktree" },
         },
-        {
-            type: "setPrimaryPlanStatus",
-            planName: "lost-ci-repair",
-            status: "ready_for_work",
-            clearPrimaryWorktreeEvidence: true,
-        },
         { type: "type", text: "/load-plan lost-ci-repair" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForScreen", text: "Status: implemented", timeoutMs: 30000 },
-        { type: "waitForScreen", text: "Tests and CI passed.", timeoutMs: 90000 },
+        { type: "waitForPlanStatus", planName: "lost-ci-repair", statuses: ["verified"], timeoutMs: 25000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "captureProjectState", planNames: ["lost-ci-repair"] },
     ],
@@ -915,13 +896,14 @@ export const loadPlanValidateAfterLostCiRepairScenario = {
         assertsGoldenCoverage("workflow:load-plan", (result: GoldenScenarioResult) => {
             const transcript = `${result.scrollbackText || ""}\n${result.screenText}`;
             assertEventIncludes(result, "terminal:type:/load-plan lost-ci-repair");
-            assertScreenIncludes(result, "Tests and CI passed.");
+            assertEventIncludes(result, "runtime:tool:start:task_completed");
+            assertEventIncludes(result, "runtime:tool:start:review_complete");
             assert(!transcript.includes("The check stopped. Your work is safe. Try again."));
         }),
         assertsGoldenCoverage("recovery:workflow-validation", (result: GoldenScenarioResult) => {
             const plan = projectState(result).plans?.find((entry) => entry.name === "lost-ci-repair");
-            assert(plan?.attrs?.status === "implemented");
-            assert(String(plan?.attrs?.failureReason || "").includes("No implementation changes detected"));
+            assertEquals(plan?.attrs?.status, "verified");
+            assertEquals(plan?.controllerState?.validation?.status, "passed");
         }),
     ],
 };
@@ -975,13 +957,13 @@ export const loadPlanDirectReviewRunScenario = {
     timeoutMs: 120000,
     coverage: ["workflow:load-plan", "durable:plan-lifecycle"],
     reviewDecisions: [{ approved: true, feedback: "Direct review approved to run.", approvalAction: "run" }],
-    initialProjectFiles: [
+    initialPlans: [
         {
-            path: "docs/plans/direct-review-run.md",
+            planName: "direct-review-run",
             text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Direct review run\naffectedPaths: []\nstatus: draft\n---\n# Direct review run\n",
         },
     ],
-    scriptedInteractions: [{ type: "select", promptIncludes: "What would you like to do", value: "review" }],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on direct-review-run", value: "review" }],
     script: [
         {
             id: "direct-review-run-engineer-completes",
@@ -996,7 +978,7 @@ export const loadPlanDirectReviewRunScenario = {
         { type: "type", text: "/load-plan direct-review-run" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForEvent", event: "runtime:agent:plan-engineer", timeoutMs: 60000 },
+        { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 20000 },
         { type: "waitForIdle", timeoutMs: 30000 },
         { type: "captureProjectState", planNames: ["direct-review-run"] },
     ],
@@ -1005,7 +987,6 @@ export const loadPlanDirectReviewRunScenario = {
             assertEventIncludes(result, "terminal:type:/load-plan direct-review-run");
             assertEventIncludes(result, "runtime:agent:plan-engineer");
             assertEventIncludes(result, "runtime:tool:start:task_completed");
-            assertScreenIncludes(result, "Starting Plan Engineer");
             assert(
                 !result.events.some((event) => event.includes("runtime:tool:start:plan_written")),
                 "Direct review Approve & Run must not start Planner before execution.",

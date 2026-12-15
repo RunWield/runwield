@@ -6,6 +6,7 @@ import { CLI_BIN } from "@runwield/resources/cli-name";
 import { getCwd } from "@runwield/resources/home";
 import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { planTriage } from "@runwield/workflow/state";
 import process from "node:process";
 import { startInteractiveSession } from "../../../tui/chat-session.ts";
@@ -113,7 +114,8 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                     keepPlanAgentActive = result.keepPlanAgentActive;
                 } finally {
                     if (!keepPlanAgentActive && previousAgent !== runtime.getEffectiveAgentName(selectedId)) {
-                        await runtime.switchAgent(selectedId, { agentName: previousAgent || agents.ROUTER });
+                        const returnAgent = previousAgent === agents.SLICER ? agents.ROUTER : previousAgent;
+                        await runtime.switchAgent(selectedId, { agentName: returnAgent || agents.ROUTER });
                     }
                 }
             },
@@ -125,9 +127,32 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                 });
                 if (result.error) throw new Error(result.error);
             },
+            decompose: async (plan) => {
+                if (!plan.state.approvedHash) throw new Error("Approve this Epic before splitting it into children.");
+                const result = await runtime.runSlicerAgent(id, {
+                    planName: plan.name,
+                    triageMeta: planTriage(plan),
+                    decompositionApproval: { planId: plan.id, revision: plan.state.approvedHash },
+                });
+                if (!result.ok) throw new Error(result.error || "Could not open Slicer.");
+            },
             validate: async (plan) => {
                 const result = await runtime.runValidation(id, { planName: plan.name, triageMeta: planTriage(plan) });
                 if (result?.error) throw new Error(result.error);
+                if (result?.kind === "failed" && result.reason) ui.appendSystemMessage(result.reason, true, "RunWield");
+            },
+            followUp: async (plan) => {
+                const workflow = await openCheckoutWorkflow({
+                    cwd: project.root,
+                    planName: plan.name,
+                    planId: plan.id,
+                });
+                const attempt = await workflow.resumeAttempt({ attemptId: plan.state.executionId });
+                const nextId = await runtime.replaceSessionForExecutionFollowUp(id, {
+                    ...attempt.state,
+                    executionStarted: true,
+                });
+                options.replaceRuntimeSession?.(nextId);
             },
             integrate: async (plan) => {
                 const result = await runtime.runEpicIntegrationGate(id, { epicPlanName: plan.id });
@@ -139,6 +164,26 @@ export async function runLoadPlanCommand(argv: string[], options: CommandContext
                         false,
                         "RunWield",
                     );
+            },
+            reconcileEpicDelivery: async (plan, confirm) => {
+                const store = openPlanStore(project);
+                if (plan.state.status === "reviewed") {
+                    const { confirmReviewedEpicDelivery } = await import("@runwield/workflow/epic-integration");
+                    if (!(await confirmReviewedEpicDelivery(project.root, plan.id, confirm))) return plan;
+                    plan = await store.plans.get(plan.id);
+                    ui.appendSystemMessage(`Verified delivery for ${plan.name}.`, false, "RunWield");
+                }
+                if (
+                    plan.state.status === "verified" &&
+                    plan.state.publication.status === "published" &&
+                    !(await store.workRecords.list(true)).some(({ planIds }) => planIds.includes(plan.id))
+                ) {
+                    const { openNativeWorkRecordRecording } =
+                        await import("@runwield/session-runtime/host/work-records");
+                    const result = await openNativeWorkRecordRecording(project.root, { store }).automatic(plan.id);
+                    ui.appendSystemMessage(result.message, result.status === "failed", "RunWield");
+                }
+                return plan;
             },
         });
     } catch (error) {

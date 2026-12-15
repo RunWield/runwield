@@ -22,7 +22,7 @@ export interface GoldenPlanMetadata extends TriageMeta {
     failureReason?: string;
     epics?: string[];
     epicDeliveryTargetBranch?: string;
-    workRecord?: { recordId: string; status?: "recorded"; path?: string };
+    workRecord?: { recordId: string; status: "recorded" };
 }
 
 export interface GoldenWorktreeObservation {
@@ -48,6 +48,7 @@ export async function observeGoldenPlan(project: Project, plan: Plan) {
     const worktree = execution?.mode === "worktree" ? execution : undefined;
     const publicationReceipt = publication.status === "published" ? publication : undefined;
     const registryStatus = worktreePath ? worktreeObservationStatus(plan) : undefined;
+    const record = (await openPlanStore(project).workRecords.list()).find(({ planIds }) => planIds.includes(plan.id));
     const attrs: GoldenPlanMetadata = {
         ...planTriage(plan),
         status: plan.state.status,
@@ -58,6 +59,7 @@ export async function observeGoldenPlan(project: Project, plan: Plan) {
         worktreeBaseBranch: worktree?.baseBranch,
         worktreeStatus: registryStatus,
         validatedCommit: worktree?.implementationCommit,
+        ...(record && { workRecord: { recordId: record.id, status: "recorded" as const } }),
         ...(publicationReceipt && {
             deliveryEvidence: {
                 mode: "worktree_merge",

@@ -56,6 +56,7 @@ export interface ScriptedUserFix {
 export interface ScriptedRuntimeInteraction {
     type: "select" | "text" | "approval";
     promptIncludes?: string;
+    optionLabel?: string;
     value?: string | null;
     /** The prompt may be absent when asynchronous work finished before reload. */
     optional?: boolean;
@@ -207,6 +208,14 @@ export class ScriptedInteractionSurface {
                     throw new Error(new TextDecoder().decode(output.stderr) || `User fix command failed: ${command}`);
                 }
             }
+        }
+        if (interaction.optionLabel) {
+            const options = request.options;
+            if (!Array.isArray(options)) throw new Error("Expected a list of choices.");
+            const matches = options.filter(option => option.label === interaction.optionLabel);
+            if (matches.length !== 1 || typeof matches[0].value !== "string")
+                throw new Error(`Expected one choice named ${interaction.optionLabel}.`);
+            interaction.value = matches[0].value;
         }
         return interaction.value ?? null;
     }

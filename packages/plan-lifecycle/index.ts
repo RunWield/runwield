@@ -76,6 +76,7 @@ export interface HeldWorktree {
 export type PlanEvent =
     | { type: "manual_move"; status: PlanStatus }
     | { type: "reset_to_draft" }
+    | { type: "return_to_planning" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
     | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
@@ -238,6 +239,12 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "reset_to_draft":
             if (state.status !== "on_hold") throw new Error("Only a held Plan can be reset to draft.");
             return { ...initialState(), deviations: state.deviations };
+        case "return_to_planning": {
+            if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
+                throw new Error("Only a ready Plan can return to planning.");
+            const { deviations, execution, executionId } = state;
+            return { ...initialState(), deviations, execution, executionId };
+        }
         case "set_status": {
             const next = setStatus(state, event.status);
             if (state === next) return state;

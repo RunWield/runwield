@@ -79,7 +79,7 @@ test("an older Sequence review cannot approve a meaningful sibling edit or a new
     const next = await capturePlanReview(plans, parent.id);
     const child = await other.write({ name: "another", parentId: parent.id, body: "Test the integration" });
     await review(async (writers) => {
-        await rejects(saveReviewDecision(plans, next, approval, writers), /gained a child/);
+        await rejects(saveReviewDecision(plans, next, approval, writers), ReviewChanged);
         await unapproved();
         equal((await other.get(child.id)).state.approvedHash, null);
     });

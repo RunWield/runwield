@@ -1,4 +1,4 @@
-import { openRegistry, projectGit, projects } from "@runwield/projects";
+import { captureReviewCandidate, openRegistry, projectGit, projects } from "@runwield/projects";
 import { openPlanStore, planRevision, type PlanStatus } from "@runwield/plan-store";
 import {
     advanceGoldenPlan,
@@ -2156,18 +2156,6 @@ async function runComposedTuiScenarioInScope(
                     }
                     events.push("project:mutation-policy:only-requested");
                 } else if (typed.type === "assertWorkflowDurability") {
-                    const registryRoot = join(
-                        process.env["RUNWIELD_HOME"] || join(getHomeDir() || "", ".wld"),
-                        "registry",
-                    );
-                    const registryEntries = [];
-                    try {
-                        for await (const entry of await fsReaddir(registryRoot, { withFileTypes: true })) {
-                            registryEntries.push(entry.name);
-                        }
-                    } catch (error) {
-                        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-                    }
                     const projectWorktreeRegistry = await observeGoldenWorktrees(getCwd());
                     const plan = await goldenPlans(getCwd()).load("plan");
                     if (!plan) throw new Error("Expected the primary Plan locator for publication proof.");
@@ -2239,7 +2227,6 @@ async function runComposedTuiScenarioInScope(
                     state.workflowDurability = {
                         planStatus,
                         goldenFileExists,
-                        registryEntries,
                         projectWorktreeRegistryEntries: projectWorktreeRegistry.entries,
                         branch,
                         status,
@@ -2279,16 +2266,9 @@ async function runComposedTuiScenarioInScope(
                     if (!deliveryEvidence.includes("golden")) {
                         throw new Error("Expected delivery evidence content in golden-planned-change.txt.");
                     }
-                    if (registryEntries.length) {
-                        throw new Error(`Expected clean worktree registry; got ${registryEntries.join(", ")}`);
-                    }
-                    if (projectWorktreeRegistry.entries.length) {
-                        throw new Error(
-                            `Expected clean project worktree registry; got ${JSON.stringify(
-                                projectWorktreeRegistry.entries,
-                            )}`,
-                        );
-                    }
+                    const retained = projectWorktreeRegistry.entries;
+                    assert(retained.length === 1 && retained[0].planId === plan.plan.id && retained[0].status === "completed",
+                        "Publication must retain only the completed Plan worktree.");
                     events.push("workflow:durability:terminal-ready");
                     if (!editorUsable) events.push("workflow:durability:terminal-busy");
                     events.push(`workflow:durability:branch:${branch}`);
@@ -2349,81 +2329,29 @@ async function runComposedTuiScenarioInScope(
                         .filter((child) => child.attrs.classification === "PLANNED_CHANGE")
                         .sort((left, right) => Number(left.attrs.order || 0) - Number(right.attrs.order || 0));
                     const branch = await runGoldenGit(["branch", "--show-current"], getCwd());
-                    const remote = await runGoldenGit(["config", "--get", `branch.${branch}.remote`], getCwd()).catch(
-                        () => "origin",
-                    );
-                    const remotePath = await runGoldenGit(["remote", "get-url", remote], getCwd()).catch(() => "");
-                    const primaryHead = remotePath
-                        ? await runGoldenGit(["--git-dir", remotePath, "rev-parse", `refs/heads/${branch}`], getCwd())
-                        : "";
-                    // Children of an Epic with its own branch are delivered there, not to the
-                    // checked-out primary branch, so delivery evidence is read from that branch.
-                    const epicBranch =
-                        typeof localParent?.attrs.targetBranch === "string" ? localParent.attrs.targetBranch : "";
-                    const remoteHead =
-                        remotePath && epicBranch
-                            ? await runGoldenGit(
-                                  ["--git-dir", remotePath, "rev-parse", `refs/heads/${epicBranch}`],
-                                  getCwd(),
-                              ).catch(() => primaryHead)
-                            : primaryHead;
-                    /** @param {string} name @param {string} head */
-                    const loadRemotePlanAttrsAt = async (name: string, head: string) => {
-                        if (!remotePath || !head) return null;
-                        const markdown = await runGoldenGit(
-                            ["--git-dir", remotePath, "show", `${head}:docs/plans/${name}.md`],
-                            getCwd(),
-                        ).catch(() => "");
-                        return markdown ? parseGoldenPlan(markdown).attrs : null;
-                    };
-                    /** @param {string} name */
-                    const loadRemotePlanAttrs = (name: string) => loadRemotePlanAttrsAt(name, remoteHead);
+                    const epicBranch = localParent?.attrs.worktreeBranch;
+                    assert(epicBranch, "The Epic has no registered branch.");
                     state.projectPlans = {
-                        parent: (await loadRemotePlanAttrsAt(epicPlanName, primaryHead)) || localParent?.attrs,
-                        firstChild: localChildren[0]
-                            ? (await loadRemotePlanAttrs(localChildren[0].name)) || localChildren[0].attrs
-                            : undefined,
-                        secondChild: localChildren[1]
-                            ? (await loadRemotePlanAttrs(localChildren[1].name)) || localChildren[1].attrs
-                            : undefined,
+                        parent: localParent?.attrs,
+                        firstChild: localChildren[0]?.attrs,
+                        secondChild: localChildren[1]?.attrs,
                     };
                     const { entries: registryEntries } = await observeGoldenWorktrees(getCwd());
+                    const project = projects.inspect(getCwd());
+                    assert(project, "The saved Project fixture is missing.");
+                    const staging = await Promise.all(localChildren.map(({ plan }) =>
+                        fsStat(join(project.path, "staging", plan.id)).then(() => plan.name, () => null),
+                    ));
                     state.projectDurability = {
                         branch,
                         epicBranch,
-                        primaryTrackedFiles:
-                            remotePath && primaryHead
-                                ? await runGoldenGit(
-                                      ["--git-dir", remotePath, "ls-tree", "-r", "--name-only", primaryHead],
-                                      getCwd(),
-                                  )
-                                : "",
-                        deliveryLog:
-                            remotePath && remoteHead
-                                ? await runGoldenGit(
-                                      ["--git-dir", remotePath, "log", "--oneline", "-12", remoteHead],
-                                      getCwd(),
-                                  )
-                                : await runGoldenGit(["log", "--oneline", "-12"], getCwd()),
-                        trackedFiles:
-                            remotePath && remoteHead
-                                ? await runGoldenGit(
-                                      ["--git-dir", remotePath, "ls-tree", "-r", "--name-only", remoteHead],
-                                      getCwd(),
-                                  )
-                                : await runGoldenGit(["ls-files"], getCwd()),
-                        status: await runGoldenGit(["status", "--porcelain"], getCwd()),
+                        primaryTrackedFiles: await runGoldenGit(["ls-tree", "-r", "--name-only", branch], getCwd()),
+                        deliveryLog: await runGoldenGit(["log", "--oneline", "-12", epicBranch], getCwd()),
+                        trackedFiles: await runGoldenGit(["ls-tree", "-r", "--name-only", epicBranch], getCwd()),
                         liveRegistryEntries: registryEntries
-                            .filter((entry) =>
-                                ["active", "execution_failed", "validation_failed", "merge_conflict"].includes(
-                                    String(entry.status || ""),
-                                ),
-                            )
-                            .map((entry) => `${entry.planName || "?"}:${entry.status || "?"}`),
-                        registryStatuses: registryEntries.map(
-                            (entry) => `${entry.planName || "?"}:${entry.status || "?"}`,
-                        ),
-                        registryEntryCount: registryEntries.length,
+                            .filter((entry) => entry.status !== "completed")
+                            .map((entry) => `${entry.planName}:${entry.status}`),
+                        publicationStages: staging.filter((name) => name !== null),
                     };
                     events.push("project:epic:evidence");
                     await writeHeartbeat();
@@ -2431,8 +2359,8 @@ async function runComposedTuiScenarioInScope(
                     const projectRoot = getCwd();
                     const planName = String(typed.planName || "");
                     const plan = await goldenPlans(projectRoot).load(planName);
-                    const epicBranch = plan?.attrs.targetBranch;
-                    const finalTarget = plan?.attrs.epicDeliveryTargetBranch;
+                    const epicBranch = plan?.attrs.worktreeBranch;
+                    const finalTarget = plan?.attrs.worktreeBaseBranch;
                     const reviewedCommit = plan?.attrs.validatedCommit;
                     if (
                         plan?.attrs.status !== "reviewed" ||
@@ -2452,6 +2380,8 @@ async function runComposedTuiScenarioInScope(
                     try {
                         await runGoldenGit(["clone", remotePath, mergeRoot], projectRoot);
                         await runGoldenGit(["checkout", "-B", finalTarget, `origin/${finalTarget}`], mergeRoot);
+                        await runGoldenGit(["fetch", "--", projectRoot, `refs/heads/${epicBranch}`], mergeRoot);
+
                         await runGoldenGit(
                             [
                                 "-c",
@@ -2460,7 +2390,7 @@ async function runComposedTuiScenarioInScope(
                                 "user.email=golden@example.test",
                                 "merge",
                                 "--no-ff",
-                                `origin/${epicBranch}`,
+                                "FETCH_HEAD",
                                 "-m",
                                 `Merge reviewed Epic ${planName}`,
                             ],
@@ -2476,42 +2406,11 @@ async function runComposedTuiScenarioInScope(
                     }
                     await writeHeartbeat();
                 } else if (typed.type === "capturePublishedWorkRecords") {
-                    const branch = await runGoldenGit(["branch", "--show-current"], getCwd());
-                    const remote = await runGoldenGit(["config", "--get", `branch.${branch}.remote`], getCwd()).catch(
-                        () => "origin",
-                    );
-                    const remotePath = await runGoldenGit(["remote", "get-url", remote], getCwd());
-                    const remoteHead = await runGoldenGit(
-                        ["--git-dir", remotePath, "rev-parse", `refs/heads/${branch}`],
-                        getCwd(),
-                    );
-                    const remoteTree = await runGoldenGit(
-                        ["--git-dir", remotePath, "ls-tree", "-r", "--name-only", remoteHead],
-                        getCwd(),
-                    );
-                    const publishedNames = remoteTree
-                        .split("\n")
-                        .filter((path) => path.startsWith("docs/work-records/") && path.endsWith(".md"));
-                    // Reloading an Epic after confirmed final delivery writes its record in
-                    // the primary checkout, so capture that artifact as well as remote records.
-                    const localNames = [];
-                    try {
-                        for await (const entry of await fsReaddir(join(getCwd(), "docs", "work-records"), {
-                            withFileTypes: true,
-                        })) {
-                            if (entry.isFile() && entry.name.endsWith(".md")) {
-                                localNames.push(`docs/work-records/${entry.name}`);
-                            }
-                        }
-                    } catch (error) {
-                        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-                    }
-                    const status = publishedNames.length > 0 ? "published" : localNames.length > 0 ? "local" : "absent";
-                    state.workRecord = {
-                        status,
-                        recordNames: publishedNames.length > 0 ? publishedNames : localNames.sort(),
-                    };
-                    events.push(`project:epic:work-record:${status}`);
+                    const project = projects.inspect(getCwd());
+                    assert(project, "The saved Project fixture is missing.");
+                    const { workRecords } = openPlanStore(project);
+                    state.workRecord = { records: await workRecords.list() };
+                    events.push("project:epic:work-record:captured");
                     await writeHeartbeat();
                 } else if (typed.type === "deletePlanWorktreeBaseBranch") {
                     const planName = String(typed.planName || "");
@@ -2684,17 +2583,26 @@ async function runComposedTuiScenarioInScope(
                     }
                     const commit = await runGoldenGit(["rev-parse", "HEAD"], worktree.path);
                     const status = typed.status ?? "in_progress";
-                    const saved = await advanceGoldenPlan(project, plan, status, {
+                    let saved = await advanceGoldenPlan(project, plan, status, {
                         mode: "worktree",
                         baselineTree,
                         baseBranch,
                         baseCommit,
                         implementationCommit: commit,
                     });
-                    if (typed.rememberedValidationPhase && saved.state.executionId) {
+                    const phase = typed.rememberedValidationPhase;
+                    const attemptId = saved.state.executionId;
+                    if (phase && attemptId) {
                         const writer = await plans.lock(plan.id, "Golden Plan fixture");
                         try {
                             const steps = { mechanical: "ci", semantic: "review", delivery: "publish" } as const;
+                            const evidence = phase === "mechanical" ? undefined : await captureReviewCandidate(worktree.path, {
+                                baseRef: `refs/heads/${baseBranch}`,
+                                head: { kind: "worktree" },
+                            });
+                            if (phase === "delivery") {
+                                saved = await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                            }
                             const repair = typed.interruptedCiRepair
                                 ? {
                                       generation: crypto.randomUUID(),
@@ -2705,15 +2613,18 @@ async function runComposedTuiScenarioInScope(
                                 : undefined;
                             const checkpoint: ValidationAttemptCheckpoint = {
                                 version: 1,
-                                attemptId: saved.state.executionId,
+                                attemptId,
                                 approval: saved.state.approvedHash ?? "",
                                 generation: crypto.randomUUID(),
-                                step: repair ? "repair" : steps[typed.rememberedValidationPhase],
+                                step: repair ? "repair" : steps[phase],
                                 expectedStatus: saved.state.status,
-                                nextPhase: typed.rememberedValidationPhase,
+                                nextPhase: phase,
                                 state: repair ? "awaiting_repair" : "paused",
                                 updatedAt: new Date().toISOString(),
-                                rounds: 0,
+                                tree: evidence?.tree,
+                                head: evidence?.head,
+                                ancestor: evidence?.ancestor,
+                                rounds: typeof typed.attrs?.validationSemanticRounds === "number" ? typed.attrs.validationSemanticRounds : 0,
                                 repairs: repair ? 1 : 0,
                                 ledger: { items: [], sequence: 0 },
                                 repair,
@@ -2763,7 +2674,7 @@ async function runComposedTuiScenarioInScope(
                     const plans = await Promise.all(
                         (typed.planNames || []).map(async (name) => {
                             const observed = await goldenPlans(getCwd()).load(name);
-                            return { name, attrs: observed?.attrs, controllerState: observed?.plan.state };
+                            return { name, archived: observed?.plan.archived, attrs: observed?.attrs, controllerState: observed?.plan.state };
                         }),
                     );
                     const capturedProjectState = {
@@ -2978,11 +2889,7 @@ async function runComposedTuiScenarioInScope(
                             continue;
                         }
                         const entry = registry.entries.find((candidate) => candidate.planName === planName);
-                        const executionPlan = entry?.path
-                            ? await goldenPlans(entry.path)
-                                  .load(planName)
-                                  .catch(() => null)
-                            : null;
+                        const executionPlan = entry ? await goldenPlans(getCwd()).load(entry.planId) : null;
                         latestStatus = String(executionPlan?.attrs.status || "");
                         await terminal.flush();
                         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -2992,13 +2899,10 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const registry = await observeGoldenWorktrees(getCwd());
                     const entry = registry.entries.find((candidate) => candidate.planName === planName);
-                    const executionPlan = entry?.path
-                        ? await goldenPlans(entry.path)
-                              .load(planName)
-                              .catch(() => null)
-                        : null;
+                    const executionPlan = entry ? await goldenPlans(getCwd()).load(entry.planId) : null;
                     state.executionPlan = {
                         attrs: executionPlan?.attrs || null,
+                        validation: executionPlan?.plan.state.validation,
                         registryEntry: entry || null,
                     };
                     events.push(`project:execution-plan-state:${planName}`);
@@ -3085,14 +2989,6 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const expectedStatuses = new Set((Array.isArray(typed.statuses) ? typed.statuses : []).map(String));
                     const timeoutMs = typed.timeoutMs || scenario.timeoutMs || 3000;
-                    const primaryPlan = await goldenPlans(getCwd()).load(planName);
-                    const targetBranch = String(
-                        primaryPlan?.attrs.targetBranch || primaryPlan?.attrs.worktreeBaseBranch || "main",
-                    );
-                    const remote =
-                        (await runGoldenGit(["config", "--get", `branch.${targetBranch}.remote`], getCwd())) ||
-                        "origin";
-                    const remotePath = await runGoldenGit(["remote", "get-url", remote], getCwd());
                     const startedAt = performance.now();
                     let latestStatus = "";
                     let lastLookupError = "";
@@ -3107,12 +3003,13 @@ async function runComposedTuiScenarioInScope(
                                 }. Recent events: ${events.slice(-12).join(", ")}`,
                             );
                         }
-                        const published = await readGoldenPublishedPlan(
-                            getCwd(),
-                            planName,
-                            remotePath,
-                            `refs/heads/${targetBranch}`,
-                        ).catch((error: Error) => {
+                        const published = await (async () => {
+                            const saved = await goldenPlans(getCwd()).load(planName);
+                            const receipt = saved?.plan.state.publication;
+                            if (receipt?.status !== "published" || !receipt.remote) return null;
+                            const remotePath = await runGoldenGit(["remote", "get-url", receipt.remote.name], getCwd());
+                            return await readGoldenPublishedPlan(getCwd(), planName, remotePath, receipt.remote.ref);
+                        })().catch((error: Error) => {
                             lastLookupError = error.message;
                             return null;
                         });
@@ -3133,17 +3030,10 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const deliveredPath = String(typed.deliveredPath || "");
                     const primaryPlan = await goldenPlans(getCwd()).load(planName);
-                    const targetBranch = String(
-                        primaryPlan?.attrs.targetBranch || primaryPlan?.attrs.worktreeBaseBranch || "main",
-                    );
-                    const remote =
-                        (await runGoldenGit(["config", "--get", `branch.${targetBranch}.remote`], getCwd())) ||
-                        "origin";
-                    const remotePath = await runGoldenGit(["remote", "get-url", remote], getCwd());
-                    const remoteHead = await runGoldenGit(
-                        ["--git-dir", remotePath, "rev-parse", `refs/heads/${targetBranch}`],
-                        getCwd(),
-                    );
+                    const receipt = primaryPlan?.plan.state.publication;
+                    assert(receipt?.status === "published" && receipt.remote, "Expected a saved remote publication receipt.");
+                    const remotePath = await runGoldenGit(["remote", "get-url", receipt.remote.name], getCwd());
+                    const remoteHead = await runGoldenGit(["--git-dir", remotePath, "rev-parse", receipt.remote.ref], getCwd());
                     const remotePlan = await readGoldenPublishedPlan(getCwd(), planName, remotePath, remoteHead);
                     const remotePlanText = remotePlan.markdown;
                     const remoteTree = await runGoldenGit(
@@ -3159,9 +3049,16 @@ async function runComposedTuiScenarioInScope(
                     }
                     // Query Git even after the registry entry has been removed. An
                     // absent pointer is not proof that the branch was deleted.
-                    const branchExists = Boolean(
-                        await runGoldenGit(["for-each-ref", "--format=%(refname)", "refs/heads/worktree/"], getCwd()),
-                    );
+                    const project = projects.inspect(getCwd());
+                    assert(project && primaryPlan, "The saved publication Plan is missing.");
+                    const branchExists = Boolean(await runGoldenGit(
+                        ["for-each-ref", "--format=%(refname)", `refs/heads/wld/${primaryPlan.plan.id}`],
+                        getCwd(),
+                    ));
+                    const { workRecords } = openPlanStore(project);
+                    const workRecordIds = (await workRecords.list())
+                        .filter(({ planIds }) => planIds.includes(primaryPlan.plan.id))
+                        .map(({ id }) => id);
                     const remotePlanAttrs = remotePlan.attrs;
                     const capturedPublication = {
                         validatedCommitPublished:
@@ -3240,6 +3137,7 @@ async function runComposedTuiScenarioInScope(
                             : "",
                         registryEntries: registry.entries,
                         worktreeBranchExists: branchExists,
+                        workRecordIds,
                     };
                     state.publication = capturedPublication;
                     if (typed.key) state[String(typed.key)] = capturedPublication;
@@ -3271,21 +3169,11 @@ async function runComposedTuiScenarioInScope(
                     const planName = String(typed.planName || "");
                     const timeoutMs = typed.timeoutMs || scenario.timeoutMs || 3000;
                     const startedAt = performance.now();
-                    let latestAttrs = null;
                     while (true) {
-                        const loaded = await goldenPlans(getCwd())
-                            .load(planName)
-                            .catch(() => null);
-                        latestAttrs = loaded?.attrs || null;
-                        if (!latestAttrs) break;
-                        if (performance.now() - startedAt > timeoutMs) {
-                            throw new Error(
-                                `Timed out waiting for Plan ${planName} to leave active storage; latest=${JSON.stringify(
-                                    latestAttrs,
-                                )}`,
-                            );
-                        }
-                        await terminal.flush();
+                        const active = await goldenPlans(getCwd()).list();
+                        if (!active.some(entry => entry.name === planName || entry.id === planName)) break;
+                        if (performance.now() - startedAt > timeoutMs)
+                            throw new Error(`Timed out waiting for Plan ${planName} to leave active storage.`);
                         await new Promise((resolve) => setTimeout(resolve, 20));
                     }
                     events.push(`project:plan-absent:${planName}`);

@@ -378,6 +378,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             checkRevision(plan, expectedRevision);
             const recovery =
                 event.type === "reset_to_draft" ||
+                event.type === "return_to_planning" ||
                 (event.type === "set_status" &&
                     (event.status === "on_hold" || event.status === "closed_without_verification"));
             if (!recovery && plan.state.approvedHash && approvalHash(plan.body) !== plan.state.approvedHash)
