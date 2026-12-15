@@ -32,6 +32,7 @@ export type WorkRecordRecorder = (
 
 export interface WorkRecordRecordingHost {
     runRecorder: WorkRecordRecorder;
+    beforeWrite?: () => Promise<void>;
     signal?: AbortSignal;
     store?: PlanStore;
 }
@@ -99,7 +100,10 @@ function recordBody(plan: Plan, sections: GeneratedWorkRecordSections): string {
             `## Summary\n\n${sections.summary}`,
             `## Completion\n\n${formatCompletion(plan)}`,
             ...(sections.outOfScope ? [`## Out of scope\n\n${sections.outOfScope}`] : []),
-            ...(sections.deviationsFromPlan ? [`## Deviations from the Plan\n\n${sections.deviationsFromPlan}`] : []),
+            ...(plan.state.deviations.length
+                ? ["## Approved Plan changes\n\n" + plan.state.deviations.map(({ reason }) => "- " + reason).join("\n")]
+                : []),
+            ...(sections.deviationsFromPlan ? [`## Recorder notes\n\n${sections.deviationsFromPlan}`] : []),
             ...(sections.deferredWork ? [`## Deferred work\n\n${sections.deferredWork}`] : []),
             ...(sections.futurePlanningNotes ? [`## Future planning notes\n\n${sections.futurePlanningNotes}`] : []),
         ].join("\n\n") + "\n"
@@ -109,6 +113,8 @@ function recordBody(plan: Plan, sections: GeneratedWorkRecordSections): string {
 function sourceKey(plan: Plan) {
     return `plan:${plan.id}`;
 }
+
+class RecordingSourceChanged extends Error {}
 
 function matchesSource(reviewed: Plan, current: Plan) {
     return (
@@ -136,7 +142,7 @@ function recorded(plan: Plan, record: WorkRecord, status: "generated" | "linked"
 
 export function openWorkRecordRecording(
     checkout: string,
-    { runRecorder, signal, store: providedStore }: WorkRecordRecordingHost,
+    { runRecorder, signal, store: providedStore, beforeWrite }: WorkRecordRecordingHost,
 ): WorkRecordRecording {
     const store = () => {
         if (providedStore) return providedStore;
@@ -180,7 +186,9 @@ export function openWorkRecordRecording(
             const existing = (await workRecords.list(true)).find((entry) => entry.planIds.includes(plan.id));
             if (existing) return recorded(plan, existing, "linked");
 
+            let saved: WorkRecord | undefined;
             const acceptSections: WorkRecordRecorderTask["acceptSections"] = async (sections) => {
+                if (saved) throw new Error("The Work Record is already saved.");
                 const title = sections.title.replace(/\s+/g, " ").trim();
                 const summary = sections.summary.trim();
                 if (!title || !summary) throw new Error("Provide a non-empty title and summary.");
@@ -198,27 +206,36 @@ export function openWorkRecordRecording(
                     }
                     proposals.push({ recordId, reason });
                 }
-                return { ...sections, title, summary, supersessionProposals: proposals };
+                const accepted = { ...sections, title, summary, supersessionProposals: proposals };
+                if (!matchesSource(plan, await plans.get(plan.id)))
+                    throw new RecordingSourceChanged("The Plan changed during recording.");
+                await beforeWrite?.();
+                signal?.throwIfAborted();
+                // A native tool can acknowledge submission before the Agent turn finishes.
+                // Save first so a disconnect after acknowledgement cannot lose the result.
+                saved = await workRecords.write({
+                    name: plan.name,
+                    body: recordBody(plan, accepted),
+                    planIds: [plan.id],
+                    sourceKey: sourceKey(plan),
+                    completionMode: mode,
+                    proposals,
+                });
+                return accepted;
             };
             const result = await runRecorder(
                 { cwd: checkout, prompt: recorderPrompt(plan), plan, acceptSections },
                 signal,
             );
-            signal?.throwIfAborted();
-            if (result.kind === "failed") throw new Error(result.error);
-            const sections = await acceptSections(result.sections);
-            if (!matchesSource(plan, await plans.get(plan.id)))
-                return skip(planName, "the Plan changed during recording");
-            const saved = await workRecords.write({
-                name: plan.name,
-                body: recordBody(plan, sections),
-                planIds: [plan.id],
-                sourceKey: sourceKey(plan),
-                completionMode: mode,
-                proposals: sections.supersessionProposals,
-            });
+            if (!saved) {
+                signal?.throwIfAborted();
+                if (result.kind === "failed") throw new Error(result.error);
+                await acceptSections(result.sections);
+            }
+            if (!saved) throw new Error("The Recorder did not save a Work Record.");
             return recorded(plan, saved, "generated");
         } catch (caught) {
+            if (caught instanceof RecordingSourceChanged) return skip(planName, "the Plan changed during recording");
             if (
                 caught instanceof ValidationHostWait ||
                 caught instanceof ValidationHostRejected ||
