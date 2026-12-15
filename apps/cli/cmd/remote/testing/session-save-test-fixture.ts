@@ -32,7 +32,7 @@ export async function makeSessionFixture(options: SessionFixtureOptions = {}) {
     for (const path of [project, remoteProject, mount, home]) await fsMkdir(path);
     const cwd = await fsRealpath(project);
     const baseDir = options.homeSessions ? join(home, ".wld", "sessions") : join(root, "sessions");
-    const sessionDir = join(baseDir, projects.directory.sessionKey(cwd));
+    const sessionDir = join((await projects.open(cwd)).path, "sessions");
     await fsMkdir(sessionDir, { recursive: true });
     const piSessionId = crypto.randomUUID();
     const transcriptPath = join(sessionDir, `2026-01-01T00-00-00-000Z_${piSessionId}.jsonl`);

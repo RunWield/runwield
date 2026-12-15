@@ -1,4 +1,3 @@
-import { projects } from "@runwield/projects";
 import process from "node:process";
 import { isStandaloneExecutable } from "@runwield/resources/runtime-identity";
 import { readStreamInto } from "@runwield/resources/socket-listener";
@@ -69,19 +68,22 @@ export async function runRemoteProjectIdentity(): Promise<void> {
         input.ownerIdentity.includes("\0")
     )
         throw new Error("Invalid remote Project identity request.");
-    const { getHomeDir } = await import("@runwield/resources/home");
-    const project = projects.inspect(input.cwd);
+    const [{ getHomeDir }, { projects }, { statSync }] = await Promise.all([
+        import("@runwield/resources/home"),
+        import("@runwield/projects"),
+        import("node:fs"),
+    ]);
+    const project = projects.identify(input.cwd);
+    const checkout = statSync(project.checkoutRoot, { bigint: true });
     console.log(
-        JSON.stringify(
-            project
-                ? {
-                      projectId: project.id,
-                      cwd: input.cwd,
-                      checkoutRoot: project.root,
-                      executionAccountHome: getHomeDir(),
-                      personalOwner: { kind: "managed-remote", identity: input.ownerIdentity },
-                  }
-                : null,
-        ),
+        JSON.stringify({
+            projectId: project.id,
+            gitUri: project.gitUri,
+            cwd: input.cwd,
+            checkoutRoot: project.checkoutRoot,
+            checkoutDirectory: `${checkout.dev}:${checkout.ino}`,
+            executionAccountHome: getHomeDir(),
+            personalOwner: { kind: "managed-remote", identity: input.ownerIdentity },
+        }),
     );
 }

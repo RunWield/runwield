@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { deepStrictEqual } from "node:assert/strict";
 import type { ReviewFindingInput } from "@runwield/tools";
 import { normalizeReviewOutcome, reviewCompletionMetricDetails } from "./review-outcome.ts";
-import type { ReviewLedger } from "@runwield/plans/controller-state";
+import type { ReviewLedger } from "./review-ledger.ts";
 
 // Literal contract values captured from review-complete.ts before extraction.
 const LEDGER: ReviewLedger = {
@@ -16,6 +16,7 @@ const LEDGER: ReviewLedger = {
             requirement: "",
             evidence: "",
             status: "fix_claimed",
+            rejectionReason: "",
         },
     ],
 };

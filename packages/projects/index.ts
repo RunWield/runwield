@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { env } from "node:process";
 import { syncParentDirectory, writeJsonAtomically, replaceTextAtomically } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
-import { personalGlobalRoot } from "@runwield/resources/personal";
+import { personalGlobalRoot, remotePersonalResourcesActive } from "@runwield/resources/personal";
 
 export type ProjectId = string;
 
@@ -45,7 +45,15 @@ interface SavedProject extends ProjectIdentity {
 
 interface ProjectFolder {
     root: string;
+    git?: true;
     identity?: ProjectIdentity;
+    gitUri?: string;
+}
+
+export interface ProjectFolderIdentity {
+    id?: ProjectId;
+    root: string;
+    checkoutRoot: string;
     gitUri?: string;
 }
 
@@ -71,7 +79,9 @@ function hasCode(error: Error, code: string) {
 }
 
 function savedProjectsPath() {
-    return join(personalGlobalRoot(), "projects");
+    const root = personalGlobalRoot();
+    if (!isAbsolute(root)) throw new Error("home_unavailable: Set HOME to use saved Projects.");
+    return join(root, "projects");
 }
 
 function checkoutIdentityPath(root: string) {
@@ -169,6 +179,7 @@ function projectFolder(folder: string, readRemote = true): ProjectFolder {
     if (root) {
         return {
             root,
+            git: true,
             identity: readIdentity(checkoutIdentityPath(root)),
             gitUri: readRemote ? gitUri(root) : undefined,
         };
@@ -279,12 +290,14 @@ function openSync(folder: string, options: OpenProjectOptions = {}): Project {
 
 function saveProject(projectsPath: string, context: ProjectFolder, identity: ProjectIdentity): Project {
     const saved = readSavedProject(projectsPath, identity.id);
-    const root = context.root;
-    const gitUri = context.gitUri ?? saved?.gitUri ?? identity.gitUri;
+    const keepSavedLocation = remotePersonalResourcesActive();
+    const root = (keepSavedLocation ? saved?.root : undefined) ?? context.root;
+    const savedGitUri = keepSavedLocation ? saved?.gitUri : undefined;
+    const gitUri = savedGitUri ?? context.gitUri ?? saved?.gitUri ?? identity.gitUri;
     const record: SavedProject = { id: identity.id, root, ...(gitUri && { gitUri }) };
     const path = join(projectsPath, record.id);
     if (saved?.root !== root || saved.gitUri !== gitUri) writeJsonAtomically(join(path, identityFile), record);
-    return { ...record, path };
+    return { ...record, root: context.root, path };
 }
 
 /** Explicitly link an existing Project to a replacement checkout. */
@@ -314,6 +327,15 @@ function byIdSync(id: string) {
     return readSavedProject(savedProjectsPath(), id);
 }
 
+/** Read the checkout marker and Git URI without consulting or changing the saved Project. */
+function identify(folder: string): ProjectFolderIdentity {
+    const context = projectFolder(folder);
+    const checkoutRoot = context.git
+        ? realpathSync(git(folder, ["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, ""))
+        : context.root;
+    return { id: context.identity?.id, root: context.root, checkoutRoot, gitUri: context.gitUri };
+}
+
 /** Look up an existing Project without creating a marker or rebinding the saved folder. */
 function inspect(folder: string): Project | undefined {
     const context = projectFolder(folder);
@@ -336,6 +358,7 @@ function primaryRoot(folder: string) {
 export const projects = {
     directory,
     primaryRoot,
+    identify,
     inspect,
     openSync,
     relinkSync,
@@ -360,6 +383,7 @@ export {
     removeCleanReviewCheckout,
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
+    captureReviewCandidate,
     captureWorktreeTree,
     diffTrees,
 } from "./review-git.ts";

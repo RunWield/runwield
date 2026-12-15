@@ -56,7 +56,6 @@ export interface RuntimeReviewConfiguration {
 }
 export interface RuntimeClientInput {
     review?: RuntimeReviewConfiguration;
-    planSource?: "mounted-store" | "retained-checkout";
     connection: RemoteSessionControlConnection;
     resources: string;
     laptopHome: string;

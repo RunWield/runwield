@@ -15,11 +15,11 @@ import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/fil
 import { recordPlanEvent, seedPlanController } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-import { git } from "../../../../test-support/integration/workflow/validation-test-helpers.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import {
     assertRemoteStorageAbsent,
     within,
-    withRetainedRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
     type RuntimeFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
 import {
@@ -34,7 +34,7 @@ import {
 
 for (const evidenceAvailable of [true, false]) {
     test(`reconnect checks an unsaved publication result without replay (${evidenceAvailable ? "confirmed" : "uncertain"} evidence)`, async () => {
-        await withRetainedRemoteRuntimeFixture(async (f) => {
+        await withRemoteWorkflowFixture(async (f) => {
             const upstream = await prepareDelivery(f);
             const client = await f.start();
             await client.read();
@@ -162,7 +162,7 @@ for (const evidenceAvailable of [true, false]) {
 }
 
 test("SSH reconnect releases a saved Git execution only for its current settled publication", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         const upstream = await prepareDelivery(f);
         const targetRef = "refs/heads/main";
         const originalTarget = await git(upstream, ["rev-parse", targetRef]);
@@ -438,7 +438,7 @@ test("SSH reconnect releases a saved Git execution only for its current settled 
 });
 
 test("SSH preserves the selected directory and Agent when a Session never owned execution", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         const selected = join(f.remoteProject, "selected-directory");
         await mkdir(selected);
         await writeFile(
@@ -567,7 +567,7 @@ async function writeSavedDeliveryContext(
 }
 
 test("transport loss during active validation resumes with uncertainty, without replaying CI or publication", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         const upstream = await prepareDelivery(f);
         const started = join(f.remoteHome, "ci-started");
         const release = join(f.remoteHome, "ci-release");

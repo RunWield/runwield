@@ -24,6 +24,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { ensurePrivateDir, openNativeFileLock, syncParentDirectory, writeJsonAtomically } from "@runwield/resources/fs";
+import { getHomeDir } from "@runwield/resources/home";
 export { ensurePrivateDir, writeJsonAtomically, writeTextAtomically } from "@runwield/resources/fs";
 import type {
     FileSessionManifest,
@@ -68,6 +69,14 @@ export function catalogLockPath(sessionDir: string, transcriptPath: string): str
 
 export function projectSessionDirectory(project: Project): string {
     return join(project.path, "sessions");
+}
+
+function remoteSessionDirectories(project: Project): string {
+    return join(projectSessionDirectory(project), "remote");
+}
+
+function personalSessionStore(baseDir: string): boolean {
+    return resolve(baseDir) === resolve(getHomeDir(), ".wld", "sessions");
 }
 
 export function sessionDirForRoot(_baseDir: string, root: string): string {
@@ -164,16 +173,20 @@ export function ensureRemoteProject(
     targetLabel?: string,
     binding?: RemoteSessionProjectBinding,
 ): FileSessionProject {
-    const root = remoteProjectRoot(target);
-    const identity = JSON.stringify([host.hostname, host.user, host.port, host.hostKeyFingerprint, root]);
+    const root = binding?.checkoutRoot ?? remoteProjectRoot(target);
+    const identity = JSON.stringify([
+        host.hostname, host.user, host.port, host.hostKeyFingerprint, root,
+        ...(binding ? [binding.projectId, binding.executionAccountHome, binding.personalOwnerIdentity, binding.checkoutDirectory] : []),
+    ]);
     const storageKey = `remote-${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
-    const directory = join(baseDir, storageKey);
+    const project = binding && personalSessionStore(baseDir) ? projects.byIdSync(binding.projectId) : undefined;
+    const directory = join(project ? remoteSessionDirectories(project) : baseDir, storageKey);
     const path = projectPath(directory);
     const existing = readStoredProject(baseDir, directory);
     if (existing) return existing;
     const projectId = binding?.projectId ?? storageKey;
     const timestamp = isoNow(now);
-    const project: FileSessionProject = {
+    const remoteProject: FileSessionProject = {
         projectId,
         displayName: root.split("/").filter(Boolean).at(-1) || root,
         registeredRoot: root,
@@ -188,7 +201,7 @@ export function ensureRemoteProject(
         restoredAt: null,
         relinkedAt: null,
     };
-    writeJsonAtomically(path, project);
+    writeJsonAtomically(path, remoteProject);
     return readStoredProject(baseDir, directory)!;
 }
 
@@ -209,12 +222,15 @@ export function remoteSessionProjectMatches(
 ): boolean {
     const remote = project.remote;
     if (!remote || !sameRemoteHost(remote.host, target.host)) return false;
-    if (!remote.binding) return remote.root === remoteProjectRoot(target);
+    if (!remote.binding) return remote.root === (binding?.checkoutRoot ?? remoteProjectRoot(target));
     return Boolean(
         binding &&
         remote.binding.projectId === binding.projectId &&
         remote.binding.personalOwnerIdentity === binding.personalOwnerIdentity &&
-        remote.binding.executionAccountHome === binding.executionAccountHome,
+        remote.binding.executionAccountHome === binding.executionAccountHome &&
+        (remote.binding.checkoutDirectory
+            ? remote.binding.checkoutDirectory === binding.checkoutDirectory
+            : remote.root === binding.checkoutRoot),
     );
 }
 
@@ -231,8 +247,9 @@ export function bindRemoteSessionProject(
     const saved = readJson<FileSessionProject>(path);
     if (!saved.remote || !remoteSessionProjectMatches(saved, target, binding))
         throw new Error("Remote Session Project binding changed.");
-    const root = remoteProjectRoot(target);
-    if (saved.remote.binding && saved.remote.root === root && saved.remote.targetLabel === targetLabel) return project;
+    const root = binding.checkoutRoot;
+    if (saved.remote.binding?.checkoutDirectory && saved.remote.root === root && saved.remote.targetLabel === targetLabel)
+        return project;
     if (saved.projectId !== binding.projectId) {
         saved.legacyProjectId = saved.projectId;
         saved.projectId = binding.projectId;
@@ -273,13 +290,17 @@ export function sessionDirForProject(baseDir: string, project: FileSessionProjec
 
 export function listProjectsFromDisk(baseDir: string): StoredSessionProject[] {
     const stored: StoredSessionProject[] = [];
-    const directories = new Set(projects.list().map(projectSessionDirectory));
-    try {
-        for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
-            if (entry.isDirectory()) directories.add(join(baseDir, entry.name));
+    const projectsOnDisk = projects.list();
+    const directories = new Set(projectsOnDisk.map(projectSessionDirectory));
+    const containers = [baseDir, ...(personalSessionStore(baseDir) ? projectsOnDisk.map(remoteSessionDirectories) : [])];
+    for (const container of containers) {
+        try {
+            for (const entry of readdirSync(container, { withFileTypes: true })) {
+                if (entry.isDirectory()) directories.add(join(container, entry.name));
+            }
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
         }
-    } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
     for (const directory of directories) {
         try {

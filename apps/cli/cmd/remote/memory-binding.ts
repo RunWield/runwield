@@ -27,7 +27,10 @@ export function remoteMemoryIdentity(target: ResolvedRemoteTarget): RemoteMemory
 }
 
 /** Ask only about saved local project folders, not similarly named Memory collections. */
-export async function bindRemoteMemory(target: ResolvedRemoteTarget): Promise<string> {
+export async function bindRemoteMemory(
+    target: ResolvedRemoteTarget,
+    verifyProject?: () => Promise<string | undefined>,
+): Promise<string> {
     const identity = remoteMemoryIdentity(target);
     const directory = join(getHomeDir(), ".wld", "remote-memory-bindings");
     const hash = createHash("sha256").update(identity.key).digest("hex");
@@ -54,7 +57,8 @@ export async function bindRemoteMemory(target: ResolvedRemoteTarget): Promise<st
         ),
     ].sort();
     let collection = USE_PROJECT_MEMORY;
-    if (matches.length) {
+    const verifiedId = matches.length ? await verifyProject?.() : undefined;
+    if (matches.length && (!verifiedId || !projects.byIdSync(verifiedId))) {
         const question =
             `Is ${target.host.user}@${target.host.hostname}:${remoteProjectRoot(target)} the same project?\n` +
             matches.map((root, index) => `${index + 1}. Yes: ${root}`).join("\n") +

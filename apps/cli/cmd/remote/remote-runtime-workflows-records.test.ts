@@ -12,11 +12,11 @@ const savePlan: typeof saveOwnedPlan = (root, ...args) =>
 import {
     assertRemoteStorageAbsent,
     withRemoteRuntimeFixture,
-    withRetainedRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
 
 test("remote plan_written commits its exact artifact, association and review and a fresh runtime reopens the saved review", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         await savePlan(f.remoteProject, "remote-records", "# Remote records\n\nPreserve laptop records.\n", {
             planId: "remote-records-plan",
             classification: "QUICK_FIX",

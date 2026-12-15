@@ -31,8 +31,11 @@ async function reviewBase(cwd: string, target: string, explicitRef?: string) {
 }
 
 async function commonBase(cwd: string, base: string, head: string) {
-    const ancestor = (await git(cwd, ["merge-base", base, head])).trim();
-    if (!ancestor) throw new WorktreeReviewTargetError("The review target and checkout have no common ancestor.");
+    const result = await captureForegroundProcess("git", { cwd, args: ["merge-base", base, head] });
+    if (result.code === 1)
+        throw new WorktreeReviewTargetError("The review target and checkout have no common ancestor.");
+    if (!result.success) throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());
+    const ancestor = new TextDecoder().decode(result.stdout).trim();
     return ancestor;
 }
 
@@ -75,15 +78,19 @@ interface ReviewComparison {
     head: { kind: "worktree" } | { kind: "ref"; ref: string };
 }
 
-export async function getReviewDiff(cwd: string, comparison: ReviewComparison): Promise<string> {
+export async function captureReviewCandidate(cwd: string, comparison: ReviewComparison) {
     const base = await revision(cwd, `${comparison.baseRef}^{commit}`);
-    const head = await revision(
-        cwd,
-        comparison.head.kind === "worktree" ? "HEAD^{commit}" : `${comparison.head.ref}^{commit}`,
-    );
+    const ref = comparison.head.kind === "worktree" ? "HEAD" : comparison.head.ref;
+    const head = await revision(cwd, `${ref}^{commit}`).catch((cause) => {
+        throw new WorktreeReviewComparisonError(`The execution ${ref} is unavailable.`, { cause });
+    });
     const ancestor = await commonBase(cwd, base, head);
     const tree = comparison.head.kind === "worktree" ? await captureWorktreeTree(cwd) : head;
-    return await diffTrees(cwd, ancestor, tree);
+    return { head, ancestor, tree, diff: await diffTrees(cwd, ancestor, tree) };
+}
+
+export async function getReviewDiff(cwd: string, comparison: ReviewComparison): Promise<string> {
+    return (await captureReviewCandidate(cwd, comparison)).diff;
 }
 
 export async function getWorktreeReviewDiff(cwd: string, target: string, explicitRef?: string) {

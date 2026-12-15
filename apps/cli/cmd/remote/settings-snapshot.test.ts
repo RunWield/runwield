@@ -1,4 +1,3 @@
-import { commitPlanImportCopyPreference } from "@runwield/plans/plan-import";
 import { workflowExecutionPreferences as executionPreferences } from "@runwield/workflow/execution-preferences";
 import { fileURLToPath } from "node:url";
 import { copyFile, readFile, rename } from "node:fs/promises";
@@ -249,13 +248,6 @@ test("remote synchronous settings refresh after a lost acknowledgement and an un
             });
             assertEquals(JSON.parse(await readFile(mountedPath, "utf8")).plans, undefined);
             const personalBeforeConsent = await readFile(laptopPath, "utf8");
-            assertEquals(commitPlanImportCopyPreference(project, false), false);
-            assertEquals(commitPlanImportCopyPreference(project, true), false);
-            assertEquals(JSON.parse(await readFile(join(project, ".wld", "settings.json"), "utf8")).plans, {
-                autoMergeIntoTargetBranch: false,
-                deliveryCopies: false,
-                importDeliveryCopiesAnswer: false,
-            });
             executionPreferences.rememberNonGitConsent(project, "quickFix");
             assertEquals(executionPreferences.hasNonGitConsent(project, "quickFix"), true);
             assertEquals(executionPreferences.hasNonGitConsent(otherProject, "quickFix"), false);

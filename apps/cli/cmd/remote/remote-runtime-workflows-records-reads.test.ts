@@ -29,7 +29,7 @@ import {
     assertRemoteStorageAbsent,
     largeReviewPng,
     withRemoteRuntimeFixture,
-    withRetainedRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
     type RuntimeFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
 import { readWorkflowResult } from "./testing/remote-runtime-workflows-fixture.ts";
@@ -145,7 +145,7 @@ async function seedLaptopRecords(
 }
 
 test("remote reads find laptop-seeded review and associations and enforce committed tutorial identity", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         await savePlan(f.remoteProject, "laptop-only", "# Laptop-only Plan\n", {
             planId: "laptop-only-plan",
             classification: "QUICK_FIX",
@@ -195,7 +195,7 @@ test("remote reads find laptop-seeded review and associations and enforce commit
 });
 
 test("a reattached dormant remote Session recovers its accepted approval from the laptop owner", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         await savePlan(f.remoteProject, "laptop-only", "# Checked Plan\n", {
             planId: "laptop-only-plan",
             classification: "PLANNED_CHANGE",
@@ -246,7 +246,7 @@ test("a reattached dormant remote Session recovers its accepted approval from th
 });
 
 test("remote Slicer reattachment reads the approved large image in its dispatch writer", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         await savePlan(f.remoteProject, "laptop-only", "# Approved remote Epic\n", {
             planId: "laptop-only-plan",
             classification: "PROJECT",
@@ -383,7 +383,7 @@ test("project-scoped lookup preserves non-planning reasons and verifies current 
 
 for (const classification of ["QUICK_FIX", "PLANNED_CHANGE"] as const) {
     test(`remote reconnect restores laptop ${classification} execution and tutorial context and dispatches an untouched handoff`, async () => {
-        await withRetainedRemoteRuntimeFixture(async (f) => {
+        await withRemoteWorkflowFixture(async (f) => {
             f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved before interruption.")));
             const client = await f.start();
             await client.read();
@@ -429,7 +429,7 @@ for (const classification of ["QUICK_FIX", "PLANNED_CHANGE"] as const) {
 }
 for (const proof of ["missing", "mismatch", "exact"] as const) {
     test(`remote resume of a named QUICK_FIX checks the saved completion with ${proof} attempt proof`, async () => {
-        await withRetainedRemoteRuntimeFixture(async (f) => {
+        await withRemoteWorkflowFixture(async (f) => {
             const planName = "quick-fix";
             const planId = crypto.randomUUID();
             await withRetainedPlanFixture(f.remoteProject, async () => {
@@ -537,7 +537,7 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
 }
 
 test("remote reconnect reconciles confirmed legacy completion from remote Plan evidence without rewriting it", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved history.")));
         const client = await f.start();
         await client.read();
@@ -566,7 +566,7 @@ test("remote reconnect reconciles confirmed legacy completion from remote Plan e
 });
 
 test("remote reconnect releases only the active owner of the current settled delivery", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved history.")));
         const client = await f.start();
         try {

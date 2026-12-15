@@ -3,8 +3,8 @@ import { ok as assert } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertEquals } from "../../../../test-support/assertions.ts";
-import { git } from "../../../../test-support/integration/workflow/validation-test-helpers.ts";
-import { assertRemoteStorageAbsent, withRetainedRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
+import { git } from "../../../../test-support/git-test-fixture.ts";
+import { assertRemoteStorageAbsent, withRemoteWorkflowFixture } from "./testing/remote-runtime-test-fixture.ts";
 import {
     ciRuns,
     executeDelivery,
@@ -16,7 +16,7 @@ import {
 } from "./testing/remote-runtime-workflows-fixture.ts";
 
 test("remote planning, forwarded browser review and Unix socket approval, isolated execution, semantic repair and Work Record publication leave laptop project unchanged", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         // Only the declared project runtime storage is excluded; all other paths and bytes are protected.
         const before = await snapshotProjectTree(f.projectRoot, [".wld"]);
         const upstream = await prepareDelivery(f);

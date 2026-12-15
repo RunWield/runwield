@@ -221,15 +221,15 @@ interface SourceRuntimeFixture extends RuntimeFixture {
 }
 
 interface RemoteRuntimeFixtureOptions extends RuntimeCommandFixtureOptions {
-    planSource?: RuntimeClientInput["planSource"];
+    mountedStore?: boolean;
 }
 
 /** The laptop binds the Session to the same Project as the surviving execution checkout. */
-export function withRetainedRemoteRuntimeFixture(
+export function withRemoteWorkflowFixture(
     run: (fixture: RuntimeFixture) => Promise<void>,
     options: RuntimeCommandFixtureOptions = {},
 ) {
-    return withRemoteRuntimeFixture(run, { ...options, planSource: "retained-checkout" });
+    return withRemoteRuntimeFixture(run, { ...options, mountedStore: true });
 }
 
 export async function withRemoteRuntimeFixture(
@@ -252,7 +252,7 @@ export async function withRemoteRuntimeFixture(
             await fsRm(join(remoteBin, "mnemoteca"));
             const remotePath = `${remoteBin}:/usr/bin:/bin`;
             const resources =
-                options.planSource === "mounted-store"
+                options.mountedStore
                     ? join(local.homeDir, ".wld")
                     : join(remoteHome, "mounted-personal-resources");
             await fsMkdir(join(resources, "agents"), { recursive: true });
@@ -279,13 +279,13 @@ export async function withRemoteRuntimeFixture(
                 reservation.close((error) => (error ? reject(error) : resolve())),
             );
             const browserRequests: string[] = [];
-            const store = openFileSessionStore({ baseDir: join(local.homeDir, "laptop-history") });
+            const store = options.mountedStore
+                ? openFileSessionStore()
+                : openFileSessionStore({ baseDir: join(local.homeDir, "laptop-history") });
             const identity = { buildId: "a".repeat(64), protocol: 1 };
-            const identityResult = await projects.checkout.admit(local.projectRoot);
-            if (identityResult.kind !== "existing")
-                throw new Error(`Unexpected Project identity: ${identityResult.kind}`);
-            const memoryCollection = options.planSource ? USE_PROJECT_MEMORY : identityResult.identity.projectId;
-            if (options.planSource) {
+            const localProject = await projects.open(local.projectRoot);
+            const memoryCollection = options.mountedStore ? USE_PROJECT_MEMORY : localProject.id;
+            if (options.mountedStore) {
                 const transportBin = join(local.homeDir, "ssh-fixture-bin");
                 await fsMkdir(transportBin);
                 await writeProjectIdentitySshFixture(transportBin, remoteHome);
@@ -319,7 +319,7 @@ export async function withRemoteRuntimeFixture(
                     },
                     memoryCollection,
                     review.origin,
-                    options.planSource
+                    options.mountedStore
                         ? { host: "fixture-host", cwd: remoteProject, remoteHome, executable: join(remoteHome, "wld") }
                         : undefined,
                 );
@@ -446,7 +446,6 @@ export async function withRemoteRuntimeFixture(
                                 memoryCollection,
                                 cwd,
                                 review,
-                                planSource: options.planSource,
                             },
                             remoteHome,
                             remotePath,

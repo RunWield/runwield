@@ -1,4 +1,3 @@
-import { commitPlanImportCopyPreference } from "@runwield/plans/plan-import";
 import { deepEqual, equal, rejects } from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -94,7 +93,7 @@ test("native preferences retain shared settings, preserve Project overrides and 
     }
 });
 
-test("a folder import choice from a linked checkout changes the effective primary Project preference", async () => {
+test("plans in a linked checkout use the primary Project preference", async () => {
     const base = await mkdtemp(join(tmpdir(), "wld-linked-preferences-"));
     const primary = join(base, "primary");
     const linked = join(base, "linked");
@@ -117,22 +116,19 @@ test("a folder import choice from a linked checkout changes the effective primar
             "-m",
             "Start",
         );
-        equal((await projects.checkout.admit(primary)).kind, "existing");
+        const project = await projects.open(primary);
         await git("worktree", "add", "-b", "linked", linked);
-        equal((await projects.checkout.admit(linked)).kind, "existing");
+        equal((await projects.open(linked)).id, project.id);
         await mkdir(join(primary, ".wld"), { recursive: true });
         await writeFile(primarySettings, JSON.stringify({ plans: { archiveKeepLast: 4 } }));
         equal(preferences.read(linked).publication.plans, false);
-        equal(commitPlanImportCopyPreference(linked, true), true);
+        await preferences.update(project.root, "project", { key: "planDeliveryCopies", enabled: true });
         equal(preferences.read(linked).publication.plans, true);
         equal(preferences.read(primary).publication.plans, true);
         deepEqual(JSON.parse(await readFile(primarySettings, "utf8")), {
-            plans: { archiveKeepLast: 4, deliveryCopies: true, importDeliveryCopiesAnswer: true },
+            plans: { archiveKeepLast: 4, deliveryCopies: true },
         });
         await rejects(readFile(linkedSettings, "utf8"), { code: "ENOENT" });
-        const before = await readFile(primarySettings, "utf8");
-        equal(commitPlanImportCopyPreference(linked, false), true);
-        equal(await readFile(primarySettings, "utf8"), before);
     } finally {
         await rm(base, { recursive: true, force: true });
     }

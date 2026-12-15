@@ -1,6 +1,8 @@
 import { ok as assert } from "node:assert/strict";
 import { mkdir, readFile, writeFile, readdir, readlink, lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import {
     fauxAssistantMessage,
     fauxText,
@@ -9,7 +11,7 @@ import {
     type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../../../../test-support/assertions.ts";
-import { git } from "../../../../../test-support/integration/workflow/validation-test-helpers.ts";
+import { git } from "../../../../../test-support/git-test-fixture.ts";
 import { type RuntimeFixture, type RuntimeProcess } from "./remote-runtime-test-fixture.ts";
 import type { RuntimeClientReport } from "./remote-runtime-test-client.ts";
 import { readReviewPagePayload } from "../../../../../test-support/browser-review/scripted-review-browser.ts";
@@ -25,30 +27,32 @@ The remote sentinel must say remote delivered.
 - Change sentinel.txt to remote delivered.
 `;
 
-export const deliveryPlan = `---
-planId: remote-delivery-plan
-classification: PLANNED_CHANGE
-workKind: FEATURE
-complexity: LOW
-status: draft
-summary: Deliver a remote-only sentinel change
-executionAgent: engineer
-collaborationRecommendation: autonomous
-targetBranch: main
-affectedPaths:
-    - sentinel.txt
----
-${deliveryContextMarkdown.trimEnd()}
+export const deliveryValidationMarkdown = `Read the sentinel and run the fixture verification command.`;
 
-## Verification Plan
-
-- Read the remote sentinel and run the fixture verification command.
-`;
+export function deliveryStore(f: RuntimeFixture) {
+    const project = projects.inspect(f.remoteProject);
+    assert(project, "The laptop can open the Project through its mounted store");
+    return openPlanStore(project);
+}
 
 export async function prepareDelivery(f: RuntimeFixture) {
-    await mkdir(join(f.remoteProject, "docs/plans"), { recursive: true });
-    await writeFile(join(f.remoteProject, "docs/plans/remote-delivery.md"), deliveryPlan);
-    return await prepareDeliveryProject(f);
+    const upstream = await prepareDeliveryProject(f);
+    const project = await projects.open(f.remoteProject);
+    await openPlanStore(project).plans.write({
+        name: "remote-delivery",
+        body: `${deliveryContextMarkdown.trim()}\n\n${deliveryValidationMarkdown}`,
+        initialSettings: {
+            classification: "PLANNED_CHANGE",
+            workKind: "FEATURE",
+            complexity: "LOW",
+            summary: "Deliver a remote-only sentinel change",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
+            targetBranch: "main",
+            affectedPaths: "sentinel.txt",
+        },
+    });
+    return upstream;
 }
 
 export async function prepareDeliveryProject(f: RuntimeFixture) {
@@ -109,8 +113,8 @@ export async function planDelivery(f: RuntimeFixture, client: RuntimeProcess) {
     assertEquals(page.origin, f.review.origin);
     assertEquals(f.browserRequests.at(-1), ready.reviewUrl);
     assert(planned.savedId);
-    const plan = await readFile(join(f.remoteProject, "docs/plans/remote-delivery.md"), "utf8");
-    assert(plan.includes('status: "ready_for_work"'), (await f.control.list(planned.savedId))[0].contents || "");
+    const plan = await deliveryStore(f).plans.get("remote-delivery");
+    assert(plan.state.approvedHash, (await f.control.list(planned.savedId))[0].contents || "");
     return planned.savedId;
 }
 

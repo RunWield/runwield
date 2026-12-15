@@ -89,6 +89,8 @@ export interface RemoteSessionProjectBinding {
     projectId: string;
     personalOwnerIdentity: string;
     executionAccountHome: string;
+    checkoutRoot: string;
+    checkoutDirectory: string;
 }
 
 export interface SessionRemoteHost {
