@@ -1,7 +1,7 @@
+import { join } from "node:path";
 import { rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { ensureRunWieldOwnedGitignoreBlock } from "@runwield/project-runtime/owned-paths";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { makeTempDirectory } from "../../../../test-support/temp-file.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -183,7 +183,7 @@ test("standalone uncommitted review accepts approval only from the tab displayin
         let browserRun = Promise.resolve();
         const output: string[] = [];
         try {
-            await ensureRunWieldOwnedGitignoreBlock(cwd);
+            await writeFile(join(cwd, ".gitignore"), ".wld/\n");
             await git(cwd, ["add", ".gitignore"]);
             await git(cwd, ["commit", "-m", "initialize runtime ignore rules"]);
             await git(remote, ["init", "--bare"]);

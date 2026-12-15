@@ -1,4 +1,7 @@
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { adoptLegacyWorkflowMetricJournal } from "./metrics-journal.ts";
+import { basename, join } from "node:path";
 import { projects, type ProjectId, type Project } from "@runwield/projects";
 import { personalGlobalRoot } from "@runwield/resources/personal";
 
@@ -21,11 +24,29 @@ export class MeasurementProjectUnavailableError extends Error {
 }
 
 function measurementProject(project: Project): MeasurementProject {
-    return {
-        root: project.root,
-        projectId: project.id,
-        journalPath: join(personalGlobalRoot(), "workflow-metrics", project.id, "metrics.jsonl"),
-    };
+    const journals = join(personalGlobalRoot(), "workflow-metrics");
+    const journalPath = join(journals, project.id, "metrics.jsonl");
+    const measurement = { root: project.root, projectId: project.id, journalPath };
+    // Check older journal locations only before the first measurement in this Project.
+    if (!existsSync(join(journals, project.id))) {
+        const hash = createHash("sha256").update(project.root).digest("hex");
+        const label = basename(project.root);
+        const key = "--" + project.root.split(/[\\/]/).filter(Boolean).join("-").replace(/:/g, "-") + "--";
+        const legacy = key.length <= 120 ? key : "--" + label.slice(0, 40) + "-" + hash.slice(0, 32) + "--";
+        try {
+            adoptLegacyWorkflowMetricJournal(
+                journalPath,
+                join(journals, label + "-" + hash, "metrics.jsonl"),
+                [hash],
+                hash,
+                true,
+            );
+            adoptLegacyWorkflowMetricJournal(journalPath, join(journals, legacy, "metrics.jsonl"), [hash], hash);
+        } catch {
+            throw new MeasurementProjectUnavailableError(measurement);
+        }
+    }
+    return measurement;
 }
 
 export function inspectMeasurementProject(root: string, expectedId?: ProjectId): MeasurementProject | undefined {

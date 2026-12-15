@@ -1,5 +1,5 @@
+import { legacyMetricKey } from "../../../test-support/legacy-metric-key.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { projects } from "@runwield/projects";
 import { open as fsOpen } from "node:fs/promises";
 import { collectProcessOutput } from "../../../test-support/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../../test-support/runtime-source-args.ts";
@@ -14,7 +14,10 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { dirname, join } from "node:path";
-import { type MetricsExportFixture, withMetricsExportFixture } from "../../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
+import {
+    type MetricsExportFixture,
+    withMetricsExportFixture,
+} from "../../../test-support/integration/workflow/testing/metrics-export-fixture.ts";
 import { withCollidingMetricProjects } from "../../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { readMetricsExportGrants, revokeMetricsExportDestination } from "./metrics-export-grants.ts";
@@ -190,7 +193,7 @@ test(
 test("R2-1: a grant for a-b never exports a/b measurements", async () => {
     await withMetricsExportFixture(async (f) => {
         await withCollidingMetricProjects(async (roots) => {
-            assertEquals(projects.directory.sessionKey(roots[0]), projects.directory.sessionKey(roots[1]));
+            assertEquals(legacyMetricKey(roots[0]), legacyMetricKey(roots[1]));
             for (const root of roots) {
                 await fsMkdir(root, { recursive: true });
                 await setCustomSetting("workflowMetrics", true, "project", root);
@@ -220,7 +223,7 @@ test("R2-1: a busy legacy adopter defers export and restart retries without losi
         const path = workflowMetrics.projects.journalPath(f.project);
         const bytes = await fsReadFile(path);
         const state = await fsReadFile(join(dirname(path), "state.json"));
-        const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(f.project));
+        const legacy = join(f.home, ".wld", "workflow-metrics", legacyMetricKey(f.project));
         await fsRename(dirname(path), legacy);
         const guard = openNativeFileLock(join(legacy, ".journal.guard"));
         assert(guard.tryLockSync(true));
@@ -272,7 +275,7 @@ test("R2-1: legacy rename retains the grant offset through restart without a dup
         const path = workflowMetrics.projects.journalPath(f.project);
         const bytes = await fsReadFile(path);
         const state = await fsReadFile(join(dirname(path), "state.json"));
-        const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(f.project));
+        const legacy = join(f.home, ".wld", "workflow-metrics", legacyMetricKey(f.project));
         assert(dirname(path) !== legacy, "canonical history must not retain its lossy directory name");
         await fsRename(dirname(path), legacy);
         for (const result of await Promise.all([startCycle(f), startCycle(f)].map(collectProcessOutput))) {
@@ -296,13 +299,13 @@ test("R2-1: legacy rename retains the grant offset through restart without a dup
 test("R2-1: collided legacy grants exclude copied rows and export only fresh observations", async () => {
     await withMetricsExportFixture(async (f) => {
         await withCollidingMetricProjects(async (roots) => {
-            assertEquals(projects.directory.sessionKey(roots[0]), projects.directory.sessionKey(roots[1]));
+            assertEquals(legacyMetricKey(roots[0]), legacyMetricKey(roots[1]));
             for (const root of roots) {
                 await fsMkdir(root, { recursive: true });
                 await setCustomSetting("workflowMetrics", true, "project", root);
             }
             const grant = await f.grant("/accept", roots);
-            const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(roots[0]));
+            const legacy = join(f.home, ".wld", "workflow-metrics", legacyMetricKey(roots[0]));
             for (const root of roots) {
                 const directory = dirname(workflowMetrics.projects.journalPath(root));
                 if (directory !== legacy) await fsRm(directory, { recursive: true });
@@ -382,13 +385,7 @@ test("R2-1: clear finds live delivery evidence written with a legacy journal ref
             const item = workflowMetrics.export.readDeliveries("fixture")[0];
             const alias = `${f.project}-alias`;
             await fsSymlink(f.project, alias, process.platform === "win32" ? "junction" : "dir");
-            const legacy = join(
-                f.home,
-                ".wld",
-                "workflow-metrics",
-                projects.directory.sessionKey(alias),
-                "metrics.jsonl",
-            );
+            const legacy = join(f.home, ".wld", "workflow-metrics", legacyMetricKey(alias), "metrics.jsonl");
             await fsMkdir(dirname(legacy), { recursive: true });
             await fsWriteFile(legacy, await fsReadFile(workflowMetrics.projects.journalPath(f.project)));
             // Simulate a ledger row written by an older process while the live worker holds the send lock.
@@ -467,7 +464,7 @@ test("collision adoption fences H0 grants after a legacy clear and preserves lat
             await f.record("execution_started", "copied", roots[0]);
             await f.record("model_usage", "copied", roots[0]);
             const path = workflowMetrics.projects.journalPath(roots[0]);
-            const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(roots[0]));
+            const legacy = join(f.home, ".wld", "workflow-metrics", legacyMetricKey(roots[0]));
             await fsRename(dirname(path), legacy);
             await fsWriteFile(
                 join(legacy, "metrics.jsonl"),
