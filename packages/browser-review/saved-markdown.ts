@@ -19,7 +19,7 @@ function rasterImageType(bytes: Uint8Array): string | undefined {
     return undefined;
 }
 
-async function attachmentResponse(
+export async function savedAttachmentResponse(
     digest: string,
     read: NonNullable<SavedMarkdownOptions["readAttachment"]>,
 ): Promise<Response> {
@@ -52,7 +52,10 @@ export async function startSavedMarkdownReadSurface({
     const query = new URLSearchParams({ token });
     const closePath = `/api/review/exit?${query}`;
     const attachments = new Set<string>();
-    const rendered = Bun.markdown.html(markdown, { noHtmlBlocks: true, noHtmlSpans: true });
+    const rendered = Bun.markdown.html(markdown, {
+        noHtmlBlocks: true,
+        noHtmlSpans: true,
+    });
     const content = readAttachment
         ? new HTMLRewriter()
               .on("a[href], img[src]", {
@@ -102,7 +105,7 @@ export async function startSavedMarkdownReadSurface({
             }
             const digest = attachmentPath.exec(url.pathname)?.[1];
             if (request.method === "GET" && readAttachment && digest && attachments.has(digest)) {
-                return attachmentResponse(digest, readAttachment);
+                return savedAttachmentResponse(digest, readAttachment);
             }
             if (request.method !== "GET" || url.pathname !== "/review/plan") {
                 return new Response("Not found", { status: 404 });

@@ -162,7 +162,19 @@ export function createTuiInteractionAdapter(
                 return { outcome: RuntimeInteractionOutcomes.ACCEPTED, value: true };
             }
             if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
-                const meta = (request._meta || {}) as TuiPlanReviewMetadata;
+                const meta = request._meta ?? {};
+                if (
+                    !meta.cwd ||
+                    !meta.planId ||
+                    !meta.planName ||
+                    typeof meta.planContent !== "string" ||
+                    !meta.expectedRevision
+                ) {
+                    return {
+                        outcome: RuntimeInteractionOutcomes.UNSUPPORTED,
+                        message: "Plan Review requires a saved Plan and the revision to display.",
+                    };
+                }
                 uiAPI.setBusy?.(false);
                 try {
                     // Keep the editor available for immediate commands; ordinary input stays queued.
@@ -170,10 +182,13 @@ export function createTuiInteractionAdapter(
                         cwd: meta.cwd,
                         sequenceDocuments: meta.sequenceDocuments,
                         displayedVersion: meta.displayedVersion,
+                        planId: meta.planId,
                         planName: meta.planName,
                         planPath: meta.planPath,
-                        previousPlan: typeof meta.previousPlan === "string" ? meta.previousPlan : undefined,
-                        planVersions: Array.isArray(meta.planVersions) ? meta.planVersions : undefined,
+                        planContent: meta.planContent,
+                        expectedRevision: meta.expectedRevision,
+                        changed: meta.changed,
+                        previousPlan: meta.previousPlan,
                         reviewConversation: meta.reviewConversation,
                         agentLabel: typeof meta.agentLabel === "string" ? meta.agentLabel : undefined,
                         triageMeta: meta.triageMeta,
@@ -185,7 +200,7 @@ export function createTuiInteractionAdapter(
                     return {
                         outcome: result.canceled
                             ? RuntimeInteractionOutcomes.CANCELED
-                            : result.approved
+                            : result.approved || (meta.changed && result.documentRevision)
                               ? RuntimeInteractionOutcomes.ACCEPTED
                               : RuntimeInteractionOutcomes.SELECTED,
                         _meta: result,

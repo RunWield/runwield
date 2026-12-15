@@ -10,7 +10,9 @@ async function reviewModule() {
     modulePromise ??= (async () => {
         const bundle = await build({
             tsconfig: fileURLToPath(new URL("../../apps/workspace/tsconfig.json", import.meta.url)),
-            entryPoints: [fileURLToPath(new URL("../../packages/browser-review/react/PlanReviewSurface.tsx", import.meta.url))],
+            entryPoints: [
+                fileURLToPath(new URL("../../packages/browser-review/react/PlanReviewSurface.tsx", import.meta.url)),
+            ],
             bundle: true,
             write: false,
             format: "esm",
@@ -27,9 +29,7 @@ async function reviewModule() {
                 "@plannotator/core": fileURLToPath(
                     new URL("../../third_party/plannotator/packages/core", import.meta.url),
                 ),
-                "@plannotator/ui": fileURLToPath(
-                    new URL("../../third_party/plannotator/packages/ui", import.meta.url),
-                ),
+                "@plannotator/ui": fileURLToPath(new URL("../../third_party/plannotator/packages/ui", import.meta.url)),
             },
             plugins: [
                 {
@@ -98,6 +98,7 @@ export async function withReview(verify, reviewedPlan, options = {}) {
     let confirmResult = false;
     let revision = 0;
     let nextPlan = reviewedPlan;
+    let previousPlan: string | undefined;
     let root;
     let rejectNext = false;
     let heldStatus;
@@ -162,7 +163,10 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                     revision > 0 && emptyPolls-- <= 0
                         ? {
                               interactionId: `review-${revision}`,
-                              request: { type: "plan_review", planReview: { sequenceDocuments: nextDocuments } },
+                              request: {
+                                  type: "plan_review",
+                                  planReview: { sequenceDocuments: nextDocuments },
+                              },
                           }
                         : null;
                 return Promise.resolve(
@@ -182,6 +186,7 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                             revision: rearmError ? revision - 1 : revision,
                             error: revision > 0 ? rearmError : undefined,
                             plan: nextPlan,
+                            previousPlan,
                             sequenceDocuments: nextDocuments,
                             events: statusEvents,
                         },
@@ -293,8 +298,9 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                         .click(),
                 );
             },
-            revise: (markdown) => {
+            revise: (markdown, previous) => {
                 nextPlan = markdown;
+                previousPlan = previous;
             },
             confirm: (value) => {
                 confirmResult = value;

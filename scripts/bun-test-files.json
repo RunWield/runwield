@@ -447,7 +447,6 @@
     "packages/browser-review/react/plan-review-feedback.test.ts",
     "packages/browser-review/react/plan-review-policy.test.ts",
     "packages/browser-review/react/plan-review-preferences.test.ts",
-    "packages/browser-review/react/plan-review-versions.test.ts",
     "packages/browser-review/react/standalone-review-refresh.test.tsx",
     "packages/browser-review/react/use-review-annotations.test.tsx",
     "packages/browser-review/react/workspace-plan-review-ux.test.tsx",

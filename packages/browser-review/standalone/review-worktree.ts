@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { removeCleanReviewCheckout, reviewCheckoutParent } from "@runwield/project-runtime/review-checkout";
+import { removeCleanReviewCheckout, reviewCheckoutParent } from "@runwield/projects";
 import type { ReviewTarget } from "./review-target.ts";
 import { git } from "./git.ts";
 export interface ReviewWorktree {

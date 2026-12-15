@@ -1,6 +1,5 @@
 /** Deterministic Guided Review policy and explainer helpers. */
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
-import { isPlannedChangeClassification } from "@runwield/plans/format";
 import { parseDiffFiles, summarizeDiffForReview, type DiffReviewStats } from "./review-diff.ts";
 
 export type GuidedReviewMode = "none" | "ask" | "auto" | "always";
@@ -139,8 +138,7 @@ function normalizeComplexity(value: GuidedReviewMetadataValue) {
 function isChildFeaturePlan(attrs: GuidedReviewPlanAttributes) {
     const classification = normalizeComplexity(attrs.classification);
     return (
-        isPlannedChangeClassification(classification) &&
-        Boolean(attrs.parentPlan || attrs.parent || attrs.epic || attrs.epicName)
+        classification === "PLANNED_CHANGE" && Boolean(attrs.parentPlan || attrs.parent || attrs.epic || attrs.epicName)
     );
 }
 

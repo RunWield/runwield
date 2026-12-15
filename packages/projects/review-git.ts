@@ -77,7 +77,10 @@ interface ReviewComparison {
 
 export async function getReviewDiff(cwd: string, comparison: ReviewComparison): Promise<string> {
     const base = await revision(cwd, `${comparison.baseRef}^{commit}`);
-    const head = await revision(cwd, comparison.head.kind === "worktree" ? "HEAD^{commit}" : `${comparison.head.ref}^{commit}`);
+    const head = await revision(
+        cwd,
+        comparison.head.kind === "worktree" ? "HEAD^{commit}" : `${comparison.head.ref}^{commit}`,
+    );
     const ancestor = await commonBase(cwd, base, head);
     const tree = comparison.head.kind === "worktree" ? await captureWorktreeTree(cwd) : head;
     return await diffTrees(cwd, ancestor, tree);
