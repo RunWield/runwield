@@ -76,7 +76,9 @@ test("a live Reviewer returns accepted coverage and leaves a plain-text stopping
     await withRuntimeCommandFixture("review-budget-verdict-", async ({ projectRoot, setModelMessages }) => {
         const hosted = new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot });
         try {
-            setModelMessages([fauxAssistantMessage(fauxText("The review is unfinished."))]);
+            setModelMessages(
+                Array.from({ length: 4 }, () => fauxAssistantMessage(fauxText("The review is unfinished."))),
+            );
             await assert.rejects(review(projectRoot, hosted), /review_complete/);
             setModelMessages([
                 fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "example.ts" })),

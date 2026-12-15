@@ -53,8 +53,9 @@ test("human feedback runs in a Claude repair action and re-verifies before a new
             message: "- Exported value 3 as requested.",
         });
         assert(completion.ok, JSON.stringify(completion));
-        const reviewed = await approveSemantic(fixture, completion.workflow);
-        assertEquals(reviewed.workflow.nextAction.kind, "code_review");
+        const reviewed = completion;
+        assert(reviewed.workflow.nextAction.kind === "code_review");
+        assertStringIncludes(String(reviewed.workflow.nextAction.request.interaction._meta?.diffText), "value = 3");
         assertEquals(await fixture.ciCount(), 2);
         assert(
             reviewed.workflow.nextAction.kind === "code_review" &&

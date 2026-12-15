@@ -20,7 +20,9 @@ test("a failed publication preserves passed validation and can retry after the l
             actionId: reviewing.workflow.nextAction.actionId,
             answer: { outcome: "approved" },
         });
-        assert.equal(attempted.workflow?.nextAction.kind, "validation_recovery", JSON.stringify(attempted));
+        assert(attempted.ok && attempted.workflow.nextAction.kind === "validation", JSON.stringify(attempted));
+        const repair = attempted.workflow.nextAction;
+        assert(repair.request.kind === "repair");
         const failed = await fixture.plan();
         assert.equal(failed.state.status, "reviewed");
         assert.equal(failed.state.validation.status, "passed");
@@ -28,11 +30,18 @@ test("a failed publication preserves passed validation and can retry after the l
         const project = await projects.open(fixture.root);
         const { workRecords } = openPlanStore(project);
         assert.equal((await workRecords.list()).length, 0);
-        const stage = join(project.path, "staging", fixture.planId);
+        const stage = repair.request.cwd;
+        assert.equal(stage, join(project.path, "staging", fixture.planId));
         await writeFile(join(stage, "implementation.ts"), "export const value = 1; // resolved\n");
         await git(stage, ["add", "implementation.ts"]);
         await git(stage, ["commit", "-m", "Resolve the publication conflict"]);
-        const resumed = await fixture.call("start_validation", await fixture.status());
+        const current = await fixture.status();
+        assert.equal(current.nextAction.kind, "validation");
+        assert.equal(current.nextAction.actionId, repair.actionId);
+        const resumed = await fixture.call("task_completed", current, {
+            actionId: repair.actionId,
+            message: "Resolved the competing implementation in staging.",
+        });
         assert(resumed.ok, JSON.stringify(resumed));
         assert.equal(resumed.workflow.nextAction.kind, "recorder");
         assert.equal(await fixture.ciCount(), 1);

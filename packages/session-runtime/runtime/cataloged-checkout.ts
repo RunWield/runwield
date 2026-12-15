@@ -1,6 +1,6 @@
 import { projects, projectGit, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
@@ -263,7 +263,7 @@ async function matchesRecordedExecution(
         attempt &&
         attempt.id === workflow.worktreeId &&
         (!workflow.worktreeBranch || attempt.branch === workflow.worktreeBranch) &&
-        attempt.path === (await realpath(cwd)),
+        (await isSameFilesystemPath(attempt.path, cwd)),
     );
 }
 
