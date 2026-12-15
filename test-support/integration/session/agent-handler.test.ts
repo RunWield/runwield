@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { workflowEvents } from "@runwield/workflow/events";
 import { projects } from "@runwield/projects";
 import { openPlanStore, planRevision } from "@runwield/plan-store";
@@ -447,16 +448,16 @@ test("real Plan review feedback resumes the handler and saved approval settles w
                 providers++;
                 return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "event-plan" }));
             },
-            async (context) => {
+            (context) => {
                 providers++;
                 assertEquals(JSON.stringify(context.messages).includes("Clarify the revised user journey."), true);
-                const saved = await plans.get(plan.id);
-                await plans.write({
-                    id: saved.id,
-                    body: "# Event Plan\n\nRevised user journey is explicit.",
-                    expectedBody: saved.body,
-                });
-                return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "event-plan" }));
+                return fauxAssistantMessage(
+                    fauxToolCall("plan_written", {
+                        planName: plan.id,
+                        contextMarkdown: "# Event Plan\n\nRevised user journey is explicit.",
+                        expectedRevision: createHash("sha256").update(plan.body).digest("hex"),
+                    }),
+                );
             },
             () => {
                 providers++;
@@ -480,7 +481,10 @@ test("real Plan review feedback resumes the handler and saved approval settles w
             assertEquals(await pending, { kind: "complete" });
             assertEquals(reviews, 2);
             assertEquals(providers, 2);
-            assertEquals((await plans.get(plan.id)).state.status, "approved");
+            const approved = await plans.get(plan.id);
+            assertEquals(approved.body, "# Event Plan\n\nRevised user journey is explicit.");
+            assertEquals(approved.state.status, "approved");
+            await plans.unlock(await plans.lock(plan.id, "Another Session after approval"));
         } finally {
             releaseReview.resolve();
             await pending;
