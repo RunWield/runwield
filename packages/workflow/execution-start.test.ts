@@ -9,7 +9,7 @@ import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import { openCheckoutWorkflow } from "./checkout.ts";
-import { finishPlanPublication, publishValidatedPlan } from "./publication.ts";
+import { finishPlanPublication, publishValidatedPlan, verifyPublication } from "./publication.ts";
 import { publishExecutionWorktreeIsolated } from "./isolated-publication.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import type { ActiveExecutionWorkflow } from "./state.ts";
@@ -375,6 +375,65 @@ describe("execution with the Plan Store", () => {
         expect((await finishPlanPublication(project, writer!, executionId!, hash)).state.status).toBe("verified");
     });
 
+    test("uses the recorded branch on the tracked remote and verifies later commits without fetching into the Project", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const remote = await mkdtemp(join(tmpdir(), "runwield-publication-remote-"));
+        const collaborator = await mkdtemp(join(tmpdir(), "runwield-publication-collaborator-"));
+        directories.push(remote, collaborator);
+        git(remote, "init", "--bare", "-q", "-b", "main");
+        git(cwd, "remote", "add", "upstream", remote);
+        git(cwd, "push", "-q", "upstream", "main");
+        git(cwd, "push", "-qu", "upstream", "main:maintenance");
+        const base = git(cwd, "rev-parse", "HEAD");
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        const plan = await approve("tracked-name");
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        const { executionCwd, executionId, writer } = attempt.state;
+        await writeFile(join(executionCwd!, "source.txt"), "publish to main\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        const hash = approvalHash(plan.body);
+        const published = await publishValidatedPlan(project, writer!, executionId!, hash, {
+            expectedTree: await captureWorktreeTree(executionCwd!),
+        });
+        expect(published.state.publication).toEqual({
+            status: "published",
+            landingBranch: "main",
+            commit: git(remote, "rev-parse", "main"),
+            remote: { name: "upstream", ref: "refs/heads/main" },
+        });
+        expect(git(remote, "show", "main:source.txt")).toBe("publish to main");
+        expect(git(remote, "rev-parse", "maintenance")).toBe(base);
+
+        git(collaborator, "clone", "-q", remote, ".");
+        git(
+            collaborator,
+            "-c",
+            "user.name=Other",
+            "-c",
+            "user.email=other@example.test",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Advance main",
+        );
+        git(collaborator, "push", "-q", "origin", "main");
+        const newer = git(collaborator, "rev-parse", "HEAD");
+        const refs = git(cwd, "show-ref");
+        expect(await verifyPublication(project, published.state.publication)).toBe(true);
+        expect(git(cwd, "show-ref")).toBe(refs);
+        expect(() => git(cwd, "cat-file", "-e", newer)).toThrow();
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(base);
+        expect((await finishPlanPublication(project, writer!, executionId!, hash)).state.status).toBe("verified");
+        git(remote, "update-ref", "refs/heads/main", base, newer);
+        expect(await verifyPublication(project, published.state.publication)).toBe(false);
+    });
+
     test("keeps an upstream branch that changes after publication reads its tip", async () => {
         const { cwd, project } = await fixture(true);
         const remote = await mkdtemp(join(tmpdir(), "runwield-publication-remote-"));
@@ -398,11 +457,15 @@ describe("execution with the Plan Store", () => {
                 remote: { name: "upstream", ref: "refs/heads/main" },
                 assertCurrent() {
                     checks++;
-                    if (checks === 2) git(remote, "update-ref", "refs/heads/main", external, base);
+                    if (checks === 2) {
+                        git(remote, "update-ref", "refs/heads/main", external, base);
+                        git(cwd, "fetch", "-q", "upstream");
+                    }
                     return Promise.resolve();
                 },
             }),
         ).rejects.toThrow("stale info");
         expect(git(remote, "rev-parse", "main")).toBe(external);
+        expect(git(cwd, "rev-parse", "refs/remotes/upstream/main")).toBe(external);
     });
 });

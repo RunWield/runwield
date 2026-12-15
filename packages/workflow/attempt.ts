@@ -8,6 +8,7 @@ import {
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation, readWorkflowSource, type WorkflowSource } from "./workflow-source.ts";
 import { assertHostValidationLive, type HostValidationAttempt } from "./host-contract.ts";
+import { readValidationCheckpoint } from "./validation-attempt.ts";
 import {
     readProjectWorkflowProgress,
     WorkflowAttemptChangedError,
@@ -132,7 +133,9 @@ export async function resumeAttempt(
     if (!attemptId || (options.attemptId && options.attemptId !== attemptId)) throw new WorkflowAttemptChangedError();
     const triageMeta = planTriage(plan);
     const settled = plan.state.status === "verified" || plan.state.status === "user_verified";
-    const evidence = settled ? {} : await executionLocation(project, plan);
+    const checkpoint = readValidationCheckpoint(plan);
+    const acceptedRepair = checkpoint?.step === "publish" && checkpoint.publicationRepair?.commit;
+    const evidence = settled || acceptedRepair ? {} : await executionLocation(project, plan);
     return bindAttempt(
         {
             ...evidence,

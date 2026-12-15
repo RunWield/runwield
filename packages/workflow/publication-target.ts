@@ -6,7 +6,7 @@ export interface PublicationRemote {
     ref: string;
 }
 
-async function upstream(cwd: string, branch: string): Promise<PublicationRemote | undefined> {
+async function upstreamRemote(cwd: string, branch: string): Promise<string | undefined> {
     const ref = `refs/heads/${branch}`;
     const tracking = await executionGit(
         cwd,
@@ -18,28 +18,28 @@ async function upstream(cwd: string, branch: string): Promise<PublicationRemote 
     for (const row of tracking.split("\n")) {
         const [localRef, name, remoteRef] = row.split("\0");
         if (localRef === ref && name && name !== "." && remoteRef?.startsWith("refs/heads/")) {
-            return { name, ref: remoteRef };
+            return name;
         }
     }
 }
 
-/** A new Plan branch uses the selected base branch's configured upstream remote. */
+/** Tracking selects the remote. Delivery keeps the recorded landing branch name. */
 export async function publicationUpstream(cwd: string, landing: string, base: string) {
-    const target = await upstream(cwd, landing);
-    if (target || landing === base) return target;
-    const baseUpstream = await upstream(cwd, base);
-    return baseUpstream && { name: baseUpstream.name, ref: `refs/heads/${landing}` };
+    const target = await upstreamRemote(cwd, landing);
+    const name = target ?? (landing !== base ? await upstreamRemote(cwd, base) : undefined);
+    return name ? { name, ref: `refs/heads/${landing}` } : undefined;
 }
 
-export async function remoteBranchExists(cwd: string, remote: PublicationRemote, signal?: AbortSignal) {
+export async function readRemoteTip(cwd: string, remote: PublicationRemote, signal?: AbortSignal) {
     const result = await captureForegroundProcess("git", {
         cwd,
         signal,
         env: { LC_ALL: "C" },
         args: ["ls-remote", "--exit-code", "--refs", "--", remote.name, remote.ref],
     });
-    if (result.code === 2) return false;
+    signal?.throwIfAborted();
+    if (result.code === 2) return undefined;
     if (!result.success)
         throw new Error(new TextDecoder().decode(result.stderr).trim() || "Cannot read the upstream branch.");
-    return true;
+    return new TextDecoder().decode(result.stdout).trimEnd().split("\t")[0];
 }

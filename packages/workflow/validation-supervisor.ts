@@ -423,12 +423,12 @@ async function runSteps(
                 return pause("Review the published work before continuing.");
             await attempt.save({ step: "record" });
         }
-    } else {
-        const execution = await getExecution();
-        const active = session?.getActiveWorkflow();
-        if (session) {
-            if (active?.triageMeta.planId && active.triageMeta.planId !== writer.id)
-                return pause("Leave the active Plan before validating another Plan in this Session.");
+    } else if (session) {
+        const active = session.getActiveWorkflow();
+        if (active?.triageMeta.planId && active.triageMeta.planId !== writer.id)
+            return pause("Leave the active Plan before validating another Plan in this Session.");
+        if (!checkpoint().publicationRepair?.commit) {
+            const execution = await getExecution();
             const workflow: ActiveExecutionWorkflow = {
                 ...(active || {}),
                 ...execution,

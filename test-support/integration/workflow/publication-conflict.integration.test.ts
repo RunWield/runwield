@@ -65,7 +65,7 @@ async function beforeConflict(t: TestContext, remote = false) {
     assert.equal(await git(repair.cwd, ["rev-parse", "MERGE_HEAD"]), source);
     assert.equal(await git(cwd, ["rev-parse", "HEAD"]), source);
     assert.deepEqual(hostRequest(await processTurn(), "repair"), repair);
-    return { ...fixture, repair, source, target, bare };
+    return { ...fixture, repair, source, target, bare, landing };
 }
 
 test("a fresh host publishes staged conflict resolutions after accepting the current repair report", async (t) => {
@@ -139,14 +139,13 @@ test("two unresolved completions persist across processes without offering a thi
     const resumed = await processTurn();
     assert.equal(resumed.kind, "paused");
     assert.match(resumed.reason, /Two publication repairs/);
-    assert.equal(resumed.hostRequest, undefined);
     assert.equal((await store.plans.get(planId)).state.publication.status, "failed");
     assert.equal(await git(root, ["rev-parse", "main"]), target);
     assert.match(await git(repair.cwd, ["ls-files", "-u"]), /implementation.ts/);
 });
 
-test("publication resumes with an already committed conflict resolution after a push rejection", async (t) => {
-    const { repair, root, processTurn, bare, target, store, planId } = await beforeConflict(t, true);
+test("publication retries only the accepted merge commit after a push rejection", async (t) => {
+    const { repair, root, processTurn, bare, source, target, store, planId } = await beforeConflict(t, true);
     assert.ok(bare);
     await writeFile(join(repair.cwd, "implementation.ts"), "export const value = 3; // committed resolution\n");
     await git(repair.cwd, ["add", "implementation.ts"]);
@@ -162,11 +161,64 @@ test("publication resumes with an already committed conflict resolution after a 
     assert.equal((await store.plans.get(planId)).state.status, "reviewed");
     await rm(hook);
 
+    const replacementBody = "export const value = 4; // replacement resolution\n";
+    await writeFile(join(repair.cwd, "implementation.ts"), replacementBody);
+    await git(repair.cwd, ["add", "implementation.ts"]);
+    await git(repair.cwd, ["commit", "--amend", "--no-edit"]);
+    const replacement = await git(repair.cwd, ["rev-parse", "HEAD"]);
+    assert.notEqual(replacement, resolved);
+    assert.equal(await git(repair.cwd, ["show", "-s", "--format=%P", replacement]), `${target} ${source}`);
+    const refused = await processTurn();
+    assert.equal(refused.kind, "paused");
+    assert.match(refused.reason, /accepted publication repair changed/);
+    assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), target);
+    assert.equal(await readFile(join(repair.cwd, "implementation.ts"), "utf8"), replacementBody);
+
+    await git(repair.cwd, ["checkout", "--detach", resolved]);
     const recorder = hostRequest(await processTurn(), "recorder");
     assert.match(recorder.prompt, new RegExp(resolved));
     assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), resolved);
     assert.equal((await store.plans.get(planId)).state.status, "verified");
 });
+
+for (const execution of ["changed", "removed"] as const) {
+    test(`a fresh host confirms a pushed repair after the execution checkout was ${execution}`, async (t) => {
+        const { repair, root, cwd, processTurn, bare, landing, store, planId } = await beforeConflict(t, true);
+        assert.ok(bare);
+        await writeFile(join(repair.cwd, "implementation.ts"), "export const value = 3; // accepted merge\n");
+        await git(repair.cwd, ["add", "implementation.ts"]);
+        const hook = join(bare, "hooks", "pre-receive");
+        await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+        assert.equal((await processTurn(complete(repair))).kind, "paused");
+        const resolved = await git(repair.cwd, ["rev-parse", "HEAD"]);
+        assert.equal((await store.plans.get(planId)).state.publication.status, "failed");
+
+        // Reproduce the durable state after the remote accepts the push before the host saves a receipt.
+        await rm(hook);
+        await git(repair.cwd, ["push", "origin", `${resolved}:refs/heads/main`]);
+        await git(landing, ["pull", "--ff-only", "origin", "main"]);
+        await git(landing, ["commit", "--allow-empty", "-m", "A later upstream commit"]);
+        const newer = await git(landing, ["rev-parse", "HEAD"]);
+        await git(landing, ["push", "origin", "main"]);
+        await git(root, ["worktree", "remove", repair.cwd]);
+        const laterEdit = "Still working in the execution checkout.\n";
+        if (execution === "changed") await writeFile(join(cwd, "implementation.ts"), laterEdit);
+        else await git(root, ["worktree", "remove", cwd]);
+
+        const recorder = hostRequest(await processTurn(), "recorder");
+        assert.match(recorder.prompt, new RegExp(resolved));
+        assert.equal(await git(root, ["--git-dir", bare, "rev-parse", "main"]), newer);
+        const plan = await store.plans.get(planId);
+        assert.equal(plan.state.status, "verified");
+        assert.deepEqual(plan.state.publication, {
+            status: "published",
+            landingBranch: "main",
+            commit: resolved,
+            remote: { name: "origin", ref: "refs/heads/main" },
+        });
+        if (execution === "changed") assert.equal(await readFile(join(cwd, "implementation.ts"), "utf8"), laterEdit);
+    });
+}
 
 test("a changed source or landing ref leaves a staged publication repair available without publishing", async (t) => {
     const { repair, root, cwd, processTurn, target, store, planId } = await beforeConflict(t);

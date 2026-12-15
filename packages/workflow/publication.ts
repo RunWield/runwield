@@ -7,6 +7,7 @@ import {
     publishExecutionWorktreeIsolated,
     removeCleanPublicationStage,
     sealPublicationRepair,
+    verifyAcceptedPublicationRepair,
     type PublicationRepairEvidence,
     type PublicationRepairReceipt,
 } from "./isolated-publication.ts";
@@ -138,7 +139,27 @@ export async function publishValidatedPlan(
         if (planRevision(current) !== revision)
             throw new Error("The Plan changed during publication. Review it before retrying.");
     };
+    const savePublished = async (branch: string, commit: string, remote?: PublicationRemote) => {
+        await assertCurrent();
+        return await plans.advance(
+            writer,
+            {
+                type: "publication",
+                outcome: {
+                    status: "published",
+                    landingBranch: remote?.ref.slice("refs/heads/".length) ?? branch,
+                    commit,
+                    ...(remote && { remote }),
+                },
+            },
+            revision,
+        );
+    };
     try {
+        if (repair && (await verifyAcceptedPublicationRepair(project, repair, signal))) {
+            const { landingBranch, remote } = repair.evidence;
+            return await savePublished(landingBranch, repair.commit, remote);
+        }
         const location = await executionLocation(project, plan);
         await assertCurrent();
         if (location.executionMode === "non_git_in_place")
@@ -153,8 +174,6 @@ export async function publishValidatedPlan(
         const sourceCommit =
             repair?.evidence.sourceCommit ?? (await sealSource(location.executionCwd, plan.name, expectedTree));
         const destination = await publicationDestination(project, plan, location, explicitRemote);
-        const { remote } = destination;
-        const landingBranch = remote?.ref.slice("refs/heads/".length) ?? destination.landingBranch;
         const commit = await publishExecutionWorktreeIsolated({
             project,
             planId: plan.id,
@@ -167,11 +186,7 @@ export async function publishValidatedPlan(
                 await assertSealedSource(location.executionCwd, sourceCommit, expectedTree);
             },
         });
-        return await plans.advance(
-            writer,
-            { type: "publication", outcome: { status: "published", landingBranch, commit, ...(remote && { remote }) } },
-            revision,
-        );
+        return await savePublished(destination.landingBranch, commit, destination.remote);
     } catch (error) {
         if (!signal?.aborted && !(error instanceof PublicationConflict)) {
             const reason = error instanceof Error ? error.message : String(error);

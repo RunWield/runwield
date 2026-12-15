@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { executionGit } from "./execution-git.ts";
-import { executionGitWithSignal, fetchLandingRef, gitContains } from "./publication-receipt.ts";
-import { remoteBranchExists, type PublicationRemote } from "./publication-target.ts";
+import { executionGitWithSignal, fetchLandingRef, gitContains, verifyRemotePublication } from "./publication-receipt.ts";
+import { readRemoteTip, type PublicationRemote } from "./publication-target.ts";
 
 interface PublicationTarget {
     project: Project;
@@ -101,7 +101,7 @@ async function publishRemote(
     commit: string,
     observedTip: string,
 ) {
-    const { project, signal, planId } = input;
+    const { project, signal } = input;
     await input.assertCurrent();
     await executionGitWithSignal(
         project.root,
@@ -112,7 +112,8 @@ async function publishRemote(
         remote.name,
         `${commit}:${remote.ref}`,
     );
-    return fetchLandingRef(project, planId, remote, signal);
+    if (!(await verifyRemotePublication(project.root, remote, commit, signal)))
+        throw new Error("The upstream branch does not contain the published commit.");
 }
 
 interface Landing {
@@ -137,7 +138,7 @@ async function withLanding<T>(
     try {
         await lock.lock(true);
         signal?.throwIfAborted();
-        const createRemote = Boolean(remote && !(await remoteBranchExists(project.root, remote, signal)));
+        const createRemote = Boolean(remote && !(await readRemoteTip(project.root, remote, signal)));
         const targetRef = remote && !createRemote ? await fetchLandingRef(project, planId, remote, signal) : localRef;
         const targetHead = await executionGit(
             project.root,
@@ -171,6 +172,19 @@ async function assertRepairConfiguration(destination: PublicationTarget, repair:
     ) {
         throw new Error("The destination changed during publication repair. The staging files are preserved.");
     }
+}
+
+export async function verifyAcceptedPublicationRepair(
+    project: Project,
+    repair: PublicationRepairReceipt,
+    signal?: AbortSignal,
+) {
+    const { remote, remoteConfiguration: configuration, landingBranch } = repair.evidence;
+    if ((await remoteConfiguration(project, remote)) !== configuration)
+        throw new Error("The destination changed during publication repair. The staging files are preserved.");
+    return remote
+        ? await verifyRemotePublication(project.root, remote, repair.commit, signal)
+        : await gitContains(project.root, repair.commit, `refs/heads/${landingBranch}`);
 }
 
 function assertOriginalLanding(landing: Landing, repair: PublicationRepairEvidence) {
@@ -275,7 +289,6 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
         await input.assertCurrent();
         const { targetRef, targetHead, createRemote } = landing;
         const stage = stagingPath(project, planId);
-        const exists = await stagingExists(project, planId);
         if (repair) {
             if (
                 repair.evidence.sourceCommit !== sourceCommit ||
@@ -284,7 +297,7 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             )
                 throw new Error("The confirmed publication repair does not match the reviewed work.");
             // A push may have succeeded before its receipt was saved. Never send it again in that case.
-            if (await gitContains(project.root, repair.commit, targetHead)) return repair.commit;
+            if (!createRemote && (await gitContains(project.root, repair.commit, targetHead))) return repair.commit;
             assertOriginalLanding(landing, repair.evidence);
             const checkout = await repairCheckout(project, planId, repair.evidence);
             if (
@@ -294,11 +307,11 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
                 (await executionGit(stage, "status", "--porcelain", "--untracked-files=all"))
             )
                 throw new Error(`The accepted publication repair changed. Its files are preserved at ${stage}.`);
-        } else if (await gitContains(project.root, sourceCommit, targetHead)) {
+        }
+        const exists = await stagingExists(project, planId);
+        if (!repair && (await gitContains(project.root, sourceCommit, targetHead))) {
             if (remote && createRemote) {
-                const published = await publishRemote(input, remote, targetHead, "");
-                if (!(await gitContains(project.root, targetHead, published)))
-                    throw new Error("The upstream branch does not contain the published commit.");
+                await publishRemote(input, remote, targetHead, "");
                 return targetHead;
             }
             if (!exists) return sourceCommit;
@@ -340,12 +353,14 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             throw new Error(
                 `The landing branch or reviewed source changed. The publication checkout is preserved at ${stage}.`,
             );
-        let publishedRef = targetRef;
         if (repair) await assertRepairConfiguration(input, repair.evidence);
-        if (remote) publishedRef = await publishRemote(input, remote, commit, createRemote ? "" : targetHead);
-        else await publishLocal(input, targetRef, targetHead, commit);
-        if (!(await gitContains(project.root, commit, publishedRef)))
-            throw new Error("The landing branch does not contain the published commit.");
+        if (remote) {
+            await publishRemote(input, remote, commit, createRemote ? "" : targetHead);
+        } else {
+            await publishLocal(input, targetRef, targetHead, commit);
+            if (!(await gitContains(project.root, commit, targetRef)))
+                throw new Error("The landing branch does not contain the published commit.");
+        }
         return commit;
     });
 }

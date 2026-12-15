@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { PlanPublication } from "@runwield/plan-lifecycle";
 import type { Project } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { executionGit } from "./execution-git.ts";
+import { readRemoteTip, type PublicationRemote } from "./publication-target.ts";
 
 interface DeliveryTarget {
     targetBranch?: string;
@@ -25,29 +29,54 @@ export async function gitContains(cwd: string, ancestor: string, descendant: str
 export async function verifyPublication(project: Project, publication: PlanPublication, signal?: AbortSignal) {
     if (publication.status === "in_place") return true;
     if (publication.status !== "published") return false;
-    const remote = publication.remote;
-    const target = remote
-        ? (
-              await executionGitWithSignal(
-                  project.root,
-                  signal,
-                  "ls-remote",
-                  "--exit-code",
-                  "--refs",
-                  "--",
-                  remote.name,
-                  remote.ref,
-              )
-          ).split("\t")[0]
-        : `refs/heads/${publication.landingBranch}`;
-    if (!target) return false;
-    return target === publication.commit || gitContains(project.root, publication.commit, target);
+    if (publication.remote)
+        return await verifyRemotePublication(project.root, publication.remote, publication.commit, signal);
+    return await gitContains(project.root, publication.commit, `refs/heads/${publication.landingBranch}`);
+}
+
+export async function verifyRemotePublication(
+    cwd: string,
+    remote: PublicationRemote,
+    commit: string,
+    signal?: AbortSignal,
+) {
+    const tip = await readRemoteTip(cwd, remote, signal);
+    if (!tip) return false;
+    if (tip === commit) return true;
+
+    const url = await executionGit(cwd, "remote", "get-url", "--", remote.name);
+    const objectFormat = await executionGit(cwd, "rev-parse", "--show-object-format");
+    const directory = await mkdtemp(join(tmpdir(), "runwield-publication-proof-"));
+    try {
+        await executionGitWithSignal(directory, signal, "init", "--bare", `--object-format=${objectFormat}`);
+        // Keep the Project's current directory so relative remote URLs still resolve there.
+        await executionGitWithSignal(
+            cwd,
+            signal,
+            `--git-dir=${directory}`,
+            "fetch",
+            "--no-tags",
+            "--",
+            url,
+            remote.ref,
+        );
+        const found = await captureForegroundProcess("git", {
+            cwd: directory,
+            signal,
+            args: ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`],
+        });
+        signal?.throwIfAborted();
+        if (!found.success) return false;
+        return await gitContains(directory, commit, "FETCH_HEAD");
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
 }
 
 export async function fetchLandingRef(
     project: Project,
     planId: string,
-    remote: { name: string; ref: string },
+    remote: PublicationRemote,
     signal?: AbortSignal,
 ) {
     await executionGit(project.root, "remote", "get-url", "--", remote.name);
@@ -59,6 +88,8 @@ export async function fetchLandingRef(
         signal,
         "fetch",
         "--no-tags",
+        "--no-write-fetch-head",
+        "--refmap=",
         "--",
         remote.name,
         `+${remote.ref}:${tracking}`,
