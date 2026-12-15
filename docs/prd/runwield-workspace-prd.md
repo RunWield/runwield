@@ -692,41 +692,32 @@ canceled, the original conversation, drafts, and workflow stay intact.
 
 ### Document reader
 
-**Scope and maturity:** Current.
+**Scope and maturity:** Current. Styled callouts in the Changes view are deferred.
 
-**Requirement: One reader for every durable document.** One shared Markdown reader serves Plans, PRDs, ADRs, Work
-Records, Epic artifacts, and reports from every read-only entry point: Ideator review prompts, Session artifacts in
-Workspace and the TUI, Search, and the `wld plans read` and `wld wr read` commands. It has its own full-window logo and
-title header and one Contents header. Opening a document shows loading feedback until it is ready. A Session launch
-returns with **Back to Session**, a Search launch with **Back to Search** (keeping its query and filters), and a local
-launch with **Close**. A Search launch creates no Session or artifact registration. Feedback stays in the owning
-Session interaction. In the TUI, Alt+] lists registered artifacts
-and opens the selected one in this reader.
+**Requirement: Read the current saved document.** Users can read Plans, PRDs, ADRs, Work Records, Epic artifacts,
+and reports in the same [reader](../design-system.md#shared-markdown-artifact-reader) from Ideator review prompts,
+Workspace and TUI Sessions, Search, `wld plans read`, and `wld wr read`. In the TUI, `Alt+]` lists Session artifacts
+and lets the user open one. The reader shows loading feedback while opening a document and tells the user if the
+document is unavailable.
 
-**Requirement: Comfortable on phone and paper.** Contents starts collapsed on small screens and uses the same panel
-control as Plan and Code Review. Print / Save PDF produces a complete, paginated light rendering with readable Mermaid
-diagrams and without navigation or review controls, independent of scroll position and dark mode. Browser waiting
-states use one consistent dots indicator. Linked source files open with compact line spacing; long files
-scroll within the reader.
+**Requirement: Return to where you started.** Users can return to the originating Session or to Search with the
+same query and filters. They can close a locally opened reader. Review feedback stays in the originating Session.
 
-**Requirement: Callouts render as callouts.** Plan Review and the reader show Markdown WARNING, NOTE, and TIP alerts as
-amber, blue, and teal boxes with an icon, a kind label, and the author's bold title. They use the theme's semantic
-colors, wrap on phones, and keep a visible box and label on paper. The Markdown stays as written, and annotations on
-callout text stay attached. The Changes view shows callouts as plain quotes; styled callouts there are deferred.
-Callout authoring is owned by [Core Plan authoring](runwield-core-prd.md#plan-authoring-and-external-adoption).
+**Requirement: Read on a phone and on paper.** Users can jump to headings on a phone and scroll through long
+linked source files. [Print and Save PDF](../design-system.md#printed-documents) include the whole document across
+pages, with readable Mermaid diagrams and no navigation or review controls, regardless of scroll position or theme.
+
+**Requirement: Keep callouts recognizable.** In Plan Review and the reader, users can distinguish WARNING, NOTE,
+and TIP [callouts](../design-system.md#document-callouts) by their labels without relying on color. The reader preserves
+the original Markdown. The author’s title and text stay legible on desktop, on phones, and in print. The Changes
+view shows the text as plain quotes.
 
 **Acceptance scenarios:**
 
-- On a slow connection, opening a document shows loading feedback, then the document.
-- On a phone, a document opens with Contents closed; the owner opens Contents, selects a heading, and returns to the
-  document.
-- An Ideator PRD review, a Session artifact, and a `wld plans read` command show the same reader with different return
-  actions.
-- Given a Session reference to a Plan or Epic artifact, the reader opens the owning Project's saved document even if
-  there is an older delivery copy in the checkout. If the saved document is missing, the reader reports it unavailable.
-- From Search, the reader returns to Search with its query and filters.
-- Given WARNING, NOTE, and TIP callouts, each shows its icon, label, title, and text on desktop, phone, and paper.
-- Given an annotation on callout text, it keeps its selection through View, Edit, and feedback.
+- A user opens a Plan or Epic artifact from a Session. The reader shows the Project’s current saved document.
+  If it is missing, the reader reports it unavailable even when the checkout contains an older delivery copy.
+- A reviewer annotates callout text, edits the document, and submits feedback. The annotation stays attached
+  to the selected text throughout review.
 
 ### TUI and phone continuity
 
