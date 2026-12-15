@@ -219,7 +219,7 @@ export function filesystemStorage(
             if (document.kind === "work-record" && document.parentId) {
                 throw new Error("Work Records cannot be nested");
             }
-            if (document.parentId && document.archived && !previous?.archived) {
+            if (document.parentId && previous && document.archived !== previous.archived) {
                 throw new Error("Archive the parent Plan to archive its children");
             }
             const target = await directoryFor(document);

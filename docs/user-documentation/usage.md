@@ -6,6 +6,9 @@ This page covers day-to-day commands and where RunWield keeps its data. For how 
 Editor features, terminal shortcuts, image paste, and message queueing work as in Pi. See
 [Pi Usage](https://pi.dev/docs/latest/usage) and [Pi Keybindings](https://pi.dev/docs/latest/keybindings).
 
+Upgrading from 0.15.0? Finish pending Plans before you upgrade, then
+[import your committed Plans](workflows.md#upgrading-from-0150).
+
 ## Starting RunWield
 
 ```bash

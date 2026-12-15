@@ -491,7 +491,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans push <plan-name-or-id> [--plan-server <url>] [--help]")}`,
             `${bin("plans unshare <plan-name-or-id> [--force] [--help]")}`,
             `${bin("plans archive [--help]")}`,
-            `${bin("plans import <file-or-folder> [--include-archived]")}`,
+            `${bin("plans import [file-or-folder] [--include-archived]")}`,
             `${bin("plans archive <plan-name-or-id>")}`,
             `${bin("plans archive --all --status <status>")}`,
             `${bin("plans restore <archived-plan-name-or-id>")}`,
@@ -502,6 +502,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans ui --help")}`,
         ],
         notes: [
+            "Before upgrading from 0.15.0, finish pending work with the old wld. Then run plans import to copy docs/plans as drafts. Add --include-archived to include archived Plans.",
             "The default list shows active Plans. Use plans archive to list archived Plans in the personal store.",
             "Use plans archive with no target to list archived Plans, and plans read to open active or archived markdown in a local read-only browser view.",
             "Use plans share to publish an active saved Plan to a Plan Server; --plan-server overrides planServerUrl for one invocation.",

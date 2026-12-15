@@ -840,7 +840,11 @@ and continues with the remaining source files.
 Given a validated Plan reply before disconnect, the source edit can finish and the tool reports success without a
 request on the replacement connection.
 
-**Explicit import.** `wld plans import <file-or-folder>` copies selected Markdown into the saved Project.
+**Explicit import.** Users upgrading from 0.15.0 finish pending work with that version before upgrading.
+`wld plans import` copies Markdown from `docs/plans/` into the saved Project. A path selects another folder or file.
+`--include-archived` includes archived Plans. Importing the whole folder together keeps a new Epic and its children together.
+An earlier single-file import keeps its location and ID.
+Imported Plans get new IDs and start as drafts. The old internal store and unfinished executions stay behind.
 The source stays intact. Repeating the import keeps the existing ID, edits, and decisions. Name lookup and
 ordinary listing never discover checkout Markdown. Importing text cannot grant execution or claim delivery.
 

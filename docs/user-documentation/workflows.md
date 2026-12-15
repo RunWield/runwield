@@ -73,8 +73,8 @@ Large work becomes an **Epic**: a container Plan that holds the design and a lis
    Planned Change.
 
 After one is verified, RunWield starts the next in a fresh Session automatically. It stops at the first Plan that's on
-hold, needs recovery, or depends on a Plan that isn't done. Each verified Plan adds a Manual QA checklist to
-`docs/plans/<epic-name>/manual-qa.md`. The checklist is yours to use; it doesn't affect verification.
+hold, needs recovery, or depends on a Plan that isn't done. RunWield saves generated Manual QA checklists as Plan attachments.
+The checklist is yours to use and does not affect verification.
 
 An Epic with its own branch receives an integration check after its children are delivered. A passing Epic stays
 **reviewed** until you merge its checked work into the final target; loading the Epic reconciles that delivery.
@@ -164,25 +164,38 @@ If code is delivered but Work Record generation fails, choose **Retry Work Recor
 the implementation or merge. `wld wr backfill` regenerates missing or failed records across completed Plans; use
 `wld wr backfill --dry-run` to preview its scope.
 
-## Upgrading to personal home Plans
+## Upgrading from 0.15.0
 
-Local `wld` keeps Plans and Work Records under `~/.wld/projects/<projectId>/`. Manual SSH followed by `wld` uses that
-remote account’s home. Back up this directory alongside your code.
-Managed `wld remote` keeps canonical Plans and Work Records in the initiating laptop account’s home, even for a
-remote-only Project without a laptop checkout. Code, Git worktrees and execution runtime stay on the remote host.
-If the laptop connection is lost, managed work waits for that owner; it does not switch to the remote account’s
-personal Plans. Opening the same repository through manual SSH uses the remote account’s separate store.
+**Finish pending Plans with the old `wld` before upgrading.** Complete validation and publication, then
+commit the Plan files you want to keep. If a Plan only exists on another branch, bring its Markdown into
+the checkout you intend to import. The new version reads files on disk and does not search Git history.
 
-You can import existing Markdown files or folders.
+After upgrading, run these commands at the root of each repository that has Plans in `docs/plans/`.
 
 ```sh
-wld plans import docs/plans
-wld plans import /path/to/one-plan.md
-wld wr import docs/work-records
+wld plans import --include-archived
+wld plans list
+wld plans list --archived
 ```
 
-Imports preserve source files. Repeating a committed import does not create duplicate Plans. Unselected checkout files
-stay invisible to ordinary Plan and Work Record lists. An empty store can start a new Plan without import.
+Omit `--include-archived` to skip `docs/plans/archived/`. For a custom folder or a single file, supply its
+path, for example `wld plans import proposals` or `wld plans import docs/plans/example.md`.
+
+- RunWield copies Markdown into `~/.wld/projects/<projectId>/` and leaves the source files untouched.
+  Repeating the import from the same paths keeps the saved IDs and local edits.
+- Each imported Plan starts as a **draft** with a new ID. Archived files stay archived. Old front matter
+  remains readable as text. It does not restore approval, dependencies, validation or publication.
+- A folder import keeps a `classification: PROJECT` Plan such as `release.md` with the child Plans in
+  `release/`. Import the whole folder first. A child imported on its own stays separate on later imports.
+  The generated `release/manual-qa.md` checklist stays in the repository.
+- The import does not read the old internal store or resume Sessions, worktrees or unfinished operations.
+  Leave those files in place if you still need to finish work with 0.15.0.
+
+Use `wld plans read <id> --stdout` to check a saved Plan. To import a separate Work Record, use
+`wld wr import <path-to-record.md>`.
+
+Local `wld` and manual SSH use the account that runs the command. Managed `wld remote` keeps Plans and
+Work Records on the laptop and runs Git operations on the remote host.
 
 ## Moving to another machine
 

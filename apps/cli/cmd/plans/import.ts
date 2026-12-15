@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { openPlanStore } from "@runwield/plan-store";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { openPlanStore, type Entry } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
 import { openLocalProject, parseStoreArgs } from "./local-store.ts";
@@ -14,7 +15,10 @@ interface ImportSource {
 async function findMarkdown(path: string, archived: boolean, includeArchived: boolean): Promise<ImportSource[]> {
     const sources: ImportSource[] = [];
     const entries = await readdir(path, { withFileTypes: true });
-    for (const entry of entries.toSorted((left, right) => left.name.localeCompare(right.name))) {
+    for (const entry of entries.toSorted(
+        (left, right) =>
+            Number(left.isDirectory()) - Number(right.isDirectory()) || left.name.localeCompare(right.name),
+    )) {
         const source = join(path, entry.name);
         if (entry.isDirectory() && !entry.name.startsWith(".")) {
             const childArchived = archived || entry.name.toLowerCase() === "archived";
@@ -41,9 +45,18 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
         printCommandHelp("plans");
         return;
     }
-    if (parsed._.length !== 1) throw new Error("Usage: wld plans import <file-or-folder> [--include-archived]");
-    const path = await realpath(resolve(getCwd(), String(parsed._[0])));
-    const archived = path
+    if (parsed._.length > 1) throw new Error("Usage: wld plans import [file-or-folder] [--include-archived]");
+    const root = projects.primaryRoot(getCwd());
+    const selected = parsed._[0];
+    const sourcePath = selected === undefined ? join(root, "docs", "plans") : resolve(getCwd(), String(selected));
+    const path = await realpath(sourcePath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT")
+            throw new Error(
+                `No Plans found at ${sourcePath}. Use wld plans import <file-or-folder> to choose another location.`,
+            );
+        throw error;
+    });
+    const archived = relative(root, path)
         .split(sep)
         .slice(0, -1)
         .some((name) => name.toLowerCase() === "archived");
@@ -54,18 +67,43 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
         : selection.isFile() && extname(path).toLowerCase() === ".md"
           ? [{ path, archived }]
           : [];
-    if (!sources.length) throw new Error(`No Markdown Plans found in ${path}.`);
+    if (!sources.length) {
+        const hint = parsed["include-archived"] ? "" : " Use --include-archived to include archived Plans.";
+        throw new Error(`No Markdown Plans found in ${path}.${hint}`);
+    }
     const project = await openLocalProject();
     const { plans } = openPlanStore(project);
     const [active, archive] = await Promise.all([plans.list(), plans.list(true)]);
     const existing = new Set([...active, ...archive].map(({ id }) => id));
+    const parents = new Map<string, Entry>();
+    console.log(
+        "[RunWield] Import copies Markdown as drafts. Finish pending work with the old wld. Import does not resume execution or restore approval.",
+    );
     for (const source of sources) {
+        const folder = dirname(source.path);
+        const parent = parents.get(folder);
+        const name = basename(source.path, extname(source.path));
+        if (parent && name === "manual-qa") {
+            console.log(`[RunWield] Left the supporting checklist in ${source.path}.`);
+            continue;
+        }
+        const body = await readFile(source.path, "utf8");
+        // Only the family marker affects layout. Old status and approval fields are part of the imported text.
+        const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body)?.[1];
+        const epic = !parent && header && /^classification:[ \t]*["']?PROJECT["']?[ \t]*$/im.test(header);
         const plan = await plans.import({
-            name: basename(source.path, extname(source.path)),
-            body: await readFile(source.path, "utf8"),
+            name,
+            body,
+            parentId: parent?.id,
+            type: epic ? "epic" : "change",
             sourceKey: sourceKey(project.root, source.path),
-            archived: source.archived,
+            archived: parent?.archived ?? source.archived,
         });
+        if (plan.type === "epic" && name.toLowerCase() !== "archived") parents.set(join(folder, name), plan);
+        if (parent && plan.parentId !== parent.id)
+            console.log(
+                `[RunWield] Kept the existing location of ${plan.name} (${plan.id}). It was previously imported separately.`,
+            );
         const action = existing.has(plan.id) ? "Already imported" : "Imported";
         console.log(`[RunWield] ${action} Plan ${plan.name} (${plan.id}).`);
         existing.add(plan.id);
