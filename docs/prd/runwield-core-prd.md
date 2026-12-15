@@ -3277,23 +3277,21 @@ Given a registered project and registered parent directories, starting or resumi
 selects that project's Sessions without a locator conflict. An unregistered nested directory does not gain access to
 the parent's Sessions through this rule.
 
-**Requirement: Export or share the complete Session.** `/export` writes every committed Session Transcript Segment in
-order, with Session identity, name, project path, timestamps, artifacts, and Plan Associations. HTML is a self-contained
-RunWield page with segment headings, Markdown messages, expandable tools, and collapsed thinking. JSON preserves each
-segment's raw entries in a versioned `runwield.session-export` document. `.jsonl` export is retired; the command points
-to `.json` instead. Reads verify all segment evidence and do not change the Session. During a turn, they include only
-committed history. A new empty Session can export without creating a saved Session.
+**Requirement: Export the complete saved conversation.** Users can export a Session with `/export` as HTML
+or JSON. Both formats preserve the saved conversation in chronological order, including the Session ID and
+name, Project path, timestamps, artifacts, and related Plan references. Export leaves the Session unchanged.
 
-HTML escapes transcript HTML and does not load transcript resources automatically. Markdown images become links;
-links allow only HTTP, HTTPS, and mailto destinations without ASCII controls or spaces. Given an assistant message
-with a remote Markdown image, the export shows a link and makes no image request.
+HTML opens as a self-contained page with expandable tool activity and Thinking collapsed by default.
+Opening the page never loads external content automatically. JSON preserves the original conversation entries.
 
-`/share` uploads HTML and JSON to one secret GitHub Gist and reports the Gist URL and an HTML preview link. Both files
-include thinking and full tool output. Anyone with the link can read them. Current scope excludes in-memory Delegated
-Agent, validation, and AI review transcripts and Background Task logs; results recorded in the parent transcript stay
-included. This Gist path is separate from the undelivered
+**Requirement: Share a Session through GitHub Gist.** `/share` publishes the HTML and JSON files to a secret
+GitHub Gist and returns links to the Gist and an HTML preview. **Anyone with the link can read both files,
+including Thinking and full tool output.** RunWield excludes separate Delegated Agent conversations,
+validation and AI review transcripts, and Background Task logs. Results saved in the main conversation
+are included.
+
 [Workspace snapshot sharing](runwield-workspace-prd.md#session-snapshot-sharing) and
-[browser download](runwield-workspace-prd.md#session-export) capabilities.
+[browser downloads](runwield-workspace-prd.md#session-export) remain undelivered.
 
 Given a saved Session whose current repair segment is stored under its execution worktree's Session directory, resuming
 that segment by its Pi transcript ID from the primary Project root continues the same stable Session. The file catalog
@@ -3515,13 +3513,10 @@ a test result.
 
 **Acceptance scenarios:**
 
-- Given planning, execution, and repair segments, `/export` includes them in order with Session Manifest facts; JSON
-  preserves their raw entries and HTML shows their messages and expandable activity.
-- Given a changed seal or missing transcript, export fails without publishing a partial Session.
-- Given `/export out.jsonl`, the command writes nothing and explains how to use `.json`.
-- Given an empty Session, export succeeds without creating Session persistence.
-- Given authenticated GitHub CLI access, `/share` creates one secret Gist with HTML and JSON and prints both the Gist
-  URL and its HTML preview URL; recorded parent results stay included but in-memory helper transcripts do not.
+- A user exports a Session that spans planning, execution, and repair. If RunWield cannot verify the complete
+  history, it reports the problem and produces no partial export.
+- A user opens an HTML export containing a remote image. The image appears as a link and loads only if
+  the user follows it.
 - Given a saved Session archived through ACP or Workspace, ordinary history and TUI resume omit it, its Plans link to
   it as archived, and its transcript and state are unchanged; Unarchive restores the same Session.
 - Given a fresh empty composer, opening it creates no runtime state; the first submitted work does.
