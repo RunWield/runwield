@@ -1,0 +1,213 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { getHomeDir } from "@runwield/resources/home";
+import { openRegistry, ProjectChoiceRequiredError, projects } from "./index.ts";
+
+let fixture: string;
+let savedProjects: string;
+
+beforeEach(async () => {
+    const home = await realpath(getHomeDir());
+    fixture = await mkdtemp(join(home, "project-test-"));
+    savedProjects = join(getHomeDir(), ".wld", "projects");
+});
+
+afterEach(async () => {
+    await Promise.all([
+        rm(fixture, { recursive: true, force: true }),
+        rm(savedProjects, { recursive: true, force: true }),
+    ]);
+});
+
+function git(root: string, ...args: string[]) {
+    execFileSync("git", ["-C", root, ...args], { stdio: "pipe" });
+}
+
+async function folder(name: string, remote?: string) {
+    const root = join(fixture, name);
+    await mkdir(root);
+    if (remote) {
+        git(root, "init");
+        git(root, "remote", "add", "origin", remote);
+    }
+    return root;
+}
+
+function identity(root: string) {
+    return join(root, ".wld", "project.json");
+}
+
+test("concurrent first opens share a Project and create one saved folder", async () => {
+    const root = await folder("plain");
+    const results = await Promise.all(Array.from({ length: 8 }, () => projects.open(root)));
+    const first = results[0]!;
+    expect(results).toEqual(Array(8).fill(first));
+    expect(first).toEqual({ id: first.id, root, path: join(savedProjects, first.id) });
+    expect(await readdir(savedProjects)).toEqual([first.id]);
+    expect(await projects.byId(first.id)).toEqual(first);
+
+    const nested = join(root, "nested");
+    await mkdir(nested);
+    expect(await projects.open(nested)).toEqual(first);
+});
+
+test("a Git URI recovers the saved ID at a different checkout and leaves credentials out of both files", async () => {
+    const oldRoot = await folder("original", "https://user:password@HOST.example/Team/Repo.git?token=secret#data");
+    const old = await projects.open(oldRoot);
+    expect(old.gitUri).toBe("https://host.example/Team/Repo");
+    await writeFile(join(old.path, "saved.txt"), "saved work");
+    for (const file of [identity(oldRoot), join(old.path, "project.json")]) {
+        const json = await readFile(file, "utf8");
+        expect(json).not.toMatch(/user|password|secret|#data/);
+    }
+
+    await rm(oldRoot, { recursive: true });
+    expect(await projects.byId(old.id)).toEqual(old);
+    const newRoot = await folder("new-checkout", "someone@host.example:Team/Repo.git");
+    const moved = await projects.open(newRoot);
+    expect(moved).toEqual({ ...old, root: newRoot });
+    expect(await readFile(join(moved.path, "saved.txt"), "utf8")).toBe("saved work");
+    expect(await projects.byId(old.id)).toEqual(moved);
+    expect(await projects.open(newRoot)).toEqual(moved);
+});
+
+test("a checkout marker keeps the ID after moving a plain folder and can restore a lost saved record", async () => {
+    const origin = await folder("plain");
+    const first = await projects.open(origin);
+    await rm(join(first.path, "project.json"));
+    const moved = join(fixture, "renamed");
+    await rename(origin, moved);
+    const project = await projects.open(moved);
+    expect(project).toEqual({ ...first, root: moved });
+    expect(await projects.byId(first.id)).toEqual(project);
+});
+
+test("a plain folder with a lost marker recovers its ID from the same path", async () => {
+    const root = await folder("plain");
+    const first = await projects.open(root);
+    await rm(identity(root));
+    expect(await projects.open(root)).toEqual(first);
+
+    await rm(identity(root));
+    const moved = join(fixture, "other");
+    await rename(root, moved);
+    expect((await projects.open(moved)).id).not.toBe(first.id);
+    expect(await projects.byId(first.id)).toEqual(first);
+});
+
+test("a new Git URI at a previously used path gets its own Project", async () => {
+    const root = await folder("plain", "ssh://git@host.example:22/Team/old.git");
+    const first = await projects.open(root);
+    await rm(identity(root));
+    git(root, "remote", "set-url", "origin", "https://host.example/Team/new.git/");
+    const second = await projects.open(root);
+    expect(second.id).not.toBe(first.id);
+    expect(second.gitUri).toBe("https://host.example/Team/new");
+});
+
+test("ambiguous Git matches offer saved Projects and can remember either selection", async () => {
+    const remote = "https://host.example/sample.git";
+    const first = await projects.open(await folder("first", remote));
+    const secondRoot = await folder("second");
+    const secondPlain = await projects.open(secondRoot);
+    git(secondRoot, "init");
+    git(secondRoot, "remote", "add", "origin", remote);
+    const second = await projects.open(secondRoot);
+    expect(second.id).toBe(secondPlain.id);
+    expect(second.id).not.toBe(first.id);
+
+    const chooser = await folder("chooser", remote);
+    try {
+        await projects.open(chooser);
+        throw new Error("Expected Project choice");
+    } catch (error) {
+        expect(error).toBeInstanceOf(ProjectChoiceRequiredError);
+        if (!(error instanceof ProjectChoiceRequiredError)) throw error;
+        expect(error.root).toBe(chooser);
+        expect(error.candidates).toContainEqual(first);
+        expect(error.candidates).toContainEqual(second);
+    }
+    expect(await projects.open(chooser, { choice: second.id })).toEqual({ ...second, root: chooser });
+    expect((await projects.open(chooser)).id).toBe(second.id);
+
+    const other = await folder("other", remote);
+    const fresh = await projects.open(other, { choice: "new" });
+    expect([first.id, second.id]).not.toContain(fresh.id);
+    expect(await projects.open(other)).toEqual(fresh);
+});
+
+test("opening a Git subfolder or linked worktree uses the primary checkout's identity", async () => {
+    const root = await folder("primary", "file:///local/repo.git");
+    git(root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial");
+    const linked = join(fixture, "linked");
+    git(root, "worktree", "add", "--detach", linked);
+    const nested = join(linked, "subfolder");
+    await mkdir(nested);
+
+    const linkedProject = await projects.open(nested);
+    expect(linkedProject.root).toBe(root);
+    expect(linkedProject.gitUri).toBeUndefined();
+    expect(await projects.open(root)).toEqual(linkedProject);
+    expect(await projects.open(linked)).toEqual(linkedProject);
+});
+
+test("registry keeps concurrent updates and persists them independently from checkout availability", async () => {
+    const project = await projects.open(await folder("project"));
+    const registry = openRegistry(project);
+    const other = openRegistry(project);
+    const worktree = "worktrees/build";
+    await Promise.all([
+        registry.setWorktree("plan", worktree),
+        registry.linkSession("plan", "first"),
+        other.linkSession("plan", "second"),
+        registry.linkSession("plan", "first"),
+        other.linkSession("another-plan", "third"),
+    ]);
+
+    await rm(project.root, { recursive: true });
+    const saved = await projects.byId(project.id);
+    const reopened = openRegistry(saved!);
+    const entry = await reopened.get("plan");
+    expect(entry?.worktree).toBe(worktree);
+    expect(entry?.sessions.toSorted()).toEqual(["first", "second"]);
+    await reopened.setWorktree("plan", undefined);
+    expect(await reopened.get("plan")).toEqual({ sessions: entry!.sessions });
+    await reopened.remove("plan");
+    expect(await reopened.get("plan")).toBeUndefined();
+    expect(await reopened.get("another-plan")).toEqual({ sessions: ["third"] });
+});
+
+test("registry rejects invalid IDs and worktree paths outside the saved Project", async () => {
+    const project = await projects.open(await folder("project"));
+    const registry = openRegistry(project);
+    const escaped = join(fixture, "outside");
+    await mkdir(escaped);
+    const worktrees = join(project.path, "worktrees");
+    await mkdir(worktrees);
+    await symlink(escaped, join(worktrees, "link"), "junction");
+
+    await expect(registry.setWorktree("plan", "worktrees/link")).rejects.toThrow("Symbolic link");
+    await expect(registry.setWorktree("plan", "worktrees/nested/other")).rejects.toThrow("directly inside");
+    await expect(registry.setWorktree("plan", "../outside")).rejects.toThrow("directly inside");
+    await expect(registry.setWorktree("plan", "C:\\outside")).rejects.toThrow("directly inside");
+    await expect(registry.linkSession("plan", "../../session")).rejects.toThrow("Invalid registry ID");
+    await expect(registry.get("../plan")).rejects.toThrow("Invalid registry ID");
+    expect(await registry.get("plan")).toBeUndefined();
+});
+
+test("registry gives each worktree to at most one Plan under concurrent registration", async () => {
+    const project = await projects.open(await folder("project"));
+    const first = openRegistry(project);
+    const second = openRegistry(project);
+    const updates = await Promise.allSettled([
+        first.setWorktree("one", "worktrees/shared"),
+        second.setWorktree("two", "worktrees/Shared"),
+    ]);
+    expect(updates.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    const rejected = updates.find(({ status }) => status === "rejected");
+    if (rejected?.status !== "rejected") throw new Error("Expected one conflicting registration");
+    expect(rejected.reason).toBeInstanceOf(Error);
+    expect(rejected.reason.message).toContain("already registered");
+});

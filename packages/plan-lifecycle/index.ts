@@ -1,0 +1,233 @@
+import { approvalHash } from "./approval-hash.ts";
+
+export { approvalHash };
+
+export type PlanStatus =
+    | "draft"
+    | "approved"
+    | "ready_for_work"
+    | "ready_for_decomposition"
+    | "in_progress"
+    | "implemented"
+    | "reviewed"
+    | "verified"
+    | "user_verified"
+    | "closed_without_verification"
+    | "on_hold"
+    | "failed";
+
+export type PlanValidation = { status: "pending" } | { status: "passed" } | { status: "failed"; reason: string };
+
+export type PlanPublication =
+    | { status: "pending" }
+    | { status: "failed"; reason: string }
+    | { status: "published"; landingBranch: string; commit: string }
+    | { status: "in_place" };
+
+export type PlanCompletion =
+    | { kind: "runwield"; at: string }
+    | { kind: "user"; at: string; note: string };
+
+export interface PlanDeviation {
+    previousHash: string;
+    acceptedHash: string;
+    reason: string;
+}
+
+export interface PlanDependency {
+    id: string;
+    status: PlanStatus | null;
+}
+
+export interface PlanState {
+    status: PlanStatus;
+    approvedHash: string | null;
+    deviations: PlanDeviation[];
+    validation: PlanValidation;
+    publication: PlanPublication;
+    completion: PlanCompletion | null;
+    heldFromStatus: PlanStatus | null;
+}
+
+export type PlanEvent =
+    | { type: "approve"; body: string; reviewedHash: string }
+    | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
+    | { type: "decline_deviation"; body: string; reviewedHash: string }
+    | { type: "set_status"; status: PlanStatus }
+    | { type: "start"; body: string; dependencies: readonly PlanDependency[] }
+    | { type: "validation"; outcome: PlanValidation }
+    | { type: "publication"; outcome: PlanPublication }
+    | { type: "verify"; at: string }
+    | { type: "user_verify"; at: string; note: string };
+
+export function initialState(): PlanState {
+    return {
+        status: "draft",
+        approvedHash: null,
+        deviations: [],
+        validation: { status: "pending" },
+        publication: { status: "pending" },
+        completion: null,
+        heldFromStatus: null,
+    };
+}
+
+export function isComplete(status: PlanStatus): boolean {
+    return status === "verified" || status === "user_verified";
+}
+
+export function blockingDependencies(dependencies: readonly PlanDependency[]): PlanDependency[] {
+    return dependencies.filter(({ status }) => status === null || !isComplete(status));
+}
+
+const nextStatuses: Readonly<Record<PlanStatus, readonly PlanStatus[]>> = {
+    draft: [],
+    approved: ["ready_for_work", "ready_for_decomposition"],
+    ready_for_work: [],
+    ready_for_decomposition: ["ready_for_work"],
+    in_progress: ["implemented", "failed"],
+    implemented: ["reviewed"],
+    reviewed: ["implemented"],
+    verified: [],
+    user_verified: [],
+    closed_without_verification: ["draft"],
+    on_hold: ["draft"],
+    failed: ["draft"],
+};
+
+function isClosed(status: PlanStatus): boolean {
+    return isComplete(status) || status === "closed_without_verification";
+}
+
+function setStatus(state: PlanState, status: PlanStatus): PlanState {
+    if (state.status === status) return state;
+    if (!isClosed(state.status)) {
+        if (status === "on_hold") return { ...state, status, heldFromStatus: state.status };
+        if (status === "closed_without_verification") return { ...state, status, heldFromStatus: null };
+    }
+    if (state.status === "on_hold" && status === state.heldFromStatus && status !== "in_progress") {
+        return { ...state, status, heldFromStatus: null };
+    }
+    if (!nextStatuses[state.status].includes(status)) {
+        throw new Error(`Cannot change Plan status from ${state.status} to ${status}.`);
+    }
+    if (status === "draft") {
+        return { ...initialState(), deviations: state.deviations };
+    }
+    if (state.status === "reviewed" && status === "implemented") {
+        return { ...state, status, validation: { status: "pending" }, publication: { status: "pending" } };
+    }
+    return { ...state, status };
+}
+
+function confirmReviewedBody(body: string, reviewedHash: string): void {
+    if (approvalHash(body) !== reviewedHash) {
+        throw new Error("The Plan changed after review. Review the current body before deciding.");
+    }
+}
+
+function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }>): PlanState {
+    const status = state.status === "on_hold" ? state.heldFromStatus : state.status;
+    if (status !== "approved" && status !== "ready_for_work" && status !== "in_progress" && status !== "failed") {
+        throw new Error(`Cannot start execution while the Plan is ${state.status}.`);
+    }
+    if (state.approvedHash === null) {
+        throw new Error("Approve the Plan before starting execution.");
+    }
+    if (approvalHash(event.body) !== state.approvedHash) {
+        throw new Error("The Plan changed after approval. Confirm the deviation before starting execution.");
+    }
+    const blockers = blockingDependencies(event.dependencies);
+    if (blockers.length > 0) {
+        const details = blockers.map(({ id, status }) => `${id} (${status ?? "missing"})`);
+        throw new Error(`Plan dependencies are incomplete: ${details.join(", ")}.`);
+    }
+    return { ...state, status: "in_progress", heldFromStatus: null };
+}
+
+function publicationComplete(publication: PlanPublication): boolean {
+    return publication.status === "published" || publication.status === "in_place";
+}
+
+export function transition(state: PlanState, event: PlanEvent): PlanState {
+    switch (event.type) {
+        case "approve":
+            confirmReviewedBody(event.body, event.reviewedHash);
+            if (state.approvedHash === event.reviewedHash) return state;
+            if (isClosed(state.status)) throw new Error("Cannot approve a closed Plan.");
+            if (state.approvedHash !== null) throw new Error("Confirm the Plan deviation to change approval.");
+            return {
+                ...state,
+                status: state.status === "draft" ? "approved" : state.status,
+                approvedHash: event.reviewedHash,
+            };
+        case "accept_deviation":
+        case "decline_deviation": {
+            confirmReviewedBody(event.body, event.reviewedHash);
+            if (state.approvedHash === null) throw new Error("The Plan has no approved body to compare.");
+            if (state.approvedHash === event.reviewedHash) return state;
+            if (isClosed(state.status)) throw new Error("Cannot change approval for a closed Plan.");
+            if (event.type === "decline_deviation") return setStatus(state, "on_hold");
+            if (!event.reason.trim()) throw new Error("Record a reason for accepting the Plan deviation.");
+            const deviation = {
+                previousHash: state.approvedHash,
+                acceptedHash: event.reviewedHash,
+                reason: event.reason,
+            };
+            return {
+                ...state,
+                approvedHash: event.reviewedHash,
+                deviations: [...state.deviations, deviation],
+            };
+        }
+        case "set_status":
+            return setStatus(state, event.status);
+        case "start":
+            return startPlan(state, event);
+        case "validation":
+            if (state.status !== "implemented" && state.status !== "reviewed") {
+                throw new Error(`Cannot record validation while the Plan is ${state.status}.`);
+            }
+            if (publicationComplete(state.publication) && event.outcome.status !== "passed") {
+                throw new Error("Cannot change the validation result after publication.");
+            }
+            return { ...state, validation: { ...event.outcome } };
+        case "publication":
+            if (state.status !== "reviewed" || state.validation.status !== "passed") {
+                throw new Error("The Plan must pass validation and review before recording publication.");
+            }
+            if (
+                event.outcome.status === "published" &&
+                (!event.outcome.landingBranch.trim() || !event.outcome.commit.trim())
+            ) {
+                throw new Error("Record the landing branch and commit for the published Plan.");
+            }
+            if (publicationComplete(state.publication) && !publicationComplete(event.outcome)) {
+                throw new Error("The Plan has already been published.");
+            }
+            return { ...state, publication: { ...event.outcome } };
+        case "verify":
+            if (state.status === "verified") return state;
+            if (
+                state.status !== "reviewed" ||
+                state.validation.status !== "passed" ||
+                !publicationComplete(state.publication)
+            ) {
+                throw new Error("The Plan must pass validation and complete publication before verification.");
+            }
+            return { ...state, status: "verified", completion: { kind: "runwield", at: event.at } };
+        case "user_verify":
+            if (
+                state.status === "user_verified" &&
+                state.completion?.kind === "user" &&
+                state.completion.note === event.note
+            ) {
+                return state;
+            }
+            if (isClosed(state.status) || state.status === "on_hold" || state.status === "failed") {
+                throw new Error(`Cannot record User Verification while the Plan is ${state.status}.`);
+            }
+            if (!event.note.trim()) throw new Error("A User Verification note is required.");
+            return { ...state, status: "user_verified", completion: { kind: "user", at: event.at, note: event.note } };
+    }
+}
