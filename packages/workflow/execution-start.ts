@@ -115,10 +115,17 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
     if (selected.type !== "change") throw new Error("Choose a child Plan to execute this PROJECT Plan.");
     const existing = options.existingExecution ?? host?.getActiveWorkflow();
     const retained =
-        options.writer ??
-        (existing?.project?.id === project.id && existing.writer?.id === selected.id ? existing.writer : undefined);
+        existing?.project?.id === project.id && existing.writer?.id === selected.id ? existing.writer : undefined;
     const writer =
-        retained ??
+        options.writer ??
+        (retained &&
+            (await plans.checkWriter(retained).then(
+                () => retained,
+                (error: Error) => {
+                    if (error.message !== "Plan lock lost") throw error;
+                    return undefined;
+                },
+            ))) ??
         (await plans.lock(selected.id, "execution", (owner) =>
             confirm(host, `Plan ${selected.name} is in use by ${owner}. Take over its writer?`, "Take over Plan"),
         ));
