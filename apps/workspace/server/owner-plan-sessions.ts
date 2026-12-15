@@ -1,7 +1,8 @@
 /** @module ui/workspace/server/owner-plan-sessions */
 
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { openRegisteredWorkspaceProject, readWorkspacePlan } from "./plan-adapter.ts";
 import { findPlanAssociatedSessions } from "@runwield/session-runtime/transcript";
 import { ownerErrorJson, ownerJson } from "../routes/owner-api.ts";
 import { requireOwnerProjectRoot } from "./owner-projects.ts";
@@ -21,7 +22,7 @@ export async function ownerProjectPlanSessionsApi(ctx: OwnerRouteContext): Promi
         const projectId = ctx.params.projectId;
         const planId = ctx.params.planId;
         const store = ctx.state.store;
-        await openRegisteredPlanDocuments(projectId, store.projects).evidenceById(planId);
+        await readWorkspacePlan(openPlanStore(openRegisteredWorkspaceProject(projectId, store.projects)), planId);
         const sessions = await findPlanAssociatedSessions(store, {
             cwd: requireOwnerProjectRoot(store, projectId),
             planId,

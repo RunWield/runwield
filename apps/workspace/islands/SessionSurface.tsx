@@ -9,7 +9,7 @@ import type {
 import type { LiveSessionInfo } from "@runwield/session-runtime/live/projection";
 import type { SessionSidebarTab } from "@runwield/workflow-presentation/session-sidebar";
 import type { WorkflowPresentationAction } from "@runwield/workflow-presentation";
-import type { PlanFrontMatter } from "@runwield/plans/format";
+import type { WorkspacePlanMetadata } from "../server/plan-adapter.ts";
 import type { OwnerProjectView } from "../server/owner-projects.ts";
 import type { OwnerPlanProgress } from "../server/owner-plan-progress.ts";
 import type { WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
@@ -575,9 +575,9 @@ export type SessionModelState = { model?: string; provider?: string };
 
 export type SessionModelSnapshot = { activeModel?: SessionModelState | null; model?: string; provider?: string };
 
-export interface SessionPlanContext extends Partial<Pick<PlanFrontMatter, "planId">> {
+export interface SessionPlanContext extends Partial<Pick<WorkspacePlanMetadata, "planId">> {
     planName?: string;
-    triageMeta?: Partial<Pick<PlanFrontMatter, "planId">>;
+    triageMeta?: Partial<Pick<WorkspacePlanMetadata, "planId">>;
 }
 export type SessionPlanSnapshot = {
     workflowContext?: SessionPlanContext | null;
@@ -2748,7 +2748,7 @@ export function SessionSurface({
     const workflowContext = Object.keys(activeExecutionWorkflow).length
         ? activeExecutionWorkflow
         : persistedWorkflowContext;
-    const activeWorkflowTriageMeta = asRecord<PlanFrontMatter>(activeExecutionWorkflow.triageMeta || {});
+    const activeWorkflowTriageMeta = asRecord<WorkspacePlanMetadata>(activeExecutionWorkflow.triageMeta || {});
     const workflowEpic = activeExecutionWorkflow.planName
         ? typeof activeWorkflowTriageMeta.parentPlan === "string"
             ? activeWorkflowTriageMeta.parentPlan

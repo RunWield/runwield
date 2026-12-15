@@ -1,19 +1,15 @@
 /** @module ui/workspace/routes/owner-api */
 
 import {
-    DirectoryConfirmationRequired,
-    ProjectIdentityEntryRequired,
+    ProjectChoiceRequiredError,
     projects,
     parseProjectId,
-    type ProjectCloneChoice,
+    type OpenProjectOptions,
     type ProjectId,
-    type RegisterProjectOptions,
 } from "@runwield/projects";
 import { Buffer } from "node:buffer";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { ProjectStorePreconditionError } from "@runwield/plans/store-errors";
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
 import { loadOwnerUsage } from "../server/owner-usage.ts";
 import {
     loadUsageSettings,
@@ -21,8 +17,12 @@ import {
     UsageSettingsError,
     type UsageSettingsRequest,
 } from "../server/owner-usage-settings.ts";
-import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
-import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
+import { loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
+import {
+    DirectoryConfirmationRequired,
+    type OwnerCoordinationStore,
+    type RegisterProjectOptions,
+} from "@runwield/owner-coordination";
 import type { WorkspaceLiveInteraction, WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
 import type { createWorkspaceSearchService } from "../server/workspace-search.ts";
 import type { OwnerConnectionRegistry } from "../server/owner-connections.ts";
@@ -35,7 +35,7 @@ import {
     deviceCookieHeaders,
     getCookie,
 } from "../server/owner-auth.ts";
-import { loadRegisteredProjectBoard, loadRegisteredWorkspaceDetail } from "../server/plan-adapter.ts";
+import { loadRegisteredProjectBoard, loadRegisteredWorkspaceDetail, saveWorkspacePlanBody, StaleWorkspacePlanBodyError } from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
 import { loadOwnerPlanProgress } from "../server/owner-plan-progress.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "../server/owner-dashboard.ts";
@@ -428,7 +428,7 @@ const cloneChoiceIvSize = 12;
 const cloneChoiceTagSize = 16;
 
 // Include the original candidate evidence so a repeated choice can be checked after admission.
-function cloneChoiceToken(root: string, candidates: ProjectCloneChoice["candidates"]) {
+function cloneChoiceToken(root: string, candidates: readonly ProjectId[]) {
     const iv = randomBytes(cloneChoiceIvSize);
     const cipher = createCipheriv("aes-256-gcm", cloneChoiceKey, iv);
     cipher.setAAD(Buffer.from(root));
@@ -437,7 +437,7 @@ function cloneChoiceToken(root: string, candidates: ProjectCloneChoice["candidat
     );
 }
 
-function readCloneChoiceToken(root: string, token: string): ProjectCloneChoice["candidates"] | undefined {
+function readCloneChoiceToken(root: string, token: string): ProjectId[] | undefined {
     const bytes = Buffer.from(token, "base64url");
     if (bytes.length <= cloneChoiceIvSize + cloneChoiceTagSize || bytes.toString("base64url") !== token) return;
     const decipher = createDecipheriv("aes-256-gcm", cloneChoiceKey, bytes.subarray(0, cloneChoiceIvSize));
@@ -455,20 +455,20 @@ function readCloneChoiceToken(root: string, token: string): ProjectCloneChoice["
     }
 }
 
-function resolveCloneChoice(root: string, choice: CloneChoiceRequest): ProjectCloneChoice {
+function resolveCloneChoice(root: string, choice: CloneChoiceRequest): OpenProjectOptions | undefined {
     if (!choice || (choice.kind !== "link" && choice.kind !== "new") || typeof choice.token !== "string") {
         throw new Error("Choose whether to link an existing Project or create a new one.");
     }
     const candidates = readCloneChoiceToken(root, choice.token);
     if (!candidates) {
-        const inspection = projects.checkout.inspect(root);
-        if (inspection.kind === "pending") throw new ProjectIdentityEntryRequired(inspection);
-        throw new Error("Project choice expired. Link the Project again.");
+        projects.inspect(root);
+        return;
     }
-    if (choice.kind === "new") return { kind: "new", candidates };
-    const selected = candidates.find((candidate) => candidate.projectId === choice.projectId);
-    if (!selected) throw new Error("Choose an existing Project from the list.");
-    return { kind: "link", projectId: selected.projectId, candidates };
+    if (choice.kind === "new") return { choice: "new", expectedMatches: candidates };
+    if (!choice.projectId || !candidates.includes(choice.projectId)) {
+        throw new Error("Choose an existing Project from the list.");
+    }
+    return { choice: choice.projectId, expectedMatches: candidates };
 }
 
 export async function registerProjectApi(ctx: OwnerRequestContext<OwnerStoreState>) {
@@ -478,11 +478,14 @@ export async function registerProjectApi(ctx: OwnerRequestContext<OwnerStoreStat
         if (typeof body.root !== "string" || !body.root.trim()) throw new Error("Project root is required.");
         root = body.root.trim();
         if (!isAbsolute(root)) throw new Error("Project root must be an absolute path.");
+        const choice = body.cloneChoice === undefined ? undefined : resolveCloneChoice(root, body.cloneChoice);
+        if (body.cloneChoice && !choice)
+            return ownerErrorJson(new Error("Project choice expired. Link the Project again."), 409);
         const project = ctx.state.store.projects.register({
             root,
             displayName: body.displayName,
             directoryConfirmation: body.directoryConfirmation,
-            choice: body.cloneChoice === undefined ? undefined : resolveCloneChoice(root, body.cloneChoice),
+            ...choice,
         });
         return ownerJson(
             {
@@ -491,18 +494,19 @@ export async function registerProjectApi(ctx: OwnerRequestContext<OwnerStoreStat
             201,
         );
     } catch (error) {
-        if (error instanceof ProjectIdentityEntryRequired && error.result.kind === "pending") {
-            const { candidates } = error.result;
-            if (!candidates.length)
+        if (error instanceof ProjectChoiceRequiredError) {
+            const { candidates } = error;
+            if (candidates.length < 2)
                 return ownerErrorJson(new Error("Project identity changed. Link the Project again."), 409);
             return ownerJson(
                 {
                     code: "project_clone_choice_required",
-                    token: cloneChoiceToken(root, candidates),
-                    candidates: candidates.map((candidate) => {
-                        const { projectId } = candidate;
-                        const displayName =
-                            ctx.state.store.projects.get(projectId)?.displayName ?? candidate.displayName;
+                    token: cloneChoiceToken(
+                        root,
+                        candidates.map(({ id }) => id),
+                    ),
+                    candidates: candidates.map(({ id: projectId }) => {
+                        const displayName = ctx.state.store.projects.get(projectId)?.displayName ?? "Existing Project";
                         return {
                             projectId,
                             displayName: /[/\\]|[A-Za-z]:/.test(displayName) ? "Existing Project" : displayName,
@@ -520,7 +524,8 @@ export async function projectActionApi(ctx: OwnerRouteContext<OwnerStoreState, P
     try {
         const body = await readJson<ProjectActionBody>(ctx.req);
         const projectId = parseProjectId(ctx.params.projectId);
-        if (!projectId) return ownerJson({ error: "Project not found." }, 404);
+        if (!projectId || !ctx.state.store.projects.get(projectId))
+            return ownerJson({ error: "Project not found." }, 404);
         if (body.action === "set-status") {
             if (body.status !== "active" && body.status !== "inactive") {
                 throw new Error("Choose an active or inactive Project status.");
@@ -585,29 +590,10 @@ export async function ownerProjectPlanDetailApi(ctx: OwnerRouteContext<OwnerStor
 
 export async function ownerProjectFileContentApi(ctx: OwnerRouteContext<OwnerStoreState, ProjectParams>) {
     try {
-        const url = new URL(ctx.req.url);
-        const planId = url.searchParams.get("planId");
-        if (planId) {
-            const document = await openRegisteredPlanDocuments(
-                ctx.params.projectId,
-                ctx.state.store.projects,
-            ).documentLink(
-                planId,
-                url.searchParams.get("path") || "",
-                url.searchParams.get("planRevision") || undefined,
-            );
-            if (document)
-                return ownerJson({
-                    codeFile: true,
-                    contents: document.body,
-                    filepath: document.resource,
-                    planDocument: document,
-                });
-        }
         const root = requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
         return await reviewFileContentApi(ctx.req, { cwd: root });
     } catch (error) {
-        return ownerErrorJson(error, error instanceof ProjectStorePreconditionError ? 409 : 404);
+        return ownerErrorJson(error, 404);
     }
 }
 
@@ -714,7 +700,8 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
         const canRecover = continuable && progress.overall?.state === "needs_attention";
         const evidence =
             progress.plan.status === "on_hold"
-                ? await openRegisteredPlanDocuments(ctx.params.projectId, ctx.state.store.projects).actionEvidence(
+                ? await loadPlanActionEvidence(
+                      requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId),
                       ctx.params.planId,
                   )
                 : null;
@@ -816,22 +803,21 @@ interface PlanDocumentBody {
 export async function ownerProjectPlanDocumentApi(ctx: OwnerRouteContext<OwnerStoreState, ProjectDocumentParams>) {
     try {
         const { projectId, planId, document } = ctx.params;
-        const documents = openRegisteredPlanDocuments(projectId, ctx.state.store.projects);
-        if (ctx.req.method === "GET") return ownerJson(await documents.document(planId, document));
+        if (document !== "plan") return ownerJson({ error: "Plan document not found." }, 404);
+        if (ctx.req.method === "GET") {
+            const detail = await loadRegisteredWorkspaceDetail(projectId, ctx.state.store.projects, planId);
+            return ownerJson(detail.packageDocument);
+        }
         const body = await readJson<PlanDocumentBody>(ctx.req);
         if (typeof body.body !== "string" || typeof body.revision !== "string")
             return ownerJson({ error: "Document body and revision are required." }, 400);
         if (body.expectedBodyHash !== undefined && typeof body.expectedBodyHash !== "string")
             return ownerJson({ error: "Document body hash must be a string." }, 400);
-        return ownerJson(
-            await documents.saveDocument(planId, document, {
-                expectedRevision: body.revision,
-                expectedBodyHash: body.expectedBodyHash,
-                body: body.body,
-            }),
-        );
+        const root = requireOwnerProjectRoot(ctx.state.store, projectId);
+        const saved = await saveWorkspacePlanBody(root, planId, body.body, body.expectedBodyHash, body.revision, true);
+        return ownerJson(saved.packageDocument);
     } catch (error) {
-        const stale = error instanceof Error && ["StalePlanWriteError", "StalePlanBodyError"].includes(error.name);
+        const stale = error instanceof StaleWorkspacePlanBodyError;
         return ownerErrorJson(error, stale ? 409 : 403);
     }
 }

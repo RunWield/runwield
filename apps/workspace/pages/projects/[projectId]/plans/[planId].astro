@@ -6,8 +6,7 @@ import { PlanDetail, type PlanDetailData } from "../../../../components/PlanDeta
 import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
 import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
 import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { WorkspaceSessionContinuationService } from "../../../../server/session-continuation.ts";
 import {
     getAstroOwnerWorkspaceSessionContinuation,
     getAstroOwnerWorkspaceStore,
@@ -16,29 +15,7 @@ import {
 
 type CanonicalPlanError = { error: string; repair: string };
 
-type WorkspaceSessionContinuation = {
-    getLivePlanReview?: (options: {
-        projectId: string;
-        planId: string;
-        runwieldSessionId: string;
-        operationId: string;
-        interactionId: string;
-    }) => Promise<{
-        recovery?: { message: string };
-        request?: {
-            planReview?: {
-                plan?: string;
-                documentRevision?: string;
-                frontmatter?: PlanFrontMatter;
-                sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
-                previousPlan?: string;
-                planVersions?: Array<{ label?: string; markdown?: string; createdAt?: string }>;
-                classification?: string;
-                agentLabel?: string;
-            };
-        };
-    } | null>;
-};
+type WorkspaceSessionContinuation = Pick<WorkspaceSessionContinuationService, "getLivePlanReview">;
 
 type OwnerWorkspaceStore = {
     inspectSessionActivation?: (runwieldSessionId: string) => {

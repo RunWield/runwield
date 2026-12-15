@@ -1,7 +1,7 @@
 /** Plan-scoped continuation entry points, including Plans without a working Session. */
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
-import { executePlanAction, type PlanActionRequest } from "@runwield/workflow/plan-actions";
-import { runWorkspaceResumeCheck } from "../server/plan-adapter.ts";
+
+import { executePlanAction, loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
+import { loadRegisteredWorkspaceDetail, runWorkspaceResumeCheck } from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
 import { requireOwnerProjectRoot } from "../server/owner-projects.ts";
 import {
@@ -37,10 +37,9 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
         }
         const root = requireOwnerProjectRoot(ctx.state.store, ctx.params.projectId);
         const projectId = ctx.params.projectId;
-        const documents = openRegisteredPlanDocuments(projectId, ctx.state.store.projects);
-        const plan = await documents.evidenceById(ctx.params.planId);
+        const plan = await loadRegisteredWorkspaceDetail(projectId, ctx.state.store.projects, ctx.params.planId);
         if (body.action === "resume_from_hold") {
-            const evidence = await documents.actionEvidence(plan.planId);
+            const evidence = await loadPlanActionEvidence(root, plan.planId);
             if (evidence.kind !== "success") throw new Error(evidence.message);
             const check = await runWorkspaceResumeCheck(root, plan.attrs);
             if (check.failures.length) return ownerJson({ error: check.failures.join(" "), resumeCheck: check }, 409);

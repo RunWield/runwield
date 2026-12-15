@@ -1,11 +1,11 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { workRecords } from "@runwield/plans/work-records";
-import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import type { OwnerProjects } from "@runwield/owner-coordination";
+import { openPlanStore } from "@runwield/plan-store";
+import { openRegisteredWorkspaceProject, openWorkspaceProject } from "./plan-adapter.ts";
 import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
 /** @module ui/workspace/server/project-artifacts */
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { ProjectRegistry } from "@runwield/projects";
 
 export const PROJECT_ARTIFACT_TYPES = new Set(["work-record", "prd", "adr", "design-system", "domain-language"]);
 
@@ -77,26 +77,24 @@ export async function readProjectArtifact(
     root: string,
     type: string,
     sourceId: string,
-    registration?: { projectId: string; registry: ProjectRegistry },
+    registration?: { projectId: string; registry: OwnerProjects },
 ) {
     if (!PROJECT_ARTIFACT_TYPES.has(type)) throw new Error("Artifact type is not supported.");
     if (type === "work-record") {
-        const records = registration
-            ? workRecordCollections.forRegistration(registration.projectId, registration.registry)
-            : workRecordCollections.forCheckout(root);
-        const record = await records.read(sourceId);
-        if (!record || !workRecords.views.isCurrent(record)) throw new Error("Work Record not found.");
-        const sourceLinks = record.attrs.provenance?.sourcePlans || [];
+        const project = registration
+            ? openRegisteredWorkspaceProject(registration.projectId, registration.registry)
+            : openWorkspaceProject(root);
+        const record = await openPlanStore(project).workRecords.get(sourceId);
+        if (record.id !== sourceId || record.archived || record.supersededBy) throw new Error("Work Record not found.");
         return {
             kind: "work-record",
-            title: record.title,
-            markdown: record.markdown,
-            path: record.relativePath,
-            sourceLinks,
-            notices: [
-                `Completion confidence: ${record.attrs.completionMode.replaceAll("_", " ")}.`,
-                ...workRecords.views.notices(record),
-            ],
+            title: markdownTitle(record.body, record.name),
+            markdown: record.body,
+            path: record.name,
+            sourceLinks: record.planIds,
+            notices: record.completionMode
+                ? [`Completion confidence: ${record.completionMode.replaceAll("_", " ")}.`]
+                : [],
         };
     }
     if (type === "domain-language") {

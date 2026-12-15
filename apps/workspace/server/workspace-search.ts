@@ -1,8 +1,8 @@
 // @ts-nocheck: Callback parameters and result shapes are implicit.
-import { workRecords } from "@runwield/plans/work-records";
-import { workRecordCollections } from "@runwield/plans/project-store-collections";
-import type { ProjectId, ProjectRegistry } from "@runwield/projects";
-import type { ProjectWorkRecord } from "@runwield/plans/store";
+import type { OwnerProjects } from "@runwield/owner-coordination";
+import { openPlanStore, type WorkRecord } from "@runwield/plan-store";
+import type { ProjectId } from "@runwield/projects";
+import { loadWorkspacePlanCatalog, openRegisteredWorkspaceProject } from "./plan-adapter.ts";
 /** @module ui/workspace/server/workspace-search */
 
 import { mkdirSync, renameSync } from "node:fs";
@@ -11,8 +11,6 @@ import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timer
 import { DatabaseSync } from "@runwield/resources/sqlite";
 import { dirname, join, relative } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
 import { assertContainedProjectPath, domainLanguagePaths, readSafeProjectMarkdown } from "./project-artifacts.ts";
@@ -131,74 +129,51 @@ async function readSearchDocuments(reader, read) {
     }
 }
 
-function workRecordSearchCatalog(records: ProjectWorkRecord[]) {
-    const catalog = new Map<string, ProjectWorkRecord>();
-    for (const record of records) {
-        const key = record.attrs.recordId.toLowerCase();
-        if (catalog.has(key))
-            throw new Error(
-                "Work Record reader found duplicate durable identities. Repair the records before indexing.",
-            );
-        catalog.set(key, record);
-    }
-    return catalog;
+async function workRecordDocument(record: WorkRecord) {
+    const facts = markdownFacts(record.body);
+    return {
+        projectId: "",
+        projectName: "",
+        type: "work-record",
+        sourceId: record.id,
+        relativePath: record.name,
+        title: facts.title === "Untitled" ? record.name : facts.title,
+        headings: facts.headings,
+        body: record.body,
+        revision: await fingerprint(JSON.stringify(record)),
+        updatedAt: record.createdAt,
+        metadata: JSON.stringify({ completionMode: record.completionMode, sourceLinks: record.planIds }),
+    };
 }
 
-async function scanProjectDocuments(root: string, projectId: ProjectId, registry: ProjectRegistry) {
-    /** @type {SearchDocument[]} */
-    const documents = [];
-    documents.push(
-        ...(await readSearchDocuments("Plan reader", async () => {
-            const plans = await openRegisteredPlanDocuments(projectId, registry).searchResources();
-            return plans.map((plan) => {
-                const facts = markdownFacts(plan.markdown);
-                return {
-                    projectId: "",
-                    projectName: "",
-                    type: "plan",
-                    sourceId: plan.planId,
-                    relativePath: plan.relativePath,
-                    title: plan.attrs.title || facts.title || plan.planName,
-                    headings: facts.headings,
-                    body: plan.markdown,
-                    revision: plan.revision,
-                    updatedAt: String(plan.attrs.updatedAt || plan.attrs.createdAt || ""),
-                    metadata: JSON.stringify({ status: plan.attrs.status || "" }),
-                };
-            });
-        })),
-    );
+type WorkspaceCatalogResource = Awaited<ReturnType<typeof loadWorkspacePlanCatalog>>["resources"][number];
 
+function planSearchDocument(plan: WorkspaceCatalogResource) {
+    const facts = markdownFacts(plan.body || "");
+    return {
+        projectId: "",
+        projectName: "",
+        type: "plan",
+        sourceId: plan.planId,
+        relativePath: plan.relativePath,
+        title: plan.attrs.title || plan.name,
+        headings: facts.headings,
+        body: plan.body || "",
+        revision: plan.revision || "",
+        updatedAt: plan.attrs.verifiedAt || plan.attrs.userVerifiedAt || plan.attrs.heldAt || "",
+        metadata: JSON.stringify({ status: plan.attrs.status || "" }),
+    };
+}
+
+async function scanProjectDocuments(root: string, projectId: ProjectId, registry: OwnerProjects) {
+    const store = openPlanStore(openRegisteredWorkspaceProject(projectId, registry));
+    const documents = await readSearchDocuments("Plan reader", async () =>
+        (await loadWorkspacePlanCatalog(store)).resources.map(planSearchDocument),
+    );
     documents.push(
-        ...(await readSearchDocuments("Work Record reader", async () => {
-            const found = [];
-            const catalog = workRecordSearchCatalog(
-                await workRecordCollections.forRegistration(projectId, registry).list(),
-            );
-            for (const record of catalog.values()) {
-                if (!workRecords.views.isCurrent(record)) continue;
-                const facts = markdownFacts(record.markdown);
-                found.push({
-                    projectId: "",
-                    projectName: "",
-                    type: "work-record",
-                    sourceId: record.attrs.recordId,
-                    relativePath: record.relativePath,
-                    title: record.title,
-                    headings: facts.headings,
-                    body: record.markdown,
-                    revision: await fingerprint(record.markdown),
-                    updatedAt: record.attrs.createdAt,
-                    metadata: JSON.stringify({
-                        summary: record.summary,
-                        completionMode: record.attrs.completionMode,
-                        sourceLinks: record.attrs.provenance?.sourcePlans || [],
-                        notices: workRecords.views.notices(record),
-                    }),
-                });
-            }
-            return found;
-        })),
+        ...(await readSearchDocuments("Work Record reader", async () =>
+            Promise.all((await store.workRecords.list()).map(workRecordDocument)),
+        )),
     );
 
     documents.push(
@@ -389,54 +364,33 @@ async function hydrateCandidate(root, row, store, catalogs) {
             updated_at: document.updatedAt,
         };
     }
-    if (row.content_type === "plan") {
-        const catalog = await cachedCatalog(catalogs, `${row.project_id}:plan`, () =>
-            readSearchDocuments("Plan reader", () =>
-                openRegisteredPlanDocuments(row.project_id, store.projects).openSearchCatalog(),
-            ),
-        );
-        const plan = await readSearchDocuments("Plan reader", () => catalog.read(row.source_id));
-        if (!plan) {
-            if (catalog.hasDiagnostics)
-                throw new SearchReaderError("Plan reader", new Error("Plan authority is unavailable."));
-            throw new Error("Plan not found.");
+    if (row.content_type === "plan" || row.content_type === "work-record") {
+        const planStore = openPlanStore(openRegisteredWorkspaceProject(row.project_id, store.projects));
+        let document;
+        if (row.content_type === "plan") {
+            const catalog = await cachedCatalog(catalogs, `${row.project_id}:plan`, () =>
+                readSearchDocuments("Plan reader", () => loadWorkspacePlanCatalog(planStore)),
+            );
+            const plan = catalog.resources.find((resource) => resource.planId === row.source_id);
+            if (!plan) throw new Error("Plan not found.");
+            document = planSearchDocument(plan);
+        } else {
+            const records = await cachedCatalog(catalogs, `${row.project_id}:work-record`, () =>
+                readSearchDocuments("Work Record reader", () => planStore.workRecords.list()),
+            );
+            const record = records.find((item) => item.id === row.source_id);
+            if (!record) throw new Error("Work Record is not current.");
+            document = await workRecordDocument(record);
         }
-        const facts = markdownFacts(plan.markdown);
         return {
             ...row,
-            title: plan.attrs.title || facts.title || plan.planName,
-            headings: facts.headings,
-            body: plan.markdown,
-            revision: plan.revision,
-            updated_at: String(plan.attrs.updatedAt || plan.attrs.createdAt || ""),
-            metadata: JSON.stringify({ status: plan.attrs.status || "" }),
-        };
-    }
-    if (row.content_type === "work-record") {
-        const records = await cachedCatalog(catalogs, `${row.project_id}:work-record`, () =>
-            readSearchDocuments("Work Record reader", async () =>
-                workRecordSearchCatalog(
-                    await workRecordCollections.forRegistration(row.project_id, store.projects).list(),
-                ),
-            ),
-        );
-        const record = records.get(row.source_id.toLowerCase());
-        if (!record || !workRecords.views.isCurrent(record)) throw new Error("Work Record is not current.");
-        const facts = markdownFacts(record.markdown);
-        return {
-            ...row,
-            relative_path: record.relativePath,
-            title: record.title,
-            headings: facts.headings,
-            body: record.markdown,
-            revision: await fingerprint(record.markdown),
-            updated_at: record.attrs.createdAt,
-            metadata: JSON.stringify({
-                summary: record.summary,
-                completionMode: record.attrs.completionMode,
-                sourceLinks: record.attrs.provenance?.sourcePlans || [],
-                notices: workRecords.views.notices(record),
-            }),
+            relative_path: document.relativePath,
+            title: document.title,
+            headings: document.headings,
+            body: document.body,
+            revision: document.revision,
+            updated_at: document.updatedAt,
+            metadata: document.metadata,
         };
     }
     if (row.content_type === "domain-language" && !(await domainLanguagePaths(root)).includes(row.relative_path))
@@ -456,7 +410,6 @@ async function hydrateCandidate(root, row, store, catalogs) {
 
 /** @param {{ store: import('@runwield/owner-coordination').OwnerCoordinationStore, dbPath?: string, scanIntervalMs?: number }} options */
 export function createWorkspaceSearchService(options) {
-    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     const dbPath =
         options.dbPath ||
         (options.store.path === ":memory:"
@@ -494,9 +447,7 @@ export function createWorkspaceSearchService(options) {
                 projectStates.set(project.projectId, { state: "indexing" });
                 try {
                     const root = options.store.projects.requireActiveRoot(project.projectId);
-                    const documents = await packageAccess(root, () =>
-                        scanProjectDocuments(root, project.projectId, options.store.projects),
-                    );
+                    const documents = await scanProjectDocuments(root, project.projectId, options.store.projects);
                     documents.push(
                         ...(await readSearchDocuments("Session reader", () =>
                             scanSessionDocuments(options.store, project.projectId, root),
@@ -633,16 +584,13 @@ export function createWorkspaceSearchService(options) {
         for (const row of rows) {
             try {
                 const root = options.store.projects.requireActiveRoot(String(row.project_id));
-                const hydrated =
-                    row.content_type === "plan"
-                        ? await hydrateCandidate(root, row, options.store, catalogs)
-                        : await packageAccess(root, () => hydrateCandidate(root, row, options.store, catalogs));
+                const hydrated = await hydrateCandidate(root, row, options.store, catalogs);
                 const candidate = /** @type {SearchDocument} */ {
                     projectId: String(row.project_id),
                     projectName: String(row.project_name),
                     type: String(row.content_type),
                     sourceId: String(row.source_id),
-                    relativePath: String(row.relative_path),
+                    relativePath: String(hydrated.relative_path),
                     title: String(hydrated.title),
                     headings: String(hydrated.headings),
                     body: String(hydrated.body),
