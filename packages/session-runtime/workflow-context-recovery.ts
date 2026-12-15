@@ -16,17 +16,27 @@ async function publicationConfirmed(project: Project, plan: Plan) {
     );
 }
 
-async function readDelivery(cwd: string, id: string, mode: "display" | "reconnect") {
+async function readDelivery(
+    cwd: string,
+    projectId: string,
+    planId: string,
+    workflow: ActiveExecutionWorkflow | null | undefined,
+    mode: "display" | "reconnect",
+) {
     try {
         const project = projects.inspect(cwd);
-        if (!project) return;
-        const plan = await openPlanStore(project).plans.get(id);
-        if (plan.id !== id) return;
-        if (mode === "reconnect") return { plan, confirmed: await publicationConfirmed(project, plan) };
+        if (project?.id !== projectId || (workflow?.project && workflow.project.id !== projectId)) return;
+        const plan = await openPlanStore(project).plans.get(planId);
+        if (plan.id !== planId) return;
         const { status, publication } = plan.state;
+        const attemptId = recordedExecutionAttemptId(workflow);
+        if (status === "user_verified" && !plan.state.executionId && !workflow) return { plan, confirmed: true };
+        if (!attemptId || workflow?.triageMeta?.planId !== planId || plan.state.executionId !== attemptId) return;
         const confirmed =
-            status === "user_verified" ||
-            (status === "verified" && (publication.status === "in_place" || publication.status === "published"));
+            mode === "reconnect"
+                ? await publicationConfirmed(project, plan)
+                : status === "user_verified" ||
+                  (status === "verified" && (publication.status === "in_place" || publication.status === "published"));
         return { plan, confirmed };
     } catch {
         return;
@@ -36,23 +46,38 @@ async function readDelivery(cwd: string, id: string, mode: "display" | "reconnec
 // Passive Session polls display the saved outcome without contacting the remote.
 export async function reconcileLegacyCompletion(
     cwd: string,
+    projectId: string,
     context: WorkflowContext | null,
+    workflow: ActiveExecutionWorkflow | null | undefined,
 ): Promise<WorkflowContext | null> {
-    if (!context?.planId || context.validationProgress || context.status === "verified") return context;
-    const result = await readDelivery(cwd, context.planId, "display");
+    if (!context?.planId || context.validationProgress || isRecordedComplete(context)) return context;
+    const result = await readDelivery(cwd, projectId, context.planId, workflow, "display");
     return result?.confirmed ? { ...context, status: result.plan.state.status, planName: result.plan.name } : context;
+}
+
+function isRecordedComplete(context: WorkflowContext) {
+    return context.status === "verified" || context.status === "user_verified";
 }
 
 /** Reconnect projects remote authority into memory. It never resumes a workflow or writes its evidence. */
 export async function reconcileRemoteWorkflow(
     cwd: string,
+    projectId: string,
     context: WorkflowContext | null,
+    workflow: ActiveExecutionWorkflow | null,
 ): Promise<WorkflowContext | null> {
-    if (!context?.planId || !context.validationProgress || context.validationProgress.outcome === "verified")
-        return await reconcileLegacyCompletion(cwd, context);
+    if (!context?.planId) return context;
+    if (!context.validationProgress) {
+        if (isRecordedComplete(context)) return context;
+        const result = await readDelivery(cwd, projectId, context.planId, workflow, "reconnect");
+        return result?.confirmed
+            ? { ...context, status: result.plan.state.status, planName: result.plan.name }
+            : context;
+    }
     if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
-    const delivery = await readDelivery(cwd, context.planId, "reconnect");
-    const status = delivery?.plan.state.status ?? context.status;
+    const delivery = await readDelivery(cwd, projectId, context.planId, workflow, "reconnect");
+    const planStatus = delivery?.plan.state.status;
+    const status = planStatus && (delivery?.confirmed || !isComplete(planStatus)) ? planStatus : context.status;
     return {
         ...context,
         status,
@@ -77,22 +102,13 @@ export async function currentRemoteDeliveryOwnsExecution(
     context: WorkflowContext | null,
     workflow: ActiveExecutionWorkflow,
 ): Promise<boolean> {
-    if (context?.planId !== workflow.triageMeta?.planId || context?.validationProgress?.outcome !== "verified")
+    if (!context?.planId || context.planId !== workflow.triageMeta?.planId) return false;
+    if (context.validationProgress ? context.validationProgress.outcome !== "verified" : !isRecordedComplete(context))
         return false;
     return await confirmExecutionDelivery(cwd, projectId, workflow);
 }
 
 export async function confirmExecutionDelivery(cwd: string, projectId: string, workflow: ActiveExecutionWorkflow) {
     const planId = workflow.triageMeta?.planId;
-    const attemptId = recordedExecutionAttemptId(workflow);
-    if (!planId || !attemptId) return false;
-    try {
-        const project = projects.inspect(cwd);
-        if (project?.id !== projectId) return false;
-        const plan = await openPlanStore(project).plans.get(planId);
-        if (plan.id !== planId || plan.state.executionId !== attemptId || !isComplete(plan.state.status)) return false;
-        return await publicationConfirmed(project, plan);
-    } catch {
-        return false;
-    }
+    return !!planId && !!(await readDelivery(cwd, projectId, planId, workflow, "reconnect"))?.confirmed;
 }

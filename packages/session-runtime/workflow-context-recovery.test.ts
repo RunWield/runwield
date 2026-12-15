@@ -18,7 +18,8 @@ const fixture = defineCommittedGitFixture();
 
 test("passive Session status shows the saved outcome while the publishing remote is offline", async () => {
     const cwd = await fixture.checkout();
-    const { plans } = openPlanStore(await projects.open(cwd));
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
     const plan = await plans.write({ name: "delivery", body: "Ship this." });
     const writer = await plans.lock(plan.id, "delivery");
     const context = { planId: plan.id, planName: "former", status: "in_progress" };
@@ -26,12 +27,18 @@ test("passive Session status shows the saved outcome while the publishing remote
         await plans.approve(plan.id, approvalHash(plan.body), writer);
         await plans.advance(writer, { type: "set_status", status: "ready_for_work" });
         const commit = await git(cwd, ["rev-parse", "HEAD"]);
-        await plans.start(writer, undefined, {
+        const execution = await plans.start(writer, undefined, {
             mode: "worktree",
             baseBranch: "main",
             baseCommit: commit,
             baselineTree: await git(cwd, ["rev-parse", "HEAD^{tree}"]),
         });
+        const workflow: ActiveExecutionWorkflow = {
+            planName: plan.name,
+            triageMeta: { planId: plan.id },
+            executionId: execution.state.executionId,
+            executionAgent: "engineer",
+        };
         await plans.advance(writer, { type: "implement", commit });
         await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
         await plans.advance(writer, { type: "set_status", status: "reviewed" });
@@ -44,9 +51,9 @@ test("passive Session status shows the saved outcome while the publishing remote
                 remote: { name: "unconfigured", ref: "refs/heads/main" },
             },
         });
-        deepEqual(await reconcileLegacyCompletion(cwd, context), context);
+        deepEqual(await reconcileLegacyCompletion(cwd, project.id, context, workflow), context);
         const verified = await plans.advance(writer, { type: "verify", at: new Date().toISOString() });
-        const display = await reconcileLegacyCompletion(cwd, context);
+        const display = await reconcileLegacyCompletion(cwd, project.id, context, workflow);
         equal(display?.status, "verified");
         equal(display?.planName, plan.name);
         deepEqual(await plans.get(plan.id), verified);

@@ -45,6 +45,7 @@ async function seedLaptopRecords(
     tutorialPlanId?: string | null,
     planId = "laptop-only-plan",
     executionClassification?: "QUICK_FIX" | "PLANNED_CHANGE",
+    savedExecutionWorkflow?: ActiveExecutionWorkflow,
 ) {
     const operation = await f.control.begin(id);
     const owner = getRemoteSessionOwner(operation);
@@ -79,6 +80,7 @@ async function seedLaptopRecords(
         recapShown: true,
         planId: tutorialPlanId === undefined ? planId : tutorialPlanId,
     });
+    if (savedExecutionWorkflow) appendExecutionWorkflowSnapshot(manager, savedExecutionWorkflow);
     if (purpose === "execution" && executionClassification) {
         const { plans } = deliveryStore(f);
         const writer = await plans.lock(planId, "fixture");
@@ -526,17 +528,28 @@ test("remote reconnect reconciles confirmed legacy completion from remote Plan e
             },
             true,
         );
-        await finishFixturePlan(f.remoteProject, plan.id);
-        await seedLaptopRecords(f, ready.savedId, "planning", undefined, plan.id);
-        const before = (await f.control.list(ready.savedId))[0].contents;
+        const settled = await finishFixturePlan(f.remoteProject, plan.id);
         await client.close();
         const resumed = await f.start();
         await resumed.read();
-        await resumed.send({ kind: "load", sessionId: ready.savedId });
-        const loaded = await resumed.read();
-        assertEquals(loaded.ok, true, loaded.error);
-        assertEquals(loaded.workflowContext?.status, "verified");
-        assertEquals((await f.control.list(ready.savedId))[0].contents, before);
+        for (const proof of ["missing", "mismatch", "exact"] as const) {
+            const recorded: ActiveExecutionWorkflow | undefined =
+                proof === "missing"
+                    ? undefined
+                    : {
+                          planName: plan.name,
+                          triageMeta: { planId: plan.id, classification: "QUICK_FIX" },
+                          executionAgent: "engineer",
+                          executionId: proof === "exact" ? settled.state.executionId : crypto.randomUUID(),
+                      };
+            await seedLaptopRecords(f, ready.savedId, "planning", undefined, plan.id, undefined, recorded);
+            const before = (await f.control.list(ready.savedId))[0].contents;
+            await resumed.send({ kind: "load", sessionId: ready.savedId });
+            const loaded = await resumed.read();
+            assertEquals(loaded.ok, true, loaded.error);
+            assertEquals(loaded.workflowContext?.status, proof === "exact" ? "verified" : "implemented", proof);
+            assertEquals((await f.control.list(ready.savedId))[0].contents, before);
+        }
         assertEquals(f.modelRequests.length, 1);
         await resumed.close();
         await assertRemoteStorageAbsent(f);
@@ -615,8 +628,8 @@ test("remote reconnect releases only the active owner of the current settled del
                 recordNormalizedWorkflowContext(manager, {
                     planId,
                     planName,
-                    status: "verified",
-                    validationProgress: createValidationProgress({ outcome: "verified", stage: "terminal" }),
+                    status: "reviewed",
+                    validationProgress: createValidationProgress({ outcome: "running", stage: "merge" }),
                 });
                 appendExecutionWorkflowSnapshot(manager, active);
                 for (const entry of manager.getEntries().slice(previous)) {
@@ -632,7 +645,11 @@ test("remote reconnect releases only the active owner of the current settled del
                 await client.send({ kind: "load", sessionId });
                 const loaded = await client.read();
                 assertEquals(loaded.ok, true, loaded.error);
-                assertEquals(loaded.workflowContext?.validationProgress?.outcome, "verified", scenario);
+                assertEquals(
+                    loaded.workflowContext?.validationProgress?.outcome,
+                    scenario === "settled" ? "verified" : "paused",
+                    scenario,
+                );
                 assertEquals(
                     loaded.activeWorkflow?.triageMeta.planId,
                     scenario === "different-plan" ? next.id : undefined,

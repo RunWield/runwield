@@ -23,7 +23,7 @@ import { summarizeProjectedEntries } from "../session-transcript-projection.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { parseRemoteSessionTranscript } from "@runwield/session-runtime/persistence/jsonl";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { RemoteSessionControl } from "../remote/control-client.ts";
 
 interface RemoteIdentity {
@@ -300,7 +300,7 @@ export class RemoteSessionPersistence {
             generation,
             managed.remoteRecords?.projectId,
         );
-        const projected = await this.#projectWorkflow(admitted.cwd, metadata, workflow);
+        const projected = await this.#projectWorkflow(admitted.cwd, metadata, workflow, workflow);
         return checked(projected.workflow?.executionCwd || admitted.cwd);
     }
 
@@ -308,12 +308,21 @@ export class RemoteSessionPersistence {
         projectRoot: string,
         metadata: ManagedSessionMetadata,
         workflow: ActiveExecutionWorkflow | null,
+        recorded: ActiveExecutionWorkflow | null,
     ) {
-        const workflowContext = await reconcileRemoteWorkflow(projectRoot, metadata.workflowContext);
+        const workflowContext = await reconcileRemoteWorkflow(
+            projectRoot,
+            metadata.projectId,
+            metadata.workflowContext,
+            recorded,
+        );
         const released =
-            workflow &&
-            (await currentRemoteDeliveryOwnsExecution(projectRoot, metadata.projectId, workflowContext, workflow));
-        return { workflowContext, workflow: released ? null : workflow };
+            recorded &&
+            (!workflow ||
+                (recorded.triageMeta?.planId === workflow.triageMeta?.planId &&
+                    recordedExecutionAttemptId(recorded) === recordedExecutionAttemptId(workflow))) &&
+            (await currentRemoteDeliveryOwnsExecution(projectRoot, metadata.projectId, workflowContext, recorded));
+        return { workflowContext, workflow: released ? null : workflow, released };
     }
 
     #rebindToAdmittedProject(session: HostedSession) {
@@ -325,19 +334,21 @@ export class RemoteSessionPersistence {
 
     /** Read delivery again under the newly hydrated Session owner before selecting an Agent or checkout. */
     async restoreWorkflowForOperation(session: HostedSession, metadata: ManagedSessionMetadata) {
+        const manager = session.getRootSessionManager();
+        if (!isRuntimeRootSessionManager(manager)) return;
+        const header = manager.getHeader();
+        const { snapshot, clearsExecution } = header
+            ? observeCommittedExecution([header, ...manager.getEntries()])
+            : observeExecutionWorkflow(null);
         await restoreExecutionWorkflow(session);
         const active = session.getActiveExecutionWorkflow();
-        if (!active) {
-            if (observeExecutionWorkflow(session.getRootSessionManager()).clearsExecution)
-                return this.#rebindToAdmittedProject(session);
-            return;
-        }
-        const projected = await this.#projectWorkflow(active.projectRoot || session.cwd, metadata, active);
-        if (session.getActiveExecutionWorkflow() !== active) return;
+        const projectRoot = active?.projectRoot || this.#admittedProjects.get(session)?.cwd || session.cwd;
+        const projected = await this.#projectWorkflow(projectRoot, metadata, active, snapshot?.workflow ?? null);
+        if (session.getRootSessionManager() !== manager || session.getActiveExecutionWorkflow() !== active) return;
         let releasedProjectRoot: string | undefined;
-        if (!projected.workflow) {
+        if (projected.released || (!active && clearsExecution)) {
             releasedProjectRoot = this.#rebindToAdmittedProject(session);
-            session.restoreActiveExecutionWorkflow(null, null);
+            if (active) session.restoreActiveExecutionWorkflow(null, null);
         }
         session.replaceWorkflowContext(projected.workflowContext, { persist: false });
         return releasedProjectRoot;
@@ -372,9 +383,8 @@ export class RemoteSessionPersistence {
                       ? null
                       : previous;
             const releasedToProject = nextSegment && !active;
-            const projectRoot =
-                active?.projectRoot || (releasedToProject && this.#admittedProjects.get(session)?.cwd) || session.cwd;
-            const projected = await this.#projectWorkflow(projectRoot, metadata, active);
+            const projectRoot = active?.projectRoot || this.#admittedProjects.get(session)?.cwd || session.cwd;
+            const projected = await this.#projectWorkflow(projectRoot, metadata, active, snapshot?.workflow ?? null);
 
             // Normalization and delivery checks may finish after a newer clear or hydration.
             if (session.disposed || session.getRootSessionManager()) break;
@@ -385,7 +395,7 @@ export class RemoteSessionPersistence {
                 continue;
             }
             if (session.getActiveExecutionWorkflow() !== previous) break;
-            if (!projected.workflow && (releasedToProject || active || clearsExecution))
+            if (!projected.workflow && (projected.released || releasedToProject || clearsExecution))
                 this.#rebindToAdmittedProject(session);
             if (projected.workflow !== previous || (snapshot && !snapshot.workflow && savedGeneration > generation))
                 session.restoreActiveExecutionWorkflow(projected.workflow, null);

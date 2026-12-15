@@ -1,4 +1,6 @@
 import { createRunningPlanFixture } from "./testing-plan.ts";
+import { projects } from "@runwield/projects";
+import { openPlanStore, type Plan } from "@runwield/plan-store";
 import { test } from "node:test";
 import { assertEquals, assertExists } from "../../assertions.ts";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
@@ -9,24 +11,56 @@ import {
 } from "../session-runtime/testing/managed-session-fixture.ts";
 import { tuiSessionSidebarProjection } from "../../../apps/tui/session-sidebar.ts";
 
-for (const planState of ["verified", "implemented", "missing", "different-id"] as const) {
-    test(`legacy sidebar reconciles completion only from the same Plan: ${planState}`, async () => {
+for (const scenario of [
+    "verified",
+    "user-verified",
+    "implemented",
+    "missing-plan",
+    "different-plan",
+    "missing-attempt",
+    "different-attempt",
+] as const) {
+    test(`legacy sidebar reconciles completion from saved evidence: ${scenario}`, async () => {
         await withRuntimeCommandFixture("legacy-sidebar-", async ({ homeDir, projectRoot }) => {
-            const saved =
-                planState === "missing"
-                    ? undefined
-                    : await createRunningPlanFixture(projectRoot, {
-                          name: "sample",
-                          status: planState === "implemented" ? "implemented" : "verified",
-                      });
-            const planId = planState === "different-id" ? crypto.randomUUID() : (saved?.plan.id ?? crypto.randomUUID());
+            const name = "sample";
+            let plan: Plan | undefined;
+            if (scenario === "user-verified") {
+                const { plans } = openPlanStore(await projects.open(projectRoot));
+                const draft = await plans.write({ name, body: "# Sample" });
+                const writer = await plans.lock(draft.id, "test user verification");
+                try {
+                    plan = await plans.advance(writer, {
+                        type: "user_verify",
+                        note: "Checked by the user.",
+                        at: new Date().toISOString(),
+                    });
+                } finally {
+                    await plans.unlock(writer);
+                }
+            } else if (scenario !== "missing-plan") {
+                ({ plan } = await createRunningPlanFixture(projectRoot, {
+                    name,
+                    status: scenario === "implemented" ? "implemented" : "verified",
+                }));
+            }
+            const planId = scenario === "different-plan" ? crypto.randomUUID() : (plan?.id ?? crypto.randomUUID());
             const fixture = await makeManagedSessionFixture({
                 home: homeDir,
                 projectRoot,
                 assistantMessages: ["Saved legacy reply."],
+                executionWorkflow:
+                    plan && scenario !== "missing-attempt" && scenario !== "user-verified"
+                        ? {
+                              planName: plan.name,
+                              triageMeta: { planId: plan.id },
+                              executionAgent: "engineer",
+                              executionId:
+                                  scenario === "different-attempt" ? crypto.randomUUID() : plan.state.executionId,
+                          }
+                        : undefined,
                 workflowContext: {
                     planId,
-                    planName: "sample",
+                    planName: name,
                     status: "ready_for_work",
                     routingIntent: "PLANNED_CHANGE",
                     complexity: "MEDIUM",
@@ -42,15 +76,14 @@ for (const planState of ["verified", "implemented", "missing", "different-id"] a
                 // TUI startup refreshes project context through a metadata-only activation.
                 await handle.runtime.setProjectStateContext(handle.adoptedSessionId, "");
                 const snapshot = handle.runtime.getSessionSnapshot(handle.adoptedSessionId);
-                assertEquals(
-                    snapshot?.workflowContext?.status,
-                    planState === "verified" ? "verified" : "ready_for_work",
-                );
+                const completed = scenario === "verified" || scenario === "user-verified";
+                const expectedStatus = completed || scenario === "implemented" ? plan?.state.status : "ready_for_work";
+                assertEquals(snapshot?.workflowContext?.status, expectedStatus);
                 assertExists(snapshot);
                 const sidebar = tuiSessionSidebarProjection(snapshot).workflow;
                 assertEquals(
                     sidebar?.stages.find((stage) => stage.id === "completion")?.state,
-                    planState === "verified" ? "completed" : "upcoming",
+                    completed ? "completed" : "upcoming",
                 );
                 assertEquals(await readTranscriptEvidence(fixture.transcriptPath), before);
             } finally {

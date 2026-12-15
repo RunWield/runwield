@@ -125,8 +125,20 @@ for (const choice of ["later", "feedback"] as const) {
                         },
                     );
                     assertEquals(answer.status, 202, await answer.text());
-                    for (let i = 0; i < 500 && service.getOperation(opened.operationId).status === "running"; i++)
-                        await new Promise((resolve) => setTimeout(resolve, 10));
+                    const completion = Promise.withResolvers<void>();
+                    const unsubscribe = service.subscribeOperationChanges(opened.operationId, (status) => {
+                        if (status !== "running" && status !== "accepted") completion.resolve();
+                    });
+                    const timeout = setTimeout(
+                        () => completion.reject(new Error(JSON.stringify(service.getOperation(opened.operationId)))),
+                        60_000,
+                    );
+                    try {
+                        await completion.promise;
+                    } finally {
+                        clearTimeout(timeout);
+                        unsubscribe();
+                    }
                     const settled = service.getOperation(opened.operationId);
                     assertEquals(settled.status, "completed", JSON.stringify(settled));
                     assertEquals(turns.length, choice === "later" ? 0 : 1);

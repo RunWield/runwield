@@ -658,10 +658,10 @@ export const loadPlanImplementedFollowUpRepaintsScenario = {
     ],
 };
 
-export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
+export const loadPlanContinueUsesStoreAuthorityScenario = {
     // This scenario isolates automated delivery; human policy gates have dedicated journeys.
     globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
-    name: "load-plan-continue-uses-execution-plan-authority",
+    name: "load-plan-continue-uses-store-authority",
     composedTui: true,
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
@@ -708,7 +708,7 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
     initialPlans: [
         {
             planName: "continue-authority",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Continue from the execution Plan\naffectedPaths: []\nstatus: ready_for_work\nplanId: continue-authority-plan\n---\n# Continue authority\n",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Continue from the saved Plan\naffectedPaths: []\nstatus: ready_for_work\nplanId: continue-authority-plan\n---\n# Continue authority\n",
         },
     ],
     scriptedInteractions: [{ type: "select", promptIncludes: "Work on continue-authority", value: "execute" }],
@@ -739,7 +739,7 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
         {
             type: "captureProjectFileText",
             path: "docs/plans/continue-authority.md",
-            key: "primaryPlanAfterExecutionAuthority",
+            key: "checkoutCopyAfterContinuation",
         },
     ],
     assertions: [
@@ -748,17 +748,17 @@ export const loadPlanContinueUsesExecutionPlanAuthorityScenario = {
             assertEventIncludes(result, "runtime:tool:start:task_completed");
             assert(
                 !`${result.scrollbackText || ""}\n${result.screenText}`.includes("Plan text in the main checkout"),
-                "The primary document is not execution authority and must not produce a mismatch warning.",
+                "A checkout copy must not block continuation of the saved Plan.",
             );
             assertScreenIncludes(result, "continue-authority · in progress");
             assert(
-                typeof result.state.primaryPlanAfterExecutionAuthority === "string" &&
-                    result.state.primaryPlanAfterExecutionAuthority.includes("Keep this local text."),
+                typeof result.state.checkoutCopyAfterContinuation === "string" &&
+                    result.state.checkoutCopyAfterContinuation.includes("Keep this local text."),
                 "Expected remote publication to leave the edited main-checkout Plan intact.",
             );
             assert(
                 !`${result.scrollbackText || ""}\n${result.screenText}`.includes("old status data"),
-                "Continuation must not expose a mismatch between the primary and execution Plan copies.",
+                "An unrelated checkout file must not change the saved Plan status.",
             );
         }),
         assertsGoldenCoverage("recovery:load-plan-worktree", (result: GoldenScenarioResult) => {
@@ -1090,7 +1090,7 @@ export const loadPlanWorkflowScenarios = [
     loadPlanWorktreeInspectResetScenario,
     loadPlanAbandonProgressScenario,
     loadPlanImplementedFollowUpRepaintsScenario,
-    loadPlanContinueUsesExecutionPlanAuthorityScenario,
+    loadPlanContinueUsesStoreAuthorityScenario,
     loadPlanMalformedFrontMatterScenario,
     loadPlanValidateWithoutCustomChecksScenario,
     loadPlanValidateAfterLostCiRepairScenario,

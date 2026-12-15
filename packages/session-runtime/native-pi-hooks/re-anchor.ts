@@ -66,11 +66,13 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
         const root = activeWorkflow?.projectRoot ?? hostedSession?.cwd;
         const project = root && projects.inspect(root);
         const id = activeWorkflow?.triageMeta.planId;
-        if (project && id) {
+        const executionId = activeWorkflow?.executionId;
+        if (project && id && executionId && (!activeWorkflow.project || activeWorkflow.project.id === project.id)) {
             const plan = await openPlanStore(project).plans.get(id);
             if (
+                plan.id === id &&
                 !plan.archived &&
-                plan.state.executionId === activeWorkflow.executionId &&
+                plan.state.executionId === executionId &&
                 approvalHash(plan.body) === plan.state.approvedHash
             )
                 planBody = plan.body;
