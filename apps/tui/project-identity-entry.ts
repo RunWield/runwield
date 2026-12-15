@@ -4,18 +4,19 @@ import process from "node:process";
 /** Resolve a saved Project before starting work in its checkout. */
 export async function admitProjectWithIdentityChoice(root: string): Promise<Project | false> {
     let choice: string | undefined;
+    let expectedMatches: string[] | undefined;
     for (;;) {
         try {
-            return await projects.open(root, { choice });
+            return await projects.open(root, { choice, expectedMatches });
         } catch (error) {
             if (!(error instanceof ProjectChoiceRequiredError)) throw error;
+            expectedMatches = error.candidates.map((candidate) => candidate.id);
             choice = await chooseProject(error);
             if (choice === undefined) return false;
         }
     }
 }
 async function chooseProject(pending: ProjectChoiceRequiredError): Promise<string | undefined> {
-    if (!process.stdin.isTTY) throw pending;
     const [
         { Key, matchesKey, TuiAltScreen },
         { basename },
@@ -36,6 +37,7 @@ async function chooseProject(pending: ProjectChoiceRequiredError): Promise<strin
     } catch {
         /* Startup has not opened a terminal. */
     }
+    if (!existingTui && !process.stdin.isTTY) throw pending;
     initRunWieldTheme();
     const tui = initTUI();
     const previousFocus = tui instanceof TuiAltScreen ? tui.getFocusedComponent() : null;
@@ -55,9 +57,11 @@ async function chooseProject(pending: ProjectChoiceRequiredError): Promise<strin
     try {
         const selected = await new Promise<string>((resolve) => {
             closed = () => resolve("cancel");
-            process.stdin.on("end", closed);
-            process.stdin.on("close", closed);
-            if (process.stdin.readableEnded || process.stdin.destroyed) resolve("cancel");
+            if (!existingTui) {
+                process.stdin.on("end", closed);
+                process.stdin.on("close", closed);
+                if (process.stdin.readableEnded || process.stdin.destroyed) resolve("cancel");
+            }
             block.list.onSelect = (item) => resolve(item.value);
             block.list.onCancel = closed;
             removeListener = tui.addInputListener((data) => {

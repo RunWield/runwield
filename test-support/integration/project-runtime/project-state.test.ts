@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isEmptyProjectDirectory } from "@runwield/project-runtime/empty-project";
+import { isEmptyProjectDirectory } from "../../../apps/tui/empty-project.ts";
 
 type TempProjectCheck = (dir: string) => Promise<void>;
 

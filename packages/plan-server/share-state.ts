@@ -55,11 +55,20 @@ export function sharingState(projectPath: string) {
     const directory = join(projectPath, "plan-server");
     const file = (id: string) => join(directory, `${digest(id)}.json`);
     async function read(path: string) {
+        let contents: string;
         try {
-            return parseState(JSON.parse(await readFile(path, "utf8")));
+            contents = await readFile(path, "utf8");
         } catch (error) {
             if (error instanceof Error && isMissingFile(error)) return undefined;
             throw error;
+        }
+        try {
+            return parseState(JSON.parse(contents));
+        } catch {
+            // A parser error can quote the credentials it was trying to read.
+            throw new Error(
+                `Invalid Plan sharing state in ${path}. Restore this file from a backup before sharing again.`,
+            );
         }
     }
     return {
