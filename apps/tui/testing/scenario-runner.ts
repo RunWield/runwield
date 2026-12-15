@@ -576,7 +576,7 @@ import {
 import { normalizeScreenText, VirtualTerminal } from "./virtual-terminal.ts";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { getCwd, getHomeDir } from "@runwield/resources/home";
-import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import type { ValidationAttemptCheckpoint } from "@runwield/workflow/validation-attempt";
 import {
     capturePlanReview,
     decodePlanReview,
@@ -1047,12 +1047,15 @@ export async function runGoldenScenario(
                                 plans,
                                 plan,
                                 "Golden Plan fixture",
-                                async () => false,
+                                () => Promise.resolve(false),
                                 (writer) =>
                                     saveReviewDecision(
                                         plans,
                                         snapshot,
-                                        decodePlanReview({ outcome: result.approved ? "accepted" : "selected", _meta: result }),
+                                        decodePlanReview({
+                                            outcome: result.approved ? "accepted" : "selected",
+                                            _meta: result,
+                                        }),
                                         new Map([[plan.id, writer]]),
                                     ),
                             );
@@ -1457,7 +1460,7 @@ async function runComposedTuiScenarioInScope(
         let actionIndex = 0;
         let lastPlanObservation: JsonRecord | undefined;
         /** @type {Array<{ event: string, status?: unknown, updatedAt?: unknown }>} */
-        const persistedLifecycleEvents: PersistedLifecycleEvent[] = [];
+        const persistedLifecycleEvents: Array<Promise<PersistedLifecycleEvent>> = [];
         /** @type {string | undefined} */
         let reviewDocumentBeforeConversation: string | undefined;
         /** @typedef {{ before?: string, after?: string }} ConversationDocumentObservation */
@@ -1531,7 +1534,7 @@ async function runComposedTuiScenarioInScope(
             consumedHumanReviews.push(response);
         };
         const interactionSurface = scenario.scriptedInteractions
-            ? new ScriptedInteractionSurface(/** @type {any[]} */ scenario.scriptedInteractions, (planName) => {
+            ? new ScriptedInteractionSurface(/** @type {any[]} */ scenario.scriptedInteractions, () => {
                   const activeComposition = composition;
                   const executionCwd = activeComposition?.runtime.getSessionSnapshot(activeComposition.sessionId)
                       ?.activeExecutionWorkflow?.executionCwd;
@@ -1915,9 +1918,18 @@ async function runComposedTuiScenarioInScope(
                         } else if (response) {
                             const eventName = response.approved ? "review_approved" : "review_feedback";
                             const expectedStatus = response.approved ? "approved" : "draft";
-                            void findFixturePlanLifecycle(getCwd(), expectedStatus).then((lifecycle) => {
-                                persistedLifecycleEvents.push({ event: eventName, ...lifecycle });
-                            });
+                            persistedLifecycleEvents.push(
+                                (async () => {
+                                    // The browser response reaches the UI before the Session commits the Plan.
+                                    const deadline = performance.now() + 1000;
+                                    do {
+                                        const observation = await findFixturePlanLifecycle(getCwd(), expectedStatus);
+                                        if (observation.status) return { event: eventName, ...observation };
+                                        await new Promise((resolve) => setTimeout(resolve, 20));
+                                    } while (performance.now() < deadline);
+                                    return { event: eventName };
+                                })(),
+                            );
                         }
                     }
                 }
@@ -2682,13 +2694,30 @@ async function runComposedTuiScenarioInScope(
                     if (typed.rememberedValidationPhase && saved.state.executionId) {
                         const writer = await plans.lock(plan.id, "Golden Plan fixture");
                         try {
-                            const checkpoint = makeValidationCheckpoint({
+                            const steps = { mechanical: "ci", semantic: "review", delivery: "publish" } as const;
+                            const repair = typed.interruptedCiRepair
+                                ? {
+                                      generation: crypto.randomUUID(),
+                                      trigger: "ci" as const,
+                                      reason: "The checks failed before the Session stopped.",
+                                      prompt: "Repair the failed project checks.",
+                                  }
+                                : undefined;
+                            const checkpoint: ValidationAttemptCheckpoint = {
+                                version: 1,
                                 attemptId: saved.state.executionId,
+                                approval: saved.state.approvedHash ?? "",
                                 generation: crypto.randomUUID(),
-                                phase: typed.rememberedValidationPhase,
-                                status: saved.state.status,
-                                state: typed.interruptedCiRepair ? "awaiting_repair" : "paused",
-                            });
+                                step: repair ? "repair" : steps[typed.rememberedValidationPhase],
+                                expectedStatus: saved.state.status,
+                                nextPhase: typed.rememberedValidationPhase,
+                                state: repair ? "awaiting_repair" : "paused",
+                                updatedAt: new Date().toISOString(),
+                                rounds: 0,
+                                repairs: repair ? 1 : 0,
+                                ledger: { items: [], sequence: 0 },
+                                repair,
+                            };
                             await plans.saveValidationCheckpoint(
                                 writer,
                                 JSON.stringify(checkpoint),
@@ -3342,24 +3371,10 @@ async function runComposedTuiScenarioInScope(
                     (await goldenPlans(getCwd()).load("plan")) ||
                     (await goldenPlans(getCwd()).load("epic")) ||
                     (reviewPlanName ? await goldenPlans(getCwd()).load(reviewPlanName) : null);
-                let parsedPlan =
-                    canonicalPlan?.markdown ||
-                    (await fsReadFile(join(getCwd(), "docs", "plans", "plan.md"), "utf8")
-                        .catch(() => fsReadFile(join(getCwd(), "docs", "plans", "epic.md"), "utf8"))
-                        .catch(() => ""));
-                if (!parsedPlan) {
-                    for await (const entry of await fsReaddir(join(getCwd(), "docs", "plans"), {
-                        withFileTypes: true,
-                    })) {
-                        if (entry.isFile() && entry.name.endsWith(".md")) {
-                            parsedPlan = await fsReadFile(join(getCwd(), "docs", "plans", entry.name), "utf8");
-                            break;
-                        }
-                    }
-                }
+                const parsedPlan = canonicalPlan?.markdown || "";
                 state.planReview = {
-                    attrs: canonicalPlan?.attrs || parseGoldenPlan(parsedPlan).attrs,
-                    lifecycleEvents: persistedLifecycleEvents,
+                    attrs: canonicalPlan?.attrs,
+                    lifecycleEvents: await Promise.all(persistedLifecycleEvents),
                     conversationDocuments,
                     consumed: reviewSurface.consumed,
                     plan: parsedPlan,

@@ -315,7 +315,7 @@ function assertReplyOnlyReviewApproval(result: GoldenScenarioResult) {
         "The reply-only turn must not call plan_written again.",
     );
     const review = result.state.planReview as PlanReviewEvidence;
-    assert(review.attrs.status === "ready_for_work", "Approval through the re-armed review must pass readiness.");
+    assert(review.attrs.status === "approved", "Approval through the re-armed review must save the Plan as approved.");
     assert(review.consumed.length === 2, "The same live page must accept chat then approval.");
     assert(
         review.conversationDocuments.length === 1 &&

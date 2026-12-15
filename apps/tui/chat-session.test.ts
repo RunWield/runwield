@@ -222,7 +222,7 @@ test("chat session starts in a Project registered by Workspace", async () => {
         const terminal = new VirtualTerminal({ columns: 100, rows: 30 });
         const readySessions: string[] = [];
         try {
-            store.projects.register({ root: projectRoot, now: () => "2026-01-01T00:00:01.000Z" });
+            store.projects.register({ root: projectRoot });
             process.chdir(projectRoot);
             const composition = await createInteractiveTuiComposition(null, {
                 browser: NO_OPEN_BROWSER_PORT,
@@ -793,7 +793,7 @@ for (const explicit of [true, false]) {
             try {
                 const saved = store.getSessionById(id)!;
                 const previous = store.getCurrentSessionSegment(id)!;
-                const dir = getRunWieldSessionDir(homeDir);
+                const dir = getRunWieldSessionDir(projectRoot);
                 mkdirSync(dir, { recursive: true });
                 const timestamp = new Date().toISOString();
                 const path = join(dir, `${timestamp.replace(/[:.]/g, "-")}_pi-successor.jsonl`);
@@ -801,7 +801,8 @@ for (const explicit of [true, false]) {
                     path,
                     JSON.stringify({ type: "session", version: 3, id: "pi-successor", cwd: homeDir, timestamp }) + "\n",
                 );
-                const { readTranscriptEvidence } = await import("../../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
+                const { readTranscriptEvidence } =
+                    await import("../../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
                 store.sealSessionTranscriptSegment({
                     runwieldSessionId: id,
                     segmentId: previous.segmentId,

@@ -4,7 +4,7 @@
 
 import type { GoldenPlanMetadata } from "../testing/scenario-plans.ts";
 import type { PlanState } from "@runwield/plan-store";
-import { deepStrictEqual as assertEqual, ok as assert, rejects } from "node:assert/strict";
+import { ok as assert, rejects } from "node:assert/strict";
 import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";

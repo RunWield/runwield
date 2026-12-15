@@ -158,18 +158,20 @@ export async function seedGoldenPlan(root: string, name: string, text: string) {
         if (typeof value === "string" || typeof value === "number") initialSettings[key] = value;
     }
     if (Array.isArray(attrs.affectedPaths)) initialSettings.affectedPaths = attrs.affectedPaths.join("\n");
-    const plan = await plans.write({
-        id: original?.plan.id,
-        name,
-        parentId: parent?.id,
-        body,
-        type: planType(attrs),
-        initialSettings,
-    });
+    const plan = original
+        ? await plans.write({ id: original.plan.id, body, expectedBody: original.body })
+        : await plans.write({ name, parentId: parent?.id, body, type: planType(attrs), initialSettings });
+    if (attrs.status === plan.state.status) return plan;
     if (attrs.status === "draft" || attrs.status === undefined) return plan;
 
     const writer = await plans.lock(plan.id, "Golden Plan fixture");
     try {
+        if (attrs.status === "user_verified")
+            return await plans.advance(writer, {
+                type: "user_verify",
+                at: new Date().toISOString(),
+                note: "Verified by the Golden scenario user.",
+            });
         const approved = await plans.approve(plan.id, approvalHash(body), writer);
         if (attrs.status === "approved") return approved;
         if (attrs.status === "on_hold") return await plans.advance(writer, { type: "set_status", status: "on_hold" });

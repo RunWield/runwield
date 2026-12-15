@@ -66,15 +66,37 @@ const readyChild = {
     text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Ready child\naffectedPaths: []\nstatus: draft\nparentPlan: ready-epic\norder: 1\n---\n# Ready child\n",
 };
 
-const terminalEpic = {
-    path: "docs/plans/terminal-epic.md",
-    text: "---\nclassification: PROJECT\ncomplexity: HIGH\nsummary: Terminal Epic menu\naffectedPaths: []\nstatus: verified\nepicCompletionMode: done_enough\nepicDoneEnoughSummary: Golden terminal summary.\n---\n# Terminal Epic\n",
-};
-
 const terminalChild = {
     path: "docs/plans/terminal-epic/01-child.md",
     text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Remaining terminal child\naffectedPaths: []\nstatus: draft\nparentPlan: terminal-epic\norder: 1\n---\n# Remaining child\n",
 };
+
+const menuCases = [
+    {
+        planName: "draft-epic",
+        text: draftEpic.text,
+        heading: "Draft Epic",
+        options: ["view", "plan", "hold", "verify", "review", "edit", "close"],
+    },
+    {
+        planName: "decomposition-epic",
+        text: decompositionEpic.text,
+        heading: "Decomposition Epic",
+        options: ["view", "hold", "verify", "review", "edit", "close"],
+    },
+    {
+        planName: "ready-epic",
+        text: readyEpic.text,
+        heading: "Ready Epic",
+        options: ["view", "children", "hold", "verify", "review", "edit", "close"],
+    },
+    {
+        planName: "terminal-epic",
+        heading: "Terminal Epic",
+        text: "---\nclassification: PROJECT\nstatus: user_verified\n---\n# Terminal Epic\n",
+        options: ["view", "children"],
+    },
+];
 
 export const loadPlanEpicMenuOptionsScenario = {
     name: "load-plan-epic-menu-options-by-status",
@@ -82,73 +104,28 @@ export const loadPlanEpicMenuOptionsScenario = {
     initialAgentName: "guide",
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
-    initialProjectFiles: [draftEpic, decompositionEpic, readyEpic, readyChild, terminalEpic, terminalChild],
-    scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "view" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "view" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "view" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "view" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "cancel" },
+    initialPlans: [
+        ...menuCases.map(({ planName, text }) => ({ planName, text })),
+        { planName: "ready-child", text: readyChild.text },
+        { planName: "terminal-child", text: terminalChild.text },
     ],
-    actions: [
-        { type: "type", text: "/load-plan draft-epic" },
+    scriptedInteractions: menuCases.map(({ planName }) => ({
+        type: "select",
+        promptIncludes: `Work on ${planName}`,
+        value: "view",
+    })),
+    actions: menuCases.flatMap(({ planName, heading }) => [
+        { type: "type", text: `/load-plan ${planName}` },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForScreen", text: "Plan loaded: draft-epic", timeoutMs: 15000 },
-        // Epic menus prepare real Git branches and reconcile child Plans before prompting.
-        // Use the existing 90-second child deadline instead of a shorter per-menu deadline.
-        { type: "waitForScriptedInteractions", remaining: 6 },
+        { type: "waitForScreen", text: heading, timeoutMs: 15000 },
         { type: "waitForIdle", timeoutMs: 15000 },
-        { type: "type", text: "/load-plan decomposition-epic" },
-        { type: "enter" },
-        { type: "enter" },
-        { type: "waitForScreen", text: "Plan loaded: decomposition-epic", timeoutMs: 15000 },
-        { type: "waitForScriptedInteractions", remaining: 4 },
-        { type: "waitForIdle", timeoutMs: 15000 },
-        { type: "type", text: "/load-plan ready-epic" },
-        { type: "enter" },
-        { type: "enter" },
-        { type: "waitForScreen", text: "Plan loaded: ready-epic", timeoutMs: 15000 },
-        { type: "waitForScriptedInteractions", remaining: 2 },
-        { type: "waitForIdle", timeoutMs: 15000 },
-        { type: "type", text: "/load-plan terminal-epic" },
-        { type: "enter" },
-        { type: "enter" },
-        { type: "waitForScreen", text: "Plan loaded: terminal-epic", timeoutMs: 15000 },
-        { type: "waitForScriptedInteractions" },
-        { type: "waitForIdle", timeoutMs: 15000 },
-    ],
+    ]),
     assertions: [
         (result: EpicGoldenResult) => {
-            assertExactOptions(selectedInteraction(result, "this Epic", "view"), [
-                "direct_review",
-                "review",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
-            const viewed = (result.state.scriptedInteractions || []).filter(
-                (entry) =>
-                    String(entry.request?.prompt || "").includes("this Epic") && entry.interaction?.value === "view",
-            );
-            assert(viewed.length === 4, `Expected four Epic menu states; got ${viewed.length}`);
-            assertExactOptions(viewed[1], ["architect_re_review", "slicer", "user_verify", "hold", "view", "cancel"]);
-            assertExactOptions(viewed[2], [
-                "pick_child",
-                "direct_review",
-                "architect_re_review",
-                "slicer",
-                "done_enough",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
-            assertExactOptions(viewed[3], ["pick_child", "archive_epic", "view", "cancel"]);
+            for (const { planName, options } of menuCases) {
+                assertExactOptions(selectedInteraction(result, `Work on ${planName}`, "view"), options);
+            }
         },
     ],
 };
@@ -476,10 +453,8 @@ export const loadPlanEpicDirectReviewLaterScenario = {
     terminal: { columns: 100, rows: 30 },
     timeoutMs: 90000,
     reviewDecisions: [{ approved: true, feedback: "Direct Epic review approved for later.", approvalAction: "save" }],
-    initialProjectFiles: [draftEpic],
-    scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "direct_review" },
-    ],
+    initialPlans: [{ planName: "draft-epic", text: draftEpic.text }],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on draft-epic", value: "review" }],
     actions: [
         { type: "type", text: "/load-plan draft-epic" },
         { type: "enter" },
@@ -490,15 +465,8 @@ export const loadPlanEpicDirectReviewLaterScenario = {
     ],
     assertions: [
         (result: EpicGoldenResult) => {
-            assertExactOptions(selectedInteraction(result, "this Epic", "direct_review"), [
-                "direct_review",
-                "review",
-                "user_verify",
-                "hold",
-                "view",
-                "cancel",
-            ]);
-            assertScreenIncludes(result, "Plan saved. Resume later with: wld load-plan draft-epic");
+            assertExactOptions(selectedInteraction(result, "Work on draft-epic", "review"), menuCases[0].options);
+            assertEventIncludes(result, "interaction:PLAN_REVIEW:approved");
             assert(
                 !result.events.some((event) => event.includes("runtime:agent:slicer")),
                 "Approve for Later must not open Slicer.",
@@ -559,7 +527,6 @@ export const loadPlanEpicArchitectReviewScenario = {
 };
 
 export const loadPlanEpicArchitectReReviewScenario = {
-
     name: "load-plan-epic-send-back-discuss-approve-later-and-reload",
     composedTui: true,
     initialAgentName: "guide",
