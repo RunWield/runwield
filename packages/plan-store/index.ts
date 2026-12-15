@@ -322,6 +322,22 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid attachment digest");
         return storage.readAttachment(await find(ref), digest);
     }
+    async function saveManualQa(writer: PlanWriter, markdown: string): Promise<boolean> {
+        if (!markdown.trim()) throw new Error("The checklist is empty.");
+        return mutate(writer.id, writer, async (plan) => {
+            if (plan.manualQaAttachment) return false;
+            const bytes = new TextEncoder().encode(markdown);
+            const digest = createHash("sha256").update(bytes).digest("hex");
+            await storage.putAttachment(plan, digest, bytes);
+            await storage.save({ ...plan, manualQaAttachment: digest }, plan);
+            return true;
+        });
+    }
+    async function manualQa(ref: string): Promise<string | undefined> {
+        const plan = await get(ref);
+        if (plan.manualQaAttachment)
+            return new TextDecoder().decode(await attachment(plan.id, plan.manualQaAttachment));
+    }
     const listings = (archived = false) => list("plan", archived);
     const plans = {
         list: listings,
@@ -330,6 +346,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
         attach,
         attachment,
+        saveManualQa,
+        manualQa,
         lock,
         unlock,
         clearLock,

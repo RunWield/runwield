@@ -241,6 +241,63 @@ describe("execution with the Plan Store", () => {
         expect(git(cwd, "show", "plan/feature:source.txt")).toBe("on the plan branch");
     });
 
+    test("untargeted standalone work starts from the default branch while another branch is checked out", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const main = git(cwd, "rev-parse", "main");
+        const ssh = join(cwd, "observe-ssh");
+        await writeFile(ssh, '#!/bin/sh\n: > "$0.called"\nexit 1\n', { mode: 0o700 });
+        git(cwd, "config", "core.sshCommand", "'" + ssh.replaceAll("'", "'\\''") + "'");
+        git(cwd, "remote", "add", "origin", "ssh://not-contacted.invalid/repo");
+        git(cwd, "switch", "-qc", "feature");
+        await writeFile(join(cwd, "source.txt"), "unrelated feature\n");
+        git(cwd, "commit", "-qam", "Another feature");
+        const plan = await approve("standalone");
+        const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        expect(workflow.worktreeBaseBranch).toBe("main");
+        expect(workflow.worktreeBaseCommit).toBe(main);
+        expect(git(cwd, "rev-parse", "plan/standalone")).toBe(main);
+        expect(git(cwd, "branch", "--show-current")).toBe("feature");
+        await expect(readFile(`${ssh}.called`)).rejects.toThrow("ENOENT");
+        await plans.unlock(workflow.writer!);
+    });
+
+    test("Plans with the same default branch name start independently and keep their own landing branches", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const first = await approve("fix login");
+        const second = await approve("fix-login");
+        const [one, two] = await Promise.all([
+            startActiveExecutionWorkflow({ project, planId: first.id }),
+            startActiveExecutionWorkflow({ project, planId: second.id }),
+        ]);
+        expect([one.triageMeta.deliveryBranch, two.triageMeta.deliveryBranch].sort()).toEqual([
+            "plan/fix-login",
+            "plan/fix-login-2",
+        ]);
+        expect(one.executionCwd).not.toBe(two.executionCwd);
+
+        const third = await approve("fix_login");
+        const three = await startActiveExecutionWorkflow({ project, planId: third.id });
+        expect(three.triageMeta.deliveryBranch).toBe("plan/fix-login-3");
+
+        const advance = async (plan: typeof first, active: typeof one, text: string) => {
+            const workflow = await openCheckoutWorkflow({ cwd, planId: plan.id, planName: plan.name });
+            const attempt = await workflow.resumeSavedAttempt({ workflow: active });
+            await writeFile(join(active.executionCwd!, "source.txt"), text + "\n");
+            await attempt.acceptCompletion({});
+            await plans.advance(active.writer!, { type: "validation", outcome: { status: "passed" } });
+            await plans.advance(active.writer!, { type: "set_status", status: "reviewed" });
+            await publishValidatedPlan(project, active.writer!, active.executionId!, approvalHash(plan.body), {
+                expectedTree: await captureWorktreeTree(active.executionCwd!),
+            });
+            expect(git(cwd, "show", `${active.triageMeta.deliveryBranch}:source.txt`)).toBe(text);
+            await attempt.release();
+        };
+        await advance(first, one, "first Plan");
+        await advance(second, two, "second Plan");
+        expect(git(cwd, "show", `${one.triageMeta.deliveryBranch}:source.txt`)).toBe("first Plan");
+        await plans.unlock(three.writer!);
+    });
+
     test("publishes remotely only through an explicit destination", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const remote = await mkdtemp(join(tmpdir(), "runwield-publication-remote-"));

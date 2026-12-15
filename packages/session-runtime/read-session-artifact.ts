@@ -19,7 +19,7 @@ export async function readProjectArtifact(
     const { plans, workRecords } = openPlanStore(project);
     const ref = path.replace(/^(?:docs\/plans|docs\/work-records|plans|work-records|qa)\//, "").replace(/\.md$/i, "");
     const document = kind === "work-record" ? await workRecords.get(ref) : await plans.get(ref);
-    const markdown = kind === "epic-artifact" && document.kind === "plan" ? document.state.manualQa : document.body;
+    const markdown = kind === "epic-artifact" ? await plans.manualQa(document.id) : document.body;
     if (!markdown) throw new Error("This artifact has no saved Markdown.");
     const prefix = kind === "plan" ? "plans" : kind === "work-record" ? "work-records" : "qa";
     return {

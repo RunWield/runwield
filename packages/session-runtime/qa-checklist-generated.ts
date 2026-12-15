@@ -41,15 +41,11 @@ export function createQaChecklistGeneratedTool(options: QaChecklistGeneratedTool
                 const writer = existing?.id === entry.id ? existing : await plans.lock(entry.id, "QA checklist");
                 let status: "recorded" | "already_present";
                 try {
-                    const current = await plans.checkWriter(writer);
-                    if (current.state.manualQa) status = "already_present";
-                    else {
-                        await plans.advance(writer, {
-                            type: "manual_qa",
-                            markdown: options.childHeading + "\n\n" + params.checklistMarkdown,
-                        });
-                        status = "recorded";
-                    }
+                    const recorded = await plans.saveManualQa(
+                        writer,
+                        options.childHeading + "\n\n" + params.checklistMarkdown,
+                    );
+                    status = recorded ? "recorded" : "already_present";
                 } finally {
                     if (existing !== writer) await plans.unlock(writer);
                 }

@@ -19,6 +19,7 @@ export interface Plan extends Entry {
     initialSettings: Record<string, string | number | boolean>;
     state: PlanState;
     validationCheckpoint?: string;
+    manualQaAttachment?: string;
     archivedAt?: string;
     sourceKey?: string;
 }

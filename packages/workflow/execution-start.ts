@@ -9,7 +9,7 @@ import { workflowExecutionSetup } from "./execution-setup.ts";
 import type { ExecutionPreparationHost } from "./host-contract.ts";
 import { planTriage, type ActiveExecutionWorkflow } from "./state.ts";
 import { executionLocation } from "./workflow-source.ts";
-import { ensurePlanBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
+import { ensurePlanBranch, repositoryDefaultBranch, shouldAdoptPlanBranch } from "./plan-branch.ts";
 
 export interface ExecutionStartOptions {
     cwd?: string;
@@ -150,12 +150,20 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                 (typeof planBranch === "string" && planBranch.trim()) ||
                 parentCheckout?.branch ||
                 (typeof settingsBranch === "string" && settingsBranch.trim()) ||
-                (await executionGit(project.root, "symbolic-ref", "--short", "HEAD"));
+                (parent
+                    ? await executionGit(project.root, "symbolic-ref", "--short", "HEAD")
+                    : await repositoryDefaultBranch(project.root));
             await plans.checkStart(writer, revision);
             const triage = planTriage(plan);
             const landingBranch = shouldAdoptPlanBranch(project.root, { ...triage, targetBranch: baseBranch })
-                ? (await ensurePlanBranch({ projectRoot: project.root, planName: plan.name, sourceBranch: baseBranch }))
-                      .branch
+                ? (
+                      await ensurePlanBranch({
+                          projectRoot: project.root,
+                          planId: plan.id,
+                          planName: plan.name,
+                          sourceBranch: baseBranch,
+                      })
+                  ).branch
                 : triage.deliveryBranch?.trim() || baseBranch;
             const existingWorktree = await projectGit.worktree(project, plan.id);
             host?.emitStatus(

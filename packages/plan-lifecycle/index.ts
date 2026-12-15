@@ -55,7 +55,6 @@ export interface PlanState {
     approvedHash: string | null;
     deviations: PlanDeviation[];
     validation: PlanValidation;
-    manualQa?: string;
     publication: PlanPublication;
     completion: PlanCompletion | null;
     heldFromStatus: PlanStatus | null;
@@ -91,7 +90,6 @@ export type PlanEvent =
       }
     | { type: "implement"; commit?: string }
     | { type: "review_epic"; commit: string }
-    | { type: "manual_qa"; markdown: string }
     | { type: "validation"; outcome: PlanValidation }
     | { type: "publication"; outcome: PlanPublication }
     | { type: "verify"; at: string }
@@ -289,9 +287,6 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
                 status: "reviewed",
                 execution: { ...state.execution, implementationCommit: event.commit },
             };
-        case "manual_qa":
-            if (!event.markdown.trim()) throw new Error("The checklist is empty.");
-            return { ...state, manualQa: event.markdown };
         case "validation":
             if (state.status !== "implemented" && state.status !== "reviewed") {
                 throw new Error(`Cannot record validation while the Plan is ${state.status}.`);
