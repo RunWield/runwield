@@ -49,7 +49,7 @@ export async function bindRemoteMemory(target: ResolvedRemoteTarget): Promise<st
         ...new Set(
             listProjectsFromDisk(getRunWieldSessionsBaseDir())
                 .filter((project) => !project.remote)
-                .map((project) => projects.checkout.primaryRoot(project.currentRoot))
+                .map((project) => projects.primaryRoot(project.currentRoot))
                 .filter((root) => basename(root) === identity.folder),
         ),
     ].sort();

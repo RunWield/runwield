@@ -4,7 +4,7 @@ import {
     type AcceptedPlanReview,
     type SequenceApprovalHandoff,
 } from "@runwield/plans/checkout-plan-review";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
 import { PlanNotFoundError } from "@runwield/plans/store-errors";
 import { isSequencePlan } from "@runwield/plans/format";

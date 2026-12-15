@@ -19,7 +19,7 @@ import type { LocalFileSessionStore, PlanReviewImages } from "../persistence.ts"
 import { projectLiveSessionInfo, type LiveSessionInfo } from "./projection.ts";
 import { recordHostedPlanReviewSubmission, type ActiveInteractionRecord } from "../interaction-broker.ts";
 import type { HostedSession } from "../hosted-session.ts";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { LegacyPlanReviewMetadata, SerializedPlanReviewVersion } from "@runwield/plans/live-review";
 import {
     projectSequenceReviewDocument,

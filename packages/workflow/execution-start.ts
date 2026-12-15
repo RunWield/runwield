@@ -200,7 +200,7 @@ export async function reconcileExecutionPreparationLocation(
     planName: string,
     options: ExecutionPreparationLocationOptions = {},
 ) {
-    const projectRoot = projects.checkout.primaryRoot(cwd);
+    const projectRoot = projects.primaryRoot(cwd);
     await prepareWorktreeRegistry(projectRoot);
     const records = await transitionRecovery.list(projectRoot);
     const source = await checkoutPlanDocuments
@@ -316,7 +316,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             options.planName,
         );
     if (options.sequenceReview) {
-        const projectRoot = projects.checkout.primaryRoot(cwd);
+        const projectRoot = projects.primaryRoot(cwd);
         const gitProbe = await probeGitRepository(projectRoot);
         if (
             !gitProbe.ok &&
@@ -361,7 +361,7 @@ async function startActiveExecutionWorkflowInScope({
 }: ExecutionStartOptions): Promise<ActiveExecutionWorkflow> {
     host?.assertLive();
     if (!cwd) throw new Error("startActiveExecutionWorkflow: cwd is required");
-    const projectRoot = projects.checkout.primaryRoot(cwd);
+    const projectRoot = projects.primaryRoot(cwd);
     let expectedRevision = reviewedRevision;
     let sourceLocation = await reconcileExecutionPreparationLocation(cwd, planName, { readOnly: true });
     if (!sourceLocation.resumeInterruptedPreparation && !checkoutPlanAccess.hasCanonicalAccess()) {

@@ -239,7 +239,7 @@ export class RuntimeWorkflows {
 
     private async continueAcceptedPlanReview(
         session: import("../host.ts").HostedSession,
-        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
+        submission: import("@runwield/plan-lifecycle").ReviewAnswerReference,
     ): Promise<"absent" | "handled"> {
         const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
         const settled = await this.runWorkflowOperation(

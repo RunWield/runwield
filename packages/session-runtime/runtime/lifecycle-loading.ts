@@ -513,7 +513,7 @@ export class RuntimeLifecycleLoading {
     recordPlanReviewSubmission(
         sessionId: string,
         interactionId: string,
-        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
+        submission: import("@runwield/plan-lifecycle").ReviewAnswerReference,
         action?: "record" | "release",
         approvalImages?: import("@runwield/session-runtime/persistence").PlanReviewImages,
     ) {

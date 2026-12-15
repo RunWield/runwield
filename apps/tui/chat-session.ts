@@ -166,7 +166,7 @@ export async function startInteractiveSession(
     for (const command of getSlashCommandDefinitions()) chatBuiltinSlashNames.add(command.name);
     const sessionStartMode = options.sessionStartMode || "new";
     const shouldDeferManagedActivation = sessionStartMode === "new";
-    if (!(await confirmProjectDirectory(projects.checkout.primaryRoot(getCwd()), false, options.startupNotice))) {
+    if (!(await confirmProjectDirectory(projects.primaryRoot(getCwd()), false, options.startupNotice))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
     const continuation =
@@ -175,7 +175,7 @@ export async function startInteractiveSession(
             : null;
     if (continuation?.kind === "checkout_unavailable") throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
     if (continuation) {
-        for (const root of [continuation.cwd, projects.checkout.primaryRoot(continuation.cwd)]) {
+        for (const root of [continuation.cwd, projects.primaryRoot(continuation.cwd)]) {
             const confirmed = continuation.managed
                 ? await confirmMissingManagedProjectDirectory(root)
                 : await confirmProjectDirectory(root);

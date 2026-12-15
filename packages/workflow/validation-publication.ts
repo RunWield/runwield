@@ -982,7 +982,7 @@ export async function runPostVerificationHandoffs(
 
 /** Preserve a linked authoring checkout for the next Epic action in this repository. */
 function epicContinuationCheckout(sessionCwd: string, projectRoot: string): string {
-    return projects.checkout.primaryRoot(sessionCwd) === projects.checkout.primaryRoot(projectRoot)
+    return projects.primaryRoot(sessionCwd) === projects.primaryRoot(projectRoot)
         ? sessionCwd
         : projectRoot;
 }

@@ -177,7 +177,7 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
                   session: runtime.session,
               };
     return await continueValidationAttempt(
-        { ...args, projectRoot: projects.checkout.primaryRoot(args.projectRoot) },
+        { ...args, projectRoot: projects.primaryRoot(args.projectRoot) },
         liveness,
         0,
     );

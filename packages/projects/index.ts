@@ -1,12 +1,11 @@
 import { directory } from "./directory.ts";
 export type { DirectoryInspection } from "./directory.ts";
-import { execFile } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { linkSync, mkdirSync, unlinkSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { env } from "node:process";
-import { promisify } from "node:util";
-import { atomicWriteTextFileIfAbsent, writeJsonAtomically } from "@runwield/resources/fs";
+import { syncParentDirectory, writeJsonAtomically, replaceTextAtomically } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
 import { personalGlobalRoot } from "@runwield/resources/personal";
 
@@ -53,7 +52,6 @@ class InvalidProjectIdentityError extends Error {
     }
 }
 
-const gitExec = promisify(execFile);
 const identityFile = "project.json";
 const defaultGitPorts: Record<string, string> = { "ssh:": "22", "git:": "9418" };
 
@@ -73,10 +71,10 @@ function checkoutIdentityPath(root: string) {
     return join(root, ".wld", identityFile);
 }
 
-async function readIdentity(path: string) {
+function readIdentity(path: string) {
     let text;
     try {
-        text = await readFile(path, "utf8");
+        text = readFileSync(path, "utf8");
     } catch (error) {
         if (error instanceof Error && hasCode(error, "ENOENT")) return undefined;
         throw error;
@@ -99,11 +97,11 @@ async function readIdentity(path: string) {
     return { id: identity.id, gitUri: identity.gitUri, root: identity.root };
 }
 
-async function readSavedProject(projectsPath: string, id: string): Promise<Project | undefined> {
+function readSavedProject(projectsPath: string, id: string): Project | undefined {
     if (!validId(id)) throw new Error(`Invalid Project ID "${id}".`);
     const path = join(projectsPath, id);
     const file = join(path, identityFile);
-    const identity = await readIdentity(file);
+    const identity = readIdentity(file);
     if (!identity) return undefined;
     const { root, gitUri } = identity;
     if (identity.id !== id || typeof root !== "string" || (!isAbsolute(root) && !win32.isAbsolute(root)))
@@ -111,27 +109,25 @@ async function readSavedProject(projectsPath: string, id: string): Promise<Proje
     return { id, root, path, ...(gitUri && { gitUri }) };
 }
 
-async function git(root: string, args: string[]) {
-    const { stdout } = await gitExec("git", ["-C", root, ...args], {
+function git(root: string, args: string[]) {
+    return execFileSync("git", ["-C", root, ...args], {
         env: { ...env, LC_ALL: "C" },
         windowsHide: true,
+        encoding: "utf8",
+        stdio: "pipe",
     });
-    return stdout;
 }
 
-async function gitRoot(folder: string) {
+function gitRoot(folder: string) {
     try {
         // Git lists the main worktree first, even when invoked from a linked worktree.
-        const [main] = (await git(folder, ["worktree", "list", "--porcelain", "-z"])).split("\0", 1);
+        const [main] = git(folder, ["worktree", "list", "--porcelain", "-z"]).split("\0", 1);
         if (!main?.startsWith("worktree ")) throw new Error("Git did not report a Project folder.");
-        return await realpath(main.slice("worktree ".length));
+        return realpathSync(main.slice("worktree ".length));
     } catch (error) {
         if (
             error instanceof Error &&
-            (hasCode(error, "ENOENT") ||
-                ("stderr" in error &&
-                    typeof error.stderr === "string" &&
-                    error.stderr.includes("not a git repository")))
+            (hasCode(error, "ENOENT") || ("stderr" in error && String(error.stderr).includes("not a git repository")))
         )
             return undefined;
         throw error;
@@ -152,32 +148,35 @@ function normalizeGitUri(remote: string) {
     return `https://${url.hostname.toLowerCase()}${port ? `:${port}` : ""}${path}`;
 }
 
-async function gitUri(root: string) {
-    const remotes = (await git(root, ["remote"])).trim().split("\n");
+function gitUri(root: string) {
+    const remotes = git(root, ["remote"]).trim().split("\n");
     const remote = remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
-    if (remote) return normalizeGitUri((await git(root, ["remote", "get-url", "--", remote])).trim());
+    if (remote) return normalizeGitUri(git(root, ["remote", "get-url", "--", remote]).trim());
     return undefined;
 }
 
-async function projectFolder(folder: string): Promise<ProjectFolder> {
-    const absolute = await realpath(resolve(getCwd(), folder));
-    if (!(await stat(absolute)).isDirectory()) throw new Error(`Project folder "${absolute}" is not a directory.`);
-    const root = await gitRoot(absolute);
+function projectFolder(folder: string, readRemote = true): ProjectFolder {
+    const absolute = realpathSync(resolve(getCwd(), folder));
+    if (!statSync(absolute).isDirectory()) throw new Error(`Project folder "${absolute}" is not a directory.`);
+    const root = gitRoot(absolute);
     if (root) {
-        const [identity, uri] = await Promise.all([readIdentity(checkoutIdentityPath(root)), gitUri(root)]);
-        return { root, identity, gitUri: uri };
+        return {
+            root,
+            identity: readIdentity(checkoutIdentityPath(root)),
+            gitUri: readRemote ? gitUri(root) : undefined,
+        };
     }
     for (let current = absolute; ; current = dirname(current)) {
-        const identity = await readIdentity(checkoutIdentityPath(current));
+        const identity = readIdentity(checkoutIdentityPath(current));
         if (identity) return { root: current, identity };
         if (dirname(current) === current) return { root: absolute };
     }
 }
 
-async function findMatches(projectsPath: string, { root, gitUri }: ProjectFolder) {
+function list(projectsPath = savedProjectsPath()) {
     let directories;
     try {
-        directories = await readdir(projectsPath, { withFileTypes: true });
+        directories = readdirSync(projectsPath, { withFileTypes: true });
     } catch (error) {
         if (error instanceof Error && hasCode(error, "ENOENT")) return [];
         throw error;
@@ -187,8 +186,8 @@ async function findMatches(projectsPath: string, { root, gitUri }: ProjectFolder
     for (const directory of directories) {
         if (!directory.isDirectory() || !validId(directory.name)) continue;
         try {
-            const project = await readSavedProject(projectsPath, directory.name);
-            if (project && (gitUri ? project.gitUri === gitUri : project.root === root)) matches.push(project);
+            const project = readSavedProject(projectsPath, directory.name);
+            if (project) matches.push(project);
         } catch (error) {
             if (!(error instanceof InvalidProjectIdentityError)) throw error;
         }
@@ -196,14 +195,26 @@ async function findMatches(projectsPath: string, { root, gitUri }: ProjectFolder
     return matches.sort((left, right) => left.id.localeCompare(right.id));
 }
 
-async function identifyProject(
-    projectsPath: string,
-    folder: ProjectFolder,
-    options: OpenProjectOptions,
-): Promise<ProjectIdentity> {
-    const candidates = await findMatches(projectsPath, folder);
+function findMatches(projectsPath: string, { root, gitUri }: ProjectFolder) {
+    return list(projectsPath).filter((project) => (gitUri ? project.gitUri === gitUri : project.root === root));
+}
+
+function publishIdentity(file: string, identity: ProjectIdentity) {
+    mkdirSync(dirname(file), { recursive: true });
+    const candidate = file + "." + randomUUID();
+    replaceTextAtomically(candidate, JSON.stringify(identity, null, 2) + "\n", 0o600);
+    try {
+        linkSync(candidate, file);
+        syncParentDirectory(file);
+    } finally {
+        unlinkSync(candidate);
+    }
+}
+
+function identifyProject(projectsPath: string, folder: ProjectFolder, options: OpenProjectOptions): ProjectIdentity {
+    const candidates = findMatches(projectsPath, folder);
     const file = checkoutIdentityPath(folder.root);
-    const concurrent = await readIdentity(file);
+    const concurrent = readIdentity(file);
     if (concurrent) return concurrent;
 
     const match = candidates.length === 1 ? candidates[0] : candidates.find(({ id }) => id === options.choice);
@@ -213,10 +224,10 @@ async function identifyProject(
     const gitUri = folder.gitUri ?? match?.gitUri;
     const identity = { id, ...(gitUri && { gitUri }) };
     try {
-        await atomicWriteTextFileIfAbsent(file, `${JSON.stringify(identity, null, 2)}\n`);
+        publishIdentity(file, identity);
     } catch (error) {
         if (error instanceof Error && hasCode(error, "EEXIST")) {
-            const winner = await readIdentity(file);
+            const winner = readIdentity(file);
             if (winner) return winner;
         }
         throw error;
@@ -224,11 +235,11 @@ async function identifyProject(
     return identity;
 }
 
-async function open(folder: string, options: OpenProjectOptions = {}): Promise<Project> {
+function openSync(folder: string, options: OpenProjectOptions = {}): Project {
     const projectsPath = savedProjectsPath();
-    const context = await projectFolder(folder);
-    const identity = context.identity ?? (await identifyProject(projectsPath, context, options));
-    const saved = await readSavedProject(projectsPath, identity.id);
+    const context = projectFolder(folder);
+    const identity = context.identity ?? identifyProject(projectsPath, context, options);
+    const saved = readSavedProject(projectsPath, identity.id);
     const root = context.root;
     const gitUri = context.gitUri ?? saved?.gitUri ?? identity.gitUri;
     const record: SavedProject = { id: identity.id, root, ...(gitUri && { gitUri }) };
@@ -237,15 +248,41 @@ async function open(folder: string, options: OpenProjectOptions = {}): Promise<P
     return { ...record, path };
 }
 
+function byIdSync(id: string) {
+    return readSavedProject(savedProjectsPath(), id);
+}
+
+/** Look up an existing Project without creating a marker or rebinding the saved folder. */
+function inspect(folder: string): Project | undefined {
+    const context = projectFolder(folder);
+    const matches = context.identity ? [] : findMatches(savedProjectsPath(), context);
+    if (matches.length > 1) throw new ProjectChoiceRequiredError(context.root, matches);
+    const saved = context.identity ? byIdSync(context.identity.id) : matches[0];
+    return saved && { ...saved, root: context.root };
+}
+
+function primaryRoot(folder: string) {
+    const entered = resolve(getCwd(), folder);
+    try {
+        return projectFolder(entered, false).root;
+    } catch (error) {
+        if (error instanceof Error && hasCode(error, "ENOENT")) return entered;
+        throw error;
+    }
+}
+
 export const projects = {
     directory,
-    async primaryRoot(folder: string) {
-        return (await projectFolder(folder)).root;
+    primaryRoot,
+    inspect,
+    openSync,
+    byIdSync,
+    list: () => list(),
+    async open(folder: string, options?: OpenProjectOptions) {
+        return openSync(folder, options);
     },
-    open,
-    /** Read the saved Project even if its checkout has moved or is unavailable. */
-    byId(id: string): Promise<Project | undefined> {
-        return readSavedProject(savedProjectsPath(), id);
+    async byId(id: string) {
+        return byIdSync(id);
     },
 };
 

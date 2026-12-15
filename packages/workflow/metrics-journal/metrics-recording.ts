@@ -918,7 +918,7 @@ export async function recordWorkflowMetric<Details>(
         // Actual metric writes still read the real settings and honor opt-out.
         const { getCustomSetting, getMergedCustomSetting } = await import("@runwield/pi-ai/settings");
         const inspected = inspectMeasurementProject(cwd);
-        const candidateRoot = inspected?.root ?? projects.checkout.primaryRoot(cwd);
+        const candidateRoot = inspected?.root ?? projects.primaryRoot(cwd);
         if (
             !inspected &&
             metric.collectionEnabledAtCall !== true &&

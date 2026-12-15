@@ -26,7 +26,7 @@ export async function completeUserVerification({
     uiAPI,
     session,
 }: CompleteUserVerificationOptions): Promise<boolean> {
-    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+    const primaryRoot = projects.primaryRoot(projectRoot);
     const location = await checkoutPlanLocations.resolve(projectRoot, plan.planName);
     const accepted = location.plan;
     if (!accepted || accepted.attrs.status !== "user_verified") {

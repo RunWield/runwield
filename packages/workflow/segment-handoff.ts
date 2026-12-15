@@ -249,8 +249,8 @@ async function resolvePendingSegmentHandoff({
     if (
         savedWorkflow.projectRoot &&
         !(await sameDirectory(
-            projects.checkout.primaryRoot(savedWorkflow.projectRoot),
-            projects.checkout.primaryRoot(projectRoot),
+            projects.primaryRoot(savedWorkflow.projectRoot),
+            projects.primaryRoot(projectRoot),
         ))
     )
         return { kind: "recovery_required", message: "Segment handoff belongs to a different Project checkout." };

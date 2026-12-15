@@ -119,7 +119,7 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
 }
 
 function validationProjectRoot(args: ContinueWorkflowValidationArgs): string {
-    return projects.checkout.primaryRoot(args.executionContext?.projectRoot || args.hostedSession.cwd);
+    return projects.primaryRoot(args.executionContext?.projectRoot || args.hostedSession.cwd);
 }
 
 async function validationPlanCwd(projectRoot: string, planName: string): Promise<string> {

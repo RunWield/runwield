@@ -3,10 +3,13 @@
     "private": true,
     "type": "module",
     "exports": {
-        ".": "./index.ts"
+        ".": "./index.ts",
+        "./transport": "./transport.ts"
     },
     "dependencies": {
         "@runwield/plan-store": "workspace:*",
-        "@runwield/parsing": "workspace:*"
+        "@runwield/parsing": "workspace:*",
+        "@runwield/resources": "workspace:*",
+        "@runwield/projects": "workspace:*"
     }
 }

@@ -5,7 +5,7 @@ import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "./interacti
 
 import type { ParsePlanFrontMatterResult } from "@runwield/plans";
 import { planReviewSubmissionMatchesInteraction, type PlanReviewSubmissionSource } from "@runwield/plans/live-review";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { LastPlanReviewReference, PlanReviewImages } from "@runwield/session-runtime/persistence";
 import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { PlanReviewConversationOwner } from "./plan-review-conversation.ts";

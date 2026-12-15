@@ -186,7 +186,7 @@ export async function runLoadPlanCommand(
     if (!uiAPI) {
         const startupProjectRoot = getCwd();
         if (!(await confirmProjectDirectory(startupProjectRoot))) return;
-        if (!(await confirmProjectDirectory(projects.checkout.primaryRoot(startupProjectRoot)))) return;
+        if (!(await confirmProjectDirectory(projects.primaryRoot(startupProjectRoot)))) return;
         if (!(await admitProjectWithIdentityChoice(startupProjectRoot))) return;
         await prepareWorktreeRegistry(startupProjectRoot);
         const discovered = await discoverPlanDocumentRoot(startupProjectRoot, planArg);
@@ -830,7 +830,7 @@ export async function runLoadPlanCommand(
                 }
                 if (answer === "archive") {
                     if (plan.attrs.status === "user_verified") {
-                        const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+                        const primaryRoot = projects.primaryRoot(projectRoot);
                         if (!(await completeUserVerification({ projectRoot, plan, uiAPI, session }))) continue;
                         projectRoot = primaryRoot;
                     }

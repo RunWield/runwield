@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { projects, type ProjectStorageLocator } from "@runwield/projects";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { Dirent } from "node:fs";
 import { writeJsonAtomically } from "@runwield/resources/fs";
 import { realpathSync, readdirSync, readFileSync } from "node:fs";
@@ -180,7 +180,7 @@ function canonicalPath(path: string): string {
 export function locateAttachedWorkflows(projectRoot: string): AttachedWorkflowLocation {
     const homeDir = getHomeDir();
     if (!homeDir) throw new Error("home_unavailable: Set HOME to use Attached workflows.");
-    const primaryRoot = canonicalPath(projects.checkout.primaryRoot(canonicalPath(projectRoot)));
+    const primaryRoot = canonicalPath(projects.primaryRoot(canonicalPath(projectRoot)));
     const homeBaseDir = join(homeDir, RUNWIELD_DIR_NAME, ATTACHED_DIR_NAME);
     const bindings = projects.storage.inspect(primaryRoot);
     const identity = projects.checkout.inspect(primaryRoot, { context: projects.storage.launchContext() });

@@ -197,7 +197,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
         ? await resolveEpicBranch(projectRoot, prepared.plan?.attrs)
         : "";
     if (!checkoutPlanAccess.hasCanonicalAccess() && branch) {
-        await checkoutPlanningTarget.prepareSnapshot(projects.checkout.primaryRoot(projectRoot), branch);
+        await checkoutPlanningTarget.prepareSnapshot(projects.primaryRoot(projectRoot), branch);
     }
     let observation = await observeEpicDelivery(projectRoot, epicPlanName, "verify");
     let { state } = observation;
@@ -226,7 +226,7 @@ export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: s
             ...(observation.branchEpicMissing ? { branchEpicMissing: true } : {}),
             ...(observation.targetConflict ? { targetConflict: observation.targetConflict } : {}),
         };
-    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+    const primaryRoot = projects.primaryRoot(projectRoot);
     const epic = (await checkoutPlanLocations.resolve(prepared.documentRoot, epicPlanName)).plan;
     if (!epic || epic.attrs.planId !== state.epicPlanId) return { state, gateReady: false, gateRetryReady: false };
     let status = epic.attrs.status;
@@ -607,7 +607,7 @@ export async function runEpicIntegrationGate(
     options: RunEpicIntegrationGateOptions,
 ): Promise<EpicIntegrationGateResult> {
     const { host: port, epicPlanName, projectRoot } = options;
-    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+    const primaryRoot = projects.primaryRoot(projectRoot);
     if (!checkoutPlanAccess.capture()) {
         const selection = await checkoutPlanAccess.select(projectRoot, epicPlanName);
         if (selection)

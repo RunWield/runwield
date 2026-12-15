@@ -4,7 +4,7 @@
  */
 
 import type { PlanFrontMatter } from "@runwield/plans";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";

@@ -213,7 +213,7 @@ export async function markPlanUserVerified({
     uiAPI,
     session,
 }: MarkPlanUserVerifiedOptions): Promise<boolean> {
-    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
+    const primaryRoot = projects.primaryRoot(projectRoot);
     if (!isUserVerifiableStatus(plan.attrs.status)) {
         uiAPI.appendSystemMessage(
             `Plans with status ${plan.attrs.status} must be re-opened before User Verification.`,

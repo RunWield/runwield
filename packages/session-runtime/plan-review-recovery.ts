@@ -27,7 +27,7 @@ interface PlanReviewPayload extends Pick<SequenceReviewDecision, "approved" | "d
     images?: ReviewItems;
     annotations?: ReviewItems;
     globalAttachments?: ReviewItems;
-    committedPlanReview?: import("@runwield/plans/lifecycle").ReviewAnswerReference;
+    committedPlanReview?: import("@runwield/plan-lifecycle").ReviewAnswerReference;
 }
 
 interface PlanReviewResponse extends PlanReviewPayload, Pick<RuntimeInteractionResponse, "_meta"> {

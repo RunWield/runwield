@@ -212,3 +212,22 @@ test("registry gives each worktree to at most one Plan under concurrent registra
     expect(rejected.reason).toBeInstanceOf(Error);
     expect(rejected.reason.message).toContain("already registered");
 });
+
+test("inspection matches a new checkout without rebinding or creating anything", async () => {
+    const uri = "git@host.example:team/inspect.git";
+    const original = await folder("original", uri);
+    expect(projects.inspect(original)).toBeUndefined();
+    expect(projects.list()).toEqual([]);
+    expect(await readdir(original)).toEqual([".git"]);
+    const saved = projects.openSync(original);
+    const fresh = await folder("fresh", uri);
+    const nested = join(fresh, "nested");
+    await mkdir(nested);
+    expect(projects.primaryRoot(nested)).toBe(fresh);
+    expect(projects.inspect(nested)).toEqual({ ...saved, root: fresh });
+    expect(projects.byIdSync(saved.id)).toEqual(saved);
+    expect(projects.list()).toEqual([saved]);
+    expect(await readdir(fresh)).not.toContain(".wld");
+    expect(await projects.open(nested)).toEqual({ ...saved, root: fresh });
+    expect(projects.byIdSync(saved.id)?.root).toBe(fresh);
+});

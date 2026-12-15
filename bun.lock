@@ -238,6 +238,8 @@
       "dependencies": {
         "@runwield/parsing": "workspace:*",
         "@runwield/plan-store": "workspace:*",
+        "@runwield/projects": "workspace:*",
+        "@runwield/resources": "workspace:*",
       },
     },
     "packages/plan-store": {
@@ -274,6 +276,7 @@
         "@runwield/bundled-assets": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
+        "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/plan-store": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",
@@ -304,6 +307,7 @@
         "@runwield/agents": "workspace:*",
         "@runwield/parsing": "workspace:*",
         "@runwield/pi-ai": "workspace:*",
+        "@runwield/plan-lifecycle": "workspace:*",
         "@runwield/plan-store": "workspace:*",
         "@runwield/projects": "workspace:*",
         "@runwield/resources": "workspace:*",

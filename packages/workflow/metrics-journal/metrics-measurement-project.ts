@@ -29,7 +29,7 @@ export class MeasurementProjectUnavailableError extends Error {
  * One identity for the primary checkout, including symlink and worktree aliases.
  */
 function measurementProject(root: string, identity: ProjectIdentity): MeasurementProject {
-    const canonical = realpathSync(projects.checkout.primaryRoot(identity.checkoutRoot));
+    const canonical = realpathSync(projects.primaryRoot(identity.checkoutRoot));
     const projectId = identity.projectId;
     const directory = metricsDirectory();
     const project = { root: canonical, projectId, journalPath: join(directory, projectId, "metrics.jsonl") };
@@ -37,7 +37,7 @@ function measurementProject(root: string, identity: ProjectIdentity): Measuremen
     try {
         const spellings = new Set([
             canonical,
-            resolve(projects.checkout.primaryRoot(root)),
+            resolve(projects.primaryRoot(root)),
             ...projects.checkout.historicalRoots(identity),
         ]);
         const hashes = [...spellings].map((value) => createHash("sha256").update(value).digest("hex"));

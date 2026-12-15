@@ -75,7 +75,7 @@ export interface PlanReviewOutcome {
     documentRevision?: string;
     message?: string;
     sequenceDecision?: SequenceReviewDecision;
-    committedPlanReview?: import("@runwield/plans/lifecycle").ReviewAnswerReference;
+    committedPlanReview?: import("@runwield/plan-lifecycle").ReviewAnswerReference;
 }
 
 /** The metadata a review is opened with. */

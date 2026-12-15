@@ -217,7 +217,7 @@ async function resumeSelectedAttempt(
     access: BoundAttemptAccess,
 ): Promise<WorkflowAttempt> {
     const { cwd, planName, planId } = location;
-    const projectRoot = projects.checkout.primaryRoot(cwd);
+    const projectRoot = projects.primaryRoot(cwd);
     const entry = source
         ? await observeWorkflowAttempt(source, Boolean(attemptId))
         : attemptId

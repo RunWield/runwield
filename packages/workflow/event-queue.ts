@@ -29,7 +29,7 @@ export interface PlanDecompositionApproval {
     planId: string;
     revision: string;
     review?: {
-        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference;
+        submission: import("@runwield/plan-lifecycle").ReviewAnswerReference;
         planningAgentName: string;
     };
 }

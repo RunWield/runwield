@@ -24,9 +24,7 @@ export type PlanPublication =
     | { status: "published"; landingBranch: string; commit: string }
     | { status: "in_place" };
 
-export type PlanCompletion =
-    | { kind: "runwield"; at: string }
-    | { kind: "user"; at: string; note: string };
+export type PlanCompletion = { kind: "runwield"; at: string } | { kind: "user"; at: string; note: string };
 
 export interface PlanDeviation {
     previousHash: string;
@@ -236,4 +234,12 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             if (!event.note.trim()) throw new Error("A User Verification note is required.");
             return { ...state, status: "user_verified", completion: { kind: "user", at: event.at, note: event.note } };
     }
+}
+
+/** A Session receipt identifies the reviewed content and answer without keeping old Plan bodies. */
+export interface ReviewAnswerReference {
+    planId: string;
+    operationId: string;
+    documentRevision: string;
+    decisionDigest: string;
 }

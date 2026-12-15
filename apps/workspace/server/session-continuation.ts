@@ -5,7 +5,7 @@ import {
 } from "@runwield/plans/checkout-plan-review";
 import { listPromptTemplates, listSkills } from "@runwield/session-runtime/native-commands";
 import { liveSession } from "@runwield/session-runtime/live/host";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { PlanReviewImages } from "@runwield/session-runtime/persistence";
 import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
 import { readPlanApprovalAction } from "@runwield/plans/plan-approval";

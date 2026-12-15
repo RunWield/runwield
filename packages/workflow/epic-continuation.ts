@@ -110,9 +110,9 @@ export async function resolveEpicContinuation({
     }
     if (!parentPlanName) return { kind: "none", reason: "completed_plan_has_no_parent_epic", completedPlanName };
     let parentLocation = await checkoutPlanLocations.inspect(cwd, parentPlanName);
-    if (!parentLocation.plan && projects.checkout.primaryRoot(cwd) !== cwd) {
+    if (!parentLocation.plan && projects.primaryRoot(cwd) !== cwd) {
         // A child's execution checkout is based on the Epic branch, which carries the children but not the Epic.
-        parentLocation = await checkoutPlanLocations.inspect(projects.checkout.primaryRoot(cwd), parentPlanName);
+        parentLocation = await checkoutPlanLocations.inspect(projects.primaryRoot(cwd), parentPlanName);
     }
     const parent = parentLocation.plan;
     if (!parent) return { kind: "none", reason: "parent_epic_missing", completedPlanName, parentPlanName };

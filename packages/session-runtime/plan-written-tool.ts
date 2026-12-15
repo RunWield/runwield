@@ -15,7 +15,8 @@ import {
 import { planSessionArtifacts } from "@runwield/plans/session-artifacts";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { StalePlanWriteError } from "@runwield/plans/store-errors";
-import type { ReviewAnswerReference, SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
+import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
 import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 
 import {

@@ -284,7 +284,7 @@ async function resolveValidationExecutionContext(
             return await readLegacyActiveCheckoutWorktree(projectRoot, planName);
         });
         if (recorded && (await executionWorktreePathExists(recorded.path))) {
-            const primary = await findExistingProjectPath(projects.checkout.primaryRoot(projectRoot));
+            const primary = await findExistingProjectPath(projects.primaryRoot(projectRoot));
             if (primary && (await findExistingProjectPath(recorded.path)) === primary)
                 return blocked(
                     "primary_checkout_is_not_execution_worktree",
