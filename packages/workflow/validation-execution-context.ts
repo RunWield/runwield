@@ -3,6 +3,7 @@ import { approvalHash } from "@runwield/plan-store";
 import { isSameFilesystemPath, projectGit, projects, type Project } from "@runwield/projects";
 import { executionLocation, readWorkflowSource } from "./workflow-source.ts";
 import type { ValidationRecoveryNotice } from "./decisions.ts";
+import type { TriageMeta } from "./state.ts";
 
 export type ValidationContextSource = "explicit" | "active_session" | "durable_recovery";
 
@@ -77,7 +78,7 @@ export interface ResolveValidationExecutionContextOptions {
     projectRoot: string;
     project?: Project;
     planName: string;
-    triageMeta?: { planId?: string; classification?: string };
+    triageMeta?: TriageMeta;
     explicitContext?: ExecutionContextCandidate;
     activeWorkflow?: ExecutionContextCandidate | null;
 }

@@ -13,7 +13,10 @@ export async function readSettledHostPublication(
         return;
     if (!(await verifyPublication(project, publication).catch(() => false))) return;
     const { workRecords } = openPlanStore(project);
-    const record = (await workRecords.list()).find((item) => item.planIds.includes(plan.id));
+    const records = await workRecords.list();
+    const record =
+        records.find(({ sourceKey }) => sourceKey === `validation:${plan.id}:${plan.state.executionId}`) ??
+        records.find(({ sourceKey }) => sourceKey === `plan:${plan.id}`);
     return {
         kind: "verified",
         planName: plan.name,

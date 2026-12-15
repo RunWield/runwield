@@ -31,13 +31,23 @@ export function createHostValidationAttempt(state: ActiveExecutionWorkflow): Hos
         try {
             assertHostValidationLive(options?.signal);
             const plan = await planFor(response?.identity.attemptId);
-            if (plan.state.status === "verified") {
+            const { readValidationHostRequest, runValidationAttempt } = await import("./validation-supervisor.ts");
+            const request =
+                plan.state.status === "verified" && plan.validationCheckpoint
+                    ? await readValidationHostRequest({
+                          projectRoot: project!.root,
+                          planName: plan.name,
+                          expectedPlanId: plan.id,
+                          expectedExecutionId: executionId,
+                          writer,
+                      })
+                    : undefined;
+            if (plan.state.status === "verified" && request?.kind !== "recorder" && response?.kind !== "recorder") {
                 return (
                     (await readSettledHostPublication(project!, plan)) ??
                     hostValidationPause("paused", "The saved publication could not be confirmed in this checkout.")
                 );
             }
-            const { runValidationAttempt } = await import("./validation-supervisor.ts");
             const result = await runValidationAttempt({
                 projectRoot: project!.root,
                 planName: plan.name,

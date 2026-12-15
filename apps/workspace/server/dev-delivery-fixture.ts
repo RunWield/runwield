@@ -1,12 +1,10 @@
 /** Illustrative fixture only. No live repository, user, model, or cost data. */
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import { createPublicationAttempt } from "@runwield/workflow/publication";
 const time = "2026-10-08T10:00:00Z";
 export const DEV_DELIVERY_REPORT = buildDeliveryReport({
     planName: "Illustrative delivery fixture",
     attrs: {
         planId: "delivery-fixture",
-        classification: "PLANNED_CHANGE",
         targetBranch: "main",
         deliveryBranch: "plan/illustrative-delivery",
         humanReviewMode: "always",
@@ -16,17 +14,8 @@ export const DEV_DELIVERY_REPORT = buildDeliveryReport({
     },
     planPath: "docs/plans/illustrative-delivery.md",
     publication: {
-        ...createPublicationAttempt({
-            attemptId: "fixture",
-            planId: "delivery-fixture",
-            planName: "Illustrative delivery fixture",
-            targetBranch: "plan/illustrative-delivery",
-            executionBranch: "example-feature",
-            executionCwd: "/fixture",
-            publicationRoot: "/fixture",
-            validatedCommit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
-            targetHeadAtSeal: "c".repeat(40),
-        }),
+        landingBranch: "plan/illustrative-delivery",
+        validatedCommit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
         publishedCommit: "b2c3d4e5f60718293a4b5c6d7e8f90123456789a",
         verifiedAt: time,
     },

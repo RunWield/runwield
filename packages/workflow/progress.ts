@@ -1,7 +1,8 @@
-import type { PlanStatus } from "@runwield/plan-lifecycle";
+import { approvalHash, type PlanStatus } from "@runwield/plan-lifecycle";
 import type { ValidationHostRequest, VerifiedHostValidationResult } from "./host-contract.ts";
 import type { WorkflowProgressFact } from "./state.ts";
 import type { ValidationCheckpoint } from "./validation-checkpoint.ts";
+import { readValidationCheckpoint } from "./validation-attempt.ts";
 import { readSettledHostPublication } from "./host-delivery.ts";
 import { readWorkflowSource, workflowProject, type WorkflowLocation, type WorkflowSource } from "./workflow-source.ts";
 
@@ -61,17 +62,23 @@ export async function readProjectWorkflowProgress(
     const completed = publication.status === "published" || publication.status === "in_place";
     const confirmedDelivery =
         completed && options?.confirmDelivery ? await readSettledHostPublication(project, plan) : undefined;
-    let pendingAction: ValidationHostRequest | undefined;
-    if (attemptId && plan.validationCheckpoint) {
-        const { readValidationHostRequest } = await import("./validation-supervisor.ts");
-        pendingAction = await readValidationHostRequest({
-            projectRoot: project.root,
-            planName: plan.name,
-            expectedPlanId: plan.id,
-            expectedExecutionId: attemptId,
-        });
-    }
+    const checkpoint =
+        attemptId && plan.state.approvedHash === approvalHash(plan.body) ? readValidationCheckpoint(plan) : undefined;
+    const validation = checkpoint && {
+        attemptId: checkpoint.attemptId,
+        generation: checkpoint.generation,
+        phase: checkpoint.nextPhase,
+        state: checkpoint.state,
+        updatedAt: checkpoint.updatedAt,
+    };
     const facts: WorkflowProgressFact[] = [];
+    if (validation)
+        facts.push({
+            kind: "validation_checkpoint",
+            phase: validation.phase,
+            state: validation.state,
+            updatedAt: validation.updatedAt,
+        });
     if (attemptId) facts.push({ kind: "registry", status });
     if (status === "reviewed" || status === "verified" || publication.status !== "pending")
         facts.push({
@@ -84,7 +91,8 @@ export async function readProjectWorkflowProgress(
         planId: plan.id,
         status,
         attemptId,
-        pendingAction,
+        pendingAction: checkpoint?.pending,
+        validation,
         facts,
         publication:
             completed && status === "verified"
