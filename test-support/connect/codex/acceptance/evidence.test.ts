@@ -250,21 +250,45 @@ test("durable evidence rejects original-checkout edits and altered validation co
             ...userSource.map((path) => ({ path, sha256: `original-${path}` })),
         ],
     };
+    const project = "runwield-home/.wld/projects/project";
+    const worktree = project + "/worktrees/plan-id";
     const implemented = {
-        git: { ...before.git, status: "?? .gitignore\n" },
+        git: { ...before.git, status: "?? .gitignore\n?? .wld/project.json\n" },
         files: [
             {
-                path: "runwield-home/workflows/wf.json",
+                path: project + "/attached/workflows/wf.json",
                 text: JSON.stringify({
-                    plan: { planName: "greeting" },
+                    schemaVersion: 1,
+                    workflowId: "wf",
+                    projectId: "project",
+                    projectRoot: "/world/fixture",
+                    plan: { planId: "plan-id", planName: "greeting" },
                     execution: {
                         executionMode: "worktree",
-                        executionCwd: "/world/runwield-home/.wld/worktrees/fixture",
+                        executionId: "execution-1",
+                        executionCwd: "/world/" + worktree,
                     },
                 }),
             },
-            { path: "runwield-home/.wld/worktrees/fixture/greet.sh" },
-            { path: "runwield-home/.wld/worktrees/fixture/check.sh", sha256: "baseline" },
+            { path: project + "/project.json", text: JSON.stringify({ id: "project", root: "/world/fixture" }) },
+            { path: "fixture/.wld/project.json", text: JSON.stringify({ id: "project" }) },
+            {
+                path: project + "/registry.json",
+                text: JSON.stringify({ "plan-id": { worktree: "worktrees/plan-id", sessions: [] } }),
+            },
+            {
+                path: project + "/plans/greeting/plan-id.json",
+                text: JSON.stringify({
+                    id: "plan-id",
+                    name: "greeting",
+                    kind: "plan",
+                    archived: false,
+                    state: { executionId: "execution-1" },
+                }),
+            },
+            { path: project + "/plans/greeting/body.md", text: "# Greeting" },
+            { path: worktree + "/greet.sh" },
+            { path: worktree + "/check.sh", sha256: "baseline" },
             ...before.files,
             {
                 path: "fixture/.gitignore",
@@ -277,6 +301,10 @@ test("durable evidence rejects original-checkout edits and altered validation co
         ],
     };
     equal(assessExecution(before, implemented).outcome, "pass");
+    const foreignMarker = implemented.files.map((file) =>
+        file.path === "fixture/.wld/project.json" ? { ...file, text: JSON.stringify({ id: "another-project" }) } : file,
+    );
+    equal(assessExecution(before, { ...implemented, files: foreignMarker }).outcome, "fail");
     equal(
         assessExecution(before, { ...implemented, files: [...implemented.files, { path: "fixture/greet.sh" }] })
             .outcome,
@@ -326,7 +354,7 @@ test("durable evidence rejects original-checkout edits and altered validation co
         assessExecution(before, {
             ...implemented,
             files: implemented.files.map((file) =>
-                file.path === "runwield-home/.wld/worktrees/fixture/check.sh" ? { ...file, sha256: "tampered" } : file,
+                file.path === worktree + "/check.sh" ? { ...file, sha256: "tampered" } : file,
             ),
         }).outcome,
         "fail",

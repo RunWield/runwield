@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { ok as assert, deepStrictEqual as equal, rejects, throws } from "node:assert/strict";
-import { cp, readFile, writeFile, readdir, mkdir, stat } from "node:fs/promises";
+import { cp, readFile, writeFile, readdir, mkdir, realpath, stat } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { AcceptanceWorld, PrerequisiteError } from "./world.ts";
@@ -80,7 +80,7 @@ test("world refuses to overwrite a nonempty output directory", async () => {
     });
 });
 
-test("read-only carrier uses the isolated HOME and records only the real status invocation", async () => {
+test("status initializes only the saved Project identity in the isolated HOME", async () => {
     await withExternalClaude(UNAUTHENTICATED_CLAUDE, async (root, claude) => {
         const world = await AcceptanceWorld.create(root, CHECKOUT, claude);
         try {
@@ -89,7 +89,18 @@ test("read-only carrier uses the isolated HOME and records only the real status 
             throws(() => world.status());
             equal(await readFile(join(root, "shim-argv.jsonl"), "utf8"), '["attached","status"]\n');
             const after = await world.snapshot("stale-adapter", null);
-            equal(after.files, before.files);
+            const marker = after.files.find((file) => file.path === "fixture/.wld/project.json");
+            assert(marker?.text);
+            const { id } = JSON.parse(marker.text);
+            assert(typeof id === "string");
+            const savedPath = "runwield-home/.wld/projects/" + id + "/project.json";
+            const saved = after.files.find((file) => file.path === savedPath);
+            assert(saved?.text);
+            equal(JSON.parse(saved.text), { id, root: await realpath(world.fixture) });
+            equal(
+                after.files.filter(({ path }) => path !== marker.path && path !== savedPath),
+                before.files,
+            );
             equal(await readFile(join(root, "sentinel-binaries.log"), "utf8"), "");
         } finally {
             await world.close();
@@ -230,9 +241,8 @@ test("the fixture policy reaches the actual Core handoff and uses Core-assigned 
                     let inspected=await inspectSemantic(fixture,result.workflow);
                     const finding={title:'acceptance-notes',status:'new',requirement:'Require NOTES.md acceptance line',evidence:'NOTES.md is absent'};
                     result=await fixture.call('review_complete',inspected.workflow,{actionId:inspected.actionId,approved:false,findings:[{...finding,id:'acceptance-notes'}]});
-                    assert(result.ok && result.workflow.nextAction.request.kind==='reviewer');
-                    assert(result.instructions.text.includes('acceptance-notes'));
-                    inspected=await inspectSemantic(fixture,result.workflow);
+                    assert(!result.ok && result.rejection.code==='action_superseded' && result.rejection.message.includes('acceptance-notes'),JSON.stringify(result));
+                    inspected=await inspectSemantic(fixture,await fixture.status());
                     result=await fixture.call('review_complete',inspected.workflow,{actionId:inspected.actionId,approved:false,findings:[finding]});
                     assert(result.ok && result.workflow.nextAction.request.kind==='repair');
                     const assigned=result.workflow.nextAction.request.prompt.match(/\\bR\\d+-\\d+\\b/);
@@ -243,7 +253,7 @@ test("the fixture policy reaches the actual Core handoff and uses Core-assigned 
                     inspected=await inspectSemantic(fixture,result.workflow);
                     result=await fixture.call('review_complete',inspected.workflow,{actionId:inspected.actionId,approved:true,findings:[{id:assigned[0],title:'acceptance-notes',status:'fix_confirmed'}]});
                     assert(result.ok && result.workflow.nextAction.kind==='code_review',JSON.stringify(result));
-                    console.log(JSON.stringify({codeReview:true,ciRuns:await fixture.ciCount(),planStatus:(await fixture.plan()).attrs.status}));
+                    console.log(JSON.stringify({codeReview:true,ciRuns:await fixture.ciCount(),planStatus:(await fixture.plan()).state.status}));
                 } finally {await fixture.close();}
             `;
             const output = execFileSync(process.execPath, ["--no-env-file", "-e", code], {
@@ -257,7 +267,7 @@ test("the fixture policy reaches the actual Core handoff and uses Core-assigned 
                 // This child runs two real validation cycles and several review handoffs.
                 timeout: 240_000,
             });
-            equal(JSON.parse(output), { codeReview: true, ciRuns: 2, planStatus: "reviewed" });
+            equal(JSON.parse(output), { codeReview: true, ciRuns: 2, planStatus: "implemented" });
         } finally {
             await world.close();
         }

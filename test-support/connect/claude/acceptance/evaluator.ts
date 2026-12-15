@@ -1,8 +1,9 @@
-import { snapshotPlanEvidence } from "../../acceptance-plan-evidence.ts";
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@runwield/resources/canonical-json";
+import { snapshotAttachedWorkflow, snapshotPlanEvidence } from "../../acceptance-plan-evidence.ts";
 import { compactResult } from "../../../../apps/cli/cmd/attached/presentation.ts";
 import type { AttachedOperationResult } from "@runwield/workflow/attached-operations";
 import { isDeepStrictEqual } from "node:util";
-import { extractYaml } from "@runwield/parsing/front-matter";
 import {
     PHASES,
     REQUIRED_HOST_RUNS,
@@ -17,52 +18,23 @@ import {
     type Snapshot,
 } from "./evidence.ts";
 
-interface JsonArtifact {
-    path: string;
-    value: JsonMap;
-}
-interface MarkdownArtifact {
-    path: string;
-    attrs: JsonMap;
-}
-interface Artifacts {
-    json: JsonArtifact[];
-    markdown: MarkdownArtifact[];
-    metrics: JsonMap[];
-}
-
-function parseArtifacts(snapshot: Snapshot | undefined, errors: string[]): Artifacts {
-    const result: Artifacts = { json: [], markdown: [], metrics: [] };
-    for (const file of snapshot?.files ?? []) {
-        try {
-            if (file.path.endsWith(".json") && file.text !== undefined) {
-                const value = jsonMap(JSON.parse(file.text));
-                if (value) result.json.push({ path: file.path, value });
-            }
-            if (file.path.includes("/workflow-metrics/") && file.path.endsWith(".jsonl") && file.text !== undefined) {
-                for (const line of file.text.split(/\r?\n/).filter(Boolean)) {
-                    const value = jsonMap(JSON.parse(line));
-                    if (!value) throw new Error("Malformed metric");
-                    result.metrics.push(value);
-                }
-            }
-            if (file.path.endsWith(".md") && file.text?.startsWith("---")) {
-                const attrs = jsonMap(extractYaml<JsonMap>(file.text).attrs);
-                if (!attrs) throw new Error("Malformed front matter");
-                result.markdown.push({ path: file.path, attrs });
-            }
-        } catch {
-            errors.push(`${file.path}: malformed artifact`);
-        }
-    }
-    return result;
-}
 function rows(value: Json | undefined): JsonMap[] {
     return Array.isArray(value) ? value.map(jsonMap).filter((row): row is JsonMap => row !== null) : [];
 }
 function populated(value: Json | undefined): boolean {
     return typeof value === "string" && value.trim().length > 0;
 }
+function sameExecution(before: Json | undefined, after: Json | undefined) {
+    return (
+        populated(field(before, "executionId")) &&
+        ["executionId", "executionMode", "executionCwd", "worktreeId", "worktreeBranch", "baselineTree"].every(
+            (key) => field(before, key) === field(after, key),
+        ) &&
+        field(before, "triageMeta", "planId") === field(after, "triageMeta", "planId") &&
+        field(before, "project", "id") === field(after, "project", "id")
+    );
+}
+
 function sameState(left: Snapshot | undefined, right: Snapshot | undefined): boolean {
     return (
         !!left &&
@@ -80,8 +52,8 @@ function sameState(left: Snapshot | undefined, right: Snapshot | undefined): boo
     );
 }
 function reaches(snapshot: Snapshot | undefined, receipt: Json | undefined): boolean {
-    const target = field(receipt, "targetBranch"),
-        published = field(receipt, "publishedCommit");
+    const target = field(receipt, "landingBranch"),
+        published = field(receipt, "commit");
     if (!snapshot?.git || typeof target !== "string" || typeof published !== "string") return false;
     const tip = snapshot.git.refs[`refs/heads/${target}`];
     const queue = tip ? [tip] : [],
@@ -99,32 +71,17 @@ function reaches(snapshot: Snapshot | undefined, receipt: Json | undefined): boo
 /** Decide from durable artifacts and observed host/HTTP traffic, never from assistant claims. */
 export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummary {
     const errors = [...evidence.errors, ...evidence.privacy.errors];
-    const artifacts = new Map(PHASES.map((phase) => [phase, parseArtifacts(evidence.snapshots[phase], errors)]));
     const snapshot = (phase: Phase) => evidence.snapshots[phase];
-    const record = (phase: Phase) =>
-        artifacts
-            .get(phase)
-            ?.json.find(
-                ({ path, value }) =>
-                    path.startsWith("runwield-home/.wld/attached/") &&
-                    path.endsWith(`/workflows/${value.workflowId}.json`) &&
-                    value.schemaVersion === 1 &&
-                    populated(value.workflowId),
-            )?.value;
-    const packages = new Map(
-        PHASES.map((phase) => [phase, snapshotPlanEvidence(snapshot(phase)?.files ?? [], record(phase))]),
+    const record = (phase: Phase) => snapshotAttachedWorkflow(snapshot(phase)?.files ?? []);
+    const plans = new Map(
+        PHASES.map((phase) => [
+            phase,
+            snapshotPlanEvidence(snapshot(phase)?.files ?? [], record(phase), snapshot(phase)?.captureRoot),
+        ]),
     );
-    const controller = (phase: Phase) => packages.get(phase)?.controller;
-    const plan = (phase: Phase) => packages.get(phase)?.metadata.definition;
-    const receiptRows = (phase: Phase) => {
-        const name = field(record(phase), "plan", "planName"),
-            attempt = field(record(phase), "execution", "worktreeId");
-        if (typeof name !== "string" || typeof attempt !== "string") return [];
-        const prefix = `${packages.get(phase)?.executionPath}/delivery-evidence/${encodeURIComponent(name)}/${encodeURIComponent(attempt)}/`;
-        return artifacts.get(phase)?.json.filter(({ path }) => path.startsWith(prefix)) ?? [];
-    };
-    const ledger = (phase: Phase) =>
-        rows(field(controller(phase), "state", "validationCheckpoint", "reviewState", "reviewLedger", "items"));
+    const state = (phase: Phase) => plans.get(phase)?.state;
+    const checkpoint = (phase: Phase) => plans.get(phase)?.validationCheckpoint;
+    const ledger = (phase: Phase) => rows(field(checkpoint(phase), "ledger", "items"));
     const http = (phase: Phase, kind: string) =>
         evidence.http.filter((row) => row.phase === phase && row.kind === kind);
     const httpBasis: Partial<Record<Phase, Phase>> = {
@@ -312,7 +269,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
     check(
         "step-05-plan",
         field(record("plan-review"), "state") === "awaiting_review" &&
-            !!plan("plan-review") &&
+            !!state("plan-review") &&
             field(record("plan-review"), "review", "status") === "pending" &&
             hasOperation("plan-review", "plan_written"),
         ...phasePointers("plan-review"),
@@ -345,36 +302,24 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
         field(record("plan-restored"), "state") === "awaiting_review" &&
             field(record("plan-approved"), "state") === "plan_ready" &&
             successfulHttp("plan-approved", "approve", "decision") &&
-            ["approved", "ready_for_work"].includes(String(field(plan("plan-approved"), "status"))),
+            ["approved", "ready_for_work"].includes(String(field(state("plan-approved"), "status"))),
         ...phasePointers("plan-restored", "plan-approved"),
         "logs/http.jsonl",
     );
     const execution = field(record("implemented"), "execution");
-    const registries =
-        artifacts
-            .get("implemented")
-            ?.json.filter(
-                ({ path, value }) =>
-                    path === `${packages.get("implemented")?.executionPath}/worktrees.json` && value.version === 2,
-            ) ?? [];
+    const implemented = plans.get("implemented");
     check(
         "step-08-isolated-execution",
         field(execution, "executionMode") === "worktree" &&
-            populated(field(execution, "executionCwd")) &&
-            registries.some(({ value }) =>
-                rows(value.entries).some(
-                    (entry) =>
-                        entry.id === field(execution, "worktreeId") &&
-                        entry.planId === field(record("implemented"), "plan", "planId") &&
-                        entry.planName === field(record("implemented"), "plan", "planName") &&
-                        entry.path === field(execution, "executionCwd") &&
-                        entry.branch === field(execution, "worktreeBranch") &&
-                        populated(entry.branch) &&
-                        populated(entry.executionBaselineTree) &&
-                        entry.executionBaselineTree === field(execution, "baselineTree") &&
-                        entry.status === "completed",
-                ),
-            ) &&
+            !!implemented?.worktreePath &&
+            field(execution, "executionCwd") === implemented.executionCwd &&
+            field(execution, "worktreeId") === field(record("implemented"), "plan", "planId") &&
+            field(execution, "worktreeBranch") === `wld/${String(field(record("implemented"), "plan", "planId"))}` &&
+            populated(field(execution, "executionId")) &&
+            field(execution, "executionId") === implemented.state?.executionId &&
+            implemented.execution?.mode === "worktree" &&
+            populated(implemented.execution.baselineTree) &&
+            implemented.execution.baselineTree === field(execution, "baselineTree") &&
             hasOperation("implemented", "start_execution"),
         ...phasePointers("implemented"),
     );
@@ -382,7 +327,9 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
         "step-09-implementation",
         field(record("implemented"), "state") === "implemented" &&
             hasOperation("implemented", "task_completed") &&
-            populated(field(controller("implemented"), "state", "implementedAt")),
+            state("implemented")?.status === "implemented" &&
+            populated(implemented?.execution?.implementationCommit) &&
+            implemented?.state?.executionId === field(record("implemented"), "execution", "executionId"),
         ...phasePointers("implemented"),
     );
     check(
@@ -435,12 +382,8 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
                     row.ciPid > 0 &&
                     String(row.ciPid) === started.at(-1),
             ) &&
-            receiptRows("ci-resumed").some(
-                ({ path, value }) =>
-                    value.kind === "ci" &&
-                    value.outcome === "Exit 0" &&
-                    !receiptRows("reinstalled").some((prior) => prior.path === path),
-            ),
+            field(checkpoint("ci-resumed"), "step") === "review" &&
+            field(checkpoint("ci-resumed"), "pending", "kind") === "reviewer",
         ...phasePointers("ci-started", "ci-killed", "ci-resumed"),
     );
     const opened = ledger("review-blocked"),
@@ -451,9 +394,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
             field(record("review-blocked"), "validation", "request", "kind") === "repair" &&
             newOperation("review-blocked", "code-review", "task_completed") &&
             isCodeReview("code-review") &&
-            receiptRows("review-blocked").some(
-                ({ value }) => value.kind === "ai" && value.outcome === "Changes requested",
-            ) &&
+            field(checkpoint("review-blocked"), "repair", "trigger") === "review" &&
             opened.every(
                 (finding) =>
                     populated(finding.id) &&
@@ -467,7 +408,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
                             fixed.resolvedInRound > finding.openedInRound,
                     ),
             ) &&
-            receiptRows("code-review").some(({ value }) => value.kind === "ai" && value.outcome === "Approved"),
+            field(checkpoint("code-review"), "pending", "interaction", "type") === "code_review",
         ...phasePointers("review-blocked", "code-review"),
     );
     const beforeChangeCi = snapshot("code-review")?.ciRuns,
@@ -483,51 +424,39 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
             !!beforeChangeCi &&
             !!afterChangeCi &&
             afterChangeCi.length === beforeChangeCi.length + 1 &&
-            receiptRows("code-change").some(
-                ({ path, value }) =>
-                    value.kind === "ci" &&
-                    value.outcome === "Exit 0" &&
-                    !receiptRows("code-review").some((prior) => prior.path === path),
-            ) &&
+            !!snapshot("code-change")?.ciFinished?.includes(afterChangeCi.at(-1)!) &&
+            populated(field(checkpoint("code-review"), "tree")) &&
+            populated(field(checkpoint("code-change"), "tree")) &&
+            field(checkpoint("code-change"), "tree") !== field(checkpoint("code-review"), "tree") &&
             successfulHttp("code-approved", "approve", "decision"),
         ...phasePointers("code-review", "code-chat", "code-change", "code-approved"),
         "logs/http.jsonl",
     );
-    const publication = packages.get("delivered")?.delivery;
-    const effectiveVerified =
-        field(plan("delivered"), "status") === "verified" ||
-        (populated(field(controller("delivered"), "state", "verifiedAt")) && !!jsonMap(publication));
+    const delivered = plans.get("delivered");
+    const publication = delivered?.publication;
     check(
         "step-13-publication",
         field(record("delivered"), "state") === "closed" &&
             field(record("delivered"), "closure", "reason") === "delivered" &&
-            effectiveVerified &&
-            populated(field(publication, "validatedCommit")) &&
+            delivered?.state?.status === "verified" &&
+            field(delivered.state, "completion", "kind") === "runwield" &&
+            field(delivered.state, "validation", "status") === "passed" &&
+            publication?.status === "published" &&
+            populated(delivered.execution?.implementationCommit) &&
             reaches(snapshot("delivered"), publication),
         ...phasePointers("delivered"),
     );
-    const workRecord = field(record("delivered"), "closure", "workRecord");
-    const workRecordPath = field(workRecord, "path"),
-        workRecordId = field(workRecord, "recordId");
+    const workRecord = delivered?.workRecord;
+    const workRecordId = field(record("delivered"), "closure", "workRecord", "id");
     check(
         "step-14-work-record",
-        field(workRecord, "status") === "generated" &&
-            populated(workRecordId) &&
-            typeof workRecordPath === "string" &&
-            !!artifacts
-                .get("delivered")
-                ?.markdown.some(
-                    ({ path, attrs }) =>
-                        path.startsWith(`${packages.get("delivered")?.projectPath}/work-records/`) &&
-                        attrs.kind === "work_record" &&
-                        attrs.recordId === workRecordId &&
-                        attrs.status === "approved" &&
-                        attrs.completionMode === "verified" &&
-                        Array.isArray(field(attrs, "provenance", "sourcePlans")) &&
-                        (field(attrs, "provenance", "sourcePlans") as Json[]).includes(
-                            field(record("delivered"), "plan", "planId") ?? null,
-                        ),
-                ),
+        populated(workRecordId) &&
+            !!workRecord &&
+            workRecord.id === workRecordId &&
+            workRecord.archived === false &&
+            workRecord.completionMode === "verified" &&
+            Array.isArray(workRecord.planIds) &&
+            workRecord.planIds.includes(field(record("delivered"), "plan", "planId") ?? null),
         ...phasePointers("delivered"),
     );
     const stoppedReview = evidence.http.some(
@@ -603,33 +532,32 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
         ...phasePointers("delivered", "inactive-after"),
         "logs/claude/inactive-after.jsonl",
     );
-    const events = artifacts.get("delivered")?.metrics ?? [];
+    const lifecyclePhases = [
+        "plan-approved",
+        "implemented",
+        "ci-resumed",
+        "review-blocked",
+        "code-review",
+        "code-change",
+        "delivered",
+    ] as const;
+    const deliveredPlan = field(record("delivered"), "plan", "planId");
     check(
         "lifecycle-events",
-        [
-            "plan_event:readiness_passed",
-            "plan_review_feedback",
-            "plan_review_approved",
-            "plan_event:execution_started",
-            "plan_event:implementation_finished",
-            "plan_event:mechanical_validation_passed",
-            "plan_event:semantic_review_feedback",
-            "plan_event:semantic_review_passed",
-            "plan_event:validation_passed",
-        ].every((operation) =>
-            events.some((row) =>
-                row.v === 2
-                    ? row.event === "workflow_transition_committed" &&
-                      row.outcome === "succeeded" &&
-                      typeof row.planId === "string" &&
-                      row.planId === field(record("delivered"), "plan", "planId") &&
-                      row.operation === operation
-                    : row.planName === field(record("delivered"), "plan", "planName") &&
-                      (row.event === "plan_transition_committed" || row.event === "semantic_transition_committed") &&
-                      field(row, "details", "operation") === operation,
-            ),
-        ),
-        ...phasePointers("delivered"),
+        populated(deliveredPlan) &&
+            lifecyclePhases.every(
+                (phase) => field(record(phase), "plan", "planId") === deliveredPlan && !!state(phase),
+            ) &&
+            ["approved", "ready_for_work"].includes(String(state("plan-approved")?.status)) &&
+            hasOperation("implemented", "start_execution") &&
+            hasOperation("implemented", "task_completed") &&
+            hasOperation("ci-resumed", "start_validation") &&
+            field(checkpoint("ci-resumed"), "pending", "kind") === "reviewer" &&
+            field(checkpoint("review-blocked"), "repair", "trigger") === "review" &&
+            newOperation("review-blocked", "code-review", "review_complete") &&
+            isCodeReview("code-review") &&
+            state("delivered")?.status === "verified",
+        ...phasePointers(...lifecyclePhases),
     );
     const branch = snapshot("initial")?.git?.branch;
     check(
@@ -700,10 +628,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
             field(action, "kind") !== "validation" ||
             field(request, "kind") !== "repair" ||
             field(request, "identity", "attemptId") !== attempt ||
-            !isDeepStrictEqual(
-                field(row, "result", "workflow", "execution"),
-                field(record("code-chat"), "execution"),
-            ) ||
+            !sameExecution(field(record("code-chat"), "execution"), field(row, "result", "workflow", "execution")) ||
             field(row, "result", "workflow", "workflowId") !== workflowId ||
             field(row, "result", "workflow", "state") !== "validating"
         )
@@ -829,8 +754,11 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
         const workflow = field(result, "workflow");
         const action = field(workflow, "nextAction");
         const revision = field(before, "revision");
-        const priorCheckpoint = field(controller("code-change"), "state", "validationCheckpoint");
-        const checkpoint = field(controller("code-approved"), "state", "validationCheckpoint");
+        const priorCheckpoint = checkpoint("code-change");
+        const approvedCheckpoint = checkpoint("code-approved");
+        const answerDigest = createHash("sha256")
+            .update(canonicalJson(JSON.stringify({ kind: "decision", identity, answer: { outcome: "approved" } })))
+            .digest("hex");
         if (
             firstPhase.get(id) !== "code-approved" ||
             !populated(id) ||
@@ -841,13 +769,14 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
             !populated(generation) ||
             !populated(decisionKey) ||
             field(identity, "kind") !== "decision" ||
-            !isDeepStrictEqual(field(priorCheckpoint, "pendingHostDecision"), field(before, "validation", "request")) ||
+            field(priorCheckpoint, "pending", "kind") !== "decision" ||
+            field(priorCheckpoint, "pending", "interaction", "type") !== "code_review" ||
+            !isDeepStrictEqual(field(priorCheckpoint, "pending", "identity"), identity) ||
             field(priorCheckpoint, "attemptId") !== attemptId ||
-            field(priorCheckpoint, "generation") !== generation ||
-            field(checkpoint, "attemptId") !== attemptId ||
-            field(checkpoint, "generation") !== generation ||
-            field(checkpoint, "hostDecisionChoices", String(decisionKey).replace(/:\d+$/, ""), "outcome") !==
-                "approved" ||
+            !populated(field(priorCheckpoint, "generation")) ||
+            field(approvedCheckpoint, "attemptId") !== attemptId ||
+            field(approvedCheckpoint, "generation") !== field(priorCheckpoint, "generation") ||
+            field(approvedCheckpoint, "response", "digest") !== answerDigest ||
             field(result, "ok") !== true ||
             field(result, "operation") !== "validation_decision" ||
             !isDeepStrictEqual(row.evidence, before?.evidence) ||
@@ -858,8 +787,8 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
             typeof revision !== "number" ||
             field(workflow, "revision") !== revision + 2 ||
             field(after, "revision") !== revision + 2 ||
-            !isDeepStrictEqual(field(workflow, "execution"), before?.execution) ||
-            !isDeepStrictEqual(after?.execution, before?.execution) ||
+            !sameExecution(before?.execution, field(workflow, "execution")) ||
+            !sameExecution(before?.execution, after?.execution) ||
             field(action, "kind") !== "recorder" ||
             field(action, "request", "kind") !== "recorder" ||
             field(action, "request", "identity", "attemptId") !== attemptId ||

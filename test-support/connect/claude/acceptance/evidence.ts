@@ -55,6 +55,7 @@ export interface GitState {
     parents: Record<string, string[]>;
 }
 export interface Snapshot {
+    captureRoot?: string;
     hostRun: string | null;
     files: CapturedFile[];
     git: GitState | null;
