@@ -32,6 +32,6 @@ Use a maintainer URL to open a Shared Space in this Project for the first time.`
     if (remoteStatus === "closed") console.log("[RunWield] The Shared Space is closed to new revisions.");
     console.log(formatPullComments(comments));
     if (action !== "unchanged" || comments.length > 0) {
-        console.log(`[RunWield] Review the Plan and feedback with ${CLI_BIN} plans read ${pulled.planId}.`);
+        console.log(`[RunWield] Read the local Plan with ${CLI_BIN} plans read ${pulled.planId} before making further changes.`);
     }
 }

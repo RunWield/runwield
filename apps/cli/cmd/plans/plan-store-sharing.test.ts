@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setCustomSetting, PLAN_SERVER_URL_SETTING_KEY } from "@runwield/pi-ai/settings";
 import { openPlanStore } from "@runwield/plan-store";
 import { parseCollaborationUrl } from "@runwield/plan-server";
 import { projects } from "@runwield/projects";
@@ -31,7 +32,8 @@ test("Plans CLI shares, pushes, pulls and unshares through the public Plan Store
             const plan = await plans.import({ name: "review-plan", body: "# First revision" });
             console.log = (...args) => logs.push(args.join(" "));
             const serverUrl = `http://127.0.0.1:${server.addr.port}`;
-            await runPlansCommand(["share", plan.id, "--plan-server", serverUrl]);
+            await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, serverUrl, "project", source);
+            await runPlansCommand(["share", plan.id]);
             const url = logs.find((line) => line.startsWith(serverUrl) && line.endsWith("role=maintainer"));
             assert.ok(url);
             const link = parseCollaborationUrl(url);

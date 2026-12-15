@@ -43,10 +43,8 @@ export async function runPlansShareCommand(argv: string[]): Promise<void> {
     }
     const project = await openLocalProject();
     const shared = await openPlanSharing(project).share(args.target, args.planServer, async () => {
-        const { getCustomSetting, PLAN_SERVER_URL_SETTING_KEY } = await import("@runwield/pi-ai/settings");
-        const configured =
-            getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "project", project.root) ??
-            getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "global", project.root);
+        const { getMergedCustomSetting, PLAN_SERVER_URL_SETTING_KEY } = await import("@runwield/pi-ai/settings");
+        const configured = getMergedCustomSetting(PLAN_SERVER_URL_SETTING_KEY, project.root);
         return typeof configured === "string" && configured.trim() ? configured : undefined;
     });
     if (shared.existing) {
