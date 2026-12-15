@@ -1,7 +1,7 @@
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline";
 import { openPlanStore } from "@runwield/plan-store";
-import { projects } from "@runwield/projects";
+import { projects, ProjectChoiceRequiredError } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
 import { DirectoryStartupCanceled } from "../../../tui/directory-warning.ts";
 import { admitProjectWithIdentityChoice } from "../../../tui/project-identity-entry.ts";
@@ -17,6 +17,17 @@ export async function openLocalProject(projectId?: string) {
 
 export async function openLocalPlanStore(projectId?: string) {
     return openPlanStore(await openLocalProject(projectId));
+}
+
+export async function inspectLocalPlanStore(projectId?: string) {
+    if (projectId !== undefined) return openLocalPlanStore(projectId);
+    try {
+        const project = projects.inspect(getCwd());
+        return project && openPlanStore(project);
+    } catch (error) {
+        if (!(error instanceof ProjectChoiceRequiredError)) throw error;
+        return openLocalPlanStore();
+    }
 }
 
 export function parseStoreArgs(argv: string[], options: CliArgumentOptions = {}) {

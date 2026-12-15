@@ -1,7 +1,7 @@
 import { stdin } from "node:process";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
-import { openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
+import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
 
 interface PlanRetentionSettings {
     archiveRetentionDays?: number;
@@ -26,7 +26,12 @@ export async function runPlansPruneCommand(argv: string[]): Promise<void> {
     }
     const days =
         parsed["retention-days"] === undefined ? await configuredRetention() : Number(parsed["retention-days"]);
-    const { plans } = await openLocalPlanStore();
+    const store = parsed["dry-run"] ? await inspectLocalPlanStore() : await openLocalPlanStore();
+    if (!store) {
+        console.log(`[RunWield] Archived Plan retention: ${days} day(s). Due: 0.`);
+        return;
+    }
+    const { plans } = store;
     const expected = await plans.previewPrune(days);
     console.log(`[RunWield] Archived Plan retention: ${days} day(s). Due: ${expected.length}.`);
     for (const { id, name } of expected) console.log(`  ${name} (${id})`);

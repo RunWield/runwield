@@ -241,6 +241,20 @@ for (const backend of ["filesystem", "memory"]) {
         expect(await plans.prune(0)).toHaveLength(3);
         expect(await plans.list(true)).toEqual([]);
     });
+    test(backend + " guards bulk archive status and retains a conflicting archived name", async () => {
+        const { plans } = await open();
+        const plan = await plans.write({ name: "tasks", body: "first" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        await expect(plans.archive(plan.id, "draft")).rejects.toThrow("status changed");
+        expect((await plans.get(plan.id)).archived).toBe(false);
+        await plans.archive(plan.id, "approved");
+        const other = await plans.write({ name: plan.name, body: "other" });
+        await expect(plans.restore(plan.id)).rejects.toThrow("already uses");
+        expect((await plans.get(plan.id)).archived).toBe(true);
+        expect((await plans.get(other.id)).body).toBe("other");
+        await plans.rename(other.id, "different");
+        expect((await plans.restore(plan.id)).name).toBe(plan.name);
+    });
     test(backend + " pruning leaves active Plans and their prerequisites intact", async () => {
         const { plans } = await open();
         const a = await plans.write({ name: "A", body: "text" });

@@ -1,6 +1,16 @@
 import { planWorkspace, type Project } from "@runwield/projects";
 import type { Entry, Plan, PlanWriter, StorageAdapter } from "./adapter.ts";
 
+export interface PruneCandidate {
+    id: string;
+    name: string;
+    family: Plan[];
+}
+
+function familyContents(plans: Plan[]) {
+    return JSON.stringify(plans.toSorted((a, b) => a.id.localeCompare(b.id)));
+}
+
 export interface DeletePreview {
     removed: Plan[];
     detached: Plan[];
@@ -37,7 +47,7 @@ export function management(
         return next(0);
     }
 
-    function move(ref: string, name?: string, archived?: boolean) {
+    function move(ref: string, name?: string, archived?: boolean, expectedStatus?: Plan["state"]["status"]) {
         return storage.runExclusive("catalog", async () => {
             const entry = await find(ref);
             if (archived !== undefined && entry.parentId) throw new Error("Archive or restore the parent Plan.");
@@ -48,14 +58,21 @@ export function management(
                 async () => {
                     for (const member of family) await assertWriter(member.id);
                     const plan = await read(entry);
+                    if (expectedStatus && (plan.archived || plan.state.status !== expectedStatus))
+                        throw new Error("The Plan status changed. Refresh before archiving.");
                     if (plan.archived === archived) return plan;
                     const destination = archived ?? plan.archived;
                     const siblings = (await storage.list("plan", destination)).filter(
                         (e) => e.id !== plan.id && e.parentId === entry.parentId,
                     );
+                    const destinationName = availableName(name ?? plan.name, siblings);
+                    if (archived === false && destinationName !== plan.name)
+                        throw new Error(
+                            `An active Plan already uses the name "${plan.name}". Rename one before restoring.`,
+                        );
                     const next = {
                         ...plan,
-                        name: availableName(name ?? plan.name, siblings),
+                        name: destinationName,
                         archived: destination,
                         archivedAt: destination ? (plan.archivedAt ?? new Date().toISOString()) : undefined,
                     };
@@ -98,10 +115,12 @@ export function management(
         return { selected, removed, detached, unpublished, dependents: plans.filter((p) => dependents.has(p.id)) };
     }
 
-    async function removeLocked(ref: string, options: DeleteOptions) {
+    async function removeLocked(ref: string, options: DeleteOptions, family?: Plan[]) {
         const preview = await impact(ref, Boolean(options.cascade));
         return exclusive([...preview.selected, ...preview.detached.map((p) => p.id)], async () => {
             const result = await impact(ref, Boolean(options.cascade));
+            if (family && familyContents(family) !== familyContents(result.removed))
+                throw new Error("Archive changed. Review pruning again.");
             if (scope(result) !== scope(options.expected ?? preview)) {
                 throw new Error("Plans changed. Review the deletion again.");
             }
@@ -134,35 +153,35 @@ export function management(
     async function previewPrune(retentionDays: number) {
         if (!Number.isFinite(retentionDays) || retentionDays < 0) throw new Error("Invalid retention period");
         const cutoff = Date.now() - retentionDays * 86400000;
-        const eligible: Plan[] = [];
+        const eligible: PruneCandidate[] = [];
         for (const entry of await storage.list("plan", true)) {
             if (entry.parentId) continue;
             const plan = await read(entry);
             if (plan.archivedAt && Date.parse(plan.archivedAt) <= cutoff) {
                 const preview = await impact(plan.id, false);
                 if (!preview.unpublished.length && !preview.detached.some((dependent) => !dependent.archived))
-                    eligible.push(plan);
+                    eligible.push({ id: plan.id, name: plan.name, family: preview.removed });
             }
         }
         return eligible;
     }
 
-    async function prune(retentionDays: number, options?: { expected: Plan[] }) {
+    async function prune(retentionDays: number, options?: { expected: PruneCandidate[] }) {
         return storage.runExclusive("catalog", async () => {
             const eligible = await previewPrune(retentionDays);
-            const ids = (plans: Plan[]) => JSON.stringify(plans.map((p) => [p.id, p.archivedAt]).sort());
+            const ids = (plans: PruneCandidate[]) => familyContents(plans.flatMap((p) => p.family));
             if (options && ids(options.expected) !== ids(eligible))
                 throw new Error("Archive changed. Review pruning again.");
             const removed: string[] = [];
             for (const plan of eligible) {
-                removed.push(...(await removeLocked(plan.id, { cascade: false })));
+                removed.push(...(await removeLocked(plan.id, { cascade: false }, plan.family)));
             }
             return removed;
         });
     }
     return {
         rename: (ref: string, name: string) => move(ref, name),
-        archive: (ref: string) => move(ref, undefined, true),
+        archive: (ref: string, expectedStatus?: Plan["state"]["status"]) => move(ref, undefined, true, expectedStatus),
         restore: (ref: string) => move(ref, undefined, false),
         previewDelete: (ref: string, cascade = true) => impact(ref, cascade),
         delete: remove,

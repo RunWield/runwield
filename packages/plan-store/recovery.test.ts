@@ -65,3 +65,14 @@ test("a new client can read saved execution progress and distinguish a formattin
     expect(review.changed).toBe(true);
     await plans.unlock(writer);
 });
+
+test("a child edited after the prune preview survives confirmation", async () => {
+    const { project, plans } = await fixture();
+    const parent = await plans.write({ name: "family", type: "sequence", body: "parent" });
+    const child = await plans.write({ name: "step", parentId: parent.id, body: "step" });
+    await plans.archive(parent.id);
+    const expected = await plans.previewPrune(0);
+    await writeFile(join(project.path, "archive", "plans", parent.name, "children", child.name, "body.md"), "new work");
+    await expect(plans.prune(0, { expected })).rejects.toThrow("Archive changed");
+    expect((await plans.get(child.id)).body).toBe("new work");
+});

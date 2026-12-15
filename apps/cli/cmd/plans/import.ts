@@ -1,8 +1,10 @@
-import { readFile, readdir, stat } from "node:fs/promises";
-import { basename, extname, join, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { openPlanStore } from "@runwield/plan-store";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
-import { openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
+import { openLocalProject, parseStoreArgs } from "./local-store.ts";
 
 interface ImportSource {
     path: string;
@@ -25,6 +27,14 @@ async function findMarkdown(path: string, archived: boolean, includeArchived: bo
     return sources;
 }
 
+function sourceKey(projectRoot: string, path: string) {
+    const source = relative(projectRoot, path);
+    if (isAbsolute(source) || source === ".." || source.startsWith(`..${sep}`)) {
+        return `external:${createHash("sha256").update(path).digest("hex")}`;
+    }
+    return `project:${source.split(sep).join("/")}`;
+}
+
 export async function runPlansImportCommand(argv: string[]): Promise<void> {
     const parsed = parseStoreArgs(argv, { boolean: ["include-archived"] });
     if (parsed.help) {
@@ -32,7 +42,7 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
         return;
     }
     if (parsed._.length !== 1) throw new Error("Usage: wld plans import <file-or-folder> [--include-archived]");
-    const path = resolve(getCwd(), String(parsed._[0]));
+    const path = await realpath(resolve(getCwd(), String(parsed._[0])));
     const archived = path
         .split(sep)
         .slice(0, -1)
@@ -45,13 +55,19 @@ export async function runPlansImportCommand(argv: string[]): Promise<void> {
           ? [{ path, archived }]
           : [];
     if (!sources.length) throw new Error(`No Markdown Plans found in ${path}.`);
-    const { plans } = await openLocalPlanStore();
+    const project = await openLocalProject();
+    const { plans } = openPlanStore(project);
+    const [active, archive] = await Promise.all([plans.list(), plans.list(true)]);
+    const existing = new Set([...active, ...archive].map(({ id }) => id));
     for (const source of sources) {
         const plan = await plans.import({
             name: basename(source.path, extname(source.path)),
             body: await readFile(source.path, "utf8"),
+            sourceKey: sourceKey(project.root, source.path),
+            archived: source.archived,
         });
-        if (source.archived) await plans.archive(plan.id);
-        console.log(`[RunWield] Imported Plan ${plan.name} (${plan.id}).`);
+        const action = existing.has(plan.id) ? "Already imported" : "Imported";
+        console.log(`[RunWield] ${action} Plan ${plan.name} (${plan.id}).`);
+        existing.add(plan.id);
     }
 }

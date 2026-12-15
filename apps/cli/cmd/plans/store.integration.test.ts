@@ -25,7 +25,11 @@ function spawnCli(cwd: string, args: string[]) {
 
 async function run(cwd: string, args: string[], expectedCode = 0) {
     const child = spawnCli(cwd, args);
-    const [code, stdout, stderr] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
+    const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+    ]);
     assert.equal(code, expectedCode, stderr);
     return { stdout, stderr };
 }
@@ -255,7 +259,7 @@ test("wld serves the saved Plan in the read-only browser view", { timeout: 5000 
     const { plans } = openPlanStore(await projects.open(root));
     const plan = await plans.write({ name: "browser", body: "# Saved browser Markdown" });
     const child = spawnCli(root, ["plans", "read", plan.id, "--no-open"]);
-    const stderr = child.stderr.text();
+    const stderr = new Response(child.stderr).text();
     const reader = child.stdout.getReader();
     const decoder = new TextDecoder();
     let output = "";
@@ -355,4 +359,21 @@ test("a positive archive retention period removes only the older family", async 
         (await plans.list(true)).map((entry) => entry.id),
         [recent.id],
     );
+});
+
+test("browsing a fresh Project creates neither a checkout marker nor a saved Project", async () => {
+    const root = await checkout();
+    const before = projects.list();
+    for (const args of [
+        ["plans"],
+        ["plans", "prune", "--dry-run"],
+        ["plans", "archive", "--all", "--status", "draft"],
+        ["wr"],
+        ["wr", "search", "missing"],
+    ])
+        await run(root, args);
+    await run(root, ["plans", "read", "missing", "--stdout"], 1);
+    await run(root, ["wr", "read", "missing", "--stdout"], 1);
+    await assert.rejects(readFile(join(root, ".wld", "project.json")), { code: "ENOENT" });
+    assert.deepEqual(projects.list(), before);
 });

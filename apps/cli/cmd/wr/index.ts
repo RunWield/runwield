@@ -3,7 +3,7 @@ import { basename, extname, resolve } from "node:path";
 import type { Entry } from "@runwield/plan-store";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
-import { openLocalPlanStore, parseStoreArgs } from "../plans/local-store.ts";
+import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "../plans/local-store.ts";
 import { readSavedMarkdown } from "../plans/read.ts";
 import type { WorkRecordCommandOptions } from "./maintenance.ts";
 
@@ -40,7 +40,9 @@ export async function runWorkRecordsCommand(
                     "Usage: wld wr read <record-id-or-name> [--project <project-id>] [--stdout | --no-open]",
                 );
             }
-            const { workRecords } = await openLocalPlanStore(parsed.project);
+            const store = await inspectLocalPlanStore(parsed.project);
+            if (!store) throw new Error("No Work Records found.");
+            const { workRecords } = store;
             const record = await workRecords.get(String(parsed._[0]));
             return readSavedMarkdown(record, Boolean(parsed.stdout), Boolean(parsed["no-open"]));
         }
@@ -60,7 +62,9 @@ export async function runWorkRecordsCommand(
             const query = parsed._.map(String).join(" ").trim();
             if (subcommand === "list" && parsed._.length) throw new Error("Usage: wld wr list [--all]");
             if (subcommand === "search" && !query) throw new Error("Usage: wld wr search <query> [--all]");
-            const { workRecords } = await openLocalPlanStore();
+            const store = await inspectLocalPlanStore();
+            if (!store) return printRecords([]);
+            const { workRecords } = store;
             printRecords(subcommand === "search" ? await workRecords.search(query) : await workRecords.list());
             return;
         }

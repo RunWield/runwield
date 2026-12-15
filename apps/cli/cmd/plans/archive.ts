@@ -1,10 +1,10 @@
 import type { Entry } from "@runwield/plan-store";
 import { printCommandHelp } from "../help/index.ts";
-import { openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
+import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
 
 export async function printPlans(archived: boolean): Promise<void> {
-    const { plans } = await openLocalPlanStore();
-    const entries = await plans.list(archived);
+    const store = await inspectLocalPlanStore();
+    const entries = store ? await store.plans.list(archived) : [];
     if (!entries.length) {
         console.log(
             archived
@@ -42,14 +42,20 @@ export async function runPlansArchiveCommand(argv: string[]): Promise<void> {
     const target = parsed._[0];
     if (parsed.all) {
         if (target !== undefined || !parsed.status) throw new Error("Usage: wld plans archive --all --status <status>");
-        const { plans } = await openLocalPlanStore();
+        const store = await inspectLocalPlanStore();
+        if (!store) {
+            console.log("[RunWield] No saved plans found.");
+            return;
+        }
+        const { plans } = store;
         const entries = (await plans.list()).filter(({ parentId }) => !parentId);
         let archived = 0;
         let failed = 0;
         for (const entry of entries) {
-            if ((await plans.get(entry.id)).state.status !== parsed.status) continue;
             try {
-                const plan = await plans.archive(entry.id);
+                const status = (await plans.get(entry.id)).state.status;
+                if (status !== parsed.status) continue;
+                const plan = await plans.archive(entry.id, status);
                 console.log(`[RunWield] Archived ${plan.name} (${plan.id}).`);
                 archived++;
             } catch (error) {
