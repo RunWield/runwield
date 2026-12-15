@@ -10,6 +10,7 @@ export { effectiveDeliveryBranch } from "./publication-receipt.ts";
 export interface PublicationOptions {
     signal?: AbortSignal;
     expectedTree?: string;
+    expectedHead?: string;
     remote?: { name: string; ref: string };
 }
 
@@ -50,7 +51,7 @@ export async function publishValidatedPlan(
     writer: PlanWriter,
     executionId: string,
     expectedApprovalHash: string,
-    { signal, expectedTree, remote }: PublicationOptions = {},
+    { signal, expectedTree, expectedHead, remote }: PublicationOptions = {},
 ): Promise<Plan> {
     const { plans, plan } = await checkedPlan(project, writer, executionId, expectedApprovalHash);
     if (plan.state.publication.status === "published" || plan.state.publication.status === "in_place") return plan;
@@ -67,6 +68,8 @@ export async function publishValidatedPlan(
         if (location.executionMode === "non_git_in_place")
             return await plans.advance(writer, { type: "publication", outcome: { status: "in_place" } }, revision);
         if (!expectedTree) throw new Error("The reviewed Git tree is required before publication.");
+        if (expectedHead && (await executionGit(location.executionCwd, "rev-parse", "HEAD^{commit}")) !== expectedHead)
+            throw new Error("The execution branch changed after review. Validate the updated work before publishing.");
         const sourceCommit = await sealSource(location.executionCwd, plan.name, expectedTree);
         const { deliveryBranch, targetBranch } = plan.initialSettings;
         const landingBranch =

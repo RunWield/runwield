@@ -5,6 +5,9 @@ import { planActionEvidenceMismatch } from "@runwield/workflow/plan-actions";
 import { runSlicerAgent } from "@runwield/session-runtime/slicer";
 import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwield/workflow";
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
+import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
+import { readPersistedPendingSegmentContinuationEntry } from "./workflow-context-session.ts";
 import { compareWorkflowAttempts } from "@runwield/workflow/events";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
@@ -54,11 +57,7 @@ import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } 
 
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
-import {
-    isPlanExecutionWorkflow,
-    rearmQuickFixExecution,
-    validationCheckpointCanResume,
-} from "@runwield/workflow/state";
+import { isPlanExecutionWorkflow, rearmQuickFixExecution } from "@runwield/workflow/state";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TriageOutcome } from "@runwield/tools";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
@@ -92,7 +91,12 @@ export interface AgentHandlerOptions {
  * @returns {boolean}
  */
 function canCompleteActiveExecutionWorkflow(agentName: string, workflow: ActiveExecutionWorkflow): boolean {
-    return agentName === executionRoles.activeRuntimeAgent(workflow);
+    return (
+        agentName === executionRoles.activeRuntimeAgent(workflow) ||
+        (agentName === agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER &&
+            workflow.validationContinuation === true &&
+            Boolean(workflow.validationRepairGeneration))
+    );
 }
 
 /**
@@ -275,23 +279,26 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const workflow = hostedSession.getActiveExecutionWorkflow();
             if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
                 const plan = await readPlan(projectRoot, workflow.triageMeta.planId ?? workflow.planName);
-                const checkpoint = workflow.triageMeta.validationCheckpoint;
+                const checkpoint = readValidationCheckpoint(plan);
                 const resumeReviewer =
                     pausedReviewer &&
-                    checkpoint?.nextPhase === "semantic" &&
+                    checkpoint?.step === "review" &&
                     checkpoint.generation === workflow.validationGeneration;
+                const pendingRepair = checkpoint?.repair;
+                const marker =
+                    pendingRepair?.trigger === "review"
+                        ? readPersistedPendingSegmentContinuationEntry(hostedSession.getRootSessionManager())
+                        : null;
+                const continuation = marker && workflowSegmentHandoffs.readRecorded(marker.payload);
+                const repairAlreadyDispatched =
+                    marker &&
+                    continuation?.kind === "semantic_repair" &&
+                    continuation.repair.repairGeneration === pendingRepair?.generation &&
+                    workflowSegmentHandoffs.wasDispatched(marker);
                 if (
-                    (resumeCommand || resumeReviewer) &&
-                    plan &&
                     checkpoint &&
-                    checkpoint.state === "paused" &&
-                    (!checkpoint.repairGeneration || checkpoint.repairCompletedOperationId) &&
-                    validationCheckpointCanResume(
-                        checkpoint,
-                        workflow.worktreeId || "in-place",
-                        plan.state.status,
-                        workflow.triageMeta.validationPhase,
-                    )
+                    checkpoint.attemptId === workflow.executionId &&
+                    (resumeReviewer || (resumeCommand && (checkpoint.step !== "repair" || !repairAlreadyDispatched)))
                 ) {
                     const validationResult = await runWorkflowValidationToStableBoundary({
                         hostedSession,

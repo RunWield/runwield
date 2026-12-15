@@ -68,7 +68,7 @@ test("paused validation keeps its writer and the Session cannot silently replace
     const paused = await validate(plan);
     assert.equal(paused.kind, "paused");
     const resumed = session.getActiveExecutionWorkflow()?.writer;
-    assert.ok(resumed, paused.reason);
+    assert.ok(resumed, paused.reason ?? "Expected a resumed writer.");
     await plans.checkWriter(resumed);
     await assert.rejects(plans.lock(plan.id, "second client"), PlanInUse);
     const second = await plans.write({ name: "second", body: "Other work" });

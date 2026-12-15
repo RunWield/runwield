@@ -48,6 +48,7 @@ export type WorkRecordResult = { planName: string; message: string } & (
 );
 
 export interface WorkRecordRecording {
+    delivery(plan: Plan): Promise<WorkRecordResult>;
     automatic(planRef: string): Promise<WorkRecordResult>;
     retry(planRef: string): Promise<WorkRecordResult>;
     previewBackfill(): Promise<Plan[]>;
@@ -57,6 +58,14 @@ export interface WorkRecordRecording {
 export function formatWorkRecordRetryCommand(planName: string): string {
     const argument = /^[a-zA-Z0-9_./+-]+$/.test(planName) ? planName : `'${planName.replaceAll("'", "'\\''")}'`;
     return `wld wr retry ${planName.startsWith("-") ? "-- " : ""}${argument}`;
+}
+
+export function isInPlaceDelivery(plan: Plan) {
+    return (
+        plan.state.execution?.mode === "non_git_in_place" &&
+        plan.state.status === "reviewed" &&
+        plan.state.validation.status === "passed"
+    );
 }
 
 function completionMode(plan: Plan): WorkRecord["completionMode"] {
@@ -69,6 +78,7 @@ function formatCompletion(plan: Plan): string {
     if (completion?.kind === "runwield") {
         return `RunWield verified on ${completion.at}.`;
     }
+    if (isInPlaceDelivery(plan)) return "Validation passed in place.";
     return plan.state.status === "user_verified" ? "User verified." : "RunWield verified.";
 }
 
@@ -140,11 +150,18 @@ export function openWorkRecordRecording(
         message: `Work Record skipped for ${planName}: ${reason}.`,
     });
 
-    async function record(planRef: string, reviewed?: Plan, automatic = false): Promise<WorkRecordResult> {
+    async function record(
+        planRef: string,
+        reviewed?: Plan,
+        action: "automatic" | "delivery" | "retry" = "retry",
+    ): Promise<WorkRecordResult> {
         let planName = reviewed?.name ?? planRef;
         try {
             signal?.throwIfAborted();
-            if (automatic && !workflowExecutionPreferences.read(checkout).publication.autoGenerateRecords) {
+            if (
+                action === "automatic" &&
+                !workflowExecutionPreferences.read(checkout).publication.autoGenerateRecords
+            ) {
                 return {
                     status: "disabled",
                     planName,
@@ -157,7 +174,8 @@ export function openWorkRecordRecording(
             const plan = await plans.get(planRef);
             planName = plan.name;
             const mode = completionMode(plan);
-            if (!mode) return skip(planName, "the Plan has not been verified");
+            if (!mode && !(action === "delivery" && isInPlaceDelivery(plan)))
+                return skip(planName, "the Plan has not been verified");
             if (reviewed && !matchesSource(reviewed, plan)) return skip(planName, "the Plan changed after the preview");
             const existing = (await workRecords.list(true)).find((entry) => entry.planIds.includes(plan.id));
             if (existing) return recorded(plan, existing, "linked");
@@ -221,7 +239,8 @@ export function openWorkRecordRecording(
     }
 
     return {
-        automatic: (planRef) => record(planRef, undefined, true),
+        automatic: (planRef) => record(planRef, undefined, "automatic"),
+        delivery: (plan) => record(plan.id, plan, "delivery"),
         retry: (planRef) => record(planRef),
         async previewBackfill() {
             const opened = store();

@@ -32,7 +32,7 @@ export function recorderPrompt(plan: Plan): string {
     const delivery =
         landing.status === "published"
             ? `Published commit ${landing.commit} on ${landing.landingBranch}.`
-            : "Verified in place.";
+            : "Validation passed in place. Recording must finish before verification.";
     return [
         "Create a Work Record for the delivered Plan. Submit the work_record_completed sections.",
         "Read the execution report for the accepted implementation and validation evidence before writing.",
@@ -57,7 +57,8 @@ export async function writeDeliveryRecord(
             return { kind: "submitted", sections: accepted };
         },
     });
-    const result = await recording.automatic(plan.id);
+    const result = await recording.delivery(plan);
     if (result.status === "failed") throw new Error(result.error);
+    if (result.status === "skipped" || result.status === "disabled") throw new Error(result.message);
     if (result.status === "generated" || result.status === "linked") return store.workRecords.get(result.recordId);
 }

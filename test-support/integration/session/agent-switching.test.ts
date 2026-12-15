@@ -14,6 +14,8 @@ import {
     normalizeContext,
 } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { runActiveAgentTurn, switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { HostedSession, type AgentHandler } from "@runwield/session-runtime/host";
 import { workflowPrompts } from "@runwield/workflow/prompts";
@@ -672,13 +674,19 @@ test("provider switch continues a failed request without changing execution owne
 test("switchActiveAgent releases planned workflow only when user authorized", async () => {
     await withRuntimeCommandFixture("agent-switch-release-planned-", async ({ projectRoot }) => {
         const { hostedSession, sessionManager } = makeSession(projectRoot);
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "planned-release", body: "Implement the Plan." });
+        const writer = await plans.lock(plan.id, "first Session");
         const events: SessionRuntimeEvent[] = [];
         hostedSession.setEventSink((event: SessionRuntimeEvent) => events.push(event));
         await switchActiveAgent(hostedSession, { agentName: "engineer", sessionManager });
         hostedSession.setWorkflowPlanName("planned-release");
         hostedSession.setActiveExecutionWorkflow({
-            planName: "planned-release",
-            triageMeta: { classification: "PLANNED_CHANGE" },
+            project,
+            writer,
+            planName: plan.name,
+            triageMeta: { classification: "PLANNED_CHANGE", planId: plan.id },
             executionAgent: "engineer",
             executionStarted: true,
             executionAttemptStartedAtMs: 1,
@@ -686,9 +694,12 @@ test("switchActiveAgent releases planned workflow only when user authorized", as
 
         await switchActiveAgent(hostedSession, { agentName: "planner", sessionManager });
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.planName, "planned-release");
+        await plans.checkWriter(writer);
 
         await switchActiveAgent(hostedSession, { agentName: "planner", sessionManager, releaseActiveWorkflow: true });
         assertEquals(hostedSession.getActiveExecutionWorkflow(), null);
+        const next = await plans.lock(plan.id, "another Session");
+        await plans.unlock(next);
         assertEquals(hostedSession.getWorkflowContext()?.planName, "planned-release");
         assertEquals(
             events.some(
@@ -698,7 +709,7 @@ test("switchActiveAgent releases planned workflow only when user authorized", as
             ),
             true,
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 

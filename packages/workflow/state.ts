@@ -55,6 +55,7 @@ export interface TriageMeta {
 
 /** Execution facts and review state used while validating a Plan. */
 export interface ValidationWorkflowState {
+    executionId?: string;
     planName: string;
     triageMeta: TriageMeta;
     executionAgent: "engineer" | "frontend-engineer";
@@ -83,7 +84,6 @@ export interface ValidationWorkflowState {
 export interface ActiveExecutionWorkflow extends ValidationWorkflowState {
     project?: Project;
     writer?: PlanWriter;
-    executionId?: string;
     packageAttemptId?: string;
     inPlaceAttemptId?: string;
     executionAttemptStartedAtMs?: number;

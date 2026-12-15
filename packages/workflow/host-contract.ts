@@ -254,7 +254,7 @@ export type SemanticRepairHandoff = {
     semanticRound: number;
     repairGeneration: string;
     reviewLedger: ReviewLedger;
-    repairBaselineTree: string;
+    repairBaselineTree?: string;
     lastRepairReport?: string;
     diffText: string;
     findingsSection: string;
@@ -268,10 +268,16 @@ export type SemanticRepairHandoff = {
  * `task_completed`, so `blockerText` carries that closing text. Without it the
  * pause would tell the user only that the turn ended, not what stopped it.
  */
+interface RepairCompletionClaim {
+    settle(): void;
+    release(): void;
+}
+
 export type AgentTurnOutcome = {
     completed: boolean;
     report: string;
     blockerText?: string;
+    completionClaim?: RepairCompletionClaim;
 };
 
 /** What the engine asks for when it dispatches an independent completion-gated repair turn. */
@@ -280,7 +286,15 @@ export type IndependentRepairTurnRequest = {
     agentName: string;
     userRequest: string;
     cwd: string;
+    repairGeneration?: string;
 };
+
+/** Run or recover an accepted repair turn in the current Session segment. */
+export interface SemanticRepairTurnRequest {
+    userRequest: string;
+    cwd: string;
+    repairGeneration: string;
+}
 
 /** Which reviewer prompt runs: a Plan's discovery or verification round, or the Epic integration gate. */
 export type ReviewerRoundMode = "discovery" | "verify" | "integration" | "integration_verify";
@@ -408,6 +422,8 @@ export interface ValidationInteractionRequestMetadata {
     presentation?: "code_review_offer";
     planName?: string;
     planContent?: string;
+    planTitle?: string;
+    executionCwd?: string;
     diffText?: string;
     targetBranch?: string;
     targetBaseRef?: string;
@@ -553,6 +569,10 @@ export type ValidationSessionPort<
     unregisterActiveInteraction(id: string): void;
     /** Completion-gated validation repair in a fresh Agent session. */
     runIndependentRepairTurn(request: IndependentRepairTurnRequest): Promise<AgentTurnOutcome>;
+    /** Stable identity for a Session that can roll to a persisted repair segment. */
+    readonly segmentSessionId?: string;
+    /** Return null until the Session has opened the matching semantic repair segment. */
+    runSemanticRepairTurn?(request: SemanticRepairTurnRequest): Promise<AgentTurnOutcome | null>;
     /** Continue the most recent focused repair session with its existing context. */
     continueLastRepairTurn(userRequest: string): Promise<AgentTurnOutcome | null>;
     /** Isolated Agent sessions: Semantic Reviewer and Reviewer-Feedback Engineer. */

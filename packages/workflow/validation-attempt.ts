@@ -23,12 +23,27 @@ export interface ValidationPlanReference {
 
 export type ValidationStep = "ci" | "review" | "offer" | "human" | "repair" | "publish" | "record";
 
+export type ValidationRepairTrigger = "ci" | "review" | "human";
+
+interface ValidationRepair {
+    reason: string;
+    prompt: string;
+    generation: string;
+    trigger?: ValidationRepairTrigger;
+    sessionId?: string;
+    baselineTree?: string;
+}
+
 export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     approval: string;
     step: ValidationStep;
     tree?: string;
+    head?: string;
+    ancestor?: string;
+    autoRecord?: boolean;
     pending?: ValidationHostRequest;
-    repair?: { reason: string; prompt: string; generation: string };
+    repair?: ValidationRepair;
+    lastRepairReport?: string;
     rounds: number;
     repairs: number;
     ledger: ReviewLedger;

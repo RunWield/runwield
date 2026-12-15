@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { isInPlaceDelivery } from "./work-record-recording.ts";
+import { createHash, randomUUID } from "node:crypto";
 import { agentRegistry } from "@runwield/agents";
 import { openPlanStore, type Plan, type PlanWriter } from "@runwield/plan-store";
-import { captureWorktreeTree, diffTrees } from "@runwield/projects";
+import { captureReviewCandidate } from "@runwield/projects";
 import {
     assertHostValidationLive,
     hostResponseDigest,
@@ -22,6 +23,7 @@ import {
     ValidationAttempt,
     type ValidationAttemptCheckpoint,
     type ValidationPlanReference,
+    type ValidationRepairTrigger,
 } from "./validation-attempt.ts";
 import type { ValidationRepairIdentity } from "./validation-checkpoint.ts";
 import { workflowValidationCommand } from "./validation-command.ts";
@@ -62,6 +64,8 @@ type Location = Awaited<ReturnType<typeof executionLocation>>;
 type ValidationSource = Awaited<ReturnType<typeof readValidationPlan>>;
 interface Candidate {
     tree?: string;
+    head?: string;
+    ancestor?: string;
     diff: string;
 }
 
@@ -80,8 +84,14 @@ async function getLocation(source: ValidationSource, ref: ValidationPlanReferenc
 
 async function candidate(location: Location): Promise<Candidate> {
     if (location.executionMode === "non_git_in_place") return { diff: "" };
-    const tree = await captureWorktreeTree(location.executionCwd);
-    return { tree, diff: await diffTrees(location.executionCwd, location.baselineTree, tree) };
+    return captureReviewCandidate(location.executionCwd, {
+        baseRef: location.worktreeBaseRef,
+        head: { kind: "worktree" },
+    });
+}
+
+function sameCandidate(a: Candidate, b: Pick<Candidate, "tree" | "head" | "ancestor">) {
+    return a.tree === b.tree && a.head === b.head && a.ancestor === b.ancestor;
 }
 
 function delivered(plan: Plan) {
@@ -96,14 +106,14 @@ async function expandRequest(
     const request = checkpoint.pending;
     if (!request) return undefined;
     if (request.kind === "recorder")
-        return delivered(source.plan)
+        return delivered(source.plan) || isInPlaceDelivery(source.plan)
             ? { ...request, cwd: source.project.root, prompt: recorderPrompt(source.plan) }
             : undefined;
     const location = await getLocation(source, ref);
     if (request.kind === "repair") return { ...request, cwd: location.executionCwd };
     if (request.kind === "decision" && request.identity.key === "validation-command") return request;
     const current = await candidate(location);
-    if (current.tree !== checkpoint.tree) return undefined;
+    if (!sameCandidate(current, checkpoint)) return undefined;
     if (request.kind === "reviewer") {
         return {
             ...request,
@@ -121,6 +131,8 @@ async function expandRequest(
                 ...request.interaction._meta,
                 diffText: current.diff,
                 planContent: source.plan.body,
+                planTitle: codeReviewPlanTitle(source.plan.body, source.plan.name),
+                executionCwd: location.executionCwd,
             },
         },
     };
@@ -178,11 +190,16 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
     const assertLive =
         runtime.kind === "core" ? () => runtime.session.assertLive() : () => assertHostValidationLive(signal);
     const resultBase = { planName: args.planName, projectRoot: args.projectRoot };
+    let attempt: ValidationAttempt | undefined;
     const pause = (reason: string, code = "validation_paused"): WorkflowValidationResult => ({
         ...resultBase,
         kind: "paused",
         reason,
         recovery: validationRecovery.retryLater(code, reason),
+        ...(args.taskCompletionId &&
+            attempt?.checkpoint.lastSettledOperationId !== args.taskCompletionId && {
+                retainTaskCompletionClaim: true as const,
+            }),
     });
     assertLive();
     if (!args.writer) return pause("Load the Plan for work before running validation.", "plan_writer_required");
@@ -192,14 +209,16 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
     running.add(key);
     try {
         const source = await readValidationPlan(args);
-        const attempt = new ValidationAttempt(source.project, source.plan, owner, assertLive);
+        attempt = new ValidationAttempt(source.project, source.plan, owner, assertLive);
         const ports = runtime.kind === "core" ? runtime.bindPorts() : undefined;
         return await runSteps(attempt, args, ports, signal, pause);
     } catch (error) {
         assertLive();
         if (error instanceof ValidationHostShutdown) throw error;
         const reason = error instanceof Error ? error.message : String(error);
-        return error instanceof ValidationHostRejected ? { ...resultBase, kind: "failed", reason } : pause(reason);
+        return error instanceof ValidationHostRejected && !args.taskCompletionId
+            ? { ...resultBase, kind: "failed", reason }
+            : pause(reason);
     } finally {
         running.delete(key);
     }
@@ -215,6 +234,16 @@ async function runSteps(
     const { project, writer, executionId, approval } = attempt;
     const result = { planName: attempt.plan.name, projectRoot: project.root };
     const session = ports?.session;
+    const reportingWorkflow = session?.getActiveWorkflow();
+    const completionId = args.taskCompletionId;
+    const repairCompletionId =
+        completionId &&
+        reportingWorkflow?.triageMeta.planId === attempt.plan.id &&
+        reportingWorkflow.executionId === executionId &&
+        reportingWorkflow.validationRepairGeneration &&
+        reportingWorkflow.validationRepairGeneration === attempt.checkpoint.repair?.generation
+            ? completionId
+            : undefined;
     const response = args.hostResume;
     let digest = response ? await hostResponseDigest(JSON.stringify(response)) : undefined;
     const priorResponse = attempt.checkpoint.response;
@@ -251,8 +280,12 @@ async function runSteps(
         digest = undefined;
         return saved;
     };
-    async function stop(reason: string, kind: "paused" | "failed" = "paused") {
-        await attempt.save({ pending: undefined, ...settled({ kind, reason }) });
+    async function stop(
+        reason: string,
+        kind: "paused" | "failed" = "paused",
+        patch?: Partial<ValidationAttemptCheckpoint>,
+    ) {
+        await attempt.save({ ...patch, pending: undefined, ...settled({ kind, reason }) });
         return { ...result, kind, reason };
     }
     function identity() {
@@ -267,21 +300,48 @@ async function runSteps(
     function requestResult(request: ValidationHostRequest): WorkflowValidationResult {
         return { ...result, kind: "host_request", hostRequest: request };
     }
-    async function repair(reason: string, trigger: "ci" | "review" | "human") {
-        const cwd = (await getExecution()).executionCwd;
+    async function markRepairFailed(reason: string) {
         if (attempt.plan.state.status === "reviewed")
             await attempt.advance({ type: "set_status", status: "implemented" });
-        await attempt.advance({ type: "validation", outcome: { status: "failed", reason } });
-        if (trigger === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES) return stop(reason, "failed");
+        const prior = attempt.plan.state.validation;
+        if (prior.status !== "failed" || prior.reason !== reason)
+            await attempt.advance({ type: "validation", outcome: { status: "failed", reason } });
+    }
+
+    async function repair(
+        reason: string,
+        trigger: ValidationRepairTrigger,
+        review?: Pick<ValidationAttemptCheckpoint, "rounds" | "ledger">,
+    ) {
+        const cwd = (await getExecution()).executionCwd;
+        if (
+            (trigger === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES) ||
+            (review && review.rounds >= SEMANTIC_REVIEW_CYCLES)
+        ) {
+            await markRepairFailed(reason);
+            return await stop(reason, "failed", review);
+        }
         const prompt = buildValidationRepairPrompt({ executionCwd: cwd, repairCwd: cwd, repairsNeeded: reason });
+        const generation = randomUUID();
         await attempt.save({
+            ...review,
             step: "repair",
             tree: undefined,
             pending: undefined,
-            repair: { reason, prompt, generation: randomUUID() },
+            repair: {
+                reason,
+                prompt,
+                generation,
+                trigger,
+                baselineTree: checkpoint().tree,
+                sessionId: trigger === "review" ? session?.segmentSessionId : undefined,
+            },
+            repairGeneration: generation,
+            repairCompletedOperationId: undefined,
             repairs: checkpoint().repairs + (trigger === "ci" ? 1 : 0),
             ...settled(),
         });
+        await markRepairFailed(reason);
     }
 
     await attempt.assertCurrent();
@@ -308,16 +368,19 @@ async function runSteps(
     }
     if (delivered(attempt.plan)) {
         if (checkpoint().step !== "record") {
-            if (checkpoint().approval !== approval || checkpoint().step !== "publish")
-                return pause(
-                    "The approved Plan changed after publication. Review the published work before continuing.",
-                );
+            // An accepted deviation invalidates the previous checkpoint. The publication
+            // receipt survives and finishPlanPublication checks it again before verifying.
+            const accepted = attempt.plan.state.deviations.at(-1)?.acceptedHash === approval;
+            if (checkpoint().step !== "publish" && !accepted)
+                return pause("Review the published work before continuing.");
             await attempt.save({ step: "record" });
         }
     } else {
         const execution = await getExecution();
         const active = session?.getActiveWorkflow();
         if (session) {
+            if (active?.triageMeta.planId && active.triageMeta.planId !== writer.id)
+                return pause("Leave the active Plan before validating another Plan in this Session.");
             const workflow: ActiveExecutionWorkflow = {
                 ...(active || {}),
                 ...execution,
@@ -336,12 +399,31 @@ async function runSteps(
         }
     }
 
+    const reportedGeneration = reportingWorkflow?.validationRepairGeneration;
+    if (
+        completionId &&
+        (checkpoint().lastSettledOperationId === completionId ||
+            (reportedGeneration && checkpoint().repairCompletedOperationId === reportedGeneration))
+    ) {
+        const reason = "This task completion was already recorded. Load the Plan to continue validation.";
+        return {
+            ...result,
+            kind: "paused",
+            reason,
+            recovery: { kind: "terminal", code: "task_completion_already_settled", action: "none", message: reason },
+        };
+    }
+    if (completionId && !repairCompletionId) {
+        if (reportedGeneration) return pause("The reported repair does not match the current validation checkpoint.");
+        await attempt.save({ lastSettledOperationId: completionId });
+    }
+
     for (let phase = 0; phase < MAX_PHASES_PER_CALL; phase++) {
         await attempt.assertCurrent();
         const saved = checkpoint();
         const current =
             saved.step === "record" || delivered(attempt.plan) ? undefined : await candidate(await getExecution());
-        if (current && saved.step !== "ci" && saved.step !== "repair" && current.tree !== saved.tree) {
+        if (current && saved.step !== "ci" && saved.step !== "repair" && !sameCandidate(current, saved)) {
             if (attempt.plan.state.status === "reviewed")
                 await attempt.advance({ type: "set_status", status: "implemented" });
             await attempt.save({ step: "ci", pending: undefined, tree: undefined });
@@ -387,11 +469,17 @@ async function runSteps(
                     if (failure) return failure;
                     break;
                 }
-                if ((await candidate(await getExecution())).tree !== tree)
+                if (!current || !sameCandidate(await candidate(await getExecution()), current))
                     return stop(
                         "The execution worktree changed while the validation command ran. Run it again on the updated work.",
                     );
-                await attempt.save({ step: "review", tree, pending: undefined });
+                await attempt.save({
+                    step: "review",
+                    tree,
+                    head: current.head,
+                    ancestor: current.ancestor,
+                    pending: undefined,
+                });
                 report("The Project validation command passed.", "ci", "ci", "passed");
                 break;
             }
@@ -407,7 +495,11 @@ async function runSteps(
                         semanticRound: round,
                         reviewMode,
                         correctionCount: 0,
-                        diffHash: current?.tree ?? approval,
+                        diffHash: current?.tree
+                            ? createHash("sha256")
+                                  .update([current.head, current.ancestor, current.tree].join(":"))
+                                  .digest("hex")
+                            : approval,
                     },
                     prompt: "",
                     cwd: execution.executionCwd,
@@ -437,7 +529,7 @@ async function runSteps(
                       ? validateReviewerResponse(request, response, saved.ledger)
                       : undefined;
                 await attempt.assertCurrent();
-                if ((await candidate(execution)).tree !== saved.tree)
+                if (!sameCandidate(await candidate(execution), saved))
                     return stop("The work changed while the Reviewer was reviewing it. Run validation again.");
                 if (!outcome)
                     return stop(
@@ -447,12 +539,7 @@ async function runSteps(
                 const ledger = applyRoundFindings(saved.ledger, outcome.findings, round).ledger;
                 if (!outcome.approved) {
                     const reason = renderOpenItems(ledger) || outcome.feedback || "Semantic review requested changes.";
-                    await attempt.save({ rounds: round, ledger, pending: undefined, ...settled() });
-                    if (round >= SEMANTIC_REVIEW_CYCLES) {
-                        await attempt.advance({ type: "validation", outcome: { status: "failed", reason } });
-                        return stop(reason, "failed");
-                    }
-                    const failure = await repair(reason, "review");
+                    const failure = await repair(reason, "review", { rounds: round, ledger });
                     if (failure) return failure;
                     break;
                 }
@@ -518,7 +605,7 @@ async function runSteps(
                       ? response.answer
                       : undefined;
                 await attempt.assertCurrent();
-                if ((await candidate(execution)).tree !== saved.tree)
+                if (!sameCandidate(await candidate(execution), saved))
                     return stop("The work changed during code review. Run validation again.");
                 if (!answer) return stop("Code review is waiting for your decision.");
                 if (offer) {
@@ -555,18 +642,54 @@ async function runSteps(
                 const execution = await getExecution();
                 const repair = saved.repair;
                 if (!repair) return stop("The saved repair instructions are missing.");
-                if (session) {
-                    const active = session.getActiveWorkflow();
-                    if (active) session.setActiveWorkflow({ ...active, validationRepairGeneration: repair.generation });
-                    const completed = await session.runIndependentRepairTurn({
-                        kind: "validation",
-                        agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
-                        userRequest: repair.prompt,
-                        cwd: execution.executionCwd,
-                    });
+                if (session && repair.sessionId && repair.sessionId !== session.segmentSessionId)
+                    return pause("Resume this semantic repair from its original Session.");
+                await markRepairFailed(repair.reason);
+                const active = session?.getActiveWorkflow();
+                const repairWorkflow = active && { ...active, validationRepairGeneration: repair.generation };
+                if (repairWorkflow) session?.setActiveWorkflow(repairWorkflow);
+
+                let completed;
+                let repairReport: string | undefined;
+                const reportedCompletion =
+                    repairCompletionId && repair.generation === reportingWorkflow?.validationRepairGeneration;
+                if (!reportedCompletion && session) {
+                    if (repair.trigger === "review" && session.runSemanticRepairTurn && repairWorkflow) {
+                        completed = await session.runSemanticRepairTurn({
+                            userRequest: repair.prompt,
+                            cwd: execution.executionCwd,
+                            repairGeneration: repair.generation,
+                        });
+                        if (!completed) {
+                            return {
+                                ...result,
+                                kind: "semantic_repair_handoff",
+                                reason: repair.reason,
+                                semanticRepairHandoff: {
+                                    semanticRound: saved.rounds,
+                                    repairGeneration: repair.generation,
+                                    reviewLedger: saved.ledger,
+                                    repairBaselineTree: repair.baselineTree,
+                                    lastRepairReport: saved.lastRepairReport,
+                                    diffText: current?.diff ?? "",
+                                    findingsSection: repair.reason,
+                                    activeWorkflow: repairWorkflow,
+                                },
+                            };
+                        }
+                    } else {
+                        completed = await session.runIndependentRepairTurn({
+                            kind: "validation",
+                            agentName: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER,
+                            userRequest: repair.prompt,
+                            cwd: execution.executionCwd,
+                            repairGeneration: repair.generation,
+                        });
+                    }
                     if (!completed.completed)
                         return pause(completed.blockerText || "The repair did not report completion.");
-                } else {
+                    repairReport = completed.report;
+                } else if (!reportedCompletion) {
                     const request = await awaitHost({
                         kind: "repair",
                         identity: { ...identity(), repairGeneration: repair.generation },
@@ -578,14 +701,26 @@ async function runSteps(
                     if (!digest || response?.kind !== "task_completed") return requestResult(request);
                     if (!response.report.trim())
                         throw new ValidationHostRejected("Provide the completed repair report.");
+                    repairReport = response.report;
                 }
-                await attempt.save({
-                    step: "ci",
-                    pending: undefined,
-                    repair: undefined,
-                    ledger: claimReviewFixes(saved.ledger),
-                    ...settled(),
-                });
+                try {
+                    await attempt.save({
+                        step: "ci",
+                        pending: undefined,
+                        repair: undefined,
+                        repairGeneration: undefined,
+                        repairCompletedOperationId: repair.generation,
+                        ...(reportedCompletion && { lastSettledOperationId: repairCompletionId }),
+                        ...(repairReport && { lastRepairReport: repairReport }),
+                        ledger: claimReviewFixes(saved.ledger),
+                        ...settled(),
+                    });
+                } catch (error) {
+                    completed?.completionClaim?.release();
+                    throw error;
+                }
+                completed?.completionClaim?.settle();
+                if (active) session?.setActiveWorkflow({ ...active, validationRepairGeneration: undefined });
                 break;
             }
             case "publish": {
@@ -593,19 +728,33 @@ async function runSteps(
                     await attempt.advance({ type: "set_status", status: "reviewed" });
                 if (attempt.plan.state.validation.status !== "passed")
                     await attempt.advance({ type: "validation", outcome: { status: "passed" } });
+                if (saved.autoRecord === undefined)
+                    await attempt.save({
+                        autoRecord: workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords,
+                    });
+                if (!session && isInPlaceDelivery(attempt.plan)) {
+                    await attempt.save({ step: "record", pending: undefined });
+                    break;
+                }
                 report("Publishing the validated implementation.", "merge", "merge", "running");
                 session?.releaseActiveAgent();
                 await attempt.assertCurrent();
                 attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, {
                     signal,
                     expectedTree: saved.tree,
+                    expectedHead: saved.head,
                 });
                 await attempt.save({ step: "record", pending: undefined });
                 break;
             }
             case "record": {
-                if (!delivered(attempt.plan)) return stop("Publication must finish before recording delivery.");
-                const autoRecord = workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords;
+                const inPlace = !session && isInPlaceDelivery(attempt.plan);
+                if (!delivered(attempt.plan) && !inPlace)
+                    return stop("Publication must finish before recording delivery.");
+                const autoRecord =
+                    saved.autoRecord ??
+                    (saved.pending?.kind === "recorder" ||
+                        workflowExecutionPreferences.read(project.root).publication.autoGenerateRecords);
                 if (!session && autoRecord && !saved.pending) {
                     // Persist the Recorder wait before verifying so a restart can deliver it.
                     await attempt.save({
@@ -613,7 +762,7 @@ async function runSteps(
                     });
                 }
                 await attempt.assertCurrent();
-                attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
+                if (!inPlace) attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                 let record;
                 if (!session && autoRecord) {
                     if (!checkpoint().recordSections) {
@@ -637,6 +786,11 @@ async function runSteps(
                         await attempt.save({ recordSections: undefined, response: undefined });
                         throw error;
                     }
+                }
+                if (inPlace) {
+                    await attempt.assertCurrent();
+                    attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, { signal });
+                    attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                 }
                 await attempt.clearCheckpoint();
                 const { publication, execution } = attempt.plan.state;
