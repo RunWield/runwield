@@ -95,7 +95,7 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                 await fsWriteFile(join(projectRoot, "mod.ts"), "export const fixture = true;\n");
                 setModelMessages([
                     fauxAssistantMessage(
-                        fauxToolCall("init_save_verification_command", { command: "deno task ci", setupCommand: "" }),
+                        fauxToolCall("init_save_verification_command", { command: "bun run ci", setupCommand: "" }),
                     ),
                     fauxAssistantMessage(fauxText("Initialization inspection complete.")),
                 ]);
@@ -128,7 +128,7 @@ test("init exercises real project state, assets, settings, and Agent runtime in 
                     setModelMessages([
                         fauxAssistantMessage(
                             fauxToolCall("init_save_verification_command", {
-                                command: "deno task ci",
+                                command: "bun run ci",
                                 setupCommand: "",
                             }),
                         ),

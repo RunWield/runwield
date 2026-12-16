@@ -10,4 +10,3 @@ const bundledAssetsRoot =
 
 export const PROMPT_TEMPLATES_DIR = join(bundledAssetsRoot, "prompt-templates");
 export const SKILLS_DIR = join(bundledAssetsRoot, "skills");
-export const SNIP_FILTERS_DIR = join(bundledAssetsRoot, "snip-filters");

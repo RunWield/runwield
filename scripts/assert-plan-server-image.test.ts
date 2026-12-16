@@ -30,7 +30,6 @@ test("assertPlanServerImageFileList rejects repository source state and secret a
             "/app/.git/config",
             "/app/sessions/session.jsonl",
             "/app/data/runwield.sqlite",
-            "/app/deno.json",
         ],
         [],
     );
@@ -43,7 +42,6 @@ test("assertPlanServerImageFileList rejects repository source state and secret a
         "/app/apps/workspace/server.ts",
         "/app/apps/workspace/workspace.test.js",
         "/app/data/runwield.sqlite",
-        "/app/deno.json",
         "/app/docs/plans/example.md",
         "/app/sessions/session.jsonl",
     ]);

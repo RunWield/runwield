@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpClient, type McpTransport } from "@earendil-works/pi-mcp";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { ok as assert, throws } from "node:assert/strict";
 import { serveHttp } from "@runwield/resources/http-server";
@@ -136,11 +136,14 @@ test("an admitted real call with a lost acknowledgement is not replayed after re
                 mcpServers: {
                     personal: {
                         command: process.execPath,
-                        args: runtimeSourceArgs([
-                            "run",
-                            "-A",
-                            fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
-                        ]),
+                        args: bunRunArgs(
+                            fileURLToPath(
+                                new URL(
+                                    "../../../../test-support/integration/pi-ai/mcp/fixture-server.ts",
+                                    import.meta.url,
+                                ),
+                            ),
+                        ),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: log },
                     },
                 },

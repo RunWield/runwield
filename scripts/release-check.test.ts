@@ -23,7 +23,7 @@ import {
 } from "./release-check.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 
 type VersionProjectCheck = (root: string) => Promise<void>;
 const realSmokeChecks = {
@@ -174,7 +174,7 @@ async function qualifySourceCli(root: string, brokenWorkspaceUrl?: string) {
                     if (args.includes("compile")) {
                         assertEquals(processOptions.env?.WLD_BUILD_VERSION, version);
                         const output = args[args.indexOf("--output") + 1];
-                        const invocation = [process.execPath, ...runtimeSourceArgs(["run", "-A", sourceCli])];
+                        const invocation = [process.execPath, ...bunRunArgs(sourceCli)];
                         const brokenUi = brokenWorkspaceUrl
                             ? `if [ "$1 $2" = "plans ui" ]; then\n  printf '%s\\n' ${shellQuote("[RunWield] Workspace: " + brokenWorkspaceUrl)}\n  exec sleep 30\nfi\n`
                             : "";
@@ -224,7 +224,7 @@ test("release qualification checks real CLI extraction and HTTP surfaces without
 });
 
 for (const identity of [
-    { runtime: "deno", runtimeVersion: "2.9.7" },
+    { runtime: "node", runtimeVersion: "24.0.0" },
     { runtime: "bun", runtimeVersion: "1.3.12" },
     { runtime: "bun" },
 ]) {

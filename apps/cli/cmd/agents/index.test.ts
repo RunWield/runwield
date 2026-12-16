@@ -1,11 +1,10 @@
 import { type CapturedProcessOutput, captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { Container, Editor, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -105,13 +104,12 @@ async function runUnknownAgentChild(): Promise<CapturedProcessOutput> {
     const projectRoot = join(fixtureRoot, "project");
     await Promise.all([fsMkdir(homeDir, { recursive: true }), fsMkdir(projectRoot, { recursive: true })]);
     const moduleUrl = import.meta.resolve("./index.ts");
-    const configPath = fromFileUrl(new URL("../../../../deno.json", import.meta.url));
     const source =
         `import { runAgentsCommand } from ${JSON.stringify(moduleUrl)};\n` +
         `await runAgentsCommand(["not-a-real-agent"], { sessionPort: { startInteractiveSession: () => Promise.reject(new Error("unexpected session")) } });\n`;
     try {
         return await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["eval", "--config", configPath, source]),
+            args: bunEvalArgs(source),
             cwd: projectRoot,
             env: {
                 HOME: homeDir,

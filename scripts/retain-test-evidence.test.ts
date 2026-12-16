@@ -19,7 +19,7 @@ test("test cleanup retains Golden failure diagnostics but not sandbox HOME or ca
         const destination = join(root, "evidence");
         for (const path of [
             "home-slot",
-            "deno-dir",
+            "cache-dir",
             "slot/tmp/unrelated",
             "slot/tmp/runwield-golden-tui-timeout-123",
             "slot/tmp/runwield-golden-tui-child-failure-456",

@@ -206,7 +206,6 @@ export function formatChangedFileList(entries: DiffFileEntry[]): string {
 const LOW_REVIEW_SIGNAL_PATTERNS = [
     /^docs\//,
     /^third_party\//,
-    /(^|\/)deno\.lock$/,
     /(^|\/)package-lock\.json$/,
     /(^|\/)pnpm-lock\.yaml$/,
     /(^|\/)yarn\.lock$/,

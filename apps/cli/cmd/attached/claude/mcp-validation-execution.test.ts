@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -8,24 +8,14 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "../validation-test-fixture.ts";
 import { inspectSemantic } from "../delivery-test-fixture.ts";
-import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "../attached-test-fixture.ts";
+import { CLI_PATH, EVIDENCE, spawnAttachedCli } from "../attached-test-fixture.ts";
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 import process from "node:process";
 
 function createMcpClient(cwd: string) {
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

@@ -46,9 +46,6 @@ planning.
 - Use Cymbal for code search, symbol lookup, references, impact analysis, and tracing.
 - Use Snip for compact command-output rewriting when available; Snip remains optional and fail-open.
 - Use `code_batch` to read several Cymbal source or outline results in one tool call.
-- Install RunWield-managed Deno Snip filters with `wld snip-filters install`.
-- Check Snip filter status with `wld snip-filters status`.
-- Remove RunWield-managed Snip filters with `wld snip-filters cleanup`.
 - Run memory and context cleanup with `wld sleep` or `/sleep`.
 - Back up session-scoped memory before sleep cleanup.
 
@@ -319,7 +316,7 @@ Run locally and adapt the harness to your Project.
   not already present.
 - Preserve existing helper binaries already found on `PATH` or in `WLD_INSTALL_DIR`.
 - Choose a custom install directory with `WLD_INSTALL_DIR`.
-- Run from source with Deno for contributor workflows.
+- Run from source with Bun for contributor workflows.
 - Compile a standalone binary from source.
 - Print global command help with `wld help`.
 - Print per-command help with `wld help <command>`.

@@ -66,9 +66,9 @@ Releases publish four targets: Linux and macOS on x64 and ARM64. Windows builds,
 and WinGet manifest preparation and submission are paused by owner decision. Existing Windows assets stay available
 at their original tags; runtime and packaging source remains for later reactivation. Artifact metadata uses the
 existing platform triples; the embedded build identity includes the Bun compiler and dependency graph.
-`--remote-preflight` reports the executing runtime and its version so qualification rejects a Deno binary
-or an unexpected Bun version. Bun runs the source and Golden regression gates and the
-native package verification tooling. Legacy Deno lock compatibility runs in a separate qualification lane.
+`--remote-preflight` reports the executing runtime and its version so qualification rejects
+an unexpected Bun version. Bun runs the source and Golden regression gates and the
+native package verification tooling.
 Remote container and historical documentation publishing conversion remain tracked transition work.
 
 The Bun binary gate retains bundled-reference extraction, image resizing, Plans UI, and Plan/code
@@ -301,10 +301,7 @@ The workflow also exposes a required-tag manual dispatch solely for recovery whe
 moved—for example, after its GitHub Release has made it immutable, or when a workflow-only fix on the default branch can
 safely retry the existing tagged source. In that mode, the source-quality job runs from the default-branch workflow
 revision containing the recovery fix, while metadata validation, release qualification, builds, and publication use the
-existing tag, resolved once to its peeled commit SHA. Reusable platform checks also use that product SHA. For the frozen historical product commits of `v0.12.0-rc.1` and
-`v0.12.0-rc.2`, manual recovery builds and checks the original Deno container
-recipes instead of requiring later Bun-only container tooling. That compatibility path requires the exact recorded
-commit; a missing tool on newer source fails normally. Native archive checks compare against the selected product's
+existing tag, resolved once to its peeled commit SHA. Reusable platform checks also use that product SHA. Native archive checks compare against the selected product's
 Bun pin, not the recovery tooling's pin. Recovery packaging tools come from the workflow revision, not from a changed product source. If a GitHub
 Release exists, recovery skips compilation and asset publication. It downloads the existing assets and checks their
 completeness, archive checksums, combined checksum file, and GitHub SHA-256 digests before resuming package checks and

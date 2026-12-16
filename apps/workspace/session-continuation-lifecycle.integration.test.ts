@@ -7,7 +7,7 @@ import { createOwnerConnectionRegistry } from "./server/owner-connections.ts";
 // @ts-nocheck: Owner-service result records have implicit types.
 // @ts-nocheck: Owner-service result records have implicit types.
 import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
@@ -190,7 +190,7 @@ test("Workspace opens an interrupted Session directly from its saved conversatio
             await runtime.requestInteraction(opened.sessionId, { type: "text", prompt: "An interrupted question" });
         `;
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["eval", code]),
+            args: bunEvalArgs(code),
             cwd: projectRoot,
             stdout: "piped",
             stderr: "piped",

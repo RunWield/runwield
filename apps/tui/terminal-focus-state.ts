@@ -38,7 +38,7 @@ interface MouseSequenceRecovery {
 
 const ESC = "\x1b";
 const SGR_MOUSE_PREFIX = "\x1b[<";
-// deno-lint-ignore no-control-regex
+// eslint-disable-next-line no-control-regex
 const SGR_MOUSE_SEQUENCE = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
 const MOUSE_SEQUENCE_TIMEOUT_MS = 60;
 

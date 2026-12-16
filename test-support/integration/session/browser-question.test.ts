@@ -3,7 +3,7 @@ import { test } from "node:test";
 import process from "node:process";
 import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunEvalArgs } from "../../runtime-source-args.ts";
 
 for (const mode of ["answer", "cancel", "bounded-drain"]) {
     test(`browser question shutdown preserves response and terminates: ${mode}`, async () => {
@@ -65,7 +65,7 @@ console.log("shutdown completed");
 process.exit(0);
 `;
         const result = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["eval", script]),
+            args: bunEvalArgs(script),
             cwd: getCwd(),
             // The child reports its phase on either a 30-second startup deadline or
             // a strict five-second lifecycle deadline. This final bound covers a

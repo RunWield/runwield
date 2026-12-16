@@ -1,5 +1,5 @@
 import { captureScriptProcess } from "./script-process.ts";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { getCwd } from "@runwield/resources/home";
 import {
     mkdtemp as fsMkdtemp,
@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parseRunnerArguments, selectTestShard } from "./run-tests.ts";
 import { mergeTestTimings, orderTestsByTiming, readTestTimings, writeTestTimings } from "./test-timings.ts";
 
-test("test runner parses scheduling controls without passing them to Deno", () => {
+test("test runner parses scheduling controls without passing them to Bun", () => {
     const parsed = parseRunnerArguments([
         "--fail-fast",
         "--timings-file",
@@ -100,7 +100,7 @@ test("release fail-fast stops scheduling new isolated test files", async () => {
         const output = await captureScriptProcess(process.execPath, {
             args: process.versions.bun
                 ? ["run", "--silent", "test:all:suite", "--fail-fast", "--isolated", root]
-                : runtimeSourceArgs(["run", "-A", "scripts/run-tests.ts", "--fail-fast", "--isolated", root]),
+                : bunRunArgs("scripts/run-tests.ts", "--fail-fast", "--isolated", root),
             cwd: getCwd(),
             env: { WLD_TEST_CONCURRENCY: "1" },
             stdout: "piped",

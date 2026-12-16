@@ -7,13 +7,12 @@ import {
     type NativeProcess,
 } from "@runwield/resources/process";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, stat as fsStat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 
@@ -37,7 +36,6 @@ interface PairingStatusBody {
 
 const decoder = new TextDecoder();
 const workspaceModuleUrl = import.meta.resolve("./index.ts");
-const denoConfigPath = fromFileUrl(new URL("../../../../deno.json", import.meta.url));
 
 async function withWorkspaceCommandFixture(run: (fixture: WorkspaceCommandFixture) => Promise<void>): Promise<void> {
     const fixtureRoot = await fsMkdtemp(join(tmpdir(), "runwield-workspace-command-"));
@@ -69,7 +67,7 @@ function workspaceCommandSource(argv: string[]): string {
 
 function workspaceCommandOptions(fixture: WorkspaceCommandFixture, argv: string[]): NativeSpawnOptions {
     return {
-        args: runtimeSourceArgs(["eval", "--config", denoConfigPath, workspaceCommandSource(argv)]),
+        args: bunEvalArgs(workspaceCommandSource(argv)),
         cwd: fixture.projectRoot,
         env: {
             HOME: fixture.homeDir,
@@ -221,7 +219,7 @@ test("workspace serve and pair complete the real browser pairing lifecycle", asy
         }
 
         // The test stops the long-running child after the lifecycle succeeds.
-        // Deno may report graceful shutdown, SIGINT, or SIGKILL if cleanup had to force the child down.
+        // Bun may report graceful shutdown, SIGINT, or SIGKILL if cleanup had to force the child down.
         assertEquals([0, 130, 137].includes(serverOutput.code), true);
         assertStringIncludes(decoder.decode(serverOutput.stdout), `[RunWield] Owner Workspace: ${fixture.origin}`);
         assertStringIncludes(decoder.decode(serverOutput.stdout), `[RunWield] Owner database: ${fixture.databasePath}`);

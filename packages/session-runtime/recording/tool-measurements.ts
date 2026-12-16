@@ -70,7 +70,7 @@ function readStringArgument<Value>(value: Value, key: "command" | "action"): str
 
 function classifyBashCommand(command: string): string {
     const trimmed = command.trim();
-    if (/^(deno|npm|pnpm|yarn|bun|make|ninja|cargo|go|pytest|python\s+-m\s+pytest|mvn|gradle)\b/.test(trimmed)) {
+    if (/^(npm|pnpm|yarn|bun|make|ninja|cargo|go|pytest|python\s+-m\s+pytest|mvn|gradle)\b/.test(trimmed)) {
         return /(test|check|lint|fmt|format|ci|build|pytest)/.test(trimmed) ? "validation_command" : "package_manager";
     }
     if (/^git\b/.test(trimmed)) return "git";
@@ -148,8 +148,6 @@ const KNOWN_GIT_SUBCOMMANDS = new Set([
     "clean",
     "rm",
 ]);
-
-const KNOWN_DENO_PUBLIC_TASKS = new Set(["test", "check", "lint", "fmt", "ci", "seams:check", "build"]);
 
 const KNOWN_PACKAGE_TASKS = new Set(["test", "check", "lint", "fmt", "ci", "build"]);
 
@@ -310,19 +308,6 @@ function classifySingleCommandSegment(segment: string): string {
         const sub = tokens[1]?.trim().toLowerCase();
         if (sub && KNOWN_GIT_SUBCOMMANDS.has(sub)) return `git ${sub}`;
         return "git other";
-    }
-
-    if (binary === "deno") {
-        const sub = tokens[1]?.trim().toLowerCase();
-        if (sub === "task") {
-            const task = tokens[2]?.trim().toLowerCase();
-            if (task && KNOWN_DENO_PUBLIC_TASKS.has(task)) return `deno task ${task}`;
-            return "deno task other";
-        }
-        if (sub && ["test", "check", "lint", "fmt", "run", "compile"].includes(sub)) {
-            return `deno ${sub}`;
-        }
-        return "deno other";
     }
 
     if (binary === "npm") {

@@ -17,9 +17,8 @@ import { join } from "node:path";
 import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 
 /**
- * Deno runs test modules concurrently inside one process, so `Deno.cwd()` is
- * shared mutable state that any other test file may chdir out from under us.
- * Anchor every repository path to the shared runtime root instead.
+ * Test helpers anchor every repository path to the shared runtime root instead
+ * of relying on process.cwd() remaining unchanged across tests.
  */
 export const REPO_ROOT = RUNWIELD_ROOT;
 
@@ -81,16 +80,7 @@ export async function writeExecutable(path: string, body: string) {
 
 export async function makeArchive(root: string, binaryName: string, entryName = binaryName) {
     const dir = await fsMkdtemp(join(root ?? tmpdir(), "runwield-fixture-"));
-    const body =
-        binaryName === "wld"
-            ? `#!/usr/bin/env bash
-if [[ "$1" == "snip-filters" && "$2" == "install" ]]; then
-  printf 'snip=%s\npath=%s\n' "$(command -v snip || true)" "$PATH" >> "\${WLD_FILTER_LOG:?}"
-  exit 0
-fi
-echo wld version
-`
-            : `#!/usr/bin/env bash\necho ${binaryName} version\n`;
+    const body = `#!/usr/bin/env bash\necho ${binaryName} version\n`;
     await writeExecutable(join(dir, entryName), body);
     const archive = join(root, `${binaryName}-${entryName}.tar.gz`);
     const status = await captureScriptProcess("tar", { args: ["-czf", archive, "-C", dir, entryName] });
@@ -351,7 +341,7 @@ export async function runInstallerInPseudoTty(
     )} WLD_INSTALL_DIR=${quoteShell(bashFixturePath(fixture.installDir))} WLD_NONINTERACTIVE=0 WLD_TEST_UNAME_S=${quoteShell(
         fixture.os,
     )} WLD_TEST_UNAME_M=${quoteShell(fixture.arch)} ${Object.entries(options.extraEnv ?? {})
-        .map(([key, value]) => `${key}=${quoteShell(key === "WLD_FILTER_LOG" ? bashFixturePath(value) : value)}`)
+        .map(([key, value]) => `${key}=${quoteShell(value)}`)
         .join(" ")} /bin/bash ${quoteShell(bashFixturePath(scriptPath))} ${quoteShell(VERSIONS.runwield)}`;
     if (process.versions.bun) {
         // macOS `script` rejects Bun's socket-backed stdin; attach an actual PTY directly.

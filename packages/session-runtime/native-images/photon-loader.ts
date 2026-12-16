@@ -1,4 +1,4 @@
-/** Photon is a CommonJS/WASM boundary, kept out of Deno's ESM compile graph. */
+/** Photon is a CommonJS/WASM boundary loaded dynamically via createRequire. */
 import { createRequire } from "node:module";
 import type { PhotonImage } from "@silvia-odwyer/photon-node";
 

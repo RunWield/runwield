@@ -274,7 +274,7 @@ export async function prepareRemoteFiles(
     sshExecutable = "ssh",
     signal?: AbortSignal,
 ): Promise<RemotePreparationResult> {
-    // deno-lint-ignore no-control-regex -- SSH destinations must not contain control or whitespace characters.
+    // eslint-disable-next-line no-control-regex -- SSH destinations must not contain control or whitespace characters.
     if (!host || host.startsWith("-") || /[\x00-\x20\x7f]/.test(host)) throw new Error("Invalid SSH destination");
     const process = spawnNativeProcess(sshExecutable, {
         cwd: getCwd(),

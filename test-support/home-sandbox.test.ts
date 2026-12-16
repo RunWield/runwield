@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { withProcessGlobalTestLock } from "./process-global-lock.ts";
 
-// Tripwire. The suite writes to ~/.wld through both a live Deno.env.get("HOME")
+// Tripwire. The suite writes to ~/.wld through both a live process.env.HOME
 // and a HOME_DIR snapshot taken when each test realm loads packages/resources/home.ts, so
 // running it against a real home silently rewrites the developer's global
 // settings, sessions and workflow metrics. scripts/run-tests.ts sandboxes HOME;
@@ -16,7 +16,7 @@ test("suite runs against a sandboxed HOME", async () => {
     assert(
         sandbox,
         "Tests must run via `bun run test` (or scripts/run-tests.ts), which points HOME at a sandbox. " +
-            "Running `deno test` directly lets tests write to the real ~/.wld.",
+            "Running `bun test` directly lets tests write to the real ~/.wld.",
     );
 
     // Sampled under the lock so a test that is mid-HOME-swap cannot trip this,

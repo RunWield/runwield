@@ -1,5 +1,5 @@
 import { assertEquals } from "../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm, readFile } from "node:fs/promises";
@@ -64,7 +64,7 @@ test("Astro dev serves local and owner Plan Boards and honors RUNWIELD_WORKSPACE
     `;
     try {
         const output = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["eval", "--config", fileURLToPath(new URL("deno.json", repoRoot)), script]),
+            args: bunEvalArgs(script),
             cwd: projectRoot,
             env: { ASTRO_TELEMETRY_DISABLED: "1", RUNWIELD_WORKSPACE_MODE: "remote" },
             signal: AbortSignal.timeout(120_000),

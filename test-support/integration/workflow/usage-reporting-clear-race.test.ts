@@ -8,7 +8,7 @@ import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assertEquals } from "../../assertions.ts";
 import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunEvalArgs } from "../../runtime-source-args.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 
@@ -71,7 +71,7 @@ for (const clears of [1, 3]) {
                                 inputCacheBasis:"excludes_cache", costAmount:0.25,
                             });
                         `;
-                        const child = spawnSync(process.execPath, runtimeSourceArgs(["eval", script]), {
+                        const child = spawnSync(process.execPath, bunEvalArgs(script), {
                             encoding: "utf8",
                             env: process.env,
                             timeout: 15000,
@@ -125,7 +125,7 @@ test("a real interrupted clear stays read-only until explicit retry", async () =
                 const result = await workflowMetrics.journal.clear(${JSON.stringify(path)}, ${JSON.stringify(projectRoot)});
                 if (result.persisted || result.reason !== "storage_failure") throw new Error(JSON.stringify(result));
             `;
-            const child = spawnSync(process.execPath, runtimeSourceArgs(["eval", script]), {
+            const child = spawnSync(process.execPath, bunEvalArgs(script), {
                 encoding: "utf8",
                 env: process.env,
                 timeout: 15000,

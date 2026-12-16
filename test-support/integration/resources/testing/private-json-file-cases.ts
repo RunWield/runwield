@@ -1,4 +1,4 @@
-/** Shared real-filesystem assertions for Deno's isolated suite and Bun/Node qualification. */
+/** Shared real-filesystem assertions for isolated and platform qualification suites. */
 import { deepStrictEqual, equal, ok, throws } from "node:assert/strict";
 import {
     chmodSync,

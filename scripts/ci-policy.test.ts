@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -36,9 +36,7 @@ test("the test runner skips excluded paths it would otherwise discover", async (
         );
 
         const result = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
+            args: bunRunArgs(
                 fileURLToPath(new URL("./run-tests.ts", import.meta.url)),
                 "--isolated",
                 root,
@@ -46,7 +44,7 @@ test("the test runner skips excluded paths it would otherwise discover", async (
                 join(root, "fails.test.ts"),
                 "--report-dir",
                 reportDir,
-            ]),
+            ),
             // Even a fractional worker setting must execute the selected test.
             env: { WLD_TEST_CONCURRENCY: "0.5" },
             stdout: "piped",
@@ -90,15 +88,7 @@ test("isolated shards execute the whole fixture portfolio exactly once with real
         const results = await Promise.all(
             [1, 2, 3, 4].map((index) =>
                 captureScriptProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "scripts/run-tests.ts",
-                        "--isolated",
-                        root,
-                        "--shard",
-                        `${index}/4`,
-                    ]),
+                    args: bunRunArgs("scripts/run-tests.ts", "--isolated", root, "--shard", `${index}/4`),
                     stdout: "piped",
                     stderr: "piped",
                 }),
@@ -142,10 +132,10 @@ test("prepared dependencies preserve isolated execution and changed-source failu
                 });\n`,
             );
         }
-        const args = ["run", "-A", "scripts/run-tests.ts", "--report-dir", reports, "--isolated", root];
+        const args = bunRunArgs("scripts/run-tests.ts", "--report-dir", reports, "--isolated", root);
         const command = () =>
             captureScriptProcess(process.execPath, {
-                args: runtimeSourceArgs(args),
+                args,
                 env: { WLD_TEST_CONCURRENCY: "1", WLD_TEST_SSHFS: "1", WLD_TEST_SSHFS_STALL: "1" },
                 stdout: "piped",
                 stderr: "piped",
@@ -178,7 +168,7 @@ test("prepared dependencies preserve isolated execution and changed-source failu
     }
 });
 
-test("release and PR require all source shards without cancelling siblings", async () => {
+test("release and PR require static checks and all source shards without cancelling siblings", async () => {
     for (const workflowName of ["release", "pr"]) {
         const workflow = await fsReadFile(new URL(`../.github/workflows/${workflowName}.yml`, import.meta.url), "utf8");
         for (const job of ["ci-shards"]) {
@@ -194,10 +184,13 @@ test("release and PR require all source shards without cancelling siblings", asy
             const gate = job.replace("-shards", "");
             const aggregate =
                 workflowName === "release"
-                    ? `    ${gate}:\n        if: \${{ always() && needs.metadata.outputs.qualification_only != 'true' }}\n        needs: [metadata, ${job}]`
-                    : `    ${gate}:\n        if: always()\n        needs: ${job}`;
+                    ? `    ${gate}:\n        if: \${{ always() && needs.metadata.outputs.qualification_only != 'true' }}\n        needs: [metadata, static-checks, ${job}]`
+                    : `    ${gate}:\n        if: always()\n        needs: [static-checks, ${job}]`;
             assertStringIncludes(workflow, aggregate);
-            assertStringIncludes(workflow, "run: test '$" + `{{ needs.${job}.result }}' = 'success'`);
+            assertStringIncludes(
+                workflow,
+                `run: test '\${{ needs.static-checks.result }}' = 'success' && test '\${{ needs.${job}.result }}' = 'success'`,
+            );
         }
     }
 });
@@ -239,7 +232,7 @@ test("test --filter preserves literal and regex selection through the real isola
                 args: ["run", "test:suite", ...prefix, file, "--deny-read=/private"],
             });
             assertEquals(result.code, 1);
-            assertStringIncludes(new TextDecoder().decode(result.stderr), "Deno runtime flags cannot be ignored");
+            assertStringIncludes(new TextDecoder().decode(result.stderr), "Unsupported Bun test runner options");
         }
     } finally {
         await fsRm(root, { recursive: true, force: true });
@@ -288,20 +281,24 @@ async function readGate(name: string): Promise<GateWorkflow> {
     return load(await fsReadFile(`.github/workflows/${name}.yml`, "utf8")) as GateWorkflow;
 }
 
-test("ordinary PRs keep only the Ubuntu source portfolio", async () => {
+test("ordinary PRs keep only the Ubuntu static checks and source portfolio", async () => {
     const pr = await readGate("pr");
     assertEquals(pr.name, "pr-gate");
-    assertEquals(Object.keys(pr.jobs).sort(), ["ci", "ci-shards"]);
-    for (const name of ["ci-shards"]) {
-        assertEquals(pr.jobs[name]["runs-on"], "ubuntu-latest");
-        assertEquals(pr.jobs[name].strategy?.matrix.shard, [1, 2, 3, 4]);
-        assertEquals(pr.jobs[name].strategy?.["fail-fast"], false);
-    }
-    for (const name of ["ci"]) {
-        assertEquals(pr.jobs[name].if, "always()");
-        assertEquals(pr.jobs[name].needs, `${name}-shards`);
-        assertEquals(pr.jobs[name].steps?.[0].run, `test '\${{ needs.${name}-shards.result }}' = 'success'`);
-    }
+    assertEquals(Object.keys(pr.jobs).sort(), ["ci", "ci-shards", "static-checks"]);
+    assertEquals(pr.jobs["static-checks"]["runs-on"], "ubuntu-latest");
+    assertEquals(
+        pr.jobs["static-checks"].steps?.some((step) => step.run === "bun run ci --static-only"),
+        true,
+    );
+    assertEquals(pr.jobs["ci-shards"]["runs-on"], "ubuntu-latest");
+    assertEquals(pr.jobs["ci-shards"].strategy?.matrix.shard, [1, 2, 3, 4]);
+    assertEquals(pr.jobs["ci-shards"].strategy?.["fail-fast"], false);
+    assertEquals(pr.jobs.ci.if, "always()");
+    assertEquals(pr.jobs.ci.needs, ["static-checks", "ci-shards"]);
+    assertEquals(
+        pr.jobs.ci.steps?.[0].run,
+        "test '${{ needs.static-checks.result }}' = 'success' && test '${{ needs.ci-shards.result }}' = 'success'",
+    );
     const { scripts } = await readPackageConfig();
     assertEquals(scripts.ci, "bun scripts/check-bun-runtime.ts && bun scripts/run-ci.ts");
 });
@@ -327,25 +324,15 @@ test("platform checks are release-only, use the selected commit, and cannot sile
         assertEquals(call.with, {
             source_sha: "${{ needs.metadata.outputs.source_sha }}",
             build_version: "${{ needs.metadata.outputs.build_version }}",
-            ...(platform === "containers"
-                ? { legacy_recovery: "${{ needs.metadata.outputs.legacy_containers == 'true' }}" }
-                : {}),
+            astro_key: "${{ needs.metadata.outputs.astro_key }}",
         });
-        for (const [name, job] of Object.entries(workflow.jobs)) {
-            assertEquals(
-                job.if,
-                platform === "containers"
-                    ? name === "legacy-containers"
-                        ? "inputs.legacy_recovery"
-                        : "${{ !inputs.legacy_recovery }}"
-                    : undefined,
-                "Only frozen historical container recipes may select a compatibility job",
-            );
+        for (const [_name, job] of Object.entries(workflow.jobs)) {
+            assertEquals(job.if, undefined);
             const checkouts = job.steps?.filter((step) => step.uses?.startsWith("actions/checkout@")) || [];
             assertEquals(checkouts.length, 1);
             assertEquals(checkouts[0].with?.ref, "${{ inputs.source_sha || github.sha }}");
             assertEquals(
-                job.steps?.some((step) => /bun test\b|run-bun-tests\.ts/.test(step.run || "")),
+                job.steps?.some((step) => /bun test\b/.test(step.run || "")),
                 false,
             );
         }
@@ -358,9 +345,9 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
     assertEquals(source.strategy?.matrix, {
         include: [
             { runner: "macos-latest", shard: 1, workers: "4", job_minutes: 75 },
-            { runner: "macos-latest", shard: 2, workers: "2", job_minutes: 110 },
+            { runner: "macos-latest", shard: 2, workers: "4", job_minutes: 75 },
             { runner: "macos-latest", shard: 3, workers: "4", job_minutes: 75 },
-            { runner: "macos-latest", shard: 4, workers: "2", job_minutes: 110 },
+            { runner: "macos-latest", shard: 4, workers: "4", job_minutes: 75 },
         ],
     });
     assertEquals(source["runs-on"], "${{ matrix.runner }}");
@@ -371,7 +358,12 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
         source.steps?.filter((step) => step.env?.WLD_TEST_SHARD).map((step) => step.env?.WLD_TEST_SHARD),
         ["${{ matrix.shard }}/4"],
     );
-    assertEquals(unix.jobs.package.strategy?.matrix.runner, ["ubuntu-latest", "macos-latest"]);
+    assertEquals(unix.jobs.package["runs-on"], "macos-latest");
+    const unixText = await fsReadFile(".github/workflows/release-unix.yml", "utf8");
+    const windowsText = await fsReadFile(".github/workflows/release-windows.yml", "utf8");
+    for (const text of [unixText, windowsText]) {
+        assertEquals(/denoland|check-lock-interoperability/.test(text), false);
+    }
     const windows = (await readGate("release-windows")).jobs.native;
     assertEquals(windows.if, "${{ false }}");
     assertEquals(windows.strategy?.["max-parallel"], 5);
@@ -453,20 +445,11 @@ test("Windows source jobs verify cached OpenSSH archives before extraction", asy
 test("publication requires every product and source gate including actual package bytes", async () => {
     const workflow = await readGate("release");
     const release = workflow.jobs.release;
-    const gates = [
-        "ci",
-        "release-check",
-        "assets",
-        "homebrew-check",
-        "native-package-check",
-        "unix-checks",
-        "containers-checks",
-    ];
+    const gates = ["ci", "assets", "homebrew-check", "native-package-check", "unix-checks", "containers-checks"];
     assertEquals(release.needs, [
         "metadata",
         "docs-artifact",
         "ci",
-        "release-check",
         "assets",
         "native-package-check",
         "homebrew-check",

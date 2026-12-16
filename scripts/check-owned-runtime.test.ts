@@ -8,34 +8,6 @@ import { fileURLToPath } from "node:url";
 import { captureScriptProcess } from "./script-process.ts";
 import { defineCommittedGitFixture } from "../test-support/git-test-fixture.ts";
 
-const missedRuntimePaths = defineCommittedGitFixture({
-    "package.json": JSON.stringify({ scripts: { check: "deno check main.ts" } }),
-    "docs-site/package.json": JSON.stringify({ scripts: { dev: "deno task dev" } }),
-    ".wld/settings.json": JSON.stringify({ verification_command: "deno task ci" }),
-    ".claude/settings.json": JSON.stringify({
-        hooks: { PostToolUse: [{ hooks: [{ command: "deno task lint" }] }] },
-    }),
-    "brand/tool.ts": "Deno.writeTextFile('out', 'content');",
-    "pages/review.astro": "---\nconst mode = globalThis.Deno.env.get('MODE');\n---\n<p>Review</p>",
-});
-
-test("owned-runtime discovery includes hidden command defaults, docs, brand and Astro code", async () => {
-    const root = await missedRuntimePaths.checkout({ prefix: "runwield-runtime-audit-" });
-    try {
-        const diagnostics = await checkOwnedRuntime(root);
-        assert.deepEqual([...new Set(diagnostics.map((diagnostic) => diagnostic.file))].sort(), [
-            ".claude/settings.json",
-            ".wld/settings.json",
-            "brand/tool.ts",
-            "docs-site/package.json",
-            "package.json",
-            "pages/review.astro",
-        ]);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
-});
-
 test("the root layout guard allows application-local src directories", async () => {
     const fixture = defineCommittedGitFixture({
         "src/obsolete.ts": "export {};",
@@ -54,34 +26,23 @@ test("the root layout guard allows application-local src directories", async () 
     }
 });
 
-test("owned-runtime guard rejects executable APIs, concealed lookups, registry imports and runtime launches", () => {
-    const regressions = [
-        "Deno.readTextFile(path)",
-        "runtime.Deno?.env?.get('MODE')",
-        "globalThis['Deno'].cwd()",
-        "Reflect.get(globalThis, String('Deno')).serve(handler)",
-        "if (process.versions.deno) oldRuntime()",
+test("owned-runtime guard rejects registry imports in source, Astro, and HTML", () => {
+    for (const source of [
         "import data from 'jsr:@std/fs'",
         "await import('npm:astro@7.3.3')",
-        "spawn('deno', ['run', 'tool.ts'])",
-        "#!/usr/bin/env deno\nconsole.log('tool')",
-    ];
-    for (const source of regressions) assert.ok(auditRuntimeSource(source, "brand/tool.ts").length, source);
-    assert.ok(
-        auditRuntimeSource("---\nconst mode = runtime.Deno?.env.get('MODE');\n---\n<p>Hello</p>", "page.astro").length,
-    );
-    assert.ok(auditRuntimeSource("<script>Deno.exit(1)</script>", "preview.html").length);
+        "const mod = require('npm:lodash');",
+    ]) {
+        assert.ok(auditRuntimeSource(source, "brand/tool.ts").length, source);
+    }
+    assert.ok(auditRuntimeSource("---\nawait import('jsr:@std/path');\n---\n<p>Hello</p>", "page.astro").length);
+    assert.ok(auditRuntimeSource("<script>import('npm:astro@7.3.3')</script>", "preview.html").length);
 });
 
-test("owned-runtime guard preserves inert examples and the one explicit legacy interoperability probe", () => {
-    const source = "// Deno.readFile is historical\nconst example = 'Deno.test(\"sample\")';";
-    assert.deepEqual(auditRuntimeSource(source, "src/example.ts"), []);
-    assert.deepEqual(auditRuntimeSource("<p>Deno.readFile</p>", "preview.html"), []);
-    assert.deepEqual(
-        auditRuntimeSource("spawn('deno', ['eval', probe])", "scripts/check-lock-interoperability.ts"),
-        [],
-    );
-    assert.deepEqual(auditRuntimeSource("import process from 'node:process'; process.cwd()", "src/runtime.ts"), []);
+test("owned-runtime guard preserves inert examples and Node builtin imports", () => {
+    const source = "// npm:@example/pkg is illustrative\nconst example = 'import(\"jsr:@std/fs\")';";
+    assert.deepEqual(auditRuntimeSource(source, "apps/example.ts"), []);
+    assert.deepEqual(auditRuntimeSource("<p>import('npm:astro')</p>", "preview.html"), []);
+    assert.deepEqual(auditRuntimeSource("import process from 'node:process'; process.cwd()", "apps/runtime.ts"), []);
 });
 
 test("maintained mascot tools execute with Bun and an empty executable search path", async () => {

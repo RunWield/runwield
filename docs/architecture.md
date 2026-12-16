@@ -897,7 +897,7 @@ The runtime resolves:
 - project/global instruction files with explicit RunWield precedence.
 
 Catalog APIs accept a project root and are tested for isolation between two roots. Some helper APIs still retain
-`Deno.cwd()` defaults for CLI convenience; explicit project-root propagation is therefore an architectural invariant at
+`process.cwd()` defaults for CLI convenience; explicit project-root propagation is therefore an architectural invariant at
 the higher runtime boundary rather than a universally enforced low-level type.
 
 `SessionRuntime.promptUserTurn()` is the raw named-invocation boundary. TUI, Workspace, and ACP send compact slash text

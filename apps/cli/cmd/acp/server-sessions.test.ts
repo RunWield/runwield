@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { makeTempFile } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -237,7 +237,7 @@ test("ACP session/load replays a real persisted Session and accepts another prom
                         {
                             name: "fixture",
                             command: process.execPath,
-                            args: runtimeSourceArgs(["run", "-A", MCP_FIXTURE_SERVER]),
+                            args: bunRunArgs(MCP_FIXTURE_SERVER),
                             env: [{ name: "RUNWIELD_MCP_FIXTURE_LOG", value: logPath }],
                         },
                     ],

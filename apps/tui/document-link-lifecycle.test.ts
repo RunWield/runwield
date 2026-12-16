@@ -48,7 +48,7 @@ interface TranscriptEntry {
 }
 
 function documentUrls(writes: string): string[] {
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     const urls = Array.from(writes.matchAll(/\x1b\]8;[^;]*;([^\x07\x1b]+)(?:\x07|\x1b\\)/g), (match) => match[1]);
     return [...new Set(urls.filter((url) => new URL(url).pathname === "/review/plan"))];
 }

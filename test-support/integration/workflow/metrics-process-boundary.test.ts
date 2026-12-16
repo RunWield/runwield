@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import { collectProcessOutput } from "../../subprocess-output.ts";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunRunArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
@@ -23,7 +23,7 @@ test("a producer lost after a flushed call start leaves no fabricated terminal r
             await workflowMetrics.recording.drain();
             (await import("node:process")).exit(0);`;
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "--no-check", "-", projectRoot]),
+            args: bunRunArgs("-", projectRoot),
             stdin: "piped",
             stdout: "piped",
             stderr: "piped",
@@ -65,7 +65,7 @@ test("two local producers preserve saved observations and report lock budget ski
             console.log(JSON.stringify(outcomes));`;
         const run = (id: string) =>
             spawnNativeProcess(process.execPath, {
-                args: runtimeSourceArgs(["run", "-A", "--no-check", "-", projectRoot, id]),
+                args: bunRunArgs("-", projectRoot, id),
                 stdin: "piped",
                 stdout: "piped",
                 stderr: "piped",

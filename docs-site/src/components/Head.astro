@@ -10,7 +10,7 @@ import DefaultHead from "@astrojs/starlight/components/Head.astro";
         await customElements.whenDefined("site-search");
         await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.querySelector("#starlight__search input")) return;
-        // Starlight can register its search element after DOMContentLoaded in a Deno-built site.
+        // Starlight can register its search element after DOMContentLoaded.
         const { PagefindUI } = await import("@pagefind/default-ui");
         new PagefindUI({
             element: "#starlight__search",

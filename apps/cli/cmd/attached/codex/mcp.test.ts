@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { CLI_PATH, activateInput, readRecordBytes, submitReview, withProject } from "../attached-test-fixture.ts";
 import type { AttachedCarrierResult } from "@runwield/connect";
 import type { AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
@@ -29,7 +29,7 @@ test("Codex MCP carries saved dispatch preferences across fresh servers and refr
         for (const fresh of [false, true]) {
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: runtimeSourceArgs(["run", CLI_PATH, "attached", "mcp", "codex"]),
+                args: bunRunArgs(CLI_PATH, "attached", "mcp", "codex"),
                 cwd: root,
                 env: processEnvironment(),
                 stderr: "pipe",
@@ -85,7 +85,7 @@ test("MCP inspection names a pending review without hosting it or changing the r
             await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: runtimeSourceArgs(["run", CLI_PATH, "attached", "mcp", "codex"]),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", "codex"),
             cwd: root,
             env: { ...processEnvironment(), PATH: `${bin}:${process.env.PATH}` },
             stderr: "pipe",
@@ -113,8 +113,7 @@ for (const clientName of ["codex-mcp-client", "claude-code", "codex", "unrelated
         await withProject(async (root) => {
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: runtimeSourceArgs([
-                    "run",
+                args: bunRunArgs(
                     CLI_PATH,
                     "attached",
                     "mcp",
@@ -123,7 +122,7 @@ for (const clientName of ["codex-mcp-client", "claude-code", "codex", "unrelated
                     "9.7.5",
                     "--adapter-contract",
                     "1",
-                ]),
+                ),
                 cwd: root,
                 env: { ...processEnvironment(), RUNWIELD_ATTACHED_PLUGIN_ROOT: "/not-a-codex-plugin-root" },
                 stderr: "pipe",
@@ -180,8 +179,7 @@ for (const adapterContract of [0, 2]) {
         await withProject(async (root) => {
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: runtimeSourceArgs([
-                    "run",
+                args: bunRunArgs(
                     CLI_PATH,
                     "attached",
                     "mcp",
@@ -190,7 +188,7 @@ for (const adapterContract of [0, 2]) {
                     "8.0.0",
                     "--adapter-contract",
                     String(adapterContract),
-                ]),
+                ),
                 cwd: root,
                 env: processEnvironment(),
                 stderr: "pipe",

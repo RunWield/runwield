@@ -20,7 +20,6 @@ function invoke(args: string[]) {
                     HOME: directory,
                     USERPROFILE: directory,
                     TMPDIR: directory,
-                    DENO_DIR: env.DENO_DIR,
                     SystemRoot: env.SystemRoot,
                 },
                 timeout: 30_000,
@@ -60,5 +59,5 @@ test("source CLI rejects an invalid option with its expected usage error", () =>
     const result = invoke(["--runwield-nonexistent-option"]);
     equal(result.status, 1);
     match(result.stderr, /Unknown option: --runwield-nonexistent-option/);
-    doesNotMatch(result.stderr, /ReferenceError|Deno is not defined|Fatal error/);
+    doesNotMatch(result.stderr, /ReferenceError|Fatal error/);
 });

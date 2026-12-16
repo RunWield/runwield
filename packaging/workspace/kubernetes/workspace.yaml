@@ -94,9 +94,9 @@ spec:
                       - name: projects
                         mountPath: /workspace/project
                       - name: state
-                        mountPath: /home/deno/.wld
+                        mountPath: /home/runwield/.wld
                       - name: agents
-                        mountPath: /home/deno/.agents
+                        mountPath: /home/runwield/.agents
             volumes:
                 - name: projects
                   persistentVolumeClaim:

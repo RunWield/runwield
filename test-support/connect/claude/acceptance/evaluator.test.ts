@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
-import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE } from "../../../../apps/cli/cmd/attached/attached-test-fixture.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
+import { CLI_PATH, EVIDENCE } from "../../../../apps/cli/cmd/attached/attached-test-fixture.ts";
 import { test } from "node:test";
 import { mkdtemp, mkdir, rename, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -816,17 +816,7 @@ test("actual compact MCP code-change response matches only its durable Core rece
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                "--no-check",
-                "--config",
-                DENO_CONFIG_PATH,
-                CLI_PATH,
-                "attached",
-                "mcp",
-            ]),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp"),
             cwd: fixture.root,
             env: {
                 ...Object.fromEntries(

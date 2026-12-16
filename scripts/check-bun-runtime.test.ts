@@ -6,9 +6,26 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { readPinnedBunVersion, requireSupportedBun } from "./check-bun-runtime.ts";
+import { readPinnedBunVersion, requireSupportedBun, supportedBunRange } from "./check-bun-runtime.ts";
 
-for (const version of ["1.4.0", "1.4.3", "1.4.4", "1.5.0", "1.99.0"]) {
+const pinned = readPinnedBunVersion();
+const [pinnedMajor, pinnedMinor] = pinned.split(".").map(Number);
+const acceptedVersions = [
+    ...new Set([
+        `${pinnedMajor}.${pinnedMinor}.0`,
+        pinned,
+        `${pinnedMajor}.${pinnedMinor + 1}.0`,
+        `${pinnedMajor}.99.0`,
+    ]),
+];
+const rejectedVersions = [
+    pinnedMinor > 0 ? `${pinnedMajor}.${pinnedMinor - 1}.12` : "0.0.1",
+    `${pinnedMajor + 1}.0.0`,
+    `${pinnedMajor}.${pinnedMinor}.0-canary.1`,
+    undefined,
+].filter((item) => item !== pinned);
+
+for (const version of acceptedVersions) {
     test(`local commands accept Bun ${version}`, () => {
         const descriptor = Object.getOwnPropertyDescriptor(versions, "bun")!;
         try {
@@ -20,15 +37,13 @@ for (const version of ["1.4.0", "1.4.3", "1.4.4", "1.5.0", "1.99.0"]) {
     });
 }
 
-for (const version of ["1.3.12", "2.0.0", "1.4.0-canary.1", undefined].filter(
-    (item) => item !== readPinnedBunVersion(),
-)) {
+for (const version of rejectedVersions) {
     test(`local commands reject ${version ? `Bun ${version}` : "another runtime"}`, () => {
         const descriptor = Object.getOwnPropertyDescriptor(versions, "bun")!;
         try {
             Object.defineProperty(versions, "bun", { ...descriptor, value: version });
             throws(() => requireSupportedBun(), {
-                message: `RunWield uses Bun ${readPinnedBunVersion()} from .bun-version and also supports ^1.4.0; found ${version || "another runtime"}.`,
+                message: `RunWield uses Bun ${pinned} from .bun-version and also supports ${supportedBunRange}; found ${version || "another runtime"}.`,
             });
         } finally {
             Object.defineProperty(versions, "bun", descriptor);
@@ -43,7 +58,6 @@ test("changing only the checkout version selects a runtime beyond the local comp
         mkdirSync(scripts);
         const check = join(scripts, "check-bun-runtime.ts");
         copyFileSync(new URL("./check-bun-runtime.ts", import.meta.url), check);
-        writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { bun: "<0.1.0" } }));
         const pin = join(root, ".bun-version");
         writeFileSync(pin, "0.1.0\n");
         equal(spawnSync(execPath, [check]).status, 1);
@@ -100,7 +114,10 @@ test("the container pin is required, checked against the actual runtime, and not
         /container: \$\{\{ needs\.bun-pin\.outputs\.image \}\}/,
     );
     for (const path of ["../package.json", "../docs-site/package.json"]) {
-        equal(/"packageManager"\s*:\s*"bun@\d/.test(source(path)), false, path);
+        const text = source(path);
+        equal(/"packageManager"\s*:\s*"bun@\d/.test(text), false, path);
+        const manifest = JSON.parse(text) as { engines?: { bun?: string } };
+        equal(manifest.engines?.bun, undefined, path);
     }
     for (const path of [
         "../Containerfile",

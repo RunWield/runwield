@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { rm as fsRm, readFile as fsReadFile } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -24,7 +24,6 @@ import process from "node:process";
 
 export const REPO_ROOT = fromFileUrl(new URL("../../../../", import.meta.url));
 export const CLI_PATH = join(REPO_ROOT, "apps", "cli", "cli.ts");
-export const DENO_CONFIG_PATH = join(REPO_ROOT, "deno.json");
 
 /** An uninitialized Project: one commit, no `.wld/`, no `.gitignore`. */
 export const projectFixture = defineCommittedGitFixture({ "README.md": "# Fixture\n" });
@@ -214,17 +213,7 @@ export async function spawnAttachedCli(
     input: AttachedJsonObject,
 ): Promise<CarrierCliRun> {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            operation,
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", operation),
         cwd: projectRoot,
         stdin: "piped",
         stdout: "piped",

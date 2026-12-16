@@ -4,7 +4,7 @@ import { projects } from "@runwield/projects";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
@@ -115,7 +115,7 @@ test("ACP initialize answers with the version RunWield speaks, not the one reque
 test("ACP agentInfo reports the same build version as wld --version", async () => {
     const runCli = async (args: string[], stdin: string) => {
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "apps/cli/cli.ts", ...args]),
+            args: bunRunArgs("apps/cli/cli.ts", ...args),
             cwd: REPO_ROOT,
             stdin: "piped",
             stdout: "piped",
@@ -200,7 +200,7 @@ test("ACP server returns structured errors for unimplemented session methods", a
 
 test("CLI --mode acp routes to ACP stdio without stdout diagnostics", async () => {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs(["run", "-A", "apps/cli/cli.ts", "--mode", "acp"]),
+        args: bunRunArgs("apps/cli/cli.ts", "--mode", "acp"),
         cwd: REPO_ROOT,
         stdin: "piped",
         stdout: "piped",
@@ -787,7 +787,7 @@ test("ACP session/new and session/prompt can invoke a real MCP fixture tool", as
                         {
                             name: "fixture",
                             command: process.execPath,
-                            args: runtimeSourceArgs(["run", "-A", MCP_FIXTURE_SERVER]),
+                            args: bunRunArgs(MCP_FIXTURE_SERVER),
                             env: [{ name: "RUNWIELD_MCP_FIXTURE_LOG", value: logPath }],
                         },
                     ],

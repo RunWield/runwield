@@ -113,7 +113,7 @@ function formatSystemLine(text: string, isError: boolean, header = "", style?: S
  */
 function applyBg(bgCode: string, line: string) {
     if (line.includes("\x1b[0m")) {
-        // deno-lint-ignore no-control-regex
+        // eslint-disable-next-line no-control-regex
         return bgCode + line.replace(/\x1b\[0m/g, "\x1b[0m" + bgCode) + "\x1b[49m";
     }
     return bgCode + line + "\x1b[49m";
@@ -129,7 +129,7 @@ function applyBg(bgCode: string, line: string) {
  */
 function getBgCode(bgTokenName: ThemeBg) {
     const rendered = theme.bg(bgTokenName, " ");
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     const match = rendered.match(/^(\x1b\[(?:48;2;\d+;\d+;\d+|48;5;\d+)m)/);
     return match ? match[1] : "";
 }
@@ -143,7 +143,7 @@ function getBgCode(bgTokenName: ThemeBg) {
 function normalizeToolHeaderText(text: string) {
     return (
         stripAnsi(text)
-            // deno-lint-ignore no-control-regex
+            // eslint-disable-next-line no-control-regex
             .replace(/[\x00-\x1f\x7f]+/g, " ")
             .trim()
     );
@@ -151,7 +151,7 @@ function normalizeToolHeaderText(text: string) {
 
 function stripAnsiPreservingOsc8(text: string) {
     const links: string[] = [];
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     const protectedText = text.replace(/\x1b\]8;;[^\x07]*(?:\x07|\x1b\\).*?\x1b\]8;;(?:\x07|\x1b\\)/g, (link) => {
         const marker = `\u0000RUNWIELD_OSC8_${links.length}\u0000`;
         links.push(link);

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { captureScriptProcess } from "./script-process.ts";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import {
@@ -92,12 +92,7 @@ test("prototype launcher executes the configured Bun script and preserves its ex
             'import {writeFile} from "node:fs/promises"; await writeFile("ran.txt", "configured dev task"); const input = await Bun.stdin.text(); console.log("received:" + input.trim()); console.error("diagnostic"); process.exit(7);',
         );
         const result = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                fileURLToPath(new URL("./run-prototype.ts", import.meta.url)),
-                "real-launch",
-            ]),
+            args: bunRunArgs(fileURLToPath(new URL("./run-prototype.ts", import.meta.url)), "real-launch"),
             cwd: dir,
             input: "owner input\n",
             stdout: "piped",

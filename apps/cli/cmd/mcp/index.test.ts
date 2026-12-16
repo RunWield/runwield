@@ -1,6 +1,6 @@
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { getCwd } from "@runwield/resources/home";
 import process from "node:process";
@@ -10,13 +10,7 @@ import { join } from "node:path";
 async function runCli(args: string[], env: Record<string, string> = {}, stdinText = "") {
     const child = spawnNativeProcess(process.execPath, {
         cwd: getCwd(),
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--unstable-no-legacy-abort",
-            join(getCwd(), "apps", "cli", "cli.ts"),
-            ...args,
-        ]),
+        args: bunRunArgs(join(getCwd(), "apps", "cli", "cli.ts"), ...args),
         stdin: stdinText ? "piped" : "null",
         stdout: "piped",
         stderr: "piped",

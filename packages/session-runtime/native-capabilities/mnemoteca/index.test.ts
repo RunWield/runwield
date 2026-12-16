@@ -159,13 +159,13 @@ test("memory stores project memory with optional core tag", async () => {
     const { getTool, calls } = setup(() => Promise.resolve({ code: 0, stdout: "stored", stderr: "" }));
     const tool = getTool("memory");
 
-    const params: MemoryParams = { action: "store", content: "Use deno task ci", core: true };
+    const params: MemoryParams = { action: "store", content: "Use bun run ci", core: true };
     const result = await executeTool(tool, params);
 
     assertEquals(result.details, params);
     assertEquals(firstText(result), "stored");
-    assertEquals(result.callMessage, "Storing project memory:\n\nUse deno task ci");
-    assertEquals(calls.at(-1)?.args, ["add", "--name", projectId, "--tag", "core", "Use deno task ci"]);
+    assertEquals(result.callMessage, "Storing project memory:\n\nUse bun run ci");
+    assertEquals(calls.at(-1)?.args, ["add", "--name", projectId, "--tag", "core", "Use bun run ci"]);
 });
 
 test("memory initializes global storage then adds memory", async () => {

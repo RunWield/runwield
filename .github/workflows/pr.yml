@@ -12,6 +12,86 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
+    static-checks:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  submodules: recursive
+
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version-file: .bun-version
+
+            - name: Restore Snip binary
+              id: snip-cache
+              uses: actions/cache@v4
+              with:
+                  path: ${{ runner.temp }}/runwield-ci-bin/snip
+                  key: snip-${{ runner.os }}-${{ runner.arch }}-v0.24.1
+
+            - name: Setup Go for Snip
+              if: steps.snip-cache.outputs.cache-hit != 'true'
+              uses: actions/setup-go@v6
+              with:
+                  go-version: "1.25.x"
+                  cache: false
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
+            - name: Install frozen dependencies
+              run: bun run install:locked
+
+            - name: Prepare static-check environment
+              run: |
+                  git checkout -B main "$GITHUB_SHA"
+                  mkdir -p "$RUNNER_TEMP/runwield-ci-bin"
+                  if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
+                    GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
+                  fi
+                  echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
+
+            - name: Run static checks
+              run: bun run ci --static-only
+
+            - name: Retain static check timings
+              if: always()
+              uses: actions/upload-artifact@v5
+              with:
+                  name: static-checks-results-${{ github.run_attempt }}
+                  include-hidden-files: true
+                  path: .ci-cache/
+                  if-no-files-found: ignore
+
+            - name: Print static check failure logs
+              if: failure()
+              run: |
+                  for log in /tmp/*-failure-*.log; do
+                    if [[ -f "$log" ]]; then
+                      echo "::group::$log"
+                      cat "$log"
+                      echo "::endgroup::"
+                    fi
+                  done
+
+            - name: Retain static check failure evidence
+              if: failure()
+              uses: actions/upload-artifact@v5
+              with:
+                  name: static-checks-failure-${{ github.run_attempt }}
+                  include-hidden-files: true
+                  path: |
+                      /tmp/*-failure-*.log
+
     ci-shards:
         runs-on: ubuntu-latest
 
@@ -83,8 +163,6 @@ jobs:
                   if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
-                  mkdir -p "$HOME/.config/snip/filters"
-                  cp packages/bundled-assets/snip-filters/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Resolve Mnemoteca release tag
@@ -102,13 +180,10 @@ jobs:
             - name: Restore Mnemoteca runtime
               uses: actions/cache@v4
               with:
-                  path: |
-                      ${{ runner.temp }}/runwield-ci-bin/mnemoteca
-                      ~/.local/share/mnemoteca/lib
-                      ~/.local/share/mnemoteca/models
-                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
+                  path: ${{ runner.temp }}/runwield-ci-bin/mnemoteca
+                  key: mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
                   restore-keys: |
-                      mnemoteca-${{ runner.os }}-${{ runner.arch }}-
+                      mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install Mnemoteca for Work Record integration tests
               env:
@@ -122,8 +197,11 @@ jobs:
                   sysctl kernel.core_pattern
                   sudo sysctl -w kernel.core_pattern=core
 
-            - name: Run source-quality gate
-              run: bun run ci --source-only
+            - name: Build embedded Workspace for source integration tests
+              run: bun run workspace:build
+
+            - name: Run isolated test shard
+              run: bun run test:suite
 
             - name: Save source timing history
               if: always() && hashFiles('.ci-cache/tests-*-timings.json') != ''
@@ -163,8 +241,8 @@ jobs:
 
     ci:
         if: always()
-        needs: ci-shards
+        needs: [static-checks, ci-shards]
         runs-on: ubuntu-latest
         steps:
-            - name: Require every source shard
-              run: test '${{ needs.ci-shards.result }}' = 'success'
+            - name: Require static checks and every source shard
+              run: test '${{ needs.static-checks.result }}' = 'success' && test '${{ needs.ci-shards.result }}' = 'success'

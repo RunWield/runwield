@@ -40,9 +40,11 @@ export interface ClaudeCliProcessResult {
     kill(): void;
 }
 
-// EOF and EPIPE can arrive before the OS publishes a child exit. Some children close
-// a pipe and stay alive, so let a genuine exit settle without waiting indefinitely.
-const CLAUDE_EXIT_AFTER_STREAM_GRACE_MS = 500;
+// EOF and EPIPE can arrive before the OS and macOS owned foreground-group cleanup
+// (`stop_deadline=$((SECONDS + 1))`) publish child exit status. Some children close
+// a pipe and stay alive, so allow 2 seconds for genuine exits to settle under CI
+// load without waiting indefinitely on lingering children.
+const CLAUDE_EXIT_AFTER_STREAM_GRACE_MS = 2_000;
 
 /** Await a pending observation after a pipe closes without depending on a lingering child. */
 export async function waitForClaudeStreamSettlement<T>(pending: Promise<T>): Promise<T | null> {

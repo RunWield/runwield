@@ -1,6 +1,6 @@
 import { captureScriptProcess } from "./script-process.ts";
 import { delimiter } from "node:path";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../test-support/runtime-source-args.ts";
 import { makeTempFile } from "../test-support/temp-file.ts";
 import { test } from "node:test";
 import {
@@ -56,7 +56,7 @@ test("runWithSnip preserves compact success output", async () => {
     try {
         await writeSnipFixture(root, "all tests passed\n", "snip: tracking error: ignored\n");
 
-        const result = await runWithSnip("deno", ["test"], {
+        const result = await runWithSnip("bun", ["test"], {
             env: { PATH: `${root}${delimiter}${process.env["PATH"] || ""}` },
             failureLabel: "tests",
         });
@@ -67,18 +67,18 @@ test("runWithSnip preserves compact success output", async () => {
     }
 });
 
-test("runWithSnip stores only Deno failure diagnostics", async () => {
+test("runWithSnip stores filtered failure diagnostics without snip noise", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-snip-command-failure-"));
     let failureLogPath = "";
     try {
         await writeSnipFixture(
             root,
-            "Check src/pass.ts\nrunning 2 tests from ./sample.test.ts\npassing ... ok (1ms)\nfailure ... FAILED (2ms)\nAssertionError: expected true\nFAILED | 1 passed | 1 failed (3ms)\n",
-            "snip: tracking error: test database is read-only\n",
+            "failure ... FAILED (2ms)\nAssertionError: expected true\n",
+            'snip: tracking error: test database is read-only\nsnip: no filter for "bun", passing through -- you can run "bun" directly\n',
             1,
         );
 
-        const result = await runWithSnip("deno", ["test", "sample.test.ts"], {
+        const result = await runWithSnip("bun", ["test", "sample.test.ts"], {
             env: { PATH: `${root}${delimiter}${process.env["PATH"] || ""}` },
             failureLabel: "tests",
         });
@@ -90,10 +90,8 @@ test("runWithSnip stores only Deno failure diagnostics", async () => {
         const failureLog = await fsReadFile(failureLogPath, "utf8");
         assertStringIncludes(failureLog, "failure ... FAILED");
         assertStringIncludes(failureLog, "AssertionError: expected true");
-        assertEquals(failureLog.includes("Check src/pass.ts"), false);
-        assertEquals(failureLog.includes("passing ... ok"), false);
-        assertEquals(failureLog.includes("passed"), false);
         assertEquals(failureLog.includes("tracking error"), false);
+        assertEquals(failureLog.includes("no filter for"), false);
     } finally {
         if (failureLogPath) await fsRm(failureLogPath).catch(() => {});
         await fsRm(root, { recursive: true }).catch(() => {});
@@ -106,12 +104,11 @@ test("a timed-out test reaps a SIGTERM-resistant process and reports the timeout
     try {
         const startedAt = performance.now();
         const result = await runBoundedTest(
-            runtimeSourceArgs([
-                "eval",
+            bunEvalArgs(
                 `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(
                     pidPath,
                 )}, String(process.pid)); process.stdout.write("timeout stdout\\n"); process.stderr.write("timeout stderr\\n"); if (process.platform !== "win32") process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);`,
-            ]),
+            ),
             { failureLabel: "tests", timeoutMs: 500, command: process.execPath },
         );
         failureLogPath = result.failureLogPath || "";
@@ -138,14 +135,14 @@ test("a timed-out test reaps a SIGTERM-resistant process and reports the timeout
 });
 
 test("quiet Snip commands preserve failures from real subprocesses", async () => {
-    const success = await runWithSnip(process.execPath, runtimeSourceArgs(["eval", 'console.log("verbose success")']), {
+    const success = await runWithSnip(process.execPath, bunEvalArgs('console.log("verbose success")'), {
         failureLabel: "quiet success",
         quietOnSuccess: true,
     });
     assertEquals(success, { code: 0, stdout: "", stderr: "" });
     const failure = await runWithSnip(
         process.execPath,
-        runtimeSourceArgs(["eval", 'console.error("real failure evidence"); process.exit(7)']),
+        bunEvalArgs('console.error("real failure evidence"); process.exit(7)'),
         {
             failureLabel: "quiet failure",
             quietOnSuccess: true,
@@ -157,20 +154,5 @@ test("quiet Snip commands preserve failures from real subprocesses", async () =>
         assertStringIncludes(failure.stderr, failure.failureLogPath!);
     } finally {
         if (failure.failureLogPath) await fsRm(failure.failureLogPath);
-    }
-});
-
-test("Snip filter verification accepts actual temporary paths requiring TOML escaping", async () => {
-    const prefix = process.platform === "win32" ? "snip config-" : String.raw`snip \" quote-`;
-    const root = await fsMkdtemp(join(tmpdir(), prefix));
-    try {
-        const result = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "scripts/check-snip-filters.ts"]),
-            env: { ...process.env, TMPDIR: root, TEMP: root, TMP: root },
-        });
-        assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
-        assertStringIncludes(new TextDecoder().decode(result.stdout), "Snip verified all generic Deno filters.");
-    } finally {
-        await fsRm(root, { recursive: true });
     }
 });
