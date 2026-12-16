@@ -197,12 +197,12 @@ for (const includeApproved of [true, false]) {
     });
 }
 
-for (const approved of ["false", "true", 1, {}, [], null]) {
-    test(`Workspace rejects malformed Plan approval ${JSON.stringify(approved)} without consuming the review`, async () => {
-        await withOpenReview(async ({ fixture, answer, app, operationId, review, plan, plans }) => {
+test("Workspace rejects malformed Plan approvals without consuming the review", async () => {
+    await withOpenReview(async ({ fixture, answer, app, operationId, review, plan, plans }) => {
+        for (const [index, approved] of ["false", "true", 1, {}, [], null].entries()) {
             const before = await plans.get(plan.id);
-            const response = await answer("malformed-approval", { approved, approvalAction: "run" });
-            const nested = await answer("malformed-nested-approval", {
+            const response = await answer(`malformed-approval-${index}`, { approved, approvalAction: "run" });
+            const nested = await answer(`malformed-nested-approval-${index}`, {
                 outcome: "accepted",
                 _meta: { approved, approvalAction: "run" },
             });
@@ -223,13 +223,13 @@ for (const approved of ["false", "true", 1, {}, [], null]) {
             assertEquals(after, before);
             assertEquals(fixture.modelRequests.length, 0);
             assertEquals(app.sessionContinuation.getOperation(operationId).liveInteraction.request.id, review.id);
-            const valid = await answer("valid-approval", {
-                approved: true,
-                approvalAction: "save",
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
-            });
-            assertEquals(valid.status, 202, await valid.clone().text());
+        }
+        const valid = await answer("valid-approval", {
+            approved: true,
+            approvalAction: "save",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
         });
+        assertEquals(valid.status, 202, await valid.clone().text());
     });
-}
+});

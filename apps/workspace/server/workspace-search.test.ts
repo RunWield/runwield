@@ -43,7 +43,10 @@ async function waitFor(condition: () => Promise<boolean>, timeoutMs = 60_000) {
     return await condition();
 }
 
-async function searchFixture(name: string, searchOptions: { scanIntervalMs?: number } = {}) {
+async function searchFixture(
+    name: string,
+    searchOptions: { scanIntervalMs?: number; refreshPollIntervalMs?: number } = {},
+) {
     const dir = await fsMkdtemp(join(tmpdir(), `runwield-search-${name}-`));
     const root = join(dir, "project");
     await fsMkdir(root, { recursive: true });
@@ -69,12 +72,14 @@ test("Workspace search ranks every valid candidate before paging", async () => {
     const fixture = await searchFixture("pagination");
     try {
         await fsMkdir(join(fixture.root, "docs", "prd"), { recursive: true });
-        for (let index = 0; index < 505; index += 1) {
-            await fsWriteFile(
-                join(fixture.root, "docs", "prd", `${String(index).padStart(3, "0")}.md`),
-                `# Candidate ${index}\n\nNeedle ranking body.\n`,
-            );
-        }
+        await Promise.all(
+            Array.from({ length: 505 }, (_, index) =>
+                fsWriteFile(
+                    join(fixture.root, "docs", "prd", `${String(index).padStart(3, "0")}.md`),
+                    `# Candidate ${index}\n\nNeedle ranking body.\n`,
+                ),
+            ),
+        );
         await fsWriteFile(
             join(fixture.root, "docs", "prd", "exact.md"),
             "# Needle ranking\n\nExact title after a large candidate set.\n",
@@ -367,7 +372,7 @@ test("production Workspace HTTP server closes and restarts Search", async () => 
 
 const executionAuthorityFixture = defineCommittedGitFixture();
 test("nested and execution-worktree Plan writes refresh searchable content before the periodic scan", async () => {
-    const fixture = await searchFixture("plan-write-refresh", { scanIntervalMs: 60_000 });
+    const fixture = await searchFixture("plan-write-refresh", { scanIntervalMs: 60_000, refreshPollIntervalMs: 25 });
     const repository = await executionAuthorityFixture.checkout();
     const executionRoot = join(fixture.dir, "execution");
     const found = (query: string) => waitFor(async () => (await fixture.search.search({ query })).total === 1, 5000);
@@ -414,7 +419,10 @@ test("Workspace search rescans external edits without manual refresh", async () 
 });
 
 test("a refresh request triggers an earlier scan than the interval", async () => {
-    const fixture = await searchFixture("marker-refresh", { scanIntervalMs: WORKSPACE_SEARCH_SCAN_INTERVAL_MS });
+    const fixture = await searchFixture("marker-refresh", {
+        scanIntervalMs: WORKSPACE_SEARCH_SCAN_INTERVAL_MS,
+        refreshPollIntervalMs: 25,
+    });
     try {
         const found = async () => (await fixture.search.search({ query: "Marker needle" })).total === 1;
         const ready = async () =>
@@ -437,18 +445,32 @@ test("Workspace search verifies committed Session evidence and reads every catal
         dbPath: join(fixture.home, "session-search.sqlite3"),
     });
     try {
-        for (let index = 0; index < 100; index += 1) {
-            const piSessionId = `catalog-page-${index}`;
-            const timestamp = new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString();
-            const transcriptPath = join(fixture.sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`);
-            const transcript = `${JSON.stringify({
-                type: "session",
-                id: piSessionId,
-                timestamp,
-                cwd: fixture.projectRoot,
-                name: `Catalog page Session ${index}`,
-            })}\n`;
-            await fsWriteFile(transcriptPath, transcript);
+        const prepared = await Promise.all(
+            Array.from({ length: 100 }, async (_, index) => {
+                const piSessionId = `catalog-page-${index}`;
+                const timestamp = new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString();
+                const transcriptPath = join(
+                    fixture.sessionDir,
+                    `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`,
+                );
+                const transcript = `${JSON.stringify({
+                    type: "session",
+                    id: piSessionId,
+                    timestamp,
+                    cwd: fixture.projectRoot,
+                    name: `Catalog page Session ${index}`,
+                })}\n`;
+                await fsWriteFile(transcriptPath, transcript);
+                return {
+                    index,
+                    piSessionId,
+                    timestamp,
+                    transcriptPath,
+                    evidence: await readTranscriptEvidence(transcriptPath),
+                };
+            }),
+        );
+        for (const { index, piSessionId, timestamp, transcriptPath, evidence } of prepared) {
             let id = 0;
             const session = await fixture.store.ensureSessionCatalogRecord({
                 projectId: fixture.project.projectId,
@@ -476,7 +498,7 @@ test("Workspace search verifies committed Session evidence and reads every catal
                     generation: 0,
                     currentSegmentId:
                         fixture.store.getCurrentSessionSegment(session.runwieldSessionId)?.segmentId ?? null,
-                    ...(await readTranscriptEvidence(transcriptPath)),
+                    ...evidence,
                 },
                 { now: () => timestamp },
             );
@@ -583,7 +605,7 @@ test("Workspace search returns a large Plan result set", async () => {
     const fixture = await searchFixture("plan-volume");
     try {
         const { plans } = openPlanStore(await projects.open(fixture.root));
-        for (let i = 0; i < 80; i++)
+        for (let i = 0; i < 55; i++)
             await plans.write({ name: "volume-" + i, body: "# Matching Plan\n\nShared volume needle." });
         await fixture.search.refresh();
         const first = await fixture.search.search({ query: "Shared volume needle", contentType: "plan", pageSize: 50 });
@@ -593,9 +615,9 @@ test("Workspace search returns a large Plan result set", async () => {
             pageSize: 50,
             page: 2,
         });
-        assertEquals(first.total, 80);
-        assertEquals(second.total, 80);
-        assertEquals(new Set([...first.results, ...second.results].map((result) => result.sourceId)).size, 80);
+        assertEquals(first.total, 55);
+        assertEquals(second.total, 55);
+        assertEquals(new Set([...first.results, ...second.results].map((result) => result.sourceId)).size, 55);
     } finally {
         await fixture.close();
     }

@@ -5,29 +5,54 @@ import type { ProjectId } from "@runwield/projects";
 import { loadWorkspacePlanCatalog, openRegisteredWorkspaceProject } from "./plan-adapter.ts";
 /** @module ui/workspace/server/workspace-search */
 
+import { createHash } from "node:crypto";
 import { mkdirSync, renameSync } from "node:fs";
-import { readdir, stat as fsStat } from "node:fs/promises";
+import { readdir, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timers";
 import { DatabaseSync } from "@runwield/resources/sqlite";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { getHomeDir } from "@runwield/resources/home";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { getWorkspaceSearchRefreshMarker } from "@runwield/resources/workspace-search-refresh";
-import { assertContainedProjectPath, domainLanguagePaths, readSafeProjectMarkdown } from "./project-artifacts.ts";
+import {
+    assertContainedProjectPath,
+    domainLanguagePaths,
+    readSafeProjectMarkdownWithStat,
+} from "./project-artifacts.ts";
 
 const SEARCH_SCHEMA_VERSION = 1;
 export const WORKSPACE_SEARCH_SCAN_INTERVAL_MS = 30_000;
+const DEFAULT_REFRESH_POLL_INTERVAL_MS = 1_000;
+const SEARCH_IO_CONCURRENCY = 16;
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 const SUPPORTED_TYPES = new Set(["plan", "work-record", "prd", "adr", "design-system", "domain-language", "session"]);
 
 /** @typedef {{ projectId: string, projectName: string, type: string, sourceId: string, relativePath: string, title: string, headings: string, body: string, revision: string, updatedAt: string, metadata: string }} SearchDocument */
 
-/** @param {string} text */
-async function fingerprint(text) {
-    const bytes = new TextEncoder().encode(text);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+function fingerprint(text: string): string {
+    return createHash("sha256").update(text).digest("hex");
+}
+
+async function mapBounded<Item, Result>(
+    items: Item[],
+    concurrency: number,
+    mapItem: (item: Item) => Promise<Result>,
+): Promise<Result[]> {
+    if (!items.length) return [];
+    const results = new Array<Result>(items.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(concurrency, items.length);
+    await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+            while (nextIndex < items.length) {
+                const index = nextIndex;
+                nextIndex += 1;
+                results[index] = await mapItem(items[index]);
+            }
+        }),
+    );
+    return results;
 }
 
 /** @param {string} markdown */
@@ -36,21 +61,15 @@ function markdownFacts(markdown) {
     return { title: headings[0] || "Untitled", headings: headings.join("\n") };
 }
 
-/** @param {string} root @param {string} path */
-async function readContainedMarkdown(root, path) {
-    const relativePath = relative(root, path).replaceAll("\\", "/");
-    return await readSafeProjectMarkdown(root, relativePath);
-}
-
-/** @param {string} root @param {string} directory @param {string} type */
-async function scanMarkdownDirectory(root, directory, type) {
-    /** @type {SearchDocument[]} */
-    const documents = [];
+async function scanMarkdownDirectory(root: string, directory: string, type: string, canonicalRoot?: string) {
     try {
-        await assertContainedProjectPath(root, join(root, directory));
+        const resolvedRoot = canonicalRoot || (await fsRealpath(root));
+        await assertContainedProjectPath(root, join(root, directory), resolvedRoot);
         const pending = [directory];
+        const relativePaths: string[] = [];
         while (pending.length) {
             const current = pending.pop();
+            if (!current) continue;
             for (const entry of await readdir(join(root, current), { withFileTypes: true })) {
                 const relativePath = `${current}/${entry.name}`.replaceAll("\\", "/");
                 if (entry.isDirectory()) {
@@ -58,36 +77,21 @@ async function scanMarkdownDirectory(root, directory, type) {
                     continue;
                 }
                 if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-                const markdown = await readContainedMarkdown(root, join(root, relativePath));
-                const facts = markdownFacts(markdown);
-                const stat = await fsStat(await assertContainedProjectPath(root, join(root, relativePath)));
-                documents.push({
-                    projectId: "",
-                    projectName: "",
-                    type,
-                    sourceId: relativePath,
-                    relativePath,
-                    title: facts.title,
-                    headings: facts.headings,
-                    body: markdown,
-                    revision: await fingerprint(markdown),
-                    updatedAt: stat.mtime?.toISOString() || "",
-                    metadata: "{}",
-                });
+                relativePaths.push(relativePath);
             }
         }
+        return await mapBounded(relativePaths, SEARCH_IO_CONCURRENCY, (relativePath) =>
+            documentationRecord(root, relativePath, type, resolvedRoot),
+        );
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
         throw error;
     }
-    return documents;
 }
 
-/** @param {string} root @param {string} relativePath @param {string} type */
-async function documentationRecord(root, relativePath, type) {
-    const markdown = await readContainedMarkdown(root, join(root, relativePath));
+async function documentationRecord(root: string, relativePath: string, type: string, canonicalRoot?: string) {
+    const { markdown, stat } = await readSafeProjectMarkdownWithStat(root, relativePath, canonicalRoot);
     const facts = markdownFacts(markdown);
-    const stat = await fsStat(await assertContainedProjectPath(root, join(root, relativePath)));
     return {
         projectId: "",
         projectName: "",
@@ -97,7 +101,7 @@ async function documentationRecord(root, relativePath, type) {
         title: facts.title,
         headings: facts.headings,
         body: markdown,
-        revision: await fingerprint(markdown),
+        revision: fingerprint(markdown),
         updatedAt: stat.mtime?.toISOString() || "",
         metadata: "{}",
     };
@@ -129,7 +133,7 @@ async function readSearchDocuments(reader, read) {
     }
 }
 
-async function workRecordDocument(record: WorkRecord) {
+function workRecordDocument(record: WorkRecord) {
     const facts = markdownFacts(record.body);
     return {
         projectId: "",
@@ -140,7 +144,7 @@ async function workRecordDocument(record: WorkRecord) {
         title: facts.title === "Untitled" ? record.name : facts.title,
         headings: facts.headings,
         body: record.body,
-        revision: await fingerprint(JSON.stringify(record)),
+        revision: fingerprint(JSON.stringify(record)),
         updatedAt: record.createdAt,
         metadata: JSON.stringify({ completionMode: record.completionMode, sourceLinks: record.planIds }),
     };
@@ -172,23 +176,24 @@ async function scanProjectDocuments(root: string, projectId: ProjectId, registry
     );
     documents.push(
         ...(await readSearchDocuments("Work Record reader", async () =>
-            Promise.all((await store.workRecords.list()).map(workRecordDocument)),
+            (await store.workRecords.list()).map(workRecordDocument),
         )),
     );
 
+    const canonicalRoot = await fsRealpath(root);
     documents.push(
         ...(await readSearchDocuments("Documentation reader", async () => {
             const found = [
-                ...(await scanMarkdownDirectory(root, "docs/prd", "prd")),
-                ...(await scanMarkdownDirectory(root, "docs/adr", "adr")),
+                ...(await scanMarkdownDirectory(root, "docs/prd", "prd", canonicalRoot)),
+                ...(await scanMarkdownDirectory(root, "docs/adr", "adr", canonicalRoot)),
             ];
             try {
-                found.push(await documentationRecord(root, "docs/design-system.md", "design-system"));
+                found.push(await documentationRecord(root, "docs/design-system.md", "design-system", canonicalRoot));
             } catch (error) {
                 if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
             }
             for (const relativePath of await domainLanguagePaths(root)) {
-                found.push(await documentationRecord(root, relativePath, "domain-language"));
+                found.push(await documentationRecord(root, relativePath, "domain-language", canonicalRoot));
             }
             return found;
         })),
@@ -202,7 +207,7 @@ async function scanSessionDocuments(store, projectId, root) {
     let page = 0;
     while (true) {
         const listed = await store.listProjectSessions(projectId, { catalog: false, page, pageSize: 100 });
-        for (const session of listed.sessions) {
+        const pageDocuments = await mapBounded(listed.sessions, SEARCH_IO_CONCURRENCY, async (session) => {
             const control = store.inspectSessionActivation(session.runwieldSessionId);
             const generation = control.generation;
             let firstMessage = "";
@@ -215,17 +220,17 @@ async function scanSessionDocuments(store, projectId, root) {
                     segments: store.listSessionTranscriptSegments(session.runwieldSessionId),
                     limit: 1,
                 });
-                if (!projection.ok) continue;
+                if (!projection.ok) return null;
                 firstMessage =
                     typeof projection.snapshot.firstMessage === "string" ? projection.snapshot.firstMessage : "";
                 if (typeof projection.snapshot.name === "string" && projection.snapshot.name.trim()) {
                     committedName = projection.snapshot.name.trim();
                 }
             }
-            if (!committedName.trim() && !firstMessage.trim()) continue;
+            if (!committedName.trim() && !firstMessage.trim()) return null;
             const title = committedName.trim() || firstMessage.trim().slice(0, 100);
             const body = firstMessage.trim();
-            documents.push({
+            return {
                 projectId: "",
                 projectName: "",
                 type: "session",
@@ -234,10 +239,13 @@ async function scanSessionDocuments(store, projectId, root) {
                 title,
                 headings: "",
                 body,
-                revision: await fingerprint(`${title}\n${body}\n${generation?.digestHex || ""}`),
+                revision: fingerprint(`${title}\n${body}\n${generation?.digestHex || ""}`),
                 updatedAt: generation?.committedAt || session.headerTimestamp || session.lastCatalogedAt || "",
                 metadata: "{}",
-            });
+            };
+        });
+        for (const document of pageDocuments) {
+            if (document) documents.push(document);
         }
         if (!listed.hasNext) break;
         page += 1;
@@ -345,8 +353,7 @@ async function cachedCatalog(cache, key, read) {
     return await cache.get(key);
 }
 
-/** @param {string} root @param {Record<string, string>} row */
-async function hydrateCandidate(root, row, store, catalogs) {
+async function hydrateCandidate(root: string, row: Record<string, string>, store, catalogs, canonicalRoot?: string) {
     if (row.content_type === "session") {
         const session = store.getSessionById(row.source_id, row.project_id);
         if (!session) throw new Error("Session not found.");
@@ -380,7 +387,7 @@ async function hydrateCandidate(root, row, store, catalogs) {
             );
             const record = records.find((item) => item.id === row.source_id);
             if (!record) throw new Error("Work Record is not current.");
-            document = await workRecordDocument(record);
+            document = workRecordDocument(record);
         }
         return {
             ...row,
@@ -395,20 +402,19 @@ async function hydrateCandidate(root, row, store, catalogs) {
     }
     if (row.content_type === "domain-language" && !(await domainLanguagePaths(root)).includes(row.relative_path))
         throw new Error("Domain Language document is not in the current map.");
-    const markdown = await readContainedMarkdown(root, join(root, row.relative_path));
+    const { markdown, stat } = await readSafeProjectMarkdownWithStat(root, row.relative_path, canonicalRoot);
     const facts = markdownFacts(markdown);
-    const stat = await fsStat(await assertContainedProjectPath(root, join(root, row.relative_path)));
     return {
         ...row,
         title: facts.title,
         headings: facts.headings,
         body: markdown,
-        revision: await fingerprint(markdown),
+        revision: fingerprint(markdown),
         updated_at: stat.mtime?.toISOString() || "",
     };
 }
 
-/** @param {{ store: import('@runwield/owner-coordination').OwnerCoordinationStore, dbPath?: string, scanIntervalMs?: number }} options */
+/** @param {{ store: import('@runwield/owner-coordination').OwnerCoordinationStore, dbPath?: string, scanIntervalMs?: number, refreshPollIntervalMs?: number }} options */
 export function createWorkspaceSearchService(options) {
     const dbPath =
         options.dbPath ||
@@ -422,6 +428,10 @@ export function createWorkspaceSearchService(options) {
     const scanIntervalMs = Math.min(
         options.scanIntervalMs || WORKSPACE_SEARCH_SCAN_INTERVAL_MS,
         WORKSPACE_SEARCH_SCAN_INTERVAL_MS,
+    );
+    const refreshPollIntervalMs = Math.max(
+        10,
+        Math.min(options.refreshPollIntervalMs || DEFAULT_REFRESH_POLL_INTERVAL_MS, DEFAULT_REFRESH_POLL_INTERVAL_MS),
     );
     let closed = false;
     let scanPromise = null;
@@ -579,12 +589,18 @@ export function createWorkspaceSearchService(options) {
                 )}`,
             )
             .all(...values);
-        const valid = [];
         const catalogs = new Map();
-        for (const row of rows) {
+        const canonicalRoots = new Map<string, Promise<string>>();
+        const hydratedResults = await mapBounded(rows, SEARCH_IO_CONCURRENCY, async (row) => {
             try {
                 const root = options.store.projects.requireActiveRoot(String(row.project_id));
-                const hydrated = await hydrateCandidate(root, row, options.store, catalogs);
+                let canonicalRootPromise = canonicalRoots.get(root);
+                if (!canonicalRootPromise) {
+                    canonicalRootPromise = fsRealpath(root);
+                    canonicalRoots.set(root, canonicalRootPromise);
+                }
+                const canonicalRoot = await canonicalRootPromise;
+                const hydrated = await hydrateCandidate(root, row, options.store, catalogs, canonicalRoot);
                 const candidate = /** @type {SearchDocument} */ {
                     projectId: String(row.project_id),
                     projectName: String(row.project_name),
@@ -598,10 +614,10 @@ export function createWorkspaceSearchService(options) {
                     updatedAt: String(hydrated.updated_at),
                     metadata: String(hydrated.metadata),
                 };
-                if (!documentMatches(candidate, query)) continue;
+                if (!documentMatches(candidate, query)) return null;
                 const rank = matchRank(candidate, query);
                 const metadata = JSON.parse(candidate.metadata || "{}");
-                valid.push({
+                return {
                     id: `${candidate.projectId}:${candidate.type}:${candidate.sourceId}`,
                     projectId: candidate.projectId,
                     projectName: candidate.projectName,
@@ -631,7 +647,7 @@ export function createWorkspaceSearchService(options) {
                     rank,
                     updatedAt: candidate.updatedAt,
                     ...metadata,
-                });
+                };
             } catch (error) {
                 if (error instanceof SearchReaderError) {
                     projectStates.set(String(row.project_id), {
@@ -641,8 +657,10 @@ export function createWorkspaceSearchService(options) {
                     });
                 }
                 // Canonical evidence changed or disappeared. A stale candidate never reaches the browser.
+                return null;
             }
-        }
+        });
+        const valid = hydratedResults.filter((item): item is NonNullable<typeof item> => item !== null);
         valid.sort((a, b) => a.rank - b.rank || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
         const start = (page - 1) * pageSize;
         return {
@@ -683,7 +701,7 @@ export function createWorkspaceSearchService(options) {
         db.close();
     }
 
-    refreshTimer = setInterval(() => checkRefreshRequests().catch(() => {}), 1_000);
+    refreshTimer = setInterval(() => checkRefreshRequests().catch(() => {}), refreshPollIntervalMs);
     refreshTimer.unref();
     queueMicrotask(() => scan().catch(() => {}));
     return { search, refresh, close, dbPath, scanIntervalMs };

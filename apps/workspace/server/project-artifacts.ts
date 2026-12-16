@@ -2,7 +2,7 @@
 import type { OwnerProjects } from "@runwield/owner-coordination";
 import { openPlanStore } from "@runwield/plan-store";
 import { openRegisteredWorkspaceProject, openWorkspaceProject } from "./plan-adapter.ts";
-import { readFile as fsReadFile, realpath as fsRealpath } from "node:fs/promises";
+import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from "node:fs/promises";
 /** @module ui/workspace/server/project-artifacts */
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -14,19 +14,17 @@ function markdownTitle(markdown, fallback) {
     return markdown.match(/^#\s+(.+)$/m)?.[1]?.trim() || fallback;
 }
 
-/** @param {string} root @param {string} path */
-export async function assertContainedProjectPath(root, path) {
-    const canonicalRoot = await fsRealpath(root);
+export async function assertContainedProjectPath(root: string, path: string, canonicalRoot?: string) {
+    const resolvedRoot = canonicalRoot || (await fsRealpath(root));
     const canonicalPath = await fsRealpath(path);
-    const contained = relative(canonicalRoot, canonicalPath).replaceAll("\\", "/");
+    const contained = relative(resolvedRoot, canonicalPath).replaceAll("\\", "/");
     if (isAbsolute(contained) || contained === ".." || contained.startsWith("../")) {
         throw new Error("Artifact identity leaves the Project.");
     }
     return canonicalPath;
 }
 
-/** @param {string} root @param {string} relativePath */
-export async function readSafeProjectMarkdown(root, relativePath) {
+function assertValidProjectMarkdownPath(relativePath: string) {
     if (
         !relativePath ||
         relativePath.startsWith("/") ||
@@ -35,8 +33,19 @@ export async function readSafeProjectMarkdown(root, relativePath) {
     ) {
         throw new Error("Artifact identity is invalid.");
     }
-    const canonicalPath = await assertContainedProjectPath(root, join(root, relativePath));
+}
+
+export async function readSafeProjectMarkdown(root: string, relativePath: string, canonicalRoot?: string) {
+    assertValidProjectMarkdownPath(relativePath);
+    const canonicalPath = await assertContainedProjectPath(root, join(root, relativePath), canonicalRoot);
     return await fsReadFile(canonicalPath, "utf8");
+}
+
+export async function readSafeProjectMarkdownWithStat(root: string, relativePath: string, canonicalRoot?: string) {
+    assertValidProjectMarkdownPath(relativePath);
+    const canonicalPath = await assertContainedProjectPath(root, join(root, relativePath), canonicalRoot);
+    const [markdown, stat] = await Promise.all([fsReadFile(canonicalPath, "utf8"), fsStat(canonicalPath)]);
+    return { markdown, stat };
 }
 
 /** @param {string} root */
