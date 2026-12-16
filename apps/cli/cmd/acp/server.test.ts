@@ -181,7 +181,7 @@ test("ACP schema checker rejects published numeric and map constraints", () => {
 test("ACP server returns structured errors for unimplemented session methods", async () => {
     const handle = startTestServer();
     try {
-        for (const method of ["session/list", "nes/start", "nes/suggest", "nes/close"]) {
+        for (const method of ["nes/start", "nes/suggest", "nes/close"]) {
             const response = await request(handle, {
                 jsonrpc: "2.0",
                 id: method,
@@ -906,7 +906,11 @@ test("ACP /agent opens selection without a model turn and affects the next reque
 });
 
 for (const ending of ["cancel", "decline", "expired", "other", "choice", "empty-other"]) {
-    test(`ACP ${ending} form releases the Session for the next prompt`, async () => {
+    const title =
+        ending === "expired"
+            ? "ACP can cancel a prompt after the client reports an expired form"
+            : `ACP ${ending} form releases the Session for the next prompt`;
+    test(title, async () => {
         await withRuntimeCommandFixture("runwield-acp-form-ending-", async (fixture) => {
             fixture.setModelResponseFactories([
                 () =>
@@ -980,6 +984,13 @@ for (const ending of ["cancel", "decline", "expired", "other", "choice", "empty-
                           ? { error: { code: -32603, message: "Form expired" } }
                           : { result: { action: ending } }),
                 });
+                if (ending === "expired") {
+                    // The failed form leaves the prompt pending for reattachment or cancellation.
+                    await sendMessage(handle, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+                    const stopped = await readThroughResponse(handle, "question");
+                    assertEquals(stopped.response.result?.stopReason, "cancelled");
+                    return;
+                }
                 const settled = await readThroughResponse(handle, "question");
                 assertEquals(settled.response.result!.stopReason, "end_turn");
                 assert(!settled.messages.some((message) => message.method === "elicitation/create"));
