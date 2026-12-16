@@ -905,6 +905,96 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
     });
 }
 
+test("load-plan reopens an implemented Epic child with Planner in its existing worktree", async () => {
+    await withRuntimeCommandFixture("replan-child-", async ({ projectRoot, setModelResponseFactories }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "feature", type: "epic", body: "# Feature" });
+        const child = await plans.write({
+            name: "part",
+            parentId: epic.id,
+            body: "# Part",
+            initialSettings: { order: 1 },
+        });
+        const { path, branch } = await projectGit.prepareWorktree(project, child.id, "main");
+        const baseCommit = await git(path, ["rev-parse", "HEAD"]);
+        const baselineTree = await git(path, ["rev-parse", "HEAD^{tree}"]);
+        await plans.approve(child.id, approvalHash(child.body));
+        const writer = await plans.lock(child.id, "Engineer");
+        await plans.start(writer, undefined, { mode: "worktree", baseBranch: "main", baseCommit, baselineTree });
+        await fsWriteFile(join(path, "code.txt"), "implemented");
+        await git(path, ["add", "code.txt"]);
+        await git(path, ["commit", "-m", "Implementation"]);
+        const commit = await git(path, ["rev-parse", "HEAD"]);
+        const implemented = await plans.advance(writer, { type: "implement", commit });
+        await plans.unlock(writer);
+        await fsWriteFile(join(path, "code.txt"), "staged");
+        await git(path, ["add", "code.txt"]);
+        await fsWriteFile(join(path, "code.txt"), "unstaged");
+        await fsWriteFile(join(path, "notes.txt"), "Only in the child worktree");
+        const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+            let sawNotes = false;
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("read", { path: "notes.txt" })),
+                (context) => {
+                    sawNotes = JSON.stringify(context.messages).includes("Only in the child worktree");
+                    return fauxAssistantMessage(fauxText("What would you like to change?"));
+                },
+            ]);
+            const load = async () => {
+                const selections = ["children", "next_child", "planner_re_review"];
+                const errors: string[] = [];
+                await runLoadPlanCommand([epic.id], {
+                    sessionId,
+                    sessionRuntime: runtime,
+                    uiAPI: {
+                        appendSystemMessage(message, isError) {
+                            if (isError) errors.push(message);
+                        },
+                        appendAgentMessageStart() {
+                            throw new Error("Planner messages belong to the Session.");
+                        },
+                        requestRender() {},
+                        showModelSelector() {},
+                        abortActivePrompt() {},
+                        promptText: () => Promise.resolve(null),
+                        promptSelect(_prompt, options) {
+                            const choice = selections.shift();
+                            assert(choice && options.some(({ value }) => value === choice));
+                            return Promise.resolve(choice);
+                        },
+                    },
+                });
+                return errors;
+            };
+            await git(path, ["switch", "-c", "unrelated"]);
+            match((await load()).join(" "), /Restore wld/);
+            equal((await plans.get(child.id)).state.status, "implemented");
+            await git(path, ["switch", branch]);
+            assertEquals(await load(), []);
+            equal(runtime.getEffectiveAgentName(sessionId), "planner");
+            equal(sawNotes, true);
+            await rejects(plans.lock(child.id, "Other Session"), PlanInUse);
+            const draft = await plans.get(child.id);
+            equal(draft.state.status, "draft");
+            equal(draft.state.approvedHash, null);
+            equal(draft.state.executionId, implemented.state.executionId);
+            assertEquals(draft.state.execution, implemented.state.execution);
+            equal(await git(path, ["rev-parse", "HEAD"]), commit);
+            equal(await git(path, ["show", ":code.txt"]), "staged");
+            equal(await fsReadFile(join(path, "code.txt"), "utf8"), "unstaged");
+            equal(await fsReadFile(join(path, "notes.txt"), "utf8"), "Only in the child worktree");
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
 test("Engineer follow-up holds the Plan writer through the next turn after confirmed takeover", async () => {
     await withRuntimeCommandFixture("execution-follow-up-writer-", async ({ projectRoot, setModelResponseFactory }) => {
         await git(projectRoot, ["init", "-b", "main"]);

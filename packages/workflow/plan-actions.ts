@@ -4,6 +4,7 @@ import { captureWorkflowOutcome } from "./outcome-observations.ts";
 import { confirmPlanWorktreeReset } from "./worktree-reset.ts";
 
 export { preparePlanWorktreeReset } from "./worktree-reset.ts";
+export { executionLocation } from "./workflow-source.ts";
 
 export type PlanWorktreeExpectation =
     { kind: "none" } | { kind: "attempt"; id: string; planId: string; branch: string };
@@ -261,13 +262,15 @@ export async function executePlanAction(
                 kind: "success",
                 message:
                     request.action === "reset_worktree"
-                        ? "The execution worktree is back at its saved baseline. Resume execution to start again."
+                        ? plan.state.status === "draft"
+                            ? "The worktree is back at its saved baseline. The Plan is now a draft."
+                            : "The execution worktree is back at its saved baseline. Resume execution to start again."
                         : `Plan is now ${plan.state.status}.`,
                 evidence: {
                     ...evidence,
                     revision: planRevision(plan),
                     status: plan.state.status,
-                    ...(plan.state.executionId && { executionId: plan.state.executionId }),
+                    executionId: plan.state.executionId,
                 },
             };
         } finally {

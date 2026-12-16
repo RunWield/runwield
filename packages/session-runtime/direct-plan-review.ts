@@ -1,6 +1,6 @@
-import { openPlanStore, PlanInUse, type Plan, type PlanWriter } from "@runwield/plan-store";
+import { openPlanStore, PlanInUse, planRevision, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
-import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { executionLocation, type PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
 import type { RuntimeInteractionOption } from "./interactions.ts";
@@ -48,7 +48,7 @@ export interface DirectReviewPresentation {
 }
 
 export interface DirectReviewOptions {
-    intent?: "review" | "resume";
+    intent?: "review" | "resume" | "replan";
     projectRoot: string;
     plan: Plan;
     agentName: string;
@@ -112,8 +112,8 @@ export async function reviewLoadedPlanDirectly({
         const takeover = planTakeoverRequest(name, currentOwner);
         return (await uiAPI.promptSelect(takeover.prompt, takeover.options || [])) === "confirm";
     };
-    if (intent === "resume") {
-        if (plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+    if (intent === "resume" || intent === "replan") {
+        if (intent === "resume" && plan.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
         try {
             const outcome = await withReviewWriter(
                 plans,
@@ -121,14 +121,37 @@ export async function reviewLoadedPlanDirectly({
                 owner,
                 confirm,
                 async (writer, retain) => {
-                    const draft = await plans.checkWriter(writer);
-                    if (draft.state.status !== "draft") throw new Error("This Plan is no longer a draft.");
+                    const current = await plans.checkWriter(writer);
+                    if (
+                        intent === "replan" &&
+                        (current.type !== "change" ||
+                            current.state.status !== "implemented" ||
+                            current.state.execution?.mode !== "worktree")
+                    )
+                        throw new Error("Choose an implemented Plan with an execution worktree.");
+                    if (intent === "resume" && current.state.status !== "draft")
+                        throw new Error("This Plan is no longer a draft.");
+                    const worktree =
+                        current.state.execution?.mode === "worktree"
+                            ? (await executionLocation(project, current)).executionCwd
+                            : undefined;
                     if (writer.token !== retained?.token) await session.leaveDraft?.();
+                    const draft =
+                        intent === "replan"
+                            ? await plans.advance(writer, { type: "return_to_planning" }, planRevision(selected))
+                            : current;
+                    const guidance =
+                        worktree &&
+                        draft.state.execution?.mode === "worktree" &&
+                        draft.state.execution.implementationCommit
+                            ? "Review the implementation in this worktree and preserve all existing work. "
+                            : "";
                     return await session.runPlanningAgent({
                         agentName,
+                        cwd: worktree ?? project.root,
                         planName: draft.name,
                         triageMeta: planTriage(draft),
-                        initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
+                        initialRequest: `Continue planning the saved Plan ${draft.name} (ID ${draft.id}). ${guidance}Read the current draft and ask what the user wants to change before editing.\n\n${draft.body}`,
                         intent: "resume",
                         planningWriter: { projectId: project.id, writer, retain },
                     });

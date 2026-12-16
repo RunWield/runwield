@@ -1,4 +1,4 @@
-import { isComplete } from "@runwield/plan-lifecycle";
+import { isComplete, resetReturnsToDraft } from "@runwield/plan-lifecycle";
 import {
     canResetPlanExecution,
     openPlanStore,
@@ -12,6 +12,7 @@ import {
 } from "@runwield/plan-store";
 import { getWorktreeReviewDiff, projectGit, type Project } from "@runwield/projects";
 import { withReviewWriter } from "@runwield/session-runtime/plan-review";
+import { epicChildOrderProblem } from "@runwield/workflow/epic-child-order";
 import {
     checkPlanResume,
     executePlanAction,
@@ -39,7 +40,7 @@ type LifecycleAction = Pick<
 interface PlanWorkflows {
     leaveDraft?(): Promise<void>;
     getDraftWriter?(planId: string): PlanWriter | undefined;
-    review(plan: Plan, intent: "review" | "resume"): Promise<void>;
+    review(plan: Plan, intent: "review" | "resume" | "replan"): Promise<void>;
     execute(plan: Plan, evidence: PlanActionEvidence): Promise<void>;
     validate(plan: Plan): Promise<void>;
     followUp?(plan: Plan, confirm: (owner: string) => Promise<boolean>): Promise<void>;
@@ -149,8 +150,14 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
     if (status === "draft") options.push({ value: "plan", label: "Resume planning" });
     if (plan.state.execution?.mode === "worktree") {
         options.push({ value: "inspect", label: "Inspect execution worktree" });
-        if (canResetPlanExecution(plan))
-            options.push({ value: "reset_worktree", label: "Reset execution worktree to baseline" });
+        if (canResetPlanExecution(plan)) {
+            const label = resetReturnsToDraft(plan.state)
+                ? "Reset worktree and return Plan to draft"
+                : "Reset execution worktree to baseline";
+            options.push({ value: "reset_worktree", label });
+        }
+    } else if (plan.type === "change" && (status === "in_progress" || status === "implemented")) {
+        options.push({ value: "reset_draft", label: "Return Plan to draft without changing files" });
     }
 
     if (plan.type === "epic" && status === "ready_for_decomposition")
@@ -177,6 +184,14 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
         options.push({ value: "hold", label: "Put Plan on hold" });
         if (status !== "failed") options.push({ value: "verify", label: "Mark as User Verified" });
     }
+    if (plan.type === "change" && status === "implemented")
+        options.push({
+            value: "planner_re_review",
+            label:
+                plan.state.execution?.mode === "worktree"
+                    ? "Re-review with Planner in the current worktree"
+                    : "Re-review with Planner (no saved worktree)",
+        });
     if (plan.type === "change" && status === "ready_for_work")
         options.push({ value: "planner_re_review", label: "Send back to Planner for re-review" });
     if (plan.type === "epic" && (status === "ready_for_decomposition" || status === "ready_for_work"))
@@ -191,9 +206,22 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
     return options;
 }
 
-function pickPlan(ui: PlanMenuUi, label: string, entries: PlanSummary[]) {
+async function pickPlan(ui: PlanMenuUi, label: string, entries: PlanSummary[], epic = false) {
     const { options, layout } = planPicker(entries);
-    return ui.promptSelect(label, options, { layout, persistResult: false });
+    const prompt = (choices: SelectOption[]) => ui.promptSelect(label, choices, { layout, persistResult: false });
+    if (!epic) return prompt(options);
+    const next = entries.find(
+        ({ status }) => status && !isComplete(status) && status !== "closed_without_verification",
+    );
+    if (!next) return prompt(options);
+    const problem = epicChildOrderProblem(entries.map(({ name, order }) => ({ name, attrs: { order } })));
+    if (problem) {
+        ui.appendSystemMessage(problem, false, "RunWield");
+        return prompt(options);
+    }
+    const shortcut = { value: "next_child", label: `Work on next incomplete child — ${next.title}` };
+    const selected = await prompt([shortcut, ...options]);
+    return selected === shortcut.value ? next.id : selected;
 }
 
 export async function runSavedPlanMenu(
@@ -247,7 +275,12 @@ export async function runSavedPlanMenu(
         action = await ui.promptSelect(`Work on ${plan.name}`, choices);
         if (!choices.some(({ value }) => value === action)) return;
         if (action !== "children") break;
-        const child = await pickPlan(ui, "Open child Plan", children.sort(compareChildren));
+        const child = await pickPlan(
+            ui,
+            "Open child Plan",
+            children.sort(compareChildren),
+            plan.type === "epic" && !plan.archived,
+        );
         if (!child) return;
         plan = await plans.get(child, { refreshTitle: true });
     }
@@ -270,6 +303,22 @@ export async function runSavedPlanMenu(
             return workflows.review(plan, "resume");
         case "planner_re_review":
         case "architect_re_review": {
+            if (plan.state.status === "implemented") {
+                if (plan.state.execution?.mode === "worktree") return workflows.review(plan, "replan");
+                const confirmed = await ui.promptSelect(
+                    `No execution worktree is recorded. Return ${plan.name} to draft, clear approval and open Planner in ${project.root}?`,
+                    [
+                        { value: "cancel", label: "Keep current status" },
+                        { value: "confirm", label: "Open Planner in the project folder" },
+                    ],
+                );
+                if (
+                    confirmed === "confirm" &&
+                    (await runLifecycleAction(project, plan, ui, { action: "reset_to_draft" }))
+                )
+                    await workflows.review(await plans.get(plan.id), "resume");
+                return;
+            }
             if (await runLifecycleAction(project, plan, ui, { action: "return_to_planning" }))
                 await workflows.review(await plans.get(plan.id), "resume");
             return;
@@ -295,8 +344,12 @@ export async function runSavedPlanMenu(
             return;
         }
         case "reset_draft": {
-            const confirmed = await ui.promptSelect(`Reset ${plan.name} to draft and clear its approval?`, [
-                { value: "cancel", label: "Keep Plan on hold" },
+            const prompt =
+                plan.state.status === "on_hold"
+                    ? `Reset ${plan.name} to draft and clear its approval?`
+                    : `No execution worktree is recorded. Reset ${plan.name} to draft and clear approval without changing files?`;
+            const confirmed = await ui.promptSelect(prompt, [
+                { value: "cancel", label: "Keep current status" },
                 { value: "confirm", label: "Reset to draft" },
             ]);
             if (confirmed === "confirm") await runLifecycleAction(project, plan, ui, { action: "reset_to_draft" });
@@ -304,8 +357,9 @@ export async function runSavedPlanMenu(
         }
         case "reset_worktree": {
             const { cwd, revision } = await preparePlanWorktreeReset(project, plan);
+            const outcome = resetReturnsToDraft(plan.state) ? " and return the Plan to draft, clearing approval" : "";
             const confirmed = await ui.promptSelect(
-                `Reset ${plan.name}'s execution worktree to its saved baseline? This discards later commits and changes, including untracked files, in ${cwd}.`,
+                `Reset ${plan.name}'s execution worktree to its saved baseline${outcome}? This discards later commits and changes, including untracked files, in ${cwd}.`,
                 [
                     { value: "cancel", label: "Keep worktree changes" },
                     { value: "confirm", label: "Reset execution worktree" },
