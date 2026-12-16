@@ -1,5 +1,4 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 
 /**
  * @module cmd/load-plan/plan-epic-children
@@ -268,12 +267,12 @@ export async function confirmChildFeatureDependencies(
     const dependencies = Array.isArray(plan.attrs.dependencies) ? plan.attrs.dependencies : [];
     if (dependencies.length === 0) return true;
 
-    const parent = plan.attrs.parentPlan;
-    const dependencyStates = isRetainedOriginalDocument(plan.path, plan.attrs.planId)
-        ? await withoutRetainedCheckoutSource(() =>
-              checkoutPlanDocuments.open(projectRoot).siblingDependencies(parent, dependencies),
-          )
-        : await checkoutWorkflowPreparation.prepareSelectedDependencies(projectRoot, parent, dependencies);
+    const dependencyStates = await checkoutWorkflowPreparation.prepareSelectedDependencies(
+        projectRoot,
+        plan.attrs.parentPlan,
+        dependencies,
+        { path: plan.path, planId: plan.attrs.planId },
+    );
     const unmetDependencies = dependencyStates.filter(
         (dependency) => dependency.state !== "verified" && dependency.state !== "user_verified",
     );
