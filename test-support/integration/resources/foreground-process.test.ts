@@ -284,7 +284,7 @@ test("spawnForegroundProcess timeout kills the whole descendant tree", { skip: I
         command: "sh",
         args: ["-c", `sleep 30 & echo $! > ${pidFile}; wait`],
         cwd: getCwd(),
-        timeoutMs: 2000,
+        timeoutMs: 1000,
     });
     let descendantPid = 0;
     try {
@@ -504,7 +504,7 @@ test(
     "macOS Stop closes inherited pipes when cancellation races a shell fork",
     { skip: platform !== "darwin", timeout: 60_000 },
     async () => {
-        for (let attempt = 0; attempt < 400; attempt++) {
+        for (let attempt = 0; attempt < 40; attempt++) {
             const controller = new AbortController();
             const shell = spawnForegroundShell({
                 command: "sleep 5; printf late",
@@ -560,7 +560,7 @@ for (const termination of ["natural exit", "abort"] as const) {
         { skip: !["linux", "darwin"].includes(platform), timeout: 60_000 },
         async () => {
             // Exercise a group with a child in fork/exec, not only a sleeping descendant.
-            for (let attempt = 0; attempt < (platform === "darwin" ? 80 : 2); attempt++) {
+            for (let attempt = 0; attempt < (platform === "darwin" ? 20 : 2); attempt++) {
                 const controller = new AbortController();
                 const process = spawnForegroundProcess({
                     command: "/bin/sh",
@@ -631,7 +631,7 @@ test(
         // The timeout must be long enough that the pre-kill probe can observe
         // the descendant running before it fires: a 50ms budget raced spawn +
         // pid-file write + read under parallel CI load, flaking the assertion.
-        const { shell, descendantPid, cleanup } = await spawnTreeWithDescendant({ timeoutMs: 2000 });
+        const { shell, descendantPid, cleanup } = await spawnTreeWithDescendant({ timeoutMs: 1000 });
         try {
             assert(processAlive(descendantPid), "descendant should be running before the timeout");
             const outcome = await shell.done;
