@@ -18,7 +18,7 @@ import type {
 import { parseDiffFiles } from "@runwield/workflow/review";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { defineGitFixture, git } from "../../../git-test-fixture.ts";
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
 import { runHostValidation } from "./run-host-validation.ts";
 
 const base = defineGitFixture(async (cwd) => {
@@ -79,7 +79,7 @@ export async function hostFixture(options: HostFixtureOptions = {}) {
             const path = fileURLToPath(new URL("./validation-host-process.ts", import.meta.url));
             const result = await captureForegroundProcess(process.execPath, {
                 cwd: root,
-                args: runtimeSourceArgs(["run", path, JSON.stringify({ ...ref, resume })]),
+                args: bunRunArgs(path, JSON.stringify({ ...ref, resume })),
             });
             const stdout = new TextDecoder().decode(result.stdout);
             assert.equal(result.code, 0, stdout + new TextDecoder().decode(result.stderr));

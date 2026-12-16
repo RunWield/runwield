@@ -1,6 +1,6 @@
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, writeFile as fsWriteFile } from "node:fs/promises";
@@ -35,7 +35,7 @@ test("importing the registry does not initialize the TUI", async () => {
         ].join("\n"),
     );
     const result = await captureForegroundProcess(process.execPath, {
-        args: runtimeSourceArgs(["run", "-A", "--config", "deno.json", script]),
+        args: bunRunArgs(script),
         cwd: fileURLToPath(new URL("../../../..", import.meta.url)),
         env: { HOME: home, WLD_TEST_SANDBOX_HOME: home, MNEMOTECA_DB_PATH: join(home, "mnemoteca.sqlite") },
     });

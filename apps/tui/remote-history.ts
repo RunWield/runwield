@@ -18,7 +18,7 @@ export async function runRemoteHistory(saved: SavedRemoteSession[]): Promise<voi
 }
 
 function safeLabel(value: string): string {
-    // deno-lint-ignore no-control-regex -- Durable host labels must not send terminal controls.
+    // eslint-disable-next-line no-control-regex -- Durable host labels must not send terminal controls.
     return value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ").trim();
 }
 

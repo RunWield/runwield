@@ -106,17 +106,17 @@ Session Runtime presents optional command confirmation and status and registers 
 
 ## Core boundary
 
-| Area                        | Responsibilities                                                                                                        | Primary implementation                                                                                                                                                                                                                                                                                                 |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Session application runtime | Create/load/close sessions, serialize turns, switch agents, cancel work, emit semantic events, broker interactions      | `packages/session-runtime/index.ts`                                                                                                                                                                                                                                                                                    |
-| Per-session ownership       | Project root, root and sub-agent sessions, active agent/model/thinking state, active workflow reference, interactions   | `packages/session-runtime/hosted-session.ts`                                                                                                                                                                                                                                                                           |
-| Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                          | `packages/session-runtime/host.ts`                                                                                                                                                                                                                                                                                     |
-| Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots    | `packages/session-runtime/native-session.ts`                                                                                                                                                                                                                                                                           |
-| Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                                                                                                                                                                            |
-| Plan domain | Plan and Work Record storage, lifecycle, and optional sharing | `@runwield/plan-store`, `@runwield/plan-lifecycle`, `@runwield/plan-server` |
-| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata                 | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/projects/git.ts`                                                                                                                                                                      |
-| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                       | `packages/agents/registry.ts`, `packages/pi-ai/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                                                                                                          |
-| Local platform services     | Project identity, Git probing, worktree registry, metrics, runtime installation and helper checks | `packages/projects/`, `packages/workflow/metrics.ts`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
+| Area                        | Responsibilities                                                                                                      | Primary implementation                                                                                                                                                                                                  |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session application runtime | Create/load/close sessions, serialize turns, switch agents, cancel work, emit semantic events, broker interactions    | `packages/session-runtime/index.ts`                                                                                                                                                                                     |
+| Per-session ownership       | Project root, root and sub-agent sessions, active agent/model/thinking state, active workflow reference, interactions | `packages/session-runtime/hosted-session.ts`                                                                                                                                                                            |
+| Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                        | `packages/session-runtime/host.ts`                                                                                                                                                                                      |
+| Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots  | `packages/session-runtime/native-session.ts`                                                                                                                                                                            |
+| Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication              | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                                                                             |
+| Plan domain                 | Plan and Work Record storage, lifecycle, and optional sharing                                                         | `@runwield/plan-store`, `@runwield/plan-lifecycle`, `@runwield/plan-server`                                                                                                                                             |
+| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata               | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/projects/git.ts`                                                                                    |
+| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                     | `packages/agents/registry.ts`, `packages/pi-ai/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                         |
+| Local platform services     | Project identity, Git probing, worktree registry, metrics, runtime installation and helper checks                     | `packages/projects/`, `packages/workflow/metrics.ts`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
 rendering are outside this boundary. They may call core services, subscribe to core events, or implement interaction
@@ -427,7 +427,7 @@ Several identifiers coexist and must not be treated as interchangeable:
 | Identity                        | Purpose                                                                  | Lifetime                         |
 | ------------------------------- | ------------------------------------------------------------------------ | -------------------------------- |
 | `HostedSession.id`              | In-process runtime lookup and event routing                              | One live hosted instance         |
-| `SessionManager.getSessionId()` | Durable Pi transcript identity in the saved Project                     | Persists across process restarts |
+| `SessionManager.getSessionId()` | Durable Pi transcript identity in the saved Project                      | Persists across process restarts |
 | ACP session id                  | Protocol-facing handle mapped by `AcpSessionMap`                         | ACP connection/session lifetime  |
 | Plan ID                         | Durable project-scoped resource identity for Workspace and collaboration | Stored in the Plan metadata file |
 
@@ -444,7 +444,7 @@ Consumers never infer identities or receive the host, hosted session, session ma
 | Explicit model choice                             | Session Runtime                          | Custom `runwield.manual_model` entry scoped to one root Agent activation                                                            |
 | Routing/complexity/Plan footer context            | Custom `runwield.workflow_context` entry | Session stream; execution start seeds it, and root segment swaps preserve/re-persist existing markers when the new stream lacks one |
 | Root `AgentSession` and subscribers               | `HostedSession`                          | Live memory only; rebuilt from persisted context                                                                                    |
-| Active execution workflow                         | `HostedSession`                          | Live context and footer fallback. Plan metadata and the Project registry retain recovery evidence. |
+| Active execution workflow                         | `HostedSession`                          | Live context and footer fallback. Plan metadata and the Project registry retain recovery evidence.                                  |
 | Interaction requests and cancellation controllers | `HostedSession`                          | Live memory only                                                                                                                    |
 | Runtime event listeners                           | `SessionRuntime`                         | Live memory only                                                                                                                    |
 
@@ -726,14 +726,14 @@ Ticket Reference, and lifecycle relationships without duplicating this section's
 
 ### Package responsibilities
 
-| Component | Responsibility |
-| --- | --- |
-| [Projects](../packages/projects/index.ts) | Resolve the Project ID, current checkout root, and saved Project path. Also provide Git, worktree, and registry operations. |
-| [Session persistence](../packages/session-runtime/persistence/file-session-store.ts) | Save Session manifests, transcript segments, and attachments in the saved Project. The storage code can run independently of the Plan Store and agent execution. |
-| [Plan Lifecycle](../packages/plan-lifecycle/index.ts) | Evaluate Plan events from the current state and inputs. Own the rules for approval, readiness, dependencies, and completion. The state machine runs without storage, Git, or Sessions. |
-| [Plan Store](../packages/plan-store/index.ts) | Expose Plan and Work Record operations. Assign stable IDs, coordinate writers, and apply the lifecycle rules to saved Plans. |
-| [Storage adapter](../packages/plan-store/adapter.ts) | Read and write document bodies, metadata, and relationships. Provide archive locations, attachments, exclusive writes, and the writer records used for takeover. |
-| [Plan Server](../packages/plan-server/index.ts) | Use the public Plan Store for local Plan operations. Own the sharing protocol and encrypted reviews. Local Plan work can proceed offline. |
+| Component                                                                            | Responsibility                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Projects](../packages/projects/index.ts)                                            | Resolve the Project ID, current checkout root, and saved Project path. Also provide Git, worktree, and registry operations.                                                            |
+| [Session persistence](../packages/session-runtime/persistence/file-session-store.ts) | Save Session manifests, transcript segments, and attachments in the saved Project. The storage code can run independently of the Plan Store and agent execution.                       |
+| [Plan Lifecycle](../packages/plan-lifecycle/index.ts)                                | Evaluate Plan events from the current state and inputs. Own the rules for approval, readiness, dependencies, and completion. The state machine runs without storage, Git, or Sessions. |
+| [Plan Store](../packages/plan-store/index.ts)                                        | Expose Plan and Work Record operations. Assign stable IDs, coordinate writers, and apply the lifecycle rules to saved Plans.                                                           |
+| [Storage adapter](../packages/plan-store/adapter.ts)                                 | Read and write document bodies, metadata, and relationships. Provide archive locations, attachments, exclusive writes, and the writer records used for takeover.                       |
+| [Plan Server](../packages/plan-server/index.ts)                                      | Use the public Plan Store for local Plan operations. Own the sharing protocol and encrypted reviews. Local Plan work can proceed offline.                                              |
 
 Applications resolve a Project through `projects.open(folder)` or look up a saved Project by ID. They pass
 the Project to `openPlanStore(project)` to get `plans` and `workRecords` backed by the same adapter. Both
@@ -892,7 +892,7 @@ The runtime resolves:
 - project/global instruction files with explicit RunWield precedence.
 
 Catalog APIs accept a project root and are tested for isolation between two roots. Some helper APIs still retain
-`Deno.cwd()` defaults for CLI convenience; explicit project-root propagation is therefore an architectural invariant at
+`process.cwd()` defaults for CLI convenience; explicit project-root propagation is therefore an architectural invariant at
 the higher runtime boundary rather than a universally enforced low-level type.
 
 `SessionRuntime.promptUserTurn()` is the raw named-invocation boundary. TUI, Workspace, and ACP send compact slash text
@@ -923,23 +923,23 @@ The filesystem adapter uses `~/.wld/projects/<project-id>/` for a saved Project 
 Paths under **Saved Project** are relative to that directory. See the [Project storage decision](adr/019-home-project-state-and-launch-mode-ownership.md)
 for launch-mode ownership and the [entity model](entity-model.md#persistence-and-authority) for data ownership.
 
-| Data | Location | Authority |
-| --- | --- | --- |
-| Checkout identity marker | `<checkout>/.wld/project.json` | Projects |
-| Project settings and overrides | `<checkout>/.wld/` | Project-scoped settings and catalog services |
-| Global settings, models, auth | `~/.wld/` | RunWield settings and model services |
-| Saved Project identity and last known checkout | Saved Project `project.json` | Projects |
-| Session transcripts, manifests, and attachments | Saved Project `sessions/` | Session persistence |
-| Active Plans | Saved Project `plans/<name>/` with `body.md` and `<plan-id>.json` | Plan Store |
-| Child Plans | Saved Project `plans/<parent>/children/<name>/` with the same two files | Plan Store |
-| Archived Plans | Saved Project `archive/plans/` | Plan Store |
-| Plan attachments | `attachments/` within the Plan directory | Plan Store |
-| Work Records | Saved Project `work-records/<name>/` with `body.md` and `<record-id>.json`. Archived records use `archive/work-records/`. | Plan Store |
-| Writer records, file locks, and temporary review data | Saved Project `.plan-store/` | Filesystem adapter |
-| Plan worktree and Session associations | Saved Project `registry.json`, guarded by `registry.lock` | Projects |
-| Execution worktrees and publication staging | Saved Project `worktrees/<plan-id>/` and `staging/<plan-id>/` | Projects and Workflow |
-| Sharing credentials and pending share operations | Saved Project `plan-server/` | Plan Server |
-| Workflow metrics | `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl` | Workflow |
+| Data                                                  | Location                                                                                                                  | Authority                                    |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Checkout identity marker                              | `<checkout>/.wld/project.json`                                                                                            | Projects                                     |
+| Project settings and overrides                        | `<checkout>/.wld/`                                                                                                        | Project-scoped settings and catalog services |
+| Global settings, models, auth                         | `~/.wld/`                                                                                                                 | RunWield settings and model services         |
+| Saved Project identity and last known checkout        | Saved Project `project.json`                                                                                              | Projects                                     |
+| Session transcripts, manifests, and attachments       | Saved Project `sessions/`                                                                                                 | Session persistence                          |
+| Active Plans                                          | Saved Project `plans/<name>/` with `body.md` and `<plan-id>.json`                                                         | Plan Store                                   |
+| Child Plans                                           | Saved Project `plans/<parent>/children/<name>/` with the same two files                                                   | Plan Store                                   |
+| Archived Plans                                        | Saved Project `archive/plans/`                                                                                            | Plan Store                                   |
+| Plan attachments                                      | `attachments/` within the Plan directory                                                                                  | Plan Store                                   |
+| Work Records                                          | Saved Project `work-records/<name>/` with `body.md` and `<record-id>.json`. Archived records use `archive/work-records/`. | Plan Store                                   |
+| Writer records, file locks, and temporary review data | Saved Project `.plan-store/`                                                                                              | Filesystem adapter                           |
+| Plan worktree and Session associations                | Saved Project `registry.json`, guarded by `registry.lock`                                                                 | Projects                                     |
+| Execution worktrees and publication staging           | Saved Project `worktrees/<plan-id>/` and `staging/<plan-id>/`                                                             | Projects and Workflow                        |
+| Sharing credentials and pending share operations      | Saved Project `plan-server/`                                                                                              | Plan Server                                  |
+| Workflow metrics                                      | `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl`                                                                       | Workflow                                     |
 
 ## Adapters over Core
 
@@ -1066,7 +1066,7 @@ The current layout is:
 
 | Folder                                  | Role                                                        | Allowed dependency direction                                  |
 | --------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------- |
-| `packages/session-runtime/`            | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
+| `packages/session-runtime/`             | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
 | `packages/workflow/`, `packages/tools/` | Consumer-neutral workflow and tool engine                   | Public package contracts only                                 |
 | `packages/workflow-presentation/`       | Shared workflow summaries and labels for TUI and Workspace  | Reads workflow facts and returns display data                 |
 | `apps/tui/`                             | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
@@ -1109,17 +1109,17 @@ This is a location map, not a claim of sufficient coverage. Test counts alone do
 question is whether invariants hold across module boundaries, cancellation/error paths, persistence, and real process or
 Git behavior.
 
-| Core area                    | Principal test suites                                                                                                                                          | Existing emphasis                                                                               |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Hosted state and registry    | `hosted-session.test.ts`, `session-host.test.ts`                                                                                                               | Ownership, isolation, disposal, active turn and interaction state                               |
-| Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`                                       | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
-| Agent/Pi bridge              | `session-prompt.test.ts`, `packages/session-runtime/native-session-events.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`                       | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
-| Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests                                        | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
-| Plan persistence and state   | `packages/plan-store/` tests and `packages/plan-lifecycle/index.test.ts` | Filesystem and adapter behavior, identity, hierarchy, writer takeover, recovery, and transitions |
-| Execution and validation     | `packages/workflow/` tests | Worktree setup, completion gate, validation, repair, and publication |
-| Project identity and storage | `packages/projects/projects.test.ts` and `packages/session-runtime/persistence/file-session-storage.test.ts` | Matching, worktree registration, and portable Session storage |
-| Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts`                          | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
-| Adapter/boundary conformance | `scripts/check-package-boundaries.test.ts`, `scripts/check-plan-store-boundary.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
+| Core area                    | Principal test suites                                                                                                                          | Existing emphasis                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Hosted state and registry    | `hosted-session.test.ts`, `session-host.test.ts`                                                                                               | Ownership, isolation, disposal, active turn and interaction state                                |
+| Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`                       | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers              |
+| Agent/Pi bridge              | `session-prompt.test.ts`, `packages/session-runtime/native-session-events.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`       | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation           |
+| Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests                        | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions         |
+| Plan persistence and state   | `packages/plan-store/` tests and `packages/plan-lifecycle/index.test.ts`                                                                       | Filesystem and adapter behavior, identity, hierarchy, writer takeover, recovery, and transitions |
+| Execution and validation     | `packages/workflow/` tests                                                                                                                     | Worktree setup, completion gate, validation, repair, and publication                             |
+| Project identity and storage | `packages/projects/projects.test.ts` and `packages/session-runtime/persistence/file-session-storage.test.ts`                                   | Matching, worktree registration, and portable Session storage                                    |
+| Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts`          | Layering, migration, locking, model discovery, protected-tool and binary policy                  |
+| Adapter/boundary conformance | `scripts/check-package-boundaries.test.ts`, `scripts/check-plan-store-boundary.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection  |
 
 The highest-value cross-boundary paths for later confidence analysis are visible in the diagrams above:
 
@@ -1149,11 +1149,11 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Session transcript outcome parsing        | `packages/session-runtime/workflow-results.ts`                                                  |
 | Plan execution attempt                    | `packages/workflow/index.ts`                                                                    |
 | Validation and repair                     | `packages/session-runtime/interactive-validation.ts`                                            |
-| Project identity                          | `packages/projects/index.ts` |
-| Plan lifecycle                            | `packages/plan-lifecycle/index.ts` |
-| Plan and Work Record persistence          | `packages/plan-store/index.ts`, `packages/plan-store/filesystem.ts` |
-| Worktree operations and registry          | `packages/projects/git.ts`, `packages/projects/registry.ts`          |
-| Settings and models                       | `packages/pi-ai/settings.ts`, `src/shared/models/`                                |
+| Project identity                          | `packages/projects/index.ts`                                                                    |
+| Plan lifecycle                            | `packages/plan-lifecycle/index.ts`                                                              |
+| Plan and Work Record persistence          | `packages/plan-store/index.ts`, `packages/plan-store/filesystem.ts`                             |
+| Worktree operations and registry          | `packages/projects/git.ts`, `packages/projects/registry.ts`                                     |
+| Settings and models                       | `packages/pi-ai/settings.ts`, `src/shared/models/`                                              |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions            |
 | TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                                       |
 | ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`     |

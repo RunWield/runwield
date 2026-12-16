@@ -85,7 +85,7 @@ function trimOuterBlankLines(lines: string[]) {
 function normalizeOsc8Terminators(line: string) {
     // Some terminals do not activate OSC 8 links that use ST (ESC backslash).
     // BEL is the form already used by RunWield's hand-built review links.
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     return line.replace(/\x1b\]8;;([^\x07\x1b]*)\x1b\\/g, "\x1b]8;;$1\x07");
 }
 

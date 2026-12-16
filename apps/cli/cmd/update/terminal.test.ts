@@ -5,7 +5,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 
 interface ConfirmationCase {
     name: string;
@@ -60,7 +60,7 @@ console.log("RESULT " + JSON.stringify({ requests, installs, exits }));
         const decoder = new TextDecoder();
         let output = "";
         let answered = false;
-        const child = bun.spawn([process.execPath, ...runtimeSourceArgs(["run", "-A", fixture])], {
+        const child = bun.spawn([process.execPath, ...bunRunArgs(fixture)], {
             cwd: root,
             timeout: 15_000,
             terminal: {

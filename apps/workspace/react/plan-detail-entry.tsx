@@ -1,4 +1,4 @@
-// @ts-nocheck: this browser-only Vite entry imports upstream React TSX that Deno should not typecheck directly.
+// @ts-nocheck: this browser-only Vite entry imports upstream React TSX omitted from root typechecking.
 
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -105,10 +105,8 @@ const observer = new MutationObserver((records) => {
         }
         for (const node of record.addedNodes) {
             for (const host of findPlannotatorPlanBodyHosts(node)) {
-                if (
-                    host.dataset.plannotatorRenderer === "rendered" ||
-                    host.dataset.plannotatorRenderer === "loading"
-                ) continue;
+                if (host.dataset.plannotatorRenderer === "rendered" || host.dataset.plannotatorRenderer === "loading")
+                    continue;
                 void mountPlannotatorPlanBody(host);
             }
         }

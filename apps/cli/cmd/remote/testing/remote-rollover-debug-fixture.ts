@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import type { RuntimeFixture } from "./remote-runtime-test-fixture.ts";
 import { within } from "./remote-runtime-test-fixture.ts";
@@ -51,12 +51,7 @@ export async function withPausedRollover(
     const child = spawnNativeProcess(process.execPath, {
         args: [
             "--inspect=127.0.0.1:0",
-            ...runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                new URL("./remote-rollover-debug-owner.ts", import.meta.url).pathname,
-            ]),
+            ...bunRunArgs(new URL("./remote-rollover-debug-owner.ts", import.meta.url).pathname),
         ],
         cwd: f.projectRoot,
         stdin: "piped",

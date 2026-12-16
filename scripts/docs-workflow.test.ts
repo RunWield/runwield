@@ -627,7 +627,7 @@ esac
     });
 }
 
-test("release source resolution pins the product runtime and bounds historical compatibility to manual recovery", async () => {
+test("release source resolution pins the product runtime", async () => {
     const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release.yml"), "utf8");
     const command = stepRun(jobBlock(workflow, "metadata"), "Resolve the immutable product commit");
     const root = await fsMkdtemp(join(tmpdir(), "runwield-release-source-"));
@@ -655,18 +655,15 @@ esac
             RECOVERY: "true",
             QUALIFICATION_ONLY: "false",
         };
-        for (const [recovery, sha, legacy] of [
-            ["true", base.PRODUCT_SHA, "true"],
-            ["false", base.PRODUCT_SHA, "false"],
-            ["true", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "false"],
+        for (const [recovery, sha] of [
+            ["true", base.PRODUCT_SHA],
+            ["false", base.PRODUCT_SHA],
+            ["true", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
         ]) {
             await fsWriteFile(output, "");
             const result = await runShell(command, { ...base, RECOVERY: recovery, PRODUCT_SHA: sha });
             assert(result.success, new TextDecoder().decode(result.stderr));
-            assertEquals(
-                await fsReadFile(output, "utf8"),
-                `sha=${sha}\nbun_version=1.4.3\nlegacy_containers=${legacy}\n`,
-            );
+            assertEquals(await fsReadFile(output, "utf8"), `sha=${sha}\nbun_version=1.4.3\n`);
         }
         const qualification = await runShell(command, {
             ...base,
@@ -676,7 +673,7 @@ esac
             RESOLVE_EXIT: "42",
         });
         assert(qualification.success, decoder.decode(qualification.stderr));
-        assertStringIncludes(await fsReadFile(output, "utf8"), "legacy_containers=false\n");
+        assertEquals(await fsReadFile(output, "utf8").then((text) => text.includes("bun_version=1.4.3\n")), true);
         for (const failure of ["FETCH_EXIT", "RESOLVE_EXIT", "PIN_EXIT"]) {
             const result = await runShell(command, { ...base, [failure]: "42" });
             assertEquals(result.success, false, `${failure} must stop the release`);
@@ -732,7 +729,7 @@ for (const workspace of ["src/ui/workspace", "apps/workspace"]) {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-container-source-"));
         try {
             const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-containers.yml"), "utf8");
-            const command = stepRun(workflow, "Qualify migrated tooling and Astro development without Deno");
+            const command = stepRun(workflow, "Qualify tooling and Astro development");
             const workspaceTest = `${workspace}/workspace-dev-imports.integration.test.ts`;
             await write(join(root, workspaceTest), "export {};\n");
             await write(join(root, "package.json"), JSON.stringify({ scripts: { "test:suite": "bun runner.ts" } }));
@@ -801,7 +798,7 @@ test("release source resolution reads the annotated tag commit and its own runti
             assertEquals(result.success, true, decoder.decode(result.stderr));
             assertEquals(
                 await fsReadFile(f.env.GITHUB_OUTPUT, "utf8"),
-                `sha=${qualify ? head : tagged}\nbun_version=${qualify ? "9.9.9" : "1.3.12"}\nlegacy_containers=false\n`,
+                `sha=${qualify ? head : tagged}\nbun_version=${qualify ? "9.9.9" : "1.3.12"}\n`,
             );
         }
     } finally {

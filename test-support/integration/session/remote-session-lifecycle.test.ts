@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunRunArgs } from "../../runtime-source-args.ts";
 import { decodeTextStream } from "../../decode-text-stream.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd, getHomeDir } from "@runwield/resources/home";
@@ -60,11 +60,7 @@ function processOptions(f: SessionFixture, mode: "contend" | "owner" | "monitor"
     const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
     const home = getHomeDir();
     return {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--node-modules-dir=manual",
-            "--quiet",
+        args: bunRunArgs(
             new URL("./remote-session-process-fixture.ts", import.meta.url).pathname,
             JSON.stringify({
                 baseDir: f.baseDir,
@@ -75,7 +71,7 @@ function processOptions(f: SessionFixture, mode: "contend" | "owner" | "monitor"
                 lockFile: lockPath(dirname(f.transcriptPath), f.session.runwieldSessionId),
                 effectPath: join(f.remoteProject, "death-effect"),
             }),
-        ]),
+        ),
         cwd: getCwd(),
         env: { HOME: home, MNEMOTECA_DB_PATH: join(home, "memory.sqlite3") },
         stdin: "piped" as const,

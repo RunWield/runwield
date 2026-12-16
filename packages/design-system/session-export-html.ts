@@ -16,7 +16,7 @@ function renderExportMarkdown(text: string): string {
     const html = quikdown(text, { allow_images: false, reference_links: true });
     // Filter only parser-generated anchors. Raw HTML stays escaped, and images become links.
     return html.replace(/<a\b[^>]* href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_anchor, href: string, label: string) => {
-        // deno-lint-ignore no-control-regex -- Links must not contain ASCII control or space characters.
+        // eslint-disable-next-line no-control-regex -- Links must not contain ASCII control or space characters.
         if (!/^(https?:\/\/|mailto:)/i.test(href) || /[\u0000-\u0020]/.test(href)) return label;
         return `<a href="${href}" rel="noreferrer noopener">${label}</a>`;
     });

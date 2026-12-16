@@ -55,7 +55,7 @@ export interface RunnerArguments {
     shard: string | undefined;
     /** Directory for per-test JUnit reports. */
     reportDir: string | undefined;
-    /** Deno-compatible test name substring or /regular expression/. */
+    /** Test name substring or /regular expression/. */
     filter: string | undefined;
     /** Every remaining argument, in the order it was given. */
     rest: string[];
@@ -94,13 +94,6 @@ const SKIP_DIRS = new Set([
     ".history",
     ".wld",
 ]);
-const DENO_SNIP_FILTER_FILES = [
-    "deno-check.yaml",
-    "deno-fmt.yaml",
-    "deno-lint.yaml",
-    "deno-test.yaml",
-    "deno-task.yaml",
-];
 
 async function* findTestFiles(dir: string): AsyncGenerator<string> {
     for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
@@ -119,25 +112,16 @@ async function* findTestFiles(dir: string): AsyncGenerator<string> {
 export async function createSandboxEnv(sandboxRoot: string, name: string): Promise<TestSandboxEnvironment> {
     const home = join(sandboxRoot, name);
     const temp = join(home, "tmp");
-    const snipFiltersDir = join(home, ".config", "snip", "filters");
     await Promise.all([
         fsMkdir(join(home, ".wld"), { recursive: true }),
         fsMkdir(join(home, "AppData", "Roaming"), { recursive: true }),
         fsMkdir(join(home, "AppData", "Local"), { recursive: true }),
         fsMkdir(join(home, "ProgramData"), { recursive: true }),
         fsMkdir(temp, { recursive: true }),
-        fsMkdir(snipFiltersDir, { recursive: true }),
+        fsMkdir(join(home, ".config"), { recursive: true }),
         fsMkdir(join(home, ".cache"), { recursive: true }),
         fsMkdir(join(home, ".local", "share"), { recursive: true }),
     ]);
-    await Promise.all(
-        DENO_SNIP_FILTER_FILES.map((fileName) =>
-            fsCopyFile(
-                join(REPO_ROOT, "packages", "bundled-assets", "snip-filters", fileName),
-                join(snipFiltersDir, fileName),
-            ),
-        ),
-    );
     // Reuse installed ML dependencies unless running in FTS-only mode.
     // Otherwise each isolated file downloads the same models before it can index a Work Record.
     const ftsOnly = /^(1|true|yes|on)$/i.test((process.env.MNEMOTECA_FTS_ONLY || "").trim());
@@ -484,10 +468,7 @@ export async function main(args = process.argv.slice(2)) {
         (arg, index) => arg.startsWith("-") && !(index === 0 && arg === "--isolated"),
     );
     if (unsupported.length) {
-        throw new Error(
-            `Unsupported Bun test runner options: ${unsupported.join(", ")}. ` +
-                "Deno runtime flags cannot be ignored. See docs/contributing.md#task-compatibility.",
-        );
+        throw new Error(`Unsupported Bun test runner options: ${unsupported.join(", ")}.`);
     }
 
     // Worktree paths encode the project path again; keep Windows sandboxes below Git's path limit.

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { __resetSettingsForTests } from "@runwield/pi-ai/settings";
 import { git } from "../../../../test-support/git-test-fixture.ts";
@@ -96,13 +96,7 @@ for (const host of ["claude-code", "codex"] as const) {
             await withHome(async (root) => {
                 const transport = new StdioClientTransport({
                     command: process.execPath,
-                    args: runtimeSourceArgs([
-                        "run",
-                        CLI_PATH,
-                        "attached",
-                        "mcp",
-                        ...(host === "codex" ? ["codex"] : []),
-                    ]),
+                    args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
                     cwd: root,
                     env: Object.fromEntries(
                         Object.entries(process.env).filter(
@@ -403,7 +397,7 @@ for (const host of ["claude-code", "codex"] as const) {
         await withHome(async (root) => {
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: runtimeSourceArgs(["run", CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])]),
+                args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
                 cwd: root,
                 env: Object.fromEntries(
                     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

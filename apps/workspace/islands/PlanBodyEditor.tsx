@@ -55,7 +55,7 @@ let workspacePlanDocumentModules: Record<string, WorkspacePlanDocumentLoader> = 
 try {
     workspacePlanDocumentModules = import.meta.glob<WorkspacePlanDocumentModule>("../react/WorkspacePlanDocument.tsx");
 } catch {
-    // Deno test runs do not provide Vite's import.meta.glob transform.
+    // Direct Bun test runs do not provide Vite's import.meta.glob transform.
 }
 const loadWorkspacePlanDocument: WorkspacePlanDocumentLoader =
     workspacePlanDocumentModules["../react/WorkspacePlanDocument.tsx"] ||

@@ -151,14 +151,14 @@ test("web_docs_search formats docs rows and returns setup guidance on missing Co
         }
         return {
             code: 0,
-            stdout: JSON.stringify([{ library: "deno", title: "KV", snippet: "Deno KV stores values." }]),
+            stdout: JSON.stringify([{ library: "bun", title: "SQLite", snippet: "Bun SQLite stores values." }]),
             stderr: "",
         };
     });
 
     const success = await executeTool(getTool("web_docs_search"), {
-        query: "deno kv",
-        library: "deno",
+        query: "bun sqlite",
+        library: "bun",
         tokens: 1000,
     });
     const missingKey = await executeTool(getTool("web_docs_search"), { query: "needs-key" });
@@ -169,12 +169,12 @@ test("web_docs_search formats docs rows and returns setup guidance on missing Co
         "context7",
         "--json",
         "--library",
-        "deno",
+        "bun",
         "--tokens",
         "1000",
-        "deno kv",
+        "bun sqlite",
     ]);
-    assertStringIncludes(firstText(success), "Deno KV stores values.");
+    assertStringIncludes(firstText(success), "Bun SQLite stores values.");
     assertStringIncludes(firstText(missingKey), "ketch config set context7_api_key");
 });
 

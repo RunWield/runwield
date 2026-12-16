@@ -91,7 +91,7 @@ test("qualification selects github.sha without resolving or recovering a release
             },
         });
         const bunVersion = execFileSync("git", ["show", `${sha}:.bun-version`], { encoding: "utf8" }).trim();
-        equal(await readFile(output, "utf8"), `sha=${sha}\nbun_version=${bunVersion}\nlegacy_containers=false\n`);
+        equal(await readFile(output, "utf8"), `sha=${sha}\nbun_version=${bunVersion}\n`);
         match(source, /else\s+git fetch --no-recurse-submodules --no-tags origin "refs\/tags\/\$RELEASE_TAG"/);
         equal(step("metadata", "existing").if, "${{ !inputs.qualification_only }}");
         match(workflow.jobs.metadata.outputs!.published, /\|\| 'false'/);

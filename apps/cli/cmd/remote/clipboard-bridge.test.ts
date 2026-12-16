@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../../test-support/runtime-source-args.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { getCwd } from "@runwield/resources/home";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -140,14 +140,10 @@ test(
                     CLIPBOARD_MODE_PATH: emptyClipboard,
                     CLIPBOARD_PNG_PATH: `${fixture.root}/clipboard.png`,
                 },
-                args: runtimeSourceArgs([
-                    "eval",
-                    "--config",
-                    new URL("../../../../deno.json", import.meta.url).pathname,
-                    `
+                args: bunEvalArgs(`
 import { configureRemoteClipboardConnection, readClipboardImage, hasClipboardImage } from ${JSON.stringify(
-                        new URL("../../../tui/clipboard.ts", import.meta.url).href,
-                    )};
+                    new URL("../../../tui/clipboard.ts", import.meta.url).href,
+                )};
 const close = configureRemoteClipboardConnection(${JSON.stringify(fixture.connection)});
 const image = await readClipboardImage();
 const available = await hasClipboardImage();
@@ -155,8 +151,7 @@ close();
 let closed = false;
 try { await readClipboardImage(); } catch { closed = true; }
 console.log(JSON.stringify({ image, available, closed }));
-`,
-                ]),
+`),
                 cwd: getCwd(),
             });
             assertEquals(output.success, true, new TextDecoder().decode(output.stderr));

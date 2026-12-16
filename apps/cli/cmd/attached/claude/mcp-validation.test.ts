@@ -1,5 +1,5 @@
 import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -13,14 +13,7 @@ import { inspectSemantic } from "../delivery-test-fixture.ts";
 import { getWorktreeReviewDiff } from "@runwield/projects";
 import { parseDiffFiles, readReviewDiff } from "@runwield/workflow/review";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
-import {
-    CLI_PATH,
-    DENO_CONFIG_PATH,
-    EVIDENCE,
-    projectFixture,
-    spawnAttachedCli,
-    submitReview,
-} from "../attached-test-fixture.ts";
+import { CLI_PATH, EVIDENCE, projectFixture, spawnAttachedCli, submitReview } from "../attached-test-fixture.ts";
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 
 import process from "node:process";
@@ -33,7 +26,7 @@ for (const host of [
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: runtimeSourceArgs(["run", CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])]),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
             cwd: fixture.root,
             env: Object.fromEntries(
                 Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -153,17 +146,7 @@ test("MCP status is compact by default and workers fetch complete current instru
     const fixture = await attachedValidationFixture();
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: fixture.root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -356,17 +339,7 @@ test("MCP returns reviewer artifact references and pages the canonical diff", as
     const fixture = await attachedValidationFixture();
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: fixture.root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -431,17 +404,7 @@ test("MCP actions and status do not inline oversized review artifacts", async ()
     const fixture = await attachedValidationFixture({ planMarkdown: `# Approved Plan\n\n${oversizedPlanMarker}` });
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: fixture.root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -533,17 +496,7 @@ test("MCP status waits for a browser decision without polling full workflow cont
     const workflow = await submitReview(root);
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

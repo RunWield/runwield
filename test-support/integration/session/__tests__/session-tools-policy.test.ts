@@ -9,7 +9,7 @@ import { withRuntimeCommandFixture } from "../../../../apps/cli/cmd/testing/runt
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
 import { delimiter } from "node:path";
 import { writeWorkflowBinaryFixtures, assertWorkflowBinaryCallsSupported } from "../../../workflow-binary-fixtures.ts";
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../../temp-file.ts";
 import { after, before, test } from "node:test";
@@ -94,7 +94,7 @@ after(() =>
     }),
 );
 
-// Anchored to this file, not Deno.cwd(): test realms share one process, so a
+// Anchored to this file, not process.cwd(): a concurrent chdir inside the same process
 // concurrent test file's chdir would otherwise point these at its temp dir.
 const REPO_ROOT = fromFileUrl(new URL("../../../..", import.meta.url));
 function delay(ms: number): Promise<void> {
@@ -111,7 +111,7 @@ async function startRealMcpFixtureTools(cwd: string): Promise<RealMcpFixtureTool
             {
                 name: "fixture",
                 command: process.execPath,
-                args: runtimeSourceArgs(["run", "-A", MCP_FIXTURE_SERVER]),
+                args: bunRunArgs(MCP_FIXTURE_SERVER),
                 env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
                 source: "request",
             },

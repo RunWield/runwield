@@ -32,7 +32,6 @@ jobs:
             tag: ${{ steps.metadata.outputs.tag }}
             source_sha: ${{ steps.source.outputs.sha }}
             bun_version: ${{ steps.source.outputs.bun_version }}
-            legacy_containers: ${{ steps.source.outputs.legacy_containers }}
             kind: ${{ steps.metadata.outputs.kind }}
             build_version: ${{ steps.metadata.outputs.build_version }}
             prerelease: ${{ steps.metadata.outputs.prerelease }}
@@ -112,16 +111,6 @@ jobs:
                   echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
                   bun_version=$(git show "$source_sha:.bun-version")
                   echo "bun_version=$bun_version" >> "$GITHUB_OUTPUT"
-                  # Frozen compatibility set: existing Bun releases with Deno container recipes.
-                  # New source never falls back because a tool or test went missing.
-                  legacy_containers=false
-                  if [[ "$RECOVERY" == true && "$QUALIFICATION_ONLY" != true ]]; then
-                    case "$source_sha" in
-                      55cc60ec1cf5a96eeb41c9fddd12459200101aab|d46be40f400aa3d07c56007c0a8aadabea5b6aeb)
-                        legacy_containers=true ;;
-                    esac
-                  fi
-                  echo "legacy_containers=$legacy_containers" >> "$GITHUB_OUTPUT"
 
             - name: Generate one workspace encryption key for all release targets
               id: build-key
@@ -310,11 +299,6 @@ jobs:
                   if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
-                  mkdir -p "$HOME/.config/snip/filters"
-                  snip_filters=packages/bundled-assets/snip-filters
-                  # Older immutable releases stored the same filters under src.
-                  if [ ! -d "$snip_filters" ]; then snip_filters=src/snip-filters; fi
-                  cp "$snip_filters"/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Restore Mnemoteca runtime
@@ -399,7 +383,6 @@ jobs:
             source_sha: ${{ needs.metadata.outputs.source_sha }}
             build_version: ${{ needs.metadata.outputs.build_version }}
             astro_key: ${{ needs.metadata.outputs.astro_key }}
-            legacy_recovery: ${{ needs.metadata.outputs.legacy_containers == 'true' }}
         permissions:
             contents: read
 
@@ -457,13 +440,7 @@ jobs:
               env:
                   WLD_BUILD_VERSION: ${{ needs.metadata.outputs.build_version }}
                   ASTRO_KEY: ${{ needs.metadata.outputs.astro_key }}
-              run: |
-                  if [ -f scripts/compile-command.ts ]; then
-                    bun run compile --output "${{ matrix.binary_name }}" --target "${{ matrix.target }}"
-                  else
-                    # Immutable RC1 checkouts predate the Bun implementation of `compile`.
-                    bun run compile:bun "${{ matrix.binary_name }}" "${{ matrix.bun_target }}"
-                  fi
+              run: bun run compile --output "${{ matrix.binary_name }}" --target "${{ matrix.target }}"
 
             - name: Smoke test native binary
               if: matrix.target == 'x86_64-unknown-linux-gnu'

@@ -17,7 +17,7 @@ import {
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
-import { PROMPT_TEMPLATES_DIR, SKILLS_DIR, SNIP_FILTERS_DIR } from "@runwield/bundled-assets/catalog";
+import { PROMPT_TEMPLATES_DIR, SKILLS_DIR } from "@runwield/bundled-assets/catalog";
 import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
 
 const THEME_DIR = join(RUNWIELD_ROOT, "packages", "terminal-theme");
@@ -25,7 +25,7 @@ const THEME_DIR = join(RUNWIELD_ROOT, "packages", "terminal-theme");
 test("bundled resource constants point to file-readable assets", async () => {
     assertStringIncludes(await fsReadFile(join(THEME_DIR, "catppuccin-mocha.json"), "utf8"), "catppuccin-mocha");
 
-    for (const dir of [PROMPT_TEMPLATES_DIR, SKILLS_DIR, SNIP_FILTERS_DIR]) {
+    for (const dir of [PROMPT_TEMPLATES_DIR, SKILLS_DIR]) {
         const entries = [];
         for await (const entry of await fsReaddir(dir, { withFileTypes: true })) entries.push(entry.name);
         assert(entries.length > 0);
@@ -40,7 +40,6 @@ test("the installed asset catalog uses its own directory outside the repository"
         const installed: typeof import("@runwield/bundled-assets/catalog") = await import(pathToFileURL(catalog).href);
         assertEquals(installed.PROMPT_TEMPLATES_DIR, join(root, "prompt-templates"));
         assertEquals(installed.SKILLS_DIR, join(root, "skills"));
-        assertEquals(installed.SNIP_FILTERS_DIR, join(root, "snip-filters"));
     } finally {
         await fsRm(root, { recursive: true });
     }

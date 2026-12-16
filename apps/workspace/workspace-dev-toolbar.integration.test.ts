@@ -1,5 +1,5 @@
 import { assertEquals } from "../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
@@ -60,7 +60,7 @@ test("Astro dev toolbar remains loadable after Workspace navigation modules load
     `;
     try {
         const output = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["eval", "--config", fileURLToPath(new URL("deno.json", repoRoot)), script]),
+            args: bunEvalArgs(script),
             cwd: scratch,
             env: { ASTRO_TELEMETRY_DISABLED: "1" },
             signal: AbortSignal.timeout(180_000),

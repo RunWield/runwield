@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { cp, readFile, symlink, writeFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -43,7 +43,7 @@ test("Worker startup death faults at the total deadline without a main-thread ca
         await writeFile(entry, script);
         const output = await within(
             captureForegroundProcess(process.execPath, {
-                args: runtimeSourceArgs(["run", "-A", "--no-check", entry]),
+                args: bunRunArgs(entry),
                 stdinText: JSON.stringify({
                     baseUrl: f.baseUrl,
                     credential: f.control.credential,

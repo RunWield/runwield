@@ -36,7 +36,7 @@ import stripAnsi from "strip-ansi";
  * Compute visible length by stripping all ANSI/APC/OSC sequences.
  */
 function visibleLength(str: string) {
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     return str.replace(/\x1b\[[0-9;]*m|\x1b[_\]].*?\x07/g, "").length;
 }
 
@@ -57,7 +57,7 @@ function assertBlockBackground(lines: readonly string[], w: number, blockName: s
 
         // Every line should start with a bg code (truecolor or 256-color)
         assertEquals(
-            // deno-lint-ignore no-control-regex
+            // eslint-disable-next-line no-control-regex
             /^\x1b\[(?:48;2;\d+;\d+;\d+|48;5;\d+)m/.test(line),
             true,
             `${blockName} line ${i}: should start with bg ANSI code`,
@@ -68,7 +68,7 @@ function assertBlockBackground(lines: readonly string[], w: number, blockName: s
         if (parts.length > 1) {
             for (let p = 1; p < parts.length; p++) {
                 assertEquals(
-                    // deno-lint-ignore no-control-regex
+                    // eslint-disable-next-line no-control-regex
                     /^\x1b\[(?:48;2;\d+;\d+;\d+|48;5;\d+)m/.test(parts[p]),
                     true,
                     `${blockName} line ${i}: bg must be re-applied after \\x1b[0m (part ${p})`,
@@ -637,7 +637,7 @@ test("PromptSelectBlock renders with uniform background", () => {
 
     // All lines should use the same bg color (selectedBg = surface0 = #313244)
     const bgCodes = lines.map((line) => {
-        // deno-lint-ignore no-control-regex
+        // eslint-disable-next-line no-control-regex
         const m = line.match(/^\x1b\[(?:48;2;(\d+;\d+;\d+)|48;5;(\d+))m/);
         return m ? m[1] || m[2] : null;
     });
@@ -672,7 +672,7 @@ test("PromptTextBlock renders with uniform background", () => {
 
     // All lines should use the same bg color
     const bgCodes = lines.map((line) => {
-        // deno-lint-ignore no-control-regex
+        // eslint-disable-next-line no-control-regex
         const m = line.match(/^\x1b\[(?:48;2;(\d+;\d+;\d+)|48;5;(\d+))m/);
         return m ? m[1] || m[2] : null;
     });

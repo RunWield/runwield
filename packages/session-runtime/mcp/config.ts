@@ -62,8 +62,8 @@ function isJsonMap(value: JsonValue | undefined): value is JsonRecord {
 }
 
 function isOwnerOnlyMode(mode: number | null): boolean {
-    // Windows node:fs exposes synthetic mode bits, unlike Deno's null mode.
-    // The POSIX permission gate cannot infer Windows ACL access from those bits.
+    // Windows node:fs exposes synthetic mode bits that do not reflect Windows ACL access.
+    // The POSIX permission gate cannot infer ACL access from those bits.
     if (platform === "win32" || mode === null) return true;
     return (mode & 0o077) === 0;
 }

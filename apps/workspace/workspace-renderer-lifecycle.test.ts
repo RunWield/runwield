@@ -1,6 +1,6 @@
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,7 +15,7 @@ import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 for (const mode of ["normal", "missing", "fallback", "disabled"]) {
     test(`renderer entry lifecycle: ${mode}`, async () => {
         const result = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "scripts/workspace-renderer-probe.ts", mode]),
+            args: bunRunArgs("scripts/workspace-renderer-probe.ts", mode),
             cwd: RUNWIELD_ROOT,
         });
         assertEquals(result.success, true, new TextDecoder().decode(result.stderr));
@@ -27,7 +27,7 @@ for (const mode of ["normal", "missing", "fallback", "disabled"]) {
 
 test("module evaluation failure reports the error and restart action", async () => {
     const result = await captureForegroundProcess(process.execPath, {
-        args: runtimeSourceArgs(["run", "-A", "scripts/workspace-renderer-probe.ts", "evaluation-failure"]),
+        args: bunRunArgs("scripts/workspace-renderer-probe.ts", "evaluation-failure"),
         cwd: RUNWIELD_ROOT,
     });
     assertEquals(result.success, true, new TextDecoder().decode(result.stderr));

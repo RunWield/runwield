@@ -162,7 +162,7 @@ export function createBenchmarkBashNudgeTool() {
                 description: "The shell command Router wanted to use for discovery.",
             }),
         }),
-        // deno-lint-ignore require-await
+        // eslint-disable-next-line require-await
         async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
             callCount++;
             const command = typeof params?.command === "string" ? params.command : "";

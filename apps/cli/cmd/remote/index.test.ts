@@ -4,7 +4,7 @@ import { writeRuntimeExecutableFixture } from "../../../../test-support/runtime-
 import { basename, delimiter } from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
@@ -312,7 +312,7 @@ plugin({ name: "fixture-build-boundary", setup(build) {
             "run",
             "--preload",
             preload,
-            ...runtimeSourceArgs(["run", "-A", cli, "remote", ...args]).slice(1),
+            ...bunRunArgs(cli, "remote", ...args).slice(1),
         ];
         const cliEnv = (proof?: string) => ({
             ...process.env,

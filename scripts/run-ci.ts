@@ -8,7 +8,6 @@ import process from "node:process";
 
 export const STATIC_CHECK_TASKS = [
     "submodules:check",
-    "snip:check",
     "check",
     "workspace:check",
     "lint",

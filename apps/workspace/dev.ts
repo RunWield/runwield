@@ -9,7 +9,7 @@ import { createWorkspaceApp, type LocalWorkspaceAppOptions } from "./server.ts";
 
 export const app = createWorkspaceApp({
     // Astro dev-server entry module, never loaded by the test suite.
-    // deno-lint-ignore runwield/no-module-scope-process-state
+    // eslint-disable-next-line runwield/no-module-scope-process-state
     cwd: getCwd(),
     token: "",
     skipTokenCheck: true,

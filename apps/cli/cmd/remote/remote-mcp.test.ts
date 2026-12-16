@@ -4,19 +4,21 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
 
 test("remote root calls laptop personal and remote project tools with distinct owning directories", async () => {
     await withRemoteRuntimeFixture(async (f) => {
-        const fixtureServer = fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url));
+        const fixtureServer = fileURLToPath(
+            new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url),
+        );
         const personalLog = join(f.homeDir, "personal-mcp.log");
         const serverLog = join(f.remoteHome, "server-personal-mcp.log");
         const projectLog = join(f.remoteProject, "project-mcp.log");
         const definition = (log: string) => ({
             command: process.execPath,
-            args: runtimeSourceArgs(["run", "-A", fixtureServer, "synthetic-secret-arg"]),
+            args: bunRunArgs(fixtureServer, "synthetic-secret-arg"),
             env: { RUNWIELD_MCP_FIXTURE_LOG: log, LAPTOP_SECRET: "laptop-only-secret" },
         });
         await writeFile(
@@ -104,11 +106,14 @@ test("remote turn abort reaches a running laptop MCP call and prevents its delay
                 mcpServers: {
                     personal: {
                         command: process.execPath,
-                        args: runtimeSourceArgs([
-                            "run",
-                            "-A",
-                            fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
-                        ]),
+                        args: bunRunArgs(
+                            fileURLToPath(
+                                new URL(
+                                    "../../../../test-support/integration/pi-ai/mcp/fixture-server.ts",
+                                    import.meta.url,
+                                ),
+                            ),
+                        ),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: log },
                     },
                 },
@@ -161,11 +166,14 @@ test("a personal call cancelled behind a sequential Agent tool is never dispatch
                 mcpServers: {
                     personal: {
                         command: process.execPath,
-                        args: runtimeSourceArgs([
-                            "run",
-                            "-A",
-                            fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
-                        ]),
+                        args: bunRunArgs(
+                            fileURLToPath(
+                                new URL(
+                                    "../../../../test-support/integration/pi-ai/mcp/fixture-server.ts",
+                                    import.meta.url,
+                                ),
+                            ),
+                        ),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: log },
                     },
                 },
@@ -232,11 +240,14 @@ test("Cancel during personal discovery on a resumed Session prevents model and t
                 mcpServers: {
                     personal: {
                         command: process.execPath,
-                        args: runtimeSourceArgs([
-                            "run",
-                            "-A",
-                            fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
-                        ]),
+                        args: bunRunArgs(
+                            fileURLToPath(
+                                new URL(
+                                    "../../../../test-support/integration/pi-ai/mcp/fixture-server.ts",
+                                    import.meta.url,
+                                ),
+                            ),
+                        ),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: log, RUNWIELD_MCP_FIXTURE_INIT_RELEASE: release },
                     },
                 },
@@ -284,11 +295,14 @@ test("Pi saves personal oversized output in remote storage and the remote read t
                 mcpServers: {
                     personal: {
                         command: process.execPath,
-                        args: runtimeSourceArgs([
-                            "run",
-                            "-A",
-                            fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
-                        ]),
+                        args: bunRunArgs(
+                            fileURLToPath(
+                                new URL(
+                                    "../../../../test-support/integration/pi-ai/mcp/fixture-server.ts",
+                                    import.meta.url,
+                                ),
+                            ),
+                        ),
                     },
                 },
             }),

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process, { execPath, platform, versions } from "node:process";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "./runtime-source-args.ts";
+import { bunRunArgs } from "./runtime-source-args.ts";
 
 const compiled = new Map<string, Promise<string>>();
 
@@ -63,9 +63,7 @@ export async function writeRuntimeExecutableFixture(path: string, source: string
         }
         return executable;
     }
-    const command = [execPath, ...runtimeSourceArgs(["run", "-A", source])]
-        .map((value) => `'${value.replaceAll("'", "'\"'\"'")}'`)
-        .join(" ");
+    const command = [execPath, ...bunRunArgs(source)].map((value) => `'${value.replaceAll("'", "'\"'\"'")}'`).join(" ");
     await writeFile(path, `#!/bin/sh\nexec ${command} "$@"\n`);
     await chmod(path, 0o755);
     return path;

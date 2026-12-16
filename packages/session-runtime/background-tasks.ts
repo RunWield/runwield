@@ -84,9 +84,9 @@ function errorText(error: Error | string): string {
 
 /** Remove terminal control sequences from text presented to the model, never from the log. */
 function safeText(text: string): string {
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     const withoutAnsi = text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))?/g, "");
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     return withoutAnsi.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
 

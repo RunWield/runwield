@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../test-support/runtime-source-args.ts";
 import { decodeTextStream } from "../../test-support/decode-text-stream.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile, mkdir as fsMkdir } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -144,14 +144,7 @@ console.log("RETURNED_AFTER_TERMINATION");
                     assertEquals(response.ok, true);
                 }
                 child = spawnNativeProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "--quiet",
-                        "--config",
-                        new URL("../../deno.json", import.meta.url).pathname,
-                        script,
-                    ]),
+                    args: bunRunArgs(script),
                     cwd: projectRoot,
                     env: {
                         HOME: remoteHome,

@@ -130,7 +130,7 @@ export async function resolveRemoteTarget(
     sshExecutable = "ssh",
     signal?: AbortSignal,
 ): Promise<ResolvedRemoteTarget> {
-    // deno-lint-ignore no-control-regex -- SSH destinations must not contain control or whitespace characters.
+    // eslint-disable-next-line no-control-regex -- SSH destinations must not contain control or whitespace characters.
     if (!host || host.startsWith("-") || /[\x00-\x20\x7f]/.test(host)) {
         throw new Error("Invalid SSH destination");
     }

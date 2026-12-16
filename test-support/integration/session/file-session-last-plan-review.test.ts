@@ -1,6 +1,6 @@
 import { sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 import { collectProcessOutput } from "../../subprocess-output.ts";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunEvalArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
@@ -157,7 +157,7 @@ test("a Plan review reference survives a writer process crash before settlement"
         setInterval(() => {}, 1000);
     `;
     const worker = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs(["eval", script]),
+        args: bunEvalArgs(script),
         stdout: "null",
         stderr: "piped",
         cwd: getCwd(),

@@ -1,7 +1,7 @@
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import process from "node:process";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile, stat } from "node:fs/promises";
@@ -11,7 +11,7 @@ import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { inspectSemantic, toDelivery } from "./delivery-test-fixture.ts";
-import { DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
+import { EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 
 import { git } from "../../../../test-support/git-test-fixture.ts";
 import type { AttachedJsonObject, AttachedOperationName } from "@runwield/workflow/attached-operations";
@@ -28,16 +28,7 @@ export async function crash(
     await writeFile(config, JSON.stringify({ projectRoot: fixture.root, operation, input, crashPoint: point, timing }));
     const output = await collectProcessOutput(
         spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                "--no-check",
-                "--config",
-                DENO_CONFIG_PATH,
-                fromFileUrl(new URL("./testing/delivery-process.ts", import.meta.url)),
-                config,
-            ]),
+            args: bunRunArgs(fromFileUrl(new URL("./testing/delivery-process.ts", import.meta.url)), config),
             cwd: fixture.root,
             stdin: "null",
             env: { PATH: `${fixture.bin}:${process.env.PATH || ""}` },

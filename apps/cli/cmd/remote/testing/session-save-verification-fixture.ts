@@ -1,5 +1,5 @@
 import { collectProcessOutput } from "../../../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { serveHttp } from "@runwield/resources/http-server";
@@ -39,13 +39,7 @@ export interface VerificationOptions {
 }
 export function verificationClient(f: SaveControlFixture, baseUrl: string, options: VerificationOptions) {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--node-modules-dir=manual",
-            "--quiet",
-            new URL("./session-save-test-client.ts", import.meta.url).pathname,
-        ]),
+        args: bunRunArgs(new URL("./session-save-test-client.ts", import.meta.url).pathname),
         env: { HOME: f.home, MNEMOTECA_DB_PATH: join(f.home, "mnemoteca.sqlite3") },
         stdin: "piped",
         stdout: "piped",

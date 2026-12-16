@@ -67,7 +67,7 @@ bun scripts/workspace-memory-check.ts --scenario combined
 ```
 
 Each scenario measures source and standalone execution, with and without forced collection, in disposable homes.
-Historical Deno memory measurements remain historical baselines; the current diagnostic reports Bun measurements.
+Current diagnostics report Bun memory measurements.
 
 Interactive RunWield sessions expect these helper binaries in `PATH`:
 
@@ -80,12 +80,6 @@ Interactive RunWield sessions expect these helper binaries in `PATH`:
 The shell installer is the normal standalone recovery path for missing helper binaries. Package-managed installs should
 be repaired with their package manager instead. The Homebrew formula uses `gandazgul/tap/mnemoteca`,
 `1broseidon/tap/cymbal`, `ketch`, `agent-browser`, and `git`; it does not run helper setup during formula installation.
-RunWield also ships bundled Snip filters for Deno validation output; install or remove user-level copies with:
-
-```bash
-wld snip-filters install
-wld snip-filters cleanup
-```
 
 ## Task compatibility
 
@@ -98,7 +92,7 @@ bun run test:suite test-support/integration/example.test.ts --filter '/^test nam
 ```
 
 `compile --reload` has no frozen-install equivalent and fails explicitly; install locked dependencies before compiling.
-Deno-specific test flags are rejected, including permissions, coverage, watch and shuffle options. The portable runner
+Runtime-specific test flags are rejected, including permissions, coverage, watch and shuffle options. The portable runner
 options remain available. Workspace development/build commands require explicitly exported environment variables;
 ambient `.env` loading is disabled. Production-equivalent container sandboxing is deferred for the test images.
 
@@ -187,7 +181,7 @@ including reports for files skipped by fail-fast. Remove obsolete empty test fil
 
 Use `--report-dir <directory>` for separate benchmark runs and `--timings-file <file>` for an explicit history. CI
 uploads these reports even on failure. Timing history starts slow files first from the first observation. Dependency
-caches can be reused with `WLD_TEST_DENO_DIR`; mutable RunWield state remains isolated per file. `bun run ci` collects
+caches can be reused; mutable RunWield state remains isolated per file. `bun run ci` collects
 all failures by default so an Agent can repair them together. Use `bun run ci --fail-fast` for quicker first-failure
 feedback: it stops scheduling new files after a failure and lets active files finish. Passing runs still execute every
 selected test; failures and unexecuted files never produce a green gate.
@@ -249,9 +243,9 @@ checkout:
 
 ## Plan Server development
 
-The checked-in Bun containers are for testing, with equivalent Deno runtime permission enforcement deferred.
+The checked-in Bun containers are for testing.
 They are not hardened production definitions. Compose keeps loopback publishing, a nonroot process, a read-only root,
-dropped capabilities and no-new-privileges. These controls do not recreate Deno's filesystem or subprocess allowlists.
+dropped capabilities and no-new-privileges.
 Do not mount sensitive host paths or credentials into this test image.
 
 Run the collaboration Plan Server from source without a container:

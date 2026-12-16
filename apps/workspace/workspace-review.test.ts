@@ -7,7 +7,7 @@ import {
     writeRuntimeExecutableFixture,
 } from "../../test-support/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -91,7 +91,7 @@ interface ReviewFileComparisonResponse {
     newContent: string;
 }
 
-// Anchored to the shared runtime root, not Deno.cwd(): test realms share one
+// Anchored to the shared runtime root, not process.cwd(): test realms share one
 // process, so a concurrent file's chdir would otherwise pin this to its temp
 // directory.
 const TEST_PROJECT_ROOT = RUNWIELD_ROOT;
@@ -167,7 +167,7 @@ test("workspace static assets bypass token checks for tokenized pages", async ()
     }
 });
 
-test("review request forwarding does not inherit Deno.serve's legacy abort signal", async () => {
+test("review request forwarding does not inherit server request abort signal", async () => {
     const script = `
         import { serveHttp } from "@runwield/resources/http-server";
         import { rebuildRequestWithHeaders } from "./packages/browser-review/server/request.ts";
@@ -179,7 +179,7 @@ test("review request forwarding does not inherit Deno.serve's legacy abort signa
         await server.shutdown();
     `;
     const output = await captureForegroundProcess(process.execPath, {
-        args: runtimeSourceArgs(["eval", script]),
+        args: bunEvalArgs(script),
         cwd: TEST_PROJECT_ROOT,
     });
 

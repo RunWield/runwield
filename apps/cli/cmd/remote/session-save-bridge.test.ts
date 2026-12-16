@@ -1,5 +1,5 @@
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -107,11 +107,7 @@ function startTransport(f: ControlFixture, reply: TransportReply) {
 function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions) {
     const marker = join(f.remoteProject, "dependent-marker");
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--node-modules-dir=manual",
-            "--quiet",
+        args: bunRunArgs(
             new URL("./testing/session-save-test-client.ts", import.meta.url).pathname,
             JSON.stringify({
                 connection: {
@@ -125,7 +121,7 @@ function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions)
                 mount: f.mount,
                 ...options,
             }),
-        ]),
+        ),
         env: { HOME: f.home, MNEMOTECA_DB_PATH: join(f.home, "mnemoteca.sqlite3") },
         stdin: "piped",
         stdout: "piped",

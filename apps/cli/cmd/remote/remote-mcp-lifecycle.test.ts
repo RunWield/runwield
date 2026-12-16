@@ -5,7 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { withRemoteRuntimeFixture } from "./testing/remote-runtime-test-fixture.ts";
 
 // A real root binds while discovery is empty, then retains that binding across updates and replacement.
@@ -21,11 +21,11 @@ test("remote root sees personal inventory changes, handoff retains its process, 
         });
         const definition = {
             command: process.execPath,
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url)),
-            ]),
+            args: bunRunArgs(
+                fileURLToPath(
+                    new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url),
+                ),
+            ),
             env: { RUNWIELD_MCP_FIXTURE_LOG: log, RUNWIELD_MCP_FIXTURE_TOOLS_PATH: toolsPath },
         };
         await writeFile(join(f.homeDir, ".wld/mcp.json"), JSON.stringify({ mcpServers: { personal: definition } }), {

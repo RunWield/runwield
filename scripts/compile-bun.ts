@@ -71,7 +71,6 @@ export const PASSIVE_PATHS = [
     "packages/agents/SYSTEM_PROMPT_TEMPLATE.md",
     "apps/cli/cmd/sleep/prompt.md",
     "packages/bundled-assets/skills",
-    "packages/bundled-assets/snip-filters",
     "packages/terminal-theme/catppuccin-mocha.json",
 ];
 
@@ -239,7 +238,7 @@ export async function compileBun(
             recursive: true,
         });
         // Runtime/compiler and Bun lock contribute to identity; output path and
-        // architecture do not. This cannot masquerade as the current Deno build.
+        // architecture do not.
         buildId = await computeBuildIdentity(
             ROOT,
             `bun:${versions.bun}`,

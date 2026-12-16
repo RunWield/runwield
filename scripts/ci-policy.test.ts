@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -36,9 +36,7 @@ test("the test runner skips excluded paths it would otherwise discover", async (
         );
 
         const result = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
+            args: bunRunArgs(
                 fileURLToPath(new URL("./run-tests.ts", import.meta.url)),
                 "--isolated",
                 root,
@@ -46,7 +44,7 @@ test("the test runner skips excluded paths it would otherwise discover", async (
                 join(root, "fails.test.ts"),
                 "--report-dir",
                 reportDir,
-            ]),
+            ),
             // Even a fractional worker setting must execute the selected test.
             env: { WLD_TEST_CONCURRENCY: "0.5" },
             stdout: "piped",
@@ -90,15 +88,7 @@ test("isolated shards execute the whole fixture portfolio exactly once with real
         const results = await Promise.all(
             [1, 2, 3, 4].map((index) =>
                 captureScriptProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "scripts/run-tests.ts",
-                        "--isolated",
-                        root,
-                        "--shard",
-                        `${index}/4`,
-                    ]),
+                    args: bunRunArgs("scripts/run-tests.ts", "--isolated", root, "--shard", `${index}/4`),
                     stdout: "piped",
                     stderr: "piped",
                 }),
@@ -142,10 +132,10 @@ test("prepared dependencies preserve isolated execution and changed-source failu
                 });\n`,
             );
         }
-        const args = ["run", "-A", "scripts/run-tests.ts", "--report-dir", reports, "--isolated", root];
+        const args = bunRunArgs("scripts/run-tests.ts", "--report-dir", reports, "--isolated", root);
         const command = () =>
             captureScriptProcess(process.execPath, {
-                args: runtimeSourceArgs(args),
+                args,
                 env: { WLD_TEST_CONCURRENCY: "1", WLD_TEST_SSHFS: "1", WLD_TEST_SSHFS_STALL: "1" },
                 stdout: "piped",
                 stderr: "piped",
@@ -242,7 +232,7 @@ test("test --filter preserves literal and regex selection through the real isola
                 args: ["run", "test:suite", ...prefix, file, "--deny-read=/private"],
             });
             assertEquals(result.code, 1);
-            assertStringIncludes(new TextDecoder().decode(result.stderr), "Deno runtime flags cannot be ignored");
+            assertStringIncludes(new TextDecoder().decode(result.stderr), "Unsupported Bun test runner options");
         }
     } finally {
         await fsRm(root, { recursive: true, force: true });
@@ -335,25 +325,14 @@ test("platform checks are release-only, use the selected commit, and cannot sile
             source_sha: "${{ needs.metadata.outputs.source_sha }}",
             build_version: "${{ needs.metadata.outputs.build_version }}",
             astro_key: "${{ needs.metadata.outputs.astro_key }}",
-            ...(platform === "containers"
-                ? { legacy_recovery: "${{ needs.metadata.outputs.legacy_containers == 'true' }}" }
-                : {}),
         });
-        for (const [name, job] of Object.entries(workflow.jobs)) {
-            assertEquals(
-                job.if,
-                platform === "containers"
-                    ? name === "legacy-containers"
-                        ? "inputs.legacy_recovery"
-                        : "${{ !inputs.legacy_recovery }}"
-                    : undefined,
-                "Only frozen historical container recipes may select a compatibility job",
-            );
+        for (const [_name, job] of Object.entries(workflow.jobs)) {
+            assertEquals(job.if, undefined);
             const checkouts = job.steps?.filter((step) => step.uses?.startsWith("actions/checkout@")) || [];
             assertEquals(checkouts.length, 1);
             assertEquals(checkouts[0].with?.ref, "${{ inputs.source_sha || github.sha }}");
             assertEquals(
-                job.steps?.some((step) => /bun test\b|run-bun-tests\.ts/.test(step.run || "")),
+                job.steps?.some((step) => /bun test\b/.test(step.run || "")),
                 false,
             );
         }
@@ -383,7 +362,7 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
     const unixText = await fsReadFile(".github/workflows/release-unix.yml", "utf8");
     const windowsText = await fsReadFile(".github/workflows/release-windows.yml", "utf8");
     for (const text of [unixText, windowsText]) {
-        assertEquals(/setup-deno|check-lock-interoperability/.test(text), false);
+        assertEquals(/denoland|check-lock-interoperability/.test(text), false);
     }
     const windows = (await readGate("release-windows")).jobs.native;
     assertEquals(windows.if, "${{ false }}");

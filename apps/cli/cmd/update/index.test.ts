@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "@runwield/resources/home";
 import { tmpdir } from "node:os";
@@ -500,7 +500,7 @@ test(
                     `assertStringIncludes(logs.join("\\n"), "Stable channel");\n`,
             );
             const result = await captureForegroundProcess(link, {
-                args: runtimeSourceArgs(["run", "-A", "--config", join(getCwd(), "deno.json"), child]),
+                args: bunRunArgs(child),
                 cwd: getCwd(),
             });
             const stdout = new TextDecoder().decode(result.stdout);

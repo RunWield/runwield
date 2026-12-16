@@ -1,6 +1,6 @@
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { open as fsOpen } from "node:fs/promises";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, stat as fsStat, truncate as fsTruncate } from "node:fs/promises";
 import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -36,13 +36,7 @@ async function client(
 ): Promise<ClientResult> {
     await fsMkdir(f.mount, { recursive: true });
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--node-modules-dir=manual",
-            "--quiet",
-            new URL("./testing/session-attachment-read-test-client.ts", import.meta.url).pathname,
-        ]),
+        args: bunRunArgs(new URL("./testing/session-attachment-read-test-client.ts", import.meta.url).pathname),
         env: { HOME: f.home, MNEMOTECA_DB_PATH: join(f.home, "memory.sqlite3") },
         stdin: "piped",
         stdout: "piped",

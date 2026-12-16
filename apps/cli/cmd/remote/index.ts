@@ -38,7 +38,7 @@ export function parseRemoteDestination(value: string): { host: string; path: str
         else if (value[i] === "]") bracket = false;
         else if (value[i] === ":" && !bracket) {
             const host = value.slice(0, i);
-            // deno-lint-ignore no-control-regex -- SSH destinations must not contain control or whitespace characters.
+            // eslint-disable-next-line no-control-regex -- SSH destinations must not contain control or whitespace characters.
             if (!host || host.startsWith("-") || /[\x00-\x20\x7f]/.test(host)) {
                 throw new Error("Invalid SSH destination");
             }
@@ -46,7 +46,7 @@ export function parseRemoteDestination(value: string): { host: string; path: str
         }
     }
     if (bracket) throw new Error("Invalid SSH destination");
-    // deno-lint-ignore no-control-regex -- SSH destinations must not contain control or whitespace characters.
+    // eslint-disable-next-line no-control-regex -- SSH destinations must not contain control or whitespace characters.
     if (/[\x00-\x20\x7f]/.test(value)) throw new Error("Invalid SSH destination");
     return { host: value, path: null };
 }

@@ -94,7 +94,7 @@ reimplementing forge policy, automatically acting on untrusted review comments, 
 - **Dual Review** explicitly requires both Local Human Code Review and Forge review. The two gates run in their own
   surfaces with no state synchronization between them.
 - RunWield local validation never replaces Forge or repository CI. Integrated teams keep a fast local validation tier
-  and a fuller shared CI tier, mirroring this repository's own `deno task ci` versus `deno task release:check`
+  and a fuller shared CI tier, mirroring this repository's own `bun run ci` versus `bun run release:check`
   separation.
 - QUICK_FIX retains Mechanical Validation rather than gaining FEATURE-level planning or Semantic Code Review.
 - Opening a Forge Change Request is not completion. Planned work remains visibly nonterminal while awaiting delivery.

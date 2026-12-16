@@ -257,7 +257,7 @@ export async function checkBunPackage(
         try {
             equal(await onboarding.finished, 0, onboarding.output());
             ok(reachedPicker, onboarding.output());
-            doesNotMatch(onboarding.output(), /Deno is not defined|Fatal error|ReferenceError/);
+            doesNotMatch(onboarding.output(), /Fatal error|ReferenceError/);
             ok(onboarding.output().includes("\x1b[?1049l"), "onboarding leaves the alternate screen");
             ok(onboarding.output().includes("\x1b[?25h"), "onboarding restores the cursor");
             let unexpected = "";

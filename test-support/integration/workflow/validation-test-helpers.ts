@@ -68,7 +68,7 @@ export function makeUi() {
         promptSelections.push("prompted");
         return Promise.resolve("stop");
     };
-    const promptText: UiAPI["promptText"] = () => Promise.resolve("deno task test");
+    const promptText: UiAPI["promptText"] = () => Promise.resolve("bun run test");
     const recorder = {
         messages,
         systemCalls,

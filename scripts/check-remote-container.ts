@@ -1,7 +1,11 @@
 /** Qualify the test-only remote image using disposable containers and a private volume. */
 import { deepStrictEqual, strictEqual, ok } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { generateBearerCapability, hashCapability, SHARED_SPACE_IDEMPOTENCY_HEADER } from "@runwield/plan-server/transport";
+import {
+    generateBearerCapability,
+    hashCapability,
+    SHARED_SPACE_IDEMPOTENCY_HEADER,
+} from "@runwield/plan-server/transport";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { readPinnedBunVersion } from "./check-bun-runtime.ts";
@@ -73,7 +77,7 @@ try {
         name,
         "/bin/sh",
         "-ec",
-        'test "$(id -u)" = 1993; actual=$(bun --version); if [ "$actual" != "$1" ]; then echo "Expected Bun $1 from .bun-version; found $actual" >&2; exit 1; fi; if command -v deno; then exit 1; fi',
+        'test "$(id -u)" = 1993; actual=$(bun --version); if [ "$actual" != "$1" ]; then echo "Expected Bun $1 from .bun-version; found $actual" >&2; exit 1; fi',
         "check-remote-runtime",
         bunVersion,
     );
@@ -142,7 +146,7 @@ try {
     await ready(base);
     await assertRevision();
     console.log(
-        "Bun remote test image passed: runtime files, nonroot, no Deno, health/readiness, HTML/CSS, read-only app, SQLite persistence, graceful shutdown.",
+        "Bun remote test image passed: runtime files, nonroot, health/readiness, HTML/CSS, read-only app, SQLite persistence, graceful shutdown.",
     );
 } catch (error) {
     const logs = await captureScriptProcess(engine, { args: ["logs", name], signal: AbortSignal.timeout(10_000) });

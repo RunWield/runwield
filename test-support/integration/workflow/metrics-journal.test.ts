@@ -7,7 +7,7 @@ import {
     type WorkflowMetricV2Input,
 } from "@runwield/workflow/metrics";
 import { getCwd } from "@runwield/resources/home";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunRunArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { readFileSync } from "node:fs";
 import {
@@ -176,14 +176,7 @@ const release = lockfile.lockSync((await import("node:process")).argv.slice(2)[0
 console.log("ready"); await (await import("node:events")).once((await import("node:process")).stdin, "data"); release();`,
         );
         const holder = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--config",
-                new URL("../../../deno.json", import.meta.url).pathname,
-                script,
-                join(dirname(path), ".journal.lock"),
-            ]),
+            args: bunRunArgs(script, join(dirname(path), ".journal.lock")),
             stdin: "piped",
             stdout: "piped",
             cwd: getCwd(),
@@ -232,15 +225,7 @@ console.log(JSON.stringify(results));`,
         const results = await Promise.all(
             ["one", "two"].map((id) =>
                 captureForegroundProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "--config",
-                        new URL("../../../deno.json", import.meta.url).pathname,
-                        script,
-                        projectRoot,
-                        id,
-                    ]),
+                    args: bunRunArgs(script, projectRoot, id),
                     env: { HOME: homeDir },
                     cwd: getCwd(),
                 }),
@@ -289,7 +274,7 @@ writeSync(file, new TextEncoder().encode('{"v":2,"eventId":"incomplete'));
 fsyncSync(file); console.log("ready"); await new Promise(() => {});`,
         );
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", script, path]),
+            args: bunRunArgs(script, path),
             stdout: "piped",
             cwd: getCwd(),
             stdin: "null",
@@ -544,15 +529,7 @@ console.log("ready"); await (await import("node:events")).once((await import("no
 release(); guard.close();`,
         );
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--config",
-                new URL("../../../deno.json", import.meta.url).pathname,
-                script,
-                join(dirname(path), ".journal.guard"),
-                lockPath,
-            ]),
+            args: bunRunArgs(script, join(dirname(path), ".journal.guard"), lockPath),
             stdin: "piped",
             stdout: "piped",
             cwd: getCwd(),
@@ -829,7 +806,7 @@ console.log(JSON.stringify(await workflowMetrics.journal.append(${JSON.stringify
 })));`,
         );
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", script]),
+            args: bunRunArgs(script),
             env: { HOME: homeDir },
             stdin: "piped",
             stdout: "piped",

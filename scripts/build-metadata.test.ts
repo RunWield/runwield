@@ -79,8 +79,8 @@ test("common identity changes for dirty included source and resources, not gener
     try {
         const identity = () => computeBuildIdentity(root, "bun:1.4.3", ["compile", "--bundle"]);
         const first = await identity();
-        await fsWriteFile(join(root, "deno.json"), "obsolete Deno configuration");
-        await fsWriteFile(join(root, "deno.lock"), "obsolete Deno lock");
+        await fsWriteFile(join(root, "obsolete.json"), "obsolete runtime configuration");
+        await fsWriteFile(join(root, "obsolete.lock"), "obsolete runtime lock");
         assertEquals(await identity(), first);
         await writeBuildIdentityFile(join(root, "packages/resources/build-identity.ts"), first);
         await fsWriteFile(join(root, "packages/resources/version.ts"), "release");

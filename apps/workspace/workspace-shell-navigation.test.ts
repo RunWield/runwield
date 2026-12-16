@@ -1,6 +1,6 @@
 import { projects } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
-// @ts-nocheck: Deno test imports browser-shell helpers with a small fake DOM.
+// @ts-nocheck: Bun test imports browser-shell helpers with a small fake DOM.
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";

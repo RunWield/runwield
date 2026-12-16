@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../test-support/runtime-source-args.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -97,14 +97,7 @@ export async function withRemoteSubmitFixture(run: (fixture: RemoteSubmitFixture
 
 async function startProcess(f: RuntimeFixture): Promise<RemoteSubmitProcess> {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--config",
-            new URL("../../../deno.json", import.meta.url).pathname,
-            new URL("./remote-submit-client.ts", import.meta.url).pathname,
-        ]),
+        args: bunRunArgs(new URL("./remote-submit-client.ts", import.meta.url).pathname),
         cwd: f.remoteProject,
         env: {
             HOME: f.remoteHome,

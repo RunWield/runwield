@@ -1,13 +1,9 @@
-// Polyfill for Astro's Vite CJS evaluator in Deno, following the local Goaly Astro app pattern.
-globalThis.exports = globalThis.exports || {};
-globalThis.module = globalThis.module || { exports: globalThis.exports };
-
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, passthroughImageService } from "astro/config";
 import { argv } from "node:process";
 import bunAdapter from "./integrations/bun-adapter.ts";
-import react from "./integrations/deno-react.ts";
+import react from "./integrations/workspace-react.ts";
 import tailwindcss from "@tailwindcss/vite";
 import { reviewStyleSources } from "./integrations/review-style-sources.ts";
 import { planServerRoutes } from "../plan-server/astro-routes.ts";

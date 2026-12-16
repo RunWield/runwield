@@ -1,5 +1,5 @@
 import { stdinStream } from "../../../../test-support/stdin-stream.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile as fsWriteFile, readFile as fsReadFile, copyFile as fsCopyFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -137,15 +137,7 @@ async function runSettingsClient() {
 
 async function startSettingsProcess(f: RuntimeFixture): Promise<SettingsProcess> {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--config",
-            new URL("../../../../deno.json", import.meta.url).pathname,
-            new URL(import.meta.url).pathname,
-            "--settings-client",
-        ]),
+        args: bunRunArgs(new URL(import.meta.url).pathname, "--settings-client"),
         cwd: f.remoteProject,
         env: {
             HOME: f.remoteHome,

@@ -3,13 +3,12 @@ import { projects } from "@runwield/projects";
 import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { Buffer } from "node:buffer";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 
 import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
@@ -150,12 +149,7 @@ for (const variant of [
                     for (;;) await new Promise(resolve => setTimeout(resolve, 25));
                 `;
                 const child = spawnNativeProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "eval",
-                        "--config",
-                        fileURLToPath(new URL("../../deno.json", import.meta.url)),
-                        script,
-                    ]),
+                    args: bunEvalArgs(script),
                     cwd: root,
                     stdin: "null",
                     stdout: "piped",

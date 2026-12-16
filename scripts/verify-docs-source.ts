@@ -7,8 +7,6 @@ const ALLOWED_PATHS = new Set([
     ...PUBLIC_DOCS.map((path) => `docs/${path}`),
     ".github/workflows/docs.yml",
     ".gitignore",
-    "deno.json",
-    "deno.lock",
     "scripts/check-public-docs.ts",
     "scripts/docs-branch-integration.test.ts",
     "scripts/docs-dev.ts",

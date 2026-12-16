@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 import { Buffer } from "node:buffer";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -146,14 +146,7 @@ async function startProcess(
     remotePath: string,
 ): Promise<RuntimeProcess> {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--config",
-            new URL("../../../../../deno.json", import.meta.url).pathname,
-            new URL("./remote-runtime-test-client.ts", import.meta.url).pathname,
-        ]),
+        args: bunRunArgs(new URL("./remote-runtime-test-client.ts", import.meta.url).pathname),
         cwd: input.cwd,
         env: {
             HOME: remoteHome,
@@ -251,10 +244,9 @@ export async function withRemoteRuntimeFixture(
             await fsChmod(join(remoteBin, "git"), 0o700);
             await fsRm(join(remoteBin, "mnemoteca"));
             const remotePath = `${remoteBin}:/usr/bin:/bin`;
-            const resources =
-                options.mountedStore
-                    ? join(local.homeDir, ".wld")
-                    : join(remoteHome, "mounted-personal-resources");
+            const resources = options.mountedStore
+                ? join(local.homeDir, ".wld")
+                : join(remoteHome, "mounted-personal-resources");
             await fsMkdir(join(resources, "agents"), { recursive: true });
             await fsMkdir(join(remoteHome, ".wld"), { recursive: true });
             const mountedSettings = join(resources, "settings.json");

@@ -6,9 +6,8 @@ import { submitPlanForReview } from "@runwield/browser-review/plan-review";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
-import { fileURLToPath } from "node:url";
 import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import process from "node:process";
@@ -94,12 +93,7 @@ async function withRemoteReview(changePlan, expectDecision) {
             }
         `;
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "eval",
-                "--config",
-                fileURLToPath(new URL("../../deno.json", import.meta.url)),
-                code,
-            ]),
+            args: bunEvalArgs(code),
             cwd: projectRoot,
             stdout: "piped",
             stderr: "piped",

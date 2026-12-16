@@ -109,12 +109,8 @@ test("recovery qualifies immutable tagged product with current workflow tooling"
     assertStringIncludes(script(jobs["ci-shards"]), 'git checkout -B main "$GITHUB_SHA"');
     const containers = await workflow("release-containers");
     const unix = await workflow("release-unix");
-    assertStringIncludes(script(containers.jobs["deno-free"]), "--runtime bun --binary-only");
+    assertStringIncludes(script(containers.jobs["linux-toolchain"]), "--runtime bun --binary-only");
     assertStringIncludes(script(unix.jobs.package), "--runtime bun --binary-only");
-    assertStringIncludes(
-        script(jobs.build),
-        'bun run compile:bun "${{ matrix.binary_name }}" "${{ matrix.bun_target }}"',
-    );
     const compile = jobs.build.steps.find((step) => step.run?.includes("bun run compile --output"));
     assertEquals(compile?.env?.WLD_BUILD_VERSION, "${{ needs.metadata.outputs.build_version }}");
     const schema = jobs.assets.steps.find((step) => step.with?.path === "release-source");

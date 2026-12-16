@@ -1,5 +1,5 @@
 import { assertEquals } from "../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { test } from "node:test";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -14,16 +14,6 @@ test("CI collects all failures by default and supports explicit fail-fast", asyn
     try {
         const executable = `'${process.execPath.replaceAll("'", "'\\''")}'`;
         const tasks = Object.fromEntries(PRE_TEST_TASKS.map((name) => [name, `${executable} ${"--eval"} 'void 0'`]));
-        await fsWriteFile(
-            join(root, "deno.json"),
-            JSON.stringify({
-                tasks: {
-                    ...tasks,
-                    "test:all:suite": "deno run -A check-args.ts",
-                    "test:suite": "deno run -A check-args.ts",
-                },
-            }),
-        );
         await fsWriteFile(
             join(root, "check-args.ts"),
             'import { writeFile } from "node:fs/promises"; await writeFile("args.json", JSON.stringify(process.argv.slice(2))); process.exit(7);\n',
@@ -40,7 +30,7 @@ test("CI collects all failures by default and supports explicit fail-fast", asyn
         );
         for (const flags of [[], ["--fail-fast"], ["--source-only", "--fail-fast"]]) {
             const output = await captureScriptProcess(process.execPath, {
-                args: runtimeSourceArgs(["run", "-A", fromFileUrl(new URL("./run-ci.ts", import.meta.url)), ...flags]),
+                args: bunRunArgs(fromFileUrl(new URL("./run-ci.ts", import.meta.url)), ...flags),
                 cwd: root,
                 stdout: "piped",
                 stderr: "piped",
@@ -134,7 +124,7 @@ test("runCi converts a process-start error into a failed pre-test result and wai
     const tasks = new Map<CiTaskName, DeferredTask>();
     const resultPromise = runCi((taskName) => {
         starts.push(taskName);
-        if (taskName === "snip:check") throw new Error("could not start subprocess");
+        if (taskName === "submodules:check") throw new Error("could not start subprocess");
         const deferred = deferredTask();
         tasks.set(taskName, deferred);
         return deferred.promise;
@@ -144,7 +134,7 @@ test("runCi converts a process-start error into a failed pre-test result and wai
     assertEquals(starts, [...PRE_TEST_TASKS]);
 
     for (const taskName of PRE_TEST_TASKS) {
-        if (taskName === "snip:check") continue;
+        if (taskName === "submodules:check") continue;
         const exitCode = taskName === "doc-links:check" ? 4 : 0;
         tasks.get(taskName)?.resolve({ name: taskName, code: exitCode });
     }
@@ -152,7 +142,7 @@ test("runCi converts a process-start error into a failed pre-test result and wai
     assertEquals(await resultPromise, {
         exitCode: 1,
         failures: [
-            { name: "snip:check", code: 1 },
+            { name: "submodules:check", code: 1 },
             { name: "doc-links:check", code: 4 },
         ],
     });

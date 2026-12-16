@@ -1,7 +1,6 @@
 // @ts-nocheck: Owner-service result records have implicit types.
-import { fileURLToPath } from "node:url";
 import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../test-support/temp-file.ts";
 import { test } from "node:test";
@@ -807,12 +806,7 @@ test("Workspace answers a live question in a separate TUI process", async () => 
             }
         `;
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "eval",
-                "--config",
-                fileURLToPath(new URL("../../deno.json", import.meta.url)),
-                code,
-            ]),
+            args: bunEvalArgs(code),
             cwd: projectRoot,
             stdout: "piped",
             stderr: "piped",

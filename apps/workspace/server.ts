@@ -5,7 +5,6 @@ import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { WorkspaceApiState } from "./routes/api/handlers.ts";
 import type { OwnerRouteContext, OwnerSessionState, OwnerStoreState, ProjectParams } from "./routes/owner-api.ts";
 
-
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { env } from "node:process";
@@ -111,7 +110,7 @@ export type { RemoteWorkspaceApp, RemoteWorkspaceAppOptions } from "../plan-serv
  *
  * Local Workspace serving is RunWield-owned: token checks, cwd state,
  * static/theme routes, and JSON APIs stay in this wrapper while page SSR can
- * delegate to the Astro Deno adapter output when it is available.
+ * delegate to the compiled Astro server adapter output when it is available.
  */
 
 const WORKSPACE_PLAN_ADAPTER_URL_KEY = Symbol.for("runwield.workspace.plan-adapter-url");
