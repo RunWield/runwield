@@ -69,12 +69,20 @@ async function writeTerminal(bytes: Uint8Array): Promise<void> {
     });
 }
 
+function resolveShutdownGraceMs(): number {
+    if (process.env["WLD_TEST_SANDBOX_HOME"]) {
+        const configured = Number(process.env["WLD_REMOTE_TEST_SHUTDOWN_GRACE_MS"] || "");
+        if (Number.isFinite(configured) && configured >= 10) return Math.floor(configured);
+    }
+    return 5_000;
+}
+
 async function stopOwnedSsh(child: NativeProcess, settled: () => boolean): Promise<boolean> {
     if (settled()) return false;
     let forced = false;
     const graceful = await Promise.race([
         child.status.then(() => true),
-        new Promise<false>((resolve) => setTimeout(() => resolve(false), 5_000)),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), resolveShutdownGraceMs())),
     ]);
     if (!graceful && !settled()) {
         // Only our detached SSH group is eligible; its remote peer also has
@@ -274,8 +282,9 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
     const { bindRemoteMemory } = await import("./memory-binding.ts");
     const { resolveRemoteProjectIdentity } = await import("./project-identity.ts");
     const identityTarget = { host, cwd: target.cwd, remoteHome: target.home, executable };
-    const memoryCollection = await bindRemoteMemory(target, async () =>
-        (await resolveRemoteProjectIdentity(identityTarget, AbortSignal.timeout(15_000)))?.projectId,
+    const memoryCollection = await bindRemoteMemory(
+        target,
+        async () => (await resolveRemoteProjectIdentity(identityTarget, AbortSignal.timeout(15_000)))?.projectId,
     );
     const { startRemoteControlService } = await import("./control.ts");
     const reservation = serveHttp({ hostname: "127.0.0.1", port: 0 }, () => new Response(null, { status: 404 }));

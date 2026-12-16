@@ -1,3 +1,4 @@
+import process from "node:process";
 import { resolveRemoteProjectIdentity, type RemoteProjectIdentityTarget } from "./project-identity.ts";
 import { handleBrowserOpen } from "./browser-bridge.ts";
 import { serveHttp } from "@runwield/resources/http-server";
@@ -129,8 +130,21 @@ export interface RemoteControlIdentity {
     protocol: number;
 }
 
+export interface RemoteControlServiceOptions {
+    healthPeriodMs?: number;
+}
+
 const PERIOD_MS = 5_000;
 const encoder = new TextEncoder();
+
+function resolveHealthPeriodMs(override?: number): number {
+    if (override !== undefined && Number.isFinite(override) && override >= 10) return Math.floor(override);
+    if (process.env["WLD_TEST_SANDBOX_HOME"]) {
+        const configured = Number(process.env["WLD_REMOTE_TEST_HEALTH_PERIOD_MS"] || "");
+        if (Number.isFinite(configured) && configured >= 10) return Math.floor(configured);
+    }
+    return PERIOD_MS;
+}
 
 function validIdentity(identity: RemoteControlIdentity): boolean {
     return /^[a-f0-9]{64}$/.test(identity.buildId) && Number.isInteger(identity.protocol) && identity.protocol >= 0;
@@ -153,8 +167,10 @@ export function startRemoteControlService(
     memoryCollection?: string,
     reviewOrigin = "",
     projectIdentityTarget?: RemoteProjectIdentityTarget,
+    options?: RemoteControlServiceOptions,
 ): RemoteControlService {
     if (!validIdentity(identity)) throw new Error("Invalid remote control identity");
+    const healthPeriodMs = resolveHealthPeriodMs(options?.healthPeriodMs);
     const credential = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
         byte.toString(16).padStart(2, "0"),
     ).join("");
@@ -404,7 +420,7 @@ export function startRemoteControlService(
                 seenSinceCheck = false;
                 misses = 0;
                 if (timer !== undefined) clearInterval(timer);
-                timer = setInterval(checkHealth, PERIOD_MS);
+                timer = setInterval(checkHealth, healthPeriodMs);
                 return Response.json({ shutdown: false });
             }
             if (!connected) return new Response(null, { status: 403 });

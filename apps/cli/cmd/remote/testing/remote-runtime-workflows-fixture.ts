@@ -295,3 +295,12 @@ export async function snapshotProjectTree(root: string, excluded: string[] = [])
     await walk("");
     return entries;
 }
+
+export async function readOnlyEvidenceSnapshot(f: RuntimeFixture) {
+    const project = projects.inspect(f.remoteProject);
+    assert(project);
+    return await Promise.all([
+        snapshotProjectTree(f.remoteProject),
+        snapshotProjectTree(project.path, ["sessions", ".plan-store/locks"]),
+    ]);
+}
