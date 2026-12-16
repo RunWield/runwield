@@ -82,7 +82,7 @@ test("Slicer starts a clean context phase and receives persisted Epic and child 
                 true,
             );
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -118,7 +118,7 @@ test("Slicer restores the prior Agent and reports an external model failure", as
             assertEquals(fixture.hostedSession.getRootAgentName(), "architect");
             assert(statuses.some((status) => status.includes("Slicer failed: Unknown settings default model")));
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -139,7 +139,7 @@ test("openSlicerDecomposition reads the persisted Plan and invokes the real Slic
             assertEquals(result, { ok: true, slicerInvoked: true });
             assertEquals(fixture.hostedSession.getRootAgentName(), "slicer");
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -166,7 +166,7 @@ test("openSlicerDecomposition returns the real Slicer model failure at the Slice
             assertEquals(result.stage, "slicer");
             assertStringIncludes(result.error ?? "", "Unknown settings default model");
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -201,7 +201,7 @@ test("beginSlicerContextPhase leaves an already-active Slicer boundary unchanged
                 1,
             );
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });

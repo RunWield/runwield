@@ -58,7 +58,7 @@ test("validation repair retries opt into continuation only through the reused re
         );
         assertEquals(observed[1].requestId, observed[0].requestId);
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
     }
 });
 
@@ -135,7 +135,7 @@ test("runRootTurn blocks resumed count-100 and saved-stop requests after disk re
                 assertEquals(settled.at(-1)?.phase, "failed");
                 assertEquals(settled.at(-1)?.requestRecorded, true);
             } finally {
-                firstResume.hostedSession.dispose();
+                await firstResume.hostedSession.dispose();
             }
 
             const secondResume = await resumeRoot("count-100-recovery-twice", countLimit.transcriptPath);
@@ -160,7 +160,7 @@ test("runRootTurn blocks resumed count-100 and saved-stop requests after disk re
                 assertEquals(attempts.at(-1)?.requestRecorded, true);
                 assertEquals(attempts.filter((attempt) => attempt.phase === "completed").length, 0);
             } finally {
-                secondResume.hostedSession.dispose();
+                await secondResume.hostedSession.dispose();
             }
 
             const belowLimit = createInterruptedTranscript("below-limit-recovery", false, 4);
@@ -186,7 +186,7 @@ test("runRootTurn blocks resumed count-100 and saved-stop requests after disk re
                     .map((entry) => entry?.turnCount);
                 assertEquals(turnCounts, [1, 2, 3, 4, 5]);
             } finally {
-                belowLimitResume.hostedSession.dispose();
+                await belowLimitResume.hostedSession.dispose();
             }
 
             const stopped = createInterruptedTranscript("saved-stop-recovery", true);
@@ -212,7 +212,7 @@ test("runRootTurn blocks resumed count-100 and saved-stop requests after disk re
                 assertEquals(attempts.at(-1)?.phase, "failed");
                 assertEquals(attempts.filter((attempt) => attempt.phase === "completed").length, 0);
             } finally {
-                stoppedResume.hostedSession.dispose();
+                await stoppedResume.hostedSession.dispose();
             }
 
             // The failed settlement of the first reopen must not clear the saved stop.
@@ -246,7 +246,7 @@ test("runRootTurn blocks resumed count-100 and saved-stop requests after disk re
                     0,
                 );
             } finally {
-                stoppedTwice.hostedSession.dispose();
+                await stoppedTwice.hostedSession.dispose();
             }
 
             const legacyStopped = createInterruptedTranscript("legacy-stop-recovery", true, 100, false);
@@ -271,7 +271,7 @@ test("runRootTurn blocks resumed count-100 and saved-stop requests after disk re
                 assertEquals(resumedAttempt?.taskId, "saved-plan");
                 assertEquals(resumedAttempt?.phase, "failed");
             } finally {
-                legacyResume.hostedSession.dispose();
+                await legacyResume.hostedSession.dispose();
             }
         },
     );

@@ -80,7 +80,7 @@ test("long-lived Agents keep role instructions out of user requests across switc
             }
             assertEquals(requestCount, 12);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -98,7 +98,7 @@ test("compacted provider context follows the selected Agent reminder through swi
         try {
             for (const agentName of ["guide", "engineer", "engineer", "router"]) {
                 if (requests === 2) {
-                    hostedSession.dispose();
+                    await hostedSession.dispose();
                     hostedSession = new HostedSession({
                         id: "restored-compacted-agent",
                         cwd: projectRoot,
@@ -130,7 +130,7 @@ test("compacted provider context follows the selected Agent reminder through swi
                 ["The task and decisions survived compaction."],
             );
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -171,7 +171,7 @@ for (const [previousAgent, selectedAgent, routingIntent] of [
                 await handler("Continue.", [], sessionManager);
                 assertEquals(requests.length, 4);
                 assert(requests[2].messages.some((message) => message.role === "toolResult"));
-                hostedSession.dispose();
+                await hostedSession.dispose();
                 hostedSession = new HostedSession({ id: `resumed-${selectedAgent}`, cwd: projectRoot, sessionManager });
                 await runActiveAgentTurn({
                     hostedSession,
@@ -230,7 +230,7 @@ for (const [previousAgent, selectedAgent, routingIntent] of [
                 assertEquals(requests.length, 7);
                 assertEquals(requests.at(-1)?.messages, summaryContext.messages);
             } finally {
-                hostedSession.dispose();
+                await hostedSession.dispose();
             }
         });
     });
@@ -247,7 +247,7 @@ test("Agent switches replace provider system instructions while retaining conver
             try {
                 for (const agentName of ["router", "ideator", "engineer", "engineer", "engineer", "router"]) {
                     if (requests.length === 4) {
-                        hostedSession.dispose();
+                        await hostedSession.dispose();
                         hostedSession = new HostedSession({
                             id: `restored-switch-${crypto.randomUUID()}`,
                             cwd: projectRoot,
@@ -297,7 +297,7 @@ test("Agent switches replace provider system instructions while retaining conver
                     .messages.filter((message) => message.role === "system");
                 assert(savedSystems.length > 1);
             } finally {
-                hostedSession.dispose();
+                await hostedSession.dispose();
             }
         },
     );
@@ -320,7 +320,7 @@ test("switchActiveAgent rebuilds same Agent roots when cwd changes", async () =>
         assert(secondRoot && secondRoot !== firstRoot);
         assertEquals(hostedSession.cwd, nextRoot);
         assertEquals(hostedSession.rootAgentState.readSelection()?.cwd, nextRoot);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -336,7 +336,7 @@ test("switchActiveAgent reports a user switch from the unpersisted prompt-ready 
             changed.map((event) => [event.agentName, event.rootHandoff]),
             [["planner", true]],
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -359,7 +359,7 @@ test("switchActiveAgent marks only successful different root switches as handoff
                 ["planner", "Planner", undefined],
             ],
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -385,7 +385,7 @@ test("switchActiveAgent marks a presented Agent change while replay keeps the fi
             ).length,
             0,
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -422,7 +422,7 @@ test("switchActiveAgent leaves the previous real root transaction intact when re
             ["retain after failure"],
         );
         hostedSession.completeAgentTransition(transitionId);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -540,7 +540,7 @@ test("switchActiveAgent resolves the active preset model when Router dispatches 
                 hostedSession.rootAgentState.readSelection()?.model,
                 "runtime-command-fixture/engineer-alt-model",
             );
-            hostedSession.dispose();
+            await hostedSession.dispose();
         },
     );
 });
@@ -562,7 +562,7 @@ test("switchActiveAgent reuses an unchanged real root and handler", async () => 
         assertEquals(result, { ok: true, agentName: "guide", changed: false, model: undefined });
         assertStrictEquals(hostedSession.getRootAgentSession(), previousRoot);
         assertStrictEquals(hostedSession.getActiveOnMessage(), previousHandler);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -581,7 +581,7 @@ test("switchActiveAgent replaces a stale handler without rebuilding the matching
         const replacementHandler = hostedSession.getActiveOnMessage();
         assertStrictEquals(typeof replacementHandler, "function");
         assert(replacementHandler !== staleHandler);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -602,7 +602,7 @@ test("switchActiveAgent rebuilds a real same-Agent root when forceRebuild is set
 
         assertEquals(result.changed, true);
         assertEquals(hostedSession.getRootAgentSession() === previousRoot, false);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -667,7 +667,7 @@ test("provider switch continues a failed request without changing execution owne
         const attempts = readRequestAttemptEntries(sessionManager);
         assertEquals(attempts.at(-2)?.requestId, failed.requestId);
         assertEquals(attempts.at(-2)?.backend, "pi");
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -738,7 +738,7 @@ test("switchActiveAgent releases QUICK_FIX workflow with no-plan notice", async 
             ),
             true,
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -769,6 +769,6 @@ test("switchActiveAgent failed user-authorized switch preserves workflow", async
 
         assertEquals(hostedSession.getRootAgentName(), "engineer");
         assertEquals(hostedSession.getActiveExecutionWorkflow()?.planName, "failed-switch-plan");
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });

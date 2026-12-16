@@ -559,7 +559,7 @@ test("buildAgentSession applies invocation thinking override before settings and
 
             assertEquals(built.resolvedThinkingLevel, "high");
             assertEquals(hostedSession.getThinkingLevel(), "high");
-            built.session.dispose();
+            await built.session.dispose();
         } finally {
             __resetSettingsForTests();
             if (originalHome === undefined) delete process.env["HOME"];
@@ -744,7 +744,7 @@ test("Validation Repair Engineer thinking fallback reaches CLI execution session
             });
             assertEquals(built.resolvedModel.executionBackend, "claude-cli");
             assertEquals(built.resolvedThinkingLevel, "high");
-            built.session.dispose();
+            await built.session.dispose();
         } finally {
             __resetSettingsForTests();
             if (originalHome === undefined) delete process.env["HOME"];
@@ -791,7 +791,7 @@ test("buildAgentSession disables developer role for Kimi code models", async () 
 
             assertEquals(built.resolvedModel.compat?.supportsDeveloperRole, false);
             assertEquals(built.resolvedModel.compat?.supportsTemperature, false);
-            built.session.dispose();
+            await built.session.dispose();
         } finally {
             __resetSettingsForTests();
             if (originalHome === undefined) delete process.env["HOME"];
@@ -1326,7 +1326,7 @@ test("Claude CLI bridges declared Plan Deviations for execution Agents", async (
             assertEquals(tools.filter((tool) => tool.name === "record_plan_deviation").length, 1);
         }
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await removeTempDir(cwd);
     }
 });
@@ -1360,7 +1360,7 @@ test("real Session tool policy rejects runtime privilege expansion while admitti
                 assertEquals(permitted.includes(allowed), true, allowed);
             }
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
