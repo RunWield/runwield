@@ -854,31 +854,25 @@ works today.
 
 **Scope and maturity:** Current.
 
-**Requirement: Authorize devices explicitly and allow revocation.** A private network is required, and device pairing
-authorizes each browser:
+**Requirement: Control which devices have access.** Each [pairing request](../design-system.md#pairing-code-panels)
+expires after a short time and requires the owner’s approval. Paired browsers and installed apps stay authorized
+across launches and Workspace restarts. The owner can [list paired devices](../design-system.md#settings-and-devices)
+and revoke access at any time.
 
-- bootstrap approval is short-lived and intentional;
-- paired browsers and installed apps stay authorized across launches and Workspace restarts; a saved pairing page
-  returns an authorized device to the Dashboard;
-- Workspace lists paired devices and revokes them; revocation or cleared site data requires a new pairing;
-- every browser action uses the same device permissions;
-- other websites, including sites open in a paired browser, cannot act on the owner's Workspace;
-- non-loopback access uses TLS, through RunWield or a documented trusted terminator;
-- a paired device reaches registered Projects only;
-- consequential execution, terminal, filesystem, and destructive actions are explicit and auditable;
-- secrets and bearer credentials stay out of Plan front matter, Session Transcripts, repository artifacts, and URLs
-  beyond the bootstrap step.
+**Requirement: Limit remote access.** Workspace requires a private network and encrypts remote connections.
+Each paired device can access only registered Projects. The same device permissions apply to every browser action.
+Other websites cannot act on the owner’s behalf, even in a paired browser. Shared Plan links and Workspace
+pairing grant separate permissions.
 
-Shared Plan links and Workspace device pairing are separate permissions: each grants only its own access.
+**Requirement: Protect sensitive actions and credentials.** The owner must explicitly authorize consequential
+execution, terminal, filesystem, and destructive actions and can review a record of those actions. Workspace keeps
+secrets and credentials out of documents, Session Transcripts, repository artifacts, and persistent URLs.
 
 **Acceptance scenarios:**
 
-- Given a new browser, the owner pairs it deliberately; a revoked device loses access.
-- Given a paired installed app, reopening a saved pairing page or restarting Workspace opens the Dashboard with the
-  existing authorization.
-- Given a Shared Plan link without device pairing, its holder receives shared-review access only.
-- Given access beyond loopback, Workspace uses the secure boundary and exposes registered Projects only.
-- Given another website open in a paired browser, it cannot act as the owner.
+- The owner revokes a paired phone’s access. The phone loses access to Workspace until the owner pairs it again.
+- A reviewer opens a Shared Plan link in an unpaired browser. The link grants access only to the shared review.
+  The owner’s Workspace stays private.
 
 ## Personal Workspace Acceptance Journey
 
