@@ -225,7 +225,7 @@ async function writeSavedDeliveryContext(
     for (const entry of manager.getEntries().slice(start)) {
         owner.handle({ operation, sequence: sequence++, kind: "append", contents: JSON.stringify(entry) + "\n" });
     }
-    await fixture.control.checkpoint(operation);
+    await fixture.control.close(operation);
 }
 
 test("transport loss during active validation resumes with uncertainty, without replaying CI or publication", async () => {

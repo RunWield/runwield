@@ -20,7 +20,6 @@ import { openFileSessionStore } from "@runwield/session-runtime/persistence/file
 import { startRemoteControlService } from "../remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
-import { makeManagedSessionFixture } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 
 function connect(options: Pick<AcpServerOptions, "runtime">) {
     const toServer = new TransformStream<Uint8Array>();
@@ -147,41 +146,40 @@ test("ACP shutdown waits for a Session opening through MCP and closes it", async
     });
 });
 
-test("concurrent ACP loads retain one runtime Session across saved Session aliases", async () => {
-    await withRuntimeCommandFixture("acp-concurrent-load-", async ({ homeDir, projectRoot }) => {
-        const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
-        const store = fixture.openStore();
+test("concurrent loads of one wire ID keep one binding; a Pi alias opens a separate context", async () => {
+    await withRuntimeCommandFixture("acp-concurrent-load-", async ({ projectRoot }) => {
+        const store = openFileSessionStore();
         const runtime = createInteractiveSessionRuntime({ sessionStore: store, ownerProcessKind: "acp" });
+        const created = await runtime.createSession({ cwd: projectRoot });
+        const saved = runtime.getSessionSnapshot(created.sessionId);
+        const runwieldSessionId = saved?.managed?.runwieldSessionId;
+        const piSessionId = saved?.sessionManagerId;
+        ok(runwieldSessionId && piSessionId);
+        await runtime.closeSessionWhenIdle(created.sessionId);
         const { client, server } = connect({ runtime });
         try {
             await client.agent.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
-            const { runwieldSessionId, piSessionId } = fixture.session;
-            for (const alias of [runwieldSessionId, `acp-${runwieldSessionId}`, piSessionId]) {
-                const params = {
-                    cwd: projectRoot,
-                    mcpServers: [],
-                    _meta: { runwield: { sessionPath: fixture.transcriptPath } },
-                };
-                const ids = [runwieldSessionId, alias];
-                const results = await Promise.allSettled(
-                    ids.map((sessionId) => client.agent.request("session/load", { ...params, sessionId })),
-                );
-                const failed = results.find((result) => result.status === "rejected");
-                ok(failed?.reason instanceof RequestError);
-                deepStrictEqual(failed.reason.code, -32002, `${alias}: ${failed.reason.message}`);
-                const loadedIndex = results.findIndex((result) => result.status === "fulfilled");
-                ok(loadedIndex >= 0);
-                deepStrictEqual(runtime.listSessions().length, 1);
-                await client.agent.request("session/close", { sessionId: ids[loadedIndex] });
-                deepStrictEqual(runtime.listSessions(), []);
-            }
+            const params = { cwd: projectRoot, mcpServers: [] };
+            await Promise.all(
+                [0, 1].map(() => client.agent.request("session/load", { ...params, sessionId: runwieldSessionId })),
+            );
+            deepStrictEqual(runtime.listSessions().length, 1);
+            const first = runtime.listSessions()[0];
+            await client.agent.request("session/resume", { ...params, sessionId: `acp-${piSessionId}` });
+            deepStrictEqual(runtime.listSessions().length, 2);
+            const second = runtime.listSessions().find((session) => session.id !== first.id);
+            ok(second);
+            await client.agent.request("session/close", { sessionId: runwieldSessionId });
+            deepStrictEqual(
+                runtime.listSessions().map(({ id }) => id),
+                [second.id],
+            );
         } finally {
             client.close();
             server.close();
             await Promise.allSettled([server.closed]);
             await runtime.closeAllSessionsWhenIdle();
             store.close();
-            await fixture.cleanup();
         }
     });
 });

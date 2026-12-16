@@ -4,7 +4,12 @@ import { dirname, join } from "node:path";
 import { captureWorktreeTree, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { assertContainedPath, openNativeFileLock } from "@runwield/resources/fs";
 import { executionGit } from "./execution-git.ts";
-import { executionGitWithSignal, fetchLandingRef, gitContains, verifyRemotePublication } from "./publication-receipt.ts";
+import {
+    executionGitWithSignal,
+    fetchLandingRef,
+    gitContains,
+    verifyRemotePublication,
+} from "./publication-receipt.ts";
 import { readRemoteTip, type PublicationRemote } from "./publication-target.ts";
 
 interface PublicationTarget {

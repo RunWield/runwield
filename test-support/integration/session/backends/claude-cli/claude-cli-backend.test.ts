@@ -844,12 +844,27 @@ async function assertClaudeProcessStopped(pid: number): Promise<void> {
         throws(() => process.kill(pid, 0), { code: "ESRCH" });
         return;
     }
-    const probe = await captureForegroundProcess("/bin/ps", {
-        args: ["-o", "stat=", "-p", String(pid)],
-        cwd: tmpdir(),
-    });
-    const state = new TextDecoder().decode(probe.stdout).trim();
-    assert(state === "" || state.startsWith("Z"), `Owned process ${pid} is still live: ${state}`);
+    const deadline = performance.now() + 1_000;
+    for (;;) {
+        const probe = await captureForegroundProcess("/bin/ps", {
+            args: ["-o", "stat=", "-p", String(pid)],
+            cwd: tmpdir(),
+        });
+        const state = new TextDecoder().decode(probe.stdout).trim();
+        const diagnostic = new TextDecoder().decode(probe.stderr).trim();
+        if (probe.code === 1 && state === "" && diagnostic === "") return; // No matching PID.
+        assert(
+            probe.success && state !== "",
+            `Could not read process ${pid} state: ${diagnostic || `ps exit ${probe.code}`}`,
+        );
+        if (state.startsWith("Z")) return;
+        // macOS can show ?E while exit is still in progress. Wait for a definite result.
+        assert(
+            process.platform === "darwin" && state === "?E" && performance.now() < deadline,
+            `Owned process ${pid} did not exit: ${state}`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
 }
 
 /** Check the real process, its private files, and its bound bridge after the turn becomes idle. */

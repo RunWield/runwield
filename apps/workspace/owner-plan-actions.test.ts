@@ -1,19 +1,16 @@
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
-import process from "node:process";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
 import { assertEquals } from "../../test-support/assertions.ts";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { loadPlanActionEvidence, type PlanActionRequest } from "@runwield/workflow/plan-actions";
-import {
-    makeManagedSessionFixture,
-    type ManagedSessionFixture,
-} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
-import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
+import { dirname, join } from "node:path";
+import { type PlanActionRequest } from "@runwield/workflow/plan-actions";
+import { withSavedPlanSessionFixture, type SavedPlanSessionFixture } from "./testing/saved-plan-session-fixture.ts";
 import { runOwnerPlanAction, type OwnerPlanActionServiceRequest } from "./server/owner-plan-actions.ts";
+import { ownerProjectPlanActionApi } from "./routes/owner-api.ts";
 
 async function planStore(root: string) {
     return openPlanStore(await projects.open(root)).plans;
@@ -32,21 +29,57 @@ async function makeAction(root: string): Promise<PlanActionRequest> {
     };
 }
 
-test("returns the stored result for an exact duplicate request", async () => {
+test("applies a Plan action to a saved Session and replays the receipt without applying it twice", async () => {
     await withActionFixture(async (fixture) => {
         const request = makeRequest(fixture, await makeAction(fixture.projectRoot));
         const first = await runOwnerPlanAction(fixture.store, request);
         const beforeReplay = await (await planStore(fixture.projectRoot)).get("demo");
         const duplicate = await runOwnerPlanAction(fixture.store, request);
         assertEquals(first.status, 200);
-        assertEquals(JSON.stringify(duplicate), JSON.stringify(first));
+        assertEquals(duplicate, first);
         const current = await (await planStore(fixture.projectRoot)).get("demo");
         assertEquals(current.state.status, "on_hold");
         assertEquals(planRevision(current), planRevision(beforeReplay));
-        assertEquals(
-            fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
-            "idle",
-        );
+        const receipt = fixture.store.findOperationReceiptByRequest(request);
+        assertEquals(receipt?.status, "completed");
+        assertEquals(receipt?.resultHttpStatus, 200);
+    });
+});
+
+test("an exact retry can replay a Plan action receipt written by an older Workspace", async () => {
+    await withActionFixture(async ({ store, project, session, projectRoot }) => {
+        const action = await makeAction(projectRoot);
+        const { projectId } = project;
+        const { runwieldSessionId } = session;
+        const requestId = "old-action";
+        const expectedGeneration = 5;
+        const requestHash = createHash("sha256")
+            .update(JSON.stringify({ projectId, runwieldSessionId, expectedGeneration, action }))
+            .digest("hex");
+        const receipt = store.createOrGetOperationReceipt({
+            projectId,
+            runwieldSessionId,
+            requestId,
+            requestHash,
+            kind: "plan_action",
+        });
+        const result = { kind: "invalid_action", message: "Previous Plan action was refused." };
+        store.updateOperationReceipt(receipt.operationId, {
+            status: "completed",
+            resultHttpStatus: 400,
+            resultBody: { result },
+        });
+        const response = await ownerProjectPlanActionApi({
+            req: new Request("http://workspace.local", {
+                method: "POST",
+                body: JSON.stringify({ requestId, runwieldSessionId, expectedGeneration, action }),
+            }),
+            params: { projectId, planId: action.planId },
+            state: { store },
+        });
+        assertEquals(response.status, 400);
+        assertEquals(await response.json(), { result });
+        assertEquals((await (await planStore(projectRoot)).get("demo")).state.status, "draft");
     });
 });
 
@@ -58,10 +91,6 @@ test("returns recovery guidance for an accepted duplicate without replaying", as
         assertEquals(duplicate.status, 409);
         assertEquals(duplicate.body.result.kind, "recovery_required");
         assertEquals((await (await planStore(fixture.projectRoot)).get("demo")).state.status, "draft");
-        assertEquals(
-            fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
-            "idle",
-        );
     });
 });
 
@@ -80,10 +109,6 @@ test("revalidates canonical evidence for a new request id", async () => {
         assertEquals(result.status, 409);
         assertEquals(result.body.result.kind, "refresh_required");
         assertEquals((await (await planStore(fixture.projectRoot)).get("demo")).state.status, "draft");
-        assertEquals(
-            fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
-            "idle",
-        );
     });
 });
 
@@ -97,10 +122,6 @@ test("Workspace Plan action rejects a changed status with a real owner store", a
         assertEquals(result.status, 409);
         assertEquals(result.body.result.kind, "refresh_required");
         assertEquals((await (await planStore(fixture.projectRoot)).get("demo")).state.status, "approved");
-        assertEquals(
-            fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation?.generation,
-            0,
-        );
     });
 });
 
@@ -114,40 +135,32 @@ test("conflicts when a request id is reused with different input", async () => {
     });
 });
 
-async function withActionFixture(body: (fixture: ManagedSessionFixture) => Promise<void>) {
-    await withProcessGlobalTestLock(async () => {
-        const home = await realpath(await mkdtemp(join(tmpdir(), "runwield-owner-plan-action-")));
-        const previousHome = process.env.HOME;
-        process.env.HOME = home;
-        try {
-            const fixture = await makeManagedSessionFixture({ home });
-            try {
-                await (
-                    await planStore(fixture.projectRoot)
-                ).write({
-                    name: "demo",
-                    body: "# Demo\n",
-                });
-                await body(fixture);
-            } finally {
-                await fixture.cleanup();
-            }
-        } finally {
-            if (previousHome === undefined) delete process.env.HOME;
-            else process.env.HOME = previousHome;
-            await rm(home, { recursive: true, force: true });
-        }
+test("a saved Session cannot authorize a Plan action in another Project", async () => {
+    await withActionFixture(async (fixture) => {
+        const otherRoot = join(dirname(fixture.projectRoot), "other-project");
+        await mkdir(otherRoot);
+        const other = fixture.store.projects.register({ root: otherRoot });
+        const request = makeRequest(fixture, await makeAction(fixture.projectRoot));
+        const result = await runOwnerPlanAction(fixture.store, { ...request, projectId: other.projectId });
+        assertEquals(result.status, 404);
+        assertEquals(fixture.store.findOperationReceiptByRequest(request), null);
+    });
+});
+
+async function withActionFixture(body: (fixture: SavedPlanSessionFixture) => Promise<void>) {
+    await withSavedPlanSessionFixture(async (fixture) => {
+        await (await planStore(fixture.projectRoot)).write({ name: "demo", body: "# Demo\n" });
+        await body(fixture);
     });
 }
 
-function makeRequest(fixture: ManagedSessionFixture, action: PlanActionRequest): OwnerPlanActionServiceRequest {
+function makeRequest(fixture: SavedPlanSessionFixture, action: PlanActionRequest): OwnerPlanActionServiceRequest {
     return {
         projectId: fixture.project.projectId,
         runwieldSessionId: fixture.session.runwieldSessionId,
         deviceId: "device-1",
         requestId: "req-1",
         requestHash: "hash-1",
-        expectedGeneration: 0,
         action,
     };
 }

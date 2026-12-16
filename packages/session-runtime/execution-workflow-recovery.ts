@@ -23,7 +23,7 @@ export async function restoreExecutionWorkflow(session: HostedSession, _options?
 export async function normalizeExecutionWorkflowSnapshot({ workflow }: ExecutionWorkflowSnapshot, cwd: string) {
     if (!workflow) return null;
     const id = workflow.triageMeta?.planId;
-    if (!id) return workflow.triageMeta?.classification === "QUICK_FIX" ? { ...workflow, executionCwd: cwd } : null;
+    if (!id) return workflow.triageMeta?.classification === "QUICK_FIX" ? workflow : null;
     const project = projects.inspect(cwd);
     if (!project || (workflow.project && project.id !== workflow.project.id)) return null;
     const { plans } = openPlanStore(project);

@@ -223,17 +223,15 @@ try {
                     failed,
                     aborted: bridge.signal.aborted,
                     readStopped: denied(() => retainedRead()),
-                    checkpointStopped: denied(() => bridge.request("checkpoint")),
+                    inspectStopped: denied(() => bridge.request("inspect")),
                 }),
             );
         } else {
             const savedImage = lastUserImage(manager.getEntries());
-            bridge.request("checkpoint");
             console.log(JSON.stringify({ normalizedImage, savedImage }));
         }
     } else if (input.mode === "review-image-reload") {
         const savedImage = lastUserImage(manager.getEntries());
-        bridge.request("checkpoint");
         console.log(JSON.stringify({ savedImage, file: manager.getSessionFile() ?? null }));
     } else if (input.mode === "allocation-fault" || input.mode === "oversized") {
         const allocator = globalThis.SharedArrayBuffer;
@@ -262,7 +260,7 @@ try {
                 allocationAttempted,
                 readStopped: denied(() => retainedRead()),
                 writeStopped: denied(() => retainedWrite("no progress")),
-                checkpointStopped: denied(() => bridge.request("checkpoint")),
+                inspectStopped: denied(() => bridge.request("inspect")),
             }),
         );
     } else if (input.mode === "turn" || input.mode === "agent-fault") {
@@ -347,7 +345,6 @@ try {
                         file: manager.getSessionFile() ?? null,
                     }),
                 );
-                bridge.request("checkpoint");
             }
         } finally {
             if (input.mode !== "agent-fault") session.dispose();
@@ -359,11 +356,9 @@ try {
             input.cwd,
         );
         manager.appendCustomEntry("runwield.image", image);
-        bridge.request("checkpoint");
         console.log(JSON.stringify(image));
     } else if (input.mode === "reload") {
         console.log(JSON.stringify({ entries: manager.getEntries().length, file: manager.getSessionFile() ?? null }));
-        bridge.request("checkpoint");
     } else if (input.mode === "lifecycle") {
         const stopped = denied(() =>
             Reflect.get(manager, input.blockedMethod ?? "newSession")(`${input.cwd}/must-not-write.jsonl`),
@@ -382,7 +377,6 @@ try {
             lifecycleStopped = true;
         }
         manager.appendCustomEntry("runwield.test", { mount: "detached" });
-        bridge.request("checkpoint");
         console.log(
             JSON.stringify({ storeStopped, locatorStopped, lifecycleStopped, file: manager.getSessionFile() ?? null }),
         );
@@ -408,7 +402,7 @@ try {
         );
         const pendingStopped = denied(() => workflowEvents(hostedSession).pending());
         const settlementStopped = denied(() => workflowEvents(hostedSession).settle(event));
-        const checkpointStopped = denied(() => bridge.request("checkpoint"));
+        const inspectStopped = denied(() => bridge.request("inspect"));
         console.log(
             JSON.stringify({
                 readStopped,
@@ -416,7 +410,7 @@ try {
                 progressStopped,
                 pendingStopped,
                 settlementStopped,
-                checkpointStopped,
+                inspectStopped,
             }),
         );
     } else if (input.mode === "sequence-handoff") {
@@ -492,11 +486,13 @@ try {
         const abandoned = workflowEvents(original).claim({ kinds: ["plan_written"], owningSession: null });
         if (!abandoned || approved.details?.outcome !== "approved_execute")
             throw new Error("Sequence was not approved.");
-        const recoveredTranscript = SessionManager.inMemory(cwd, undefined, [
-            manager.getHeader()!,
-            ...manager.getEntries(),
-        ]);
-        const fresh = new HostedSession({ id: "fresh-after-remote", cwd, sessionManager: recoveredTranscript });
+        writeFileSync(input.marker, "Sequence approved");
+        if ((await readInputByte()) !== 1) throw new Error("The test did not release the Sequence handoff.");
+        const fresh = new HostedSession({
+            id: "fresh-after-remote",
+            cwd,
+            sessionManager: SessionManager.inMemory(cwd, undefined, [manager.getHeader()!, ...manager.getEntries()]),
+        });
         fresh.setRootAgentSession({ dispose() {} });
         fresh.beginTurn("recover");
         fresh.setInteractionAdapter({
@@ -516,8 +512,6 @@ try {
             expectedRevision: evidence.revision,
             reviewOperationId: evidence.reviewOperationId,
         });
-        await attempt.release();
-        bridge.request("checkpoint");
         console.log(
             JSON.stringify({
                 reviews,
@@ -538,7 +532,6 @@ try {
         const event = await waited;
         writeFileSync(input.marker, event.eventId);
         workflowEvents(hostedSession).settle(event);
-        bridge.request("checkpoint");
         console.log(
             JSON.stringify({
                 kind: event.kind,
@@ -551,11 +544,11 @@ try {
         const failed = denied(() => manager.appendCustomEntry("runwield.test", { effect: "already finished" }));
         const readStopped = denied(() => retainedRead());
         const writeStopped = denied(() => retainedWrite("must not authorize progress"));
-        const checkpointStopped = denied(() => bridge.request("checkpoint"));
+        const inspectStopped = denied(() => bridge.request("inspect"));
         if (!failed) writeFileSync(input.marker, "dependent action");
         if (input.faultGate) {
             const pendingGate = `${input.faultGate}.${crypto.randomUUID()}.tmp`;
-            writeFileSync(pendingGate, JSON.stringify({ failed, readStopped, writeStopped, checkpointStopped }), {
+            writeFileSync(pendingGate, JSON.stringify({ failed, readStopped, writeStopped, inspectStopped }), {
                 flag: "wx",
             });
             renameSync(pendingGate, input.faultGate);
@@ -566,14 +559,14 @@ try {
                     failed,
                     readStopped,
                     writeStopped,
-                    checkpointStopped,
+                    inspectStopped,
                     lateReadStopped: denied(() => retainedRead()),
                     lateWriteStopped: denied(() => retainedWrite("late progress")),
-                    lateCheckpointStopped: denied(() => bridge.request("checkpoint")),
+                    lateInspectStopped: denied(() => bridge.request("inspect")),
                 }),
             );
         } else {
-            console.log(JSON.stringify({ failed, readStopped, writeStopped, checkpointStopped }));
+            console.log(JSON.stringify({ failed, readStopped, writeStopped, inspectStopped }));
         }
     } else {
         manager.appendCustomEntry("runwield.test", { immutable: true });
@@ -588,7 +581,6 @@ try {
                 cwd: manager.getCwd(),
             }),
         );
-        bridge.request("checkpoint");
     }
 } finally {
     if (pendingSample) {

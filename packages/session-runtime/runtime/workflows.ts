@@ -33,9 +33,7 @@ import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 import type { RuntimeQueues } from "./queues.ts";
-import type { RuntimeReads } from "./reads.ts";
 import type { RuntimeAgentSettings } from "./agent-settings.ts";
-import type { RuntimeManagedSync } from "./managed-sync.ts";
 import type { RuntimeTurns } from "./turns.ts";
 import { nativePlanningTriage } from "./workflow-options.ts";
 import type {
@@ -79,12 +77,7 @@ type RuntimeManagedOperationsDependency = Pick<
     | "runManagedStandaloneMutation"
 >;
 type RuntimeQueuesDependency = Pick<RuntimeQueues, "removeAllQueueSourceSubscriptions">;
-type RuntimeReadsDependency = Pick<RuntimeReads, "getSessionSnapshot">;
 type RuntimeAgentSettingsDependency = Pick<RuntimeAgentSettings, "activateSessionAgent" | "renameSession">;
-type RuntimeManagedSyncDependency = Pick<
-    RuntimeManagedSync,
-    "ensureInitialSessionGeneration" | "synchronizeManagedSession"
->;
 interface SettledSemanticRepair {
     nextValidation: RuntimeValidationOptions;
 }
@@ -96,9 +89,7 @@ export class RuntimeWorkflows {
     private lifecycle!: RuntimeLifecycleDependency;
     private managedOperations!: RuntimeManagedOperationsDependency;
     private queues!: RuntimeQueuesDependency;
-    private reads!: RuntimeReadsDependency;
     private settings!: RuntimeAgentSettingsDependency;
-    private sync!: RuntimeManagedSyncDependency;
     private turns!: RuntimeTurnsDependency;
 
     constructor(private readonly services: RuntimeServices) {}
@@ -108,18 +99,14 @@ export class RuntimeWorkflows {
         lifecycle: RuntimeLifecycleDependency,
         managedOperations: RuntimeManagedOperationsDependency,
         queues: RuntimeQueuesDependency,
-        reads: RuntimeReadsDependency,
         settings: RuntimeAgentSettingsDependency,
-        sync: RuntimeManagedSyncDependency,
         turns: RuntimeTurnsDependency,
     ) {
         this.events = events;
         this.lifecycle = lifecycle;
         this.managedOperations = managedOperations;
         this.queues = queues;
-        this.reads = reads;
         this.settings = settings;
-        this.sync = sync;
         this.turns = turns;
     }
     async retryWorkRecord(sessionId: string, planName: string) {
@@ -153,18 +140,14 @@ export class RuntimeWorkflows {
             await this.managedOperations.awaitSettlement(session.id);
             return await this.runWorkflowOperation(session, _operationName, options, operation, activateAgent);
         }
-        await this.restoreDormantManagedInvariant(session);
-        if (session.getRootSessionManager?.()) {
-            throw new Error("managed_operation_in_progress");
-        }
         const result = await this.managedOperations.runManagedOperation(
             session.id,
             {
                 name: "workflow_operation",
                 emitPromptEvents: false,
                 options: {
-                    ...options,
-                    expectedGeneration: managed.generation ?? undefined,
+                    agentName: "agentName" in options ? options.agentName : undefined,
+                    initialRequest: "initialRequest" in options ? options.initialRequest : undefined,
                 },
                 activateAgent,
             },
@@ -182,7 +165,10 @@ export class RuntimeWorkflows {
         if (!managed) return undefined;
         return this.services.remotePersistence
             ? (owned ? this.services.remotePersistence.records(session) : managed.remoteRecords)?.lastPlanReview
-            : this.services.sessionStore?.getLastPlanReview(managed.runwieldSessionId, managed.projectId);
+            : (session.lastSavedPlanReview ??
+                  (session.getRootSessionManager()
+                      ? null
+                      : this.services.sessionStore?.getLastPlanReview(managed.runwieldSessionId, managed.projectId)));
     }
 
     private recordHandledPlanReview(
@@ -208,7 +194,7 @@ export class RuntimeWorkflows {
         const managed = session?.getManagedMetadata();
         if (!session || !managed || this.managedOperations.hasOperation(sessionId)) return "absent";
         const recovery = async (): Promise<"absent" | "handled"> => {
-            // Reattachment already synchronized its records. A later explicit reopen can follow a different writer.
+            // Reattachment already loaded the saved review. An explicit reopen can follow a later review.
             const reference =
                 refreshRemote && this.services.remotePersistence
                     ? (await this.services.remotePersistence.readSessionRecords(session)).lastPlanReview
@@ -278,20 +264,12 @@ export class RuntimeWorkflows {
         try {
             if ((await this.recoverAcceptedPlanReview(sessionId, true)) === "handled")
                 return { kind: "complete", message: "The accepted Plan review was recovered." };
-            await this.restoreDormantManagedInvariant(session);
-            if (session.getRootSessionManager?.()) {
-                return { kind: "busy", message: "This Session is busy with other work." };
-            }
             const result = await this.runWorkflowOperation(
                 session,
                 "reopenPlanReview",
                 {},
                 async () => {
-                    const current = this.services.remotePersistence
-                        ? this.services.remotePersistence.records(session).lastPlanReview
-                        : managed
-                          ? this.services.sessionStore?.getLastPlanReview(managed.runwieldSessionId, managed.projectId)
-                          : null;
+                    const current = this.lastPlanReview(session, true);
                     if (!current) {
                         return { kind: "no_reference" as const, message: "This Session has no previous Plan review." };
                     }
@@ -306,10 +284,7 @@ export class RuntimeWorkflows {
             }
             return { kind: result.kind, message: result.message };
         } catch (error) {
-            if (
-                error instanceof Error &&
-                (error.message === "managed_operation_in_progress" || error.message === "refresh_required")
-            ) {
+            if (error instanceof Error && error.message === "managed_operation_in_progress") {
                 return { kind: "busy", message: "This Session is busy with other work. Try again when it is idle." };
             }
             session.planReviewConversations.failActive(error instanceof Error ? error.message : String(error));
@@ -319,7 +294,7 @@ export class RuntimeWorkflows {
         }
     }
 
-    /** Re-arm inside the current managed writer, not through the idle-only command guard. */
+    /** Continue a Plan review inside the current managed operation. */
     async continuePlanReviewConversation(
         sessionId: string,
         runtime: import("../session-runtime.ts").SessionRuntime,
@@ -334,8 +309,7 @@ export class RuntimeWorkflows {
             planId: plan.id,
             planningAgentName,
         });
-        // Hand execution back to the workflow owner. Segment rollover must run
-        // only after the current review writer has released its activation.
+        // Return approval to the workflow owner so the workflow can roll over the segment after review.
         if (result.executionToStart) {
             const options = result.executionToStart.options;
             const evidence = options.approvalEvidence;
@@ -356,57 +330,7 @@ export class RuntimeWorkflows {
     async runPlanAction(sessionId: string, request: PlanActionRequest): Promise<PlanActionResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runPlanAction: session not found");
-        const managed = session.getManagedMetadata?.();
-        if (!managed) return await executePlanAction(session.cwd, request);
-        await this.restoreDormantManagedInvariant(session);
-        if (session.getRootSessionManager?.()) throw new Error("managed_operation_in_progress");
-        const result = await this.managedOperations.runManagedOperation(
-            session.id,
-            {
-                name: "workflow_operation",
-                options: { expectedGeneration: managed.generation ?? undefined },
-                activateAgent: false,
-                hydrate: false,
-                emitPromptEvents: false,
-            },
-            async () => await executePlanAction(session.cwd, request),
-        );
-        if (isManagedOperationFailure(result) && result.error === "refresh_required") {
-            const latest = await loadPlanActionEvidence(session.cwd, request.planId);
-            if (latest.kind !== "success") return latest;
-            return {
-                kind: "refresh_required",
-                message: "Session generation changed. Refresh and retry.",
-                evidence: latest.evidence,
-            };
-        }
-        if (isManagedOperationFailure(result) && result.error === "managed_operation_in_progress") {
-            return {
-                kind: "activation_unavailable",
-                message: "Session activation is not available for this Plan action.",
-            };
-        }
-        if (isManagedOperationFailure(result)) throw new Error(result.error);
-        return result;
-    }
-
-    async restoreDormantManagedInvariant(session: import("../host.ts").HostedSession) {
-        const managed = session.getManagedMetadata?.();
-        if (
-            !managed ||
-            !session.getRootSessionManager?.() ||
-            this.managedOperations.hasOperation(session.id) ||
-            session.isTurnActive()
-        )
-            return false;
-        const activation = this.services.sessionStore?.inspectSessionActivation(managed.runwieldSessionId);
-        if (activation?.activation?.state === "active") return false;
-        console.error("[RunWield] recovered_orphaned_managed_hydration");
-        session.dehydrateManagedSession();
-        this.queues.removeAllQueueSourceSubscriptions(session.id);
-        await this.sync.ensureInitialSessionGeneration(managed.runwieldSessionId);
-        await this.sync.synchronizeManagedSession(session.id, { emitEvents: false });
-        return true;
+        return await executePlanAction(session.cwd, request);
     }
 
     /** Deliberately open a saved Plan for a new review through the usual review tool. */
@@ -421,6 +345,7 @@ export class RuntimeWorkflows {
             sessionId,
             "workflow_operation",
             async (activeSession) => {
+                if (this.services.ownerProcessKind === "workspace") activeSession.localInputSurface = "workspace";
                 const selected = await savedPlans(activeSession.cwd).get(planId);
                 if (
                     selected.archived ||
@@ -603,11 +528,9 @@ ${outcome.feedback || ""}`,
                 }
                 return prepared;
             }
-            const latestManaged = session.getManagedMetadata?.() || managed;
             await this.turns.rollManagedSessionSegment(sessionId, {
                 kind: "execution",
                 continuation: prepared.executionSegmentHandoff,
-                expectedGeneration: latestManaged.generation,
             });
             return (await this.resumePendingExecutionSegmentHandoff(session, options, reviewOperationId)) || prepared;
         });
@@ -698,7 +621,7 @@ ${outcome.feedback || ""}`,
             },
             { activateAgent: false },
         );
-        // A following review may roll another segment after this writer releases.
+        // The next review may roll another segment once this operation settles.
         return await this.continueAfterSemanticRepair(session.id, result);
     }
 
@@ -887,7 +810,6 @@ ${outcome.feedback || ""}`,
         await this.turns.rollManagedSessionSegment(sessionId, {
             kind: "semantic_repair",
             continuation,
-            expectedGeneration: managed.generation,
         });
         return this.runValidation(sessionId, { ...options, trigger: "repair", skipPendingSegmentResume: true });
     }
@@ -974,7 +896,6 @@ ${outcome.feedback || ""}`,
             }
             const action = resolution.kind;
 
-            const adapter = currentOldSession.getInteractionAdapter();
             const created = await this.lifecycle.createSession({
                 cwd: currentContinuation.projectRoot,
                 deferPersistenceUntilFirstMessage: true,
@@ -985,7 +906,7 @@ ${outcome.feedback || ""}`,
             try {
                 newSession.notificationSurface = currentOldSession.notificationSurface;
                 newSession.localInputSurface = currentOldSession.localInputSurface;
-                newSession.setInteractionAdapter(adapter);
+                newSession.inheritInteractionAdapter(currentOldSession);
                 await this.settings.activateSessionAgent(newSession, {
                     agentName: action === "plan" ? primaryAgentIds.PLANNER : primaryAgentIds.ENGINEER,
                     mcpRootTools: currentOldSession.getMcpRootTools?.() || [],
@@ -1017,7 +938,6 @@ ${outcome.feedback || ""}`,
                     newSessionId,
                     {
                         name: "workflow_operation",
-                        options: { expectedGeneration: nextManaged.generation ?? undefined },
                         activateAgent: true,
                     },
                     async () =>
@@ -1043,29 +963,18 @@ ${outcome.feedback || ""}`,
         },
     ) {
         try {
-            const before = this.reads.getSessionSnapshot(sessionId)?.managed?.generation ?? null;
-            const result = await this.managedOperations.runManagedStandaloneMutation(
+            return await this.managedOperations.runManagedStandaloneMutation(
                 sessionId,
                 "workflow_operation",
-                (session, capability) => {
-                    const association = session.recordPlanAssociation(entry);
-                    return {
-                        ok: true,
-                        association,
-                        committedGeneration: capability ? null : null,
-                        operationId: capability?.operationId || null,
-                    };
-                },
+                (session, capability) => ({
+                    ok: true as const,
+                    association: session.recordPlanAssociation(entry),
+                    operationId: capability?.operationId || null,
+                }),
                 { activateAgent: false },
             );
-            if (result?.ok === false) return result;
-            const after = this.reads.getSessionSnapshot(sessionId)?.managed?.generation ?? null;
-            return {
-                ...result,
-                committedGeneration: before === after ? null : after,
-            };
         } catch (error) {
-            return { ok: false, error: error instanceof Error ? error.message : String(error) };
+            return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
         }
     }
 }

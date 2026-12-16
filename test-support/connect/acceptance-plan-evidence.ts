@@ -28,8 +28,7 @@ export function newProjectMarker(files: EvidenceFile[], workflow: JsonMap | null
         project?.id === projectId &&
         project.root === workflow?.projectRoot &&
         marker?.id === projectId &&
-        marker.gitUri === project.gitUri &&
-        Object.keys(marker).every((key) => key === "id" || key === "gitUri")
+        Object.keys(marker).length === 1
     );
 }
 

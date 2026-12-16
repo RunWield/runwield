@@ -62,7 +62,6 @@ for (const staleCopy of [false, true]) {
                 assertExists(sessionId);
                 await runtime.closeAllSessionsWhenIdle();
                 const retry = async () => {
-                    const generation = store.inspectSessionActivation(sessionId).generation?.generation;
                     const response = await ownerSessionPlanWorkflowApi({
                         req: new Request("http://workspace.local/plan-workflow", {
                             method: "POST",
@@ -70,7 +69,6 @@ for (const staleCopy of [false, true]) {
                                 requestId: crypto.randomUUID(),
                                 action: "retry_work_record",
                                 planId: plan.id,
-                                expectedGeneration: generation,
                             }),
                         }),
                         params: { projectId: project.projectId, runwieldSessionId: sessionId },

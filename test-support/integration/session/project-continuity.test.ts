@@ -1,5 +1,5 @@
+import { manifestPath } from "@runwield/session-files";
 import { ProjectChoiceRequiredError, projects } from "@runwield/projects";
-import { lockPath, manifestPath } from "@runwield/session-files";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from "node:fs/promises";
@@ -15,14 +15,12 @@ import {
     resolveCreatedRootSessionPath,
     sessionDirForRoot,
 } from "@runwield/session-runtime/persistence/host";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 
 const repository = defineCommittedGitFixture();
 const storeModule = import.meta.resolve("@runwield/session-runtime/persistence");
 const rootModule = import.meta.resolve("@runwield/session-runtime/persistence/host");
 const identityModule = import.meta.resolve("@runwield/projects");
 const resumeModule = import.meta.resolve("@runwield/session-runtime/live/host");
-const projectionModule = import.meta.resolve("@runwield/session-runtime/transcript");
 
 async function withHome(body: (home: string) => Promise<void>) {
     await withProcessGlobalTestLock(async () => {
@@ -54,29 +52,14 @@ async function seed(root: string, text = "Original history") {
         transcriptCwd,
         transcriptPath: path,
     });
-    const proof = store.acquireSessionActivation({
-        runwieldSessionId: session.runwieldSessionId,
-        projectId: session.projectId,
-        ownerInstanceId: "seed",
-        ownerProcessKind: "test",
-        expectedGeneration: null,
-        phase: "bootstrap",
-    });
     const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-    store.stagePlanAssociation(proof, {
+    store.recordPlanAssociation(segment, {
         planId: "continuity-plan",
         planName: "continuity",
         purpose: "planning",
         segmentId: segment.segmentId,
         segmentKind: "planning",
         recordedAt: new Date().toISOString(),
-    });
-    const evidence = await captureTranscriptEvidence({ transcriptPath: path, transcriptCwd });
-    store.publishGenerationAndRelease(store.changeSessionActivationPhase(proof, "checkpointing"), {
-        generation: 0,
-        byteLength: evidence.byteLength,
-        digestHex: evidence.digestHex,
-        terminalEntryId: evidence.terminalEntryId,
     });
     store.close();
     return { session, path, project, segment };
@@ -106,8 +89,6 @@ for (const kind of ["Git", "non-Git"] as const) {
                 const prefix = await readFile(saved.path);
                 equal((await projects.open(root)).id, saved.project.projectId);
                 const manifest = manifestPath(dirname(saved.path), saved.session.runwieldSessionId);
-                const lock = lockPath(dirname(saved.path), saved.session.runwieldSessionId);
-                const lockInode = (await stat(lock)).ino;
                 await rename(canonicalRoot, moved);
                 const output = await child(
                     moved,
@@ -116,19 +97,15 @@ for (const kind of ["Git", "non-Git"] as const) {
                     import { openLocalFileSessionStore } from ${JSON.stringify(storeModule)};
                     import { liveSession } from ${JSON.stringify(resumeModule)};
                     import { openPersistedRootSession } from ${JSON.stringify(rootModule)};
-                    import { captureTranscriptEvidence } from ${JSON.stringify(projectionModule)};
                     const root = ${JSON.stringify(moved)};
                     await projects.open(root);
                     const store = openLocalFileSessionStore();
                     const listed = await liveSession.listResumable(root, store);
                     if (listed.length !== 1) throw Error('Expected one Session: ' + JSON.stringify(listed));
                     const session = store.findSessionByLocator({ transcriptPath: listed[0].path });
-                    const proof = store.acquireSessionActivation({ runwieldSessionId: session.runwieldSessionId, projectId: session.projectId, ownerInstanceId: 'child', ownerProcessKind: 'test', expectedGeneration: 0, phase: 'preparing' });
                     const { sessionManager, resolved } = await openPersistedRootSession({ cwd: root, sessionId: session.piSessionId, sessionPath: session.transcriptPath });
                     if (resolved.cwd !== root || sessionManager.getCwd() !== root) throw Error('Tool cwd did not move');
                     sessionManager.appendMessage({ role: 'user', timestamp: Date.now(), content: [{ type: 'text', text: 'Continued after move' }] });
-                    const evidence = await captureTranscriptEvidence({ transcriptPath: session.transcriptPath, transcriptCwd: session.transcriptCwd });
-                    store.publishGenerationAndRelease(store.changeSessionActivationPhase(store.changeSessionActivationPhase(proof, 'hydrated'), 'checkpointing'), { generation: 1, byteLength: evidence.byteLength, digestHex: evidence.digestHex, terminalEntryId: evidence.terminalEntryId });
                     console.log(JSON.stringify({ id: session.runwieldSessionId, path: session.transcriptPath, projectId: session.projectId, associations: store.listSessionPlanAssociations(session.runwieldSessionId).length }));
                     store.close();
                 `,
@@ -142,26 +119,7 @@ for (const kind of ["Git", "non-Git"] as const) {
                 const after = await readFile(saved.path);
                 ok(after.subarray(0, prefix.length).equals(prefix));
                 equal(after.toString().split("Continued after move").length - 1, 1);
-                equal((await stat(lock)).ino, lockInode);
-                const store = openLocalFileSessionStore();
-                equal(
-                    store.readSessionManifest(saved.session.runwieldSessionId, saved.project.projectId)?.generation
-                        ?.generation,
-                    1,
-                );
                 ok(await stat(manifest));
-                throws(
-                    () =>
-                        store.acquireSessionActivation({
-                            runwieldSessionId: saved.session.runwieldSessionId,
-                            projectId: saved.project.projectId,
-                            expectedGeneration: 0,
-                            ownerInstanceId: "stale",
-                            ownerProcessKind: "test",
-                        }),
-                    /generation changed/,
-                );
-                store.close();
             } finally {
                 await rm(root, { recursive: true, force: true });
                 await rm(moved, { recursive: true, force: true });

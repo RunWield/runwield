@@ -6,14 +6,15 @@ import { spawnNativeProcess } from "@runwield/resources/process";
 import { PhotonImage } from "@silvia-odwyer/photon-node";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { stat as fsStat, readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { deferred, makeControlFixture, within } from "./testing/session-save-test-fixture.ts";
-import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
+import { setTimeout as delay } from "node:timers/promises";
+import { customEntry, deferred, within } from "./testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture, postSessionRequest, recordApprovedReview } from "./testing/session-channel-fixture.ts";
 import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
 import {
     MAX_SESSION_BYTES,
@@ -30,7 +31,7 @@ import {
 } from "@runwield/session-runtime/remote";
 import process from "node:process";
 
-type ControlFixture = Awaited<ReturnType<typeof makeControlFixture>>;
+type ControlFixture = Awaited<ReturnType<typeof makeSaveChannelFixture>>;
 type TransportReply = (input: RemoteSessionRequest, response: Response) => Promise<Response>;
 interface ClientOptions {
     mode:
@@ -68,10 +69,10 @@ interface ClientResult {
     progressStopped?: boolean;
     pendingStopped?: boolean;
     settlementStopped?: boolean;
-    checkpointStopped?: boolean;
+    inspectStopped?: boolean;
     lateReadStopped?: boolean;
     lateWriteStopped?: boolean;
-    lateCheckpointStopped?: boolean;
+    lateInspectStopped?: boolean;
     storeStopped?: boolean;
     locatorStopped?: boolean;
     lifecycleStopped?: boolean;
@@ -112,8 +113,8 @@ function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions)
             JSON.stringify({
                 connection: {
                     baseUrl,
-                    credential: f.control.credential,
-                    operation: options.operation ?? f.owner.operation,
+                    credential: f.initialChannel.connection.credential,
+                    operation: options.operation ?? f.initialChannel.operation,
                     timeoutMs: options.timeoutMs ?? 5_000,
                 },
                 cwd: f.remoteProject,
@@ -131,7 +132,8 @@ function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions)
     const output = collectProcessOutput(child);
     return {
         marker,
-        async releaseFault() {
+        exited: child.status,
+        async releaseInput() {
             const writer = child.stdin.getWriter();
             try {
                 await writer.write(new Uint8Array([1]));
@@ -164,26 +166,16 @@ function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions)
     };
 }
 
-function recordReviewImage(f: ControlFixture, bytes: Uint8Array, mimeType: string) {
-    const segment = f.store.getCurrentSessionSegment(f.session.runwieldSessionId);
-    assert(segment);
+async function recordReviewImage(f: ControlFixture, bytes: Uint8Array, mimeType: string) {
+    const { segment } = f;
     const approvalImages = savePlanReviewImages(
         [{ name: "review evidence", base64: Buffer.from(bytes).toString("base64"), mimeType }],
         segment,
     );
     assert(approvalImages);
     const review = { planId: "image-review-plan", planName: "image-review", planningAgentName: "planner" };
-    f.store.recordLastPlanReview(f.proof, review);
-    f.store.recordLastPlanReview(f.proof, {
-        ...review,
-        submission: {
-            planId: review.planId,
-            operationId: crypto.randomUUID(),
-            documentRevision: "a".repeat(64),
-            decisionDigest: "b".repeat(64),
-        },
-        approvalImages,
-    });
+    await recordApprovedReview(f.initialChannel, review, approvalImages);
+    await f.initialChannel.close();
     return { segmentId: segment.segmentId, ref: approvalImages.attachments[0].ref };
 }
 
@@ -228,19 +220,18 @@ for (const disconnect of [false, true]) {
             ? "disconnect after the owner receives a resized Plan review image part preserves the committed transcript"
             : "remote owner commits every resized Plan review image part and fresh Pi reload sees the exact bytes",
         async () => {
-            const f = await makeControlFixture({ committedLegacy: true });
+            const f = await makeSaveChannelFixture();
             let proxy: ReturnType<typeof startTransport> | undefined;
             let client: ReturnType<typeof startClient> | undefined;
             let reload: ReturnType<typeof startClient> | undefined;
             try {
                 const source = detailedReviewImage();
-                const reviewImage = recordReviewImage(f, source, "image/jpeg");
-                const initialEvidence = f.owner.inspect().evidence;
+                const reviewImage = await recordReviewImage(f, source, "image/jpeg");
+                const channel = await f.begin();
                 const digest = createHash("sha256");
                 let offset = 0;
                 let partCount = 0;
                 let appendDigest: string | undefined;
-                await f.ready();
                 proxy = startTransport(f, async (input, response) => {
                     if (input.kind === "plan-review-append") {
                         const append: RemotePlanReviewAppend = JSON.parse(input.contents);
@@ -252,7 +243,7 @@ for (const disconnect of [false, true]) {
                     if (input.kind !== "plan-review-image-part") return response;
                     assertEquals(response.status, 200);
                     const receipt: RemoteSessionResponse = await response.json();
-                    assertEquals(receipt.evidence, initialEvidence);
+                    assertEquals(receipt.evidence, null);
                     const part: RemotePlanReviewImagePart = JSON.parse(input.contents);
                     assertEquals(
                         { segmentId: part.segmentId, ref: part.ref, index: part.index, offset: part.offset },
@@ -263,7 +254,7 @@ for (const disconnect of [false, true]) {
                         },
                     );
                     assert(part.data.length > 0 && part.data.length <= MAX_PLAN_REVIEW_IMAGE_PART);
-                    assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial);
+                    assertEquals(await fsReadFile(f.segment.transcriptPath, "utf8"), f.initial);
                     digest.update(part.data, "base64");
                     offset += part.data.length;
                     partCount++;
@@ -278,7 +269,12 @@ for (const disconnect of [false, true]) {
                     }
                     return Response.json(receipt);
                 });
-                client = startClient(f, proxy.baseUrl, { mode: "review-image", reviewImage, timeoutMs: 10_000 });
+                client = startClient(f, proxy.baseUrl, {
+                    mode: "review-image",
+                    reviewImage,
+                    timeoutMs: 10_000,
+                    operation: channel.operation,
+                });
                 // Pi encodes several candidates before the client can send the oversized image.
                 const result = await client.result(60_000);
                 assert(result.normalizedImage);
@@ -291,14 +287,13 @@ for (const disconnect of [false, true]) {
                         failed: true,
                         aborted: true,
                         readStopped: true,
-                        checkpointStopped: true,
+                        inspectStopped: true,
                     });
-                    f.owner.markUncertain();
-                    f.owner.recoverUncertain();
-                    const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
-                    assertEquals(state.activation?.state, "idle");
-                    assertEquals(state.generation?.digestHex, initialEvidence.digestHex);
-                    assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial);
+                    await channel.close();
+                    const fresh = await f.begin();
+                    assertEquals((await fresh.send("hydrate", 0)).contents, f.initial);
+                    assertEquals(f.read(), f.initial);
+                    await assertFileFree(f, false);
                     return;
                 }
 
@@ -306,28 +301,22 @@ for (const disconnect of [false, true]) {
                 assertEquals(offset, Math.ceil(result.normalizedImage.byteLength / 3) * 4);
                 assertEquals(digest.digest("hex"), result.normalizedImage.digest);
                 assertEquals(result.savedImage, result.normalizedImage);
-                const persisted = await fsReadFile(f.transcriptPath, "utf8");
+                const persisted = await fsReadFile(f.segment.transcriptPath, "utf8");
                 const persistedEntry = persisted.slice(f.initial.length);
                 assertEquals(sessionDigest(persistedEntry), appendDigest);
-                const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
-                assertEquals(state.generation?.digestHex, sessionDigest(persisted));
-                const proof = f.store.acquireSessionActivation({
-                    runwieldSessionId: f.session.runwieldSessionId,
-                    projectId: f.session.projectId,
-                    ownerInstanceId: "reloaded-plan-review-owner",
-                    ownerProcessKind: "test",
-                    phase: "preparing",
-                    expectedGeneration: state.generation?.generation ?? null,
-                });
-                const freshOwner = f.store.createRemoteSessionOwner(proof);
-                f.control.registerSessionOperation(freshOwner.operation);
-                const ordinaryAppend = await f.post(
-                    "/session/request",
-                    JSON.stringify({ ...f.request("append", 1, persistedEntry), operation: freshOwner.operation }),
+                assertEquals(persisted.slice(0, f.initial.length), f.initial);
+                await channel.close();
+                const ordinary = await f.begin();
+                await ordinary.send("hydrate", 0);
+                const ordinaryAppend = await postSessionRequest(
+                    ordinary.connection,
+                    ordinary.request("append", 1, persistedEntry),
                 );
                 assertEquals(ordinaryAppend.status, 400);
                 await ordinaryAppend.text();
-                reload = startClient(f, f.baseUrl, { mode: "review-image-reload", operation: freshOwner.operation });
+                await ordinary.close();
+                const fresh = await f.begin();
+                reload = startClient(f, f.baseUrl, { mode: "review-image-reload", operation: fresh.operation });
                 assertEquals(await reload.result(), { savedImage: result.normalizedImage, file: null });
                 await assertFileFree(f, false);
             } finally {
@@ -341,28 +330,70 @@ for (const disconnect of [false, true]) {
 }
 
 test("the owner requires authentication and a prior approved image read before staging a Plan review image part", async () => {
-    const f = await makeControlFixture();
+    const f = await makeSaveChannelFixture();
     try {
-        const reviewImage = recordReviewImage(f, Buffer.from("AQIDBA==", "base64"), "image/png");
-        await f.ready();
-        f.owner.handle(f.request("hydrate", 0));
+        const reviewImage = await recordReviewImage(f, Buffer.from("AQIDBA==", "base64"), "image/png");
+        const channel = await f.begin();
+        await channel.send("hydrate", 0);
         const part: RemotePlanReviewImagePart = { ...reviewImage, index: 0, offset: 0, data: "BQYHCA==" };
-        const body = JSON.stringify(f.request("plan-review-image-part", 1, JSON.stringify(part)));
-        const unauthorized = await f.post("/session/request", body, "invalid-credential");
+        const request = channel.request("plan-review-image-part", 1, JSON.stringify(part));
+        const unauthorized = await postSessionRequest(channel.connection, request, "invalid-credential");
         assertEquals(unauthorized.status, 401);
         await unauthorized.text();
-        const unread = await f.post("/session/request", body);
+        const unread = await postSessionRequest(channel.connection, request);
         assertEquals(unread.status, 409);
         await unread.text();
-        assertEquals(await fsReadFile(f.transcriptPath, "utf8"), f.initial);
+        assertEquals(await fsReadFile(f.segment.transcriptPath, "utf8"), f.initial);
+    } finally {
+        await f.close();
+    }
+});
+
+test("append receipts describe the exact bytes accepted for one request and retries do not write again", async () => {
+    const f = await makeSaveChannelFixture();
+    try {
+        const first = f.initialChannel;
+        const second = await f.begin();
+        await first.send("hydrate", 0);
+        await second.send("hydrate", 0);
+        const contents = customEntry("effect-😀");
+        const receipt = await first.send("append", 1, contents);
+        assertEquals(receipt, {
+            operation: first.operation,
+            sequence: 1,
+            contents: "",
+            evidence: {
+                byteLength: Buffer.byteLength(contents),
+                digestHex: sessionDigest(contents),
+                terminalEntryId: "effect-😀",
+            },
+        });
+        const other = customEntry("other-channel");
+        await second.send("append", 1, other);
+        assertEquals(await first.send("append", 1, contents), receipt);
+        const conflict = await postSessionRequest(
+            first.connection,
+            first.request("append", 1, `${contents.trimEnd()}\n`),
+        );
+        assertEquals(conflict.status, 409);
+        await conflict.text();
+        const saved = f.initial + contents + other;
+        assertEquals(f.read(), saved);
+        const fresh = await f.begin();
+        const hydrated = await fresh.send("hydrate", 0);
+        assertEquals(hydrated.contents, saved);
+        assertEquals(hydrated.evidence, {
+            byteLength: Buffer.byteLength(saved),
+            digestHex: sessionDigest(saved),
+            terminalEntryId: "other-channel",
+        });
     } finally {
         await f.close();
     }
 });
 
 test("remote append cannot return or authorize a dependent action before laptop acknowledgement", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const saved = deferred();
     const release = deferred();
     const proxy = startTransport(f, async (input, response) => {
@@ -378,20 +409,19 @@ test("remote append cannot return or authorize a dependent action before laptop 
     const client = startClient(f, proxy.baseUrl, { mode: "save" });
     try {
         await within(saved.promise);
-        const entries = parseRemoteSessionTranscript(f.owner.inspect().contents).slice(1);
+        const entries = parseRemoteSessionTranscript(f.read()).slice(1);
         assertEquals(entries.length, 1);
         assertEquals(entries[0].type, "custom");
         await assertRejects(() => fsStat(client.marker), Error, "ENOENT");
         release.resolve();
         const result = await client.result();
         assertEquals(result, { entries: 3, file: null, persisted: false, cwd: f.remoteProject });
-        const persisted = parseRemoteSessionTranscript(f.owner.inspect().contents).slice(1);
+        const persisted = parseRemoteSessionTranscript(f.read()).slice(1);
         assertEquals(
             persisted.map((entry) => entry.type),
             ["custom", "message", "compaction"],
         );
         assertEquals(await fsReadFile(client.marker, "utf8"), "dependent action");
-        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "idle");
         await assertFileFree(f, true);
     } finally {
         release.resolve();
@@ -402,8 +432,7 @@ test("remote append cannot return or authorize a dependent action before laptop 
 });
 
 test("real HostedSession workflow waiter cannot advance before accepted event save acknowledgement", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const saved = deferred();
     const release = deferred();
     const proxy = startTransport(f, async (input, response) => {
@@ -419,12 +448,12 @@ test("real HostedSession workflow waiter cannot advance before accepted event sa
     const client = startClient(f, proxy.baseUrl, { mode: "workflow" });
     try {
         await within(saved.promise);
-        assertStringIncludes(f.owner.inspect().contents, '"state":"accepted"');
+        assertStringIncludes(f.read(), '"state":"accepted"');
         await assertRejects(() => fsStat(client.marker), Error, "ENOENT");
         release.resolve();
         assertEquals(await client.result(), { kind: "plan_written", pending: 0, file: null });
         assertEquals(await fsReadFile(client.marker, "utf8"), "plan_written:remote-plan-call");
-        assertStringIncludes(f.owner.inspect().contents, '"state":"settled"');
+        assertStringIncludes(f.read(), '"state":"settled"');
         await assertFileFree(f, true);
     } finally {
         release.resolve();
@@ -434,27 +463,44 @@ test("real HostedSession workflow waiter cannot advance before accepted event sa
     }
 });
 
-test("a fresh Session manager dispatches the Sequence approval saved in the laptop transcript", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
-    const client = startClient(f, f.baseUrl, { mode: "sequence-handoff", timeoutMs: 15_000 });
+test("a fresh Session dispatches a native Sequence approved by the laptop-backed pathless manager", async () => {
+    const f = await makeSaveChannelFixture();
     try {
-        // The runner bounds the full workflow; the connection bounds each remote save.
-        assertEquals(await client.result(null), { reviews: 1, started: true, file: null });
-        const saved = f.owner.inspect().contents;
-        assertStringIncludes(saved, "Approve the Sequence.");
-        assertEquals(saved.includes("runwield.workflow_tool_event"), true);
-        await assertRejects(() => fsStat(join(f.home, ".wld", "sessions")), Error, "ENOENT");
-        await assertRejects(() => fsStat(join(f.home, ".pi", "agent", "sessions")), Error, "ENOENT");
+        const client = startClient(f, f.baseUrl, { mode: "sequence-handoff", timeoutMs: 15_000 });
+        const waitForApproval = async (signal: AbortSignal) => {
+            while (!existsSync(client.marker)) await delay(20, undefined, { signal });
+        };
+        const waiting = new AbortController();
+        try {
+            await within(
+                Promise.race([
+                    waitForApproval(waiting.signal),
+                    client.exited.then(async () => {
+                        await client.result();
+                        throw new Error("The Sequence client exited before reporting approval");
+                    }),
+                ]),
+                30_000,
+            );
+            const saved = f.read();
+            assertStringIncludes(saved, "Approve the Sequence.");
+            assertStringIncludes(saved, "runwield.workflow_tool_event");
+            await client.releaseInput();
+            assertEquals(await client.result(), { reviews: 1, started: true, file: null });
+            assertEquals(f.read(), saved);
+            await assertRejects(() => fsStat(join(f.home, ".wld", "sessions")), Error, "ENOENT");
+            await assertRejects(() => fsStat(join(f.home, ".pi", "agent", "sessions")), Error, "ENOENT");
+        } finally {
+            waiting.abort();
+            await client.close();
+        }
     } finally {
-        await client.close();
         await f.close();
     }
 });
 
 test("swallowed manual-model save failure leaves retained reads, writes, workflow progress and settlement denied", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const proxy = startTransport(f, async (input, response) => {
         if (input.kind === "append" && input.contents.includes("runwield.manual_model")) {
             assertEquals(response.status, 200);
@@ -471,14 +517,14 @@ test("swallowed manual-model save failure leaves retained reads, writes, workflo
             progressStopped: true,
             pendingStopped: true,
             settlementStopped: true,
-            checkpointStopped: true,
+            inspectStopped: true,
         });
-        const transcript = f.owner.inspect().contents;
+        const transcript = f.read();
         assertStringIncludes(transcript, "runwield.manual_model");
         assert(!transcript.includes('"state":"settled"'));
         assert(!transcript.includes("after-fault"));
-        f.owner.markUncertain();
-        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "uncertain");
+        await f.initialChannel.close();
+        assertEquals((await (await f.begin()).send("hydrate", 0)).contents, transcript);
         await assertFileFree(f, false);
     } finally {
         await client.close();
@@ -489,8 +535,7 @@ test("swallowed manual-model save failure leaves retained reads, writes, workflo
 
 for (const fault of ["disconnect", "late-ack", "worker-invalid-json", "wrong-evidence"] as const) {
     test(`remote ${fault} is sticky and fresh reload uses saved laptop evidence without effect replay`, async () => {
-        const f = await makeControlFixture();
-        await f.ready();
+        const f = await makeSaveChannelFixture();
         const saved = deferred();
         const release = deferred();
         const proxy = startTransport(f, async (input, response) => {
@@ -520,7 +565,6 @@ for (const fault of ["disconnect", "late-ack", "worker-invalid-json", "wrong-evi
         const faultGate = fault === "late-ack" ? join(f.home, "fault-observed.json") : undefined;
         const client = startClient(f, proxy.baseUrl, { mode: "fault", timeoutMs: 1_500, faultGate });
         let reload: ReturnType<typeof startClient> | undefined;
-        let reloaded: ReturnType<typeof openFileSessionStore> | undefined;
         try {
             await within(saved.promise);
             if (faultGate) {
@@ -538,42 +582,31 @@ for (const fault of ["disconnect", "late-ack", "worker-invalid-json", "wrong-evi
                     failed: true,
                     readStopped: true,
                     writeStopped: true,
-                    checkpointStopped: true,
+                    inspectStopped: true,
                 });
                 release.resolve();
-                await client.releaseFault();
+                await client.releaseInput();
             }
             assertEquals(await client.result(), {
                 failed: true,
                 readStopped: true,
                 writeStopped: true,
-                checkpointStopped: true,
-                ...(faultGate ? { lateReadStopped: true, lateWriteStopped: true, lateCheckpointStopped: true } : {}),
+                inspectStopped: true,
+                ...(faultGate ? { lateReadStopped: true, lateWriteStopped: true, lateInspectStopped: true } : {}),
             });
-            const savedContents = f.owner.inspect().contents;
+            const savedContents = f.read();
             assertStringIncludes(savedContents, "already finished");
-            f.owner.markUncertain();
+            await f.initialChannel.close();
             release.resolve();
-            f.owner.recoverUncertain();
-            f.store.close();
-            reloaded = openFileSessionStore({ baseDir: f.baseDir });
-            const state = reloaded.inspectSessionActivation(f.session.runwieldSessionId);
-            assertEquals(state.activation?.state, "idle");
-            const proof = reloaded.acquireSessionActivation({
-                runwieldSessionId: f.session.runwieldSessionId,
-                projectId: f.session.projectId,
-                ownerInstanceId: "reloaded-owner",
-                ownerProcessKind: "test",
-                phase: "preparing",
-                expectedGeneration: state.generation?.generation ?? null,
-            });
-            const owner = reloaded.createRemoteSessionOwner(proof);
-            f.control.registerSessionOperation(owner.operation);
-            reload = startClient(f, f.baseUrl, { mode: "reload", operation: owner.operation });
+            const fresh = await f.begin();
+            reload = startClient(f, f.baseUrl, { mode: "reload", operation: fresh.operation });
             assertEquals(await reload.result(), { entries: 1, file: null });
-            assertEquals(owner.inspect().contents, savedContents);
+            assertEquals(f.read(), savedContents);
             await assertFileFree(f, false);
-            const stale = await f.post("/session/request", JSON.stringify(f.request("append", 1, "")));
+            const stale = await postSessionRequest(
+                f.initialChannel.connection,
+                f.initialChannel.request("append", 1, ""),
+            );
             assertEquals(stale.status, 409);
             await stale.text();
         } finally {
@@ -581,7 +614,6 @@ for (const fault of ["disconnect", "late-ack", "worker-invalid-json", "wrong-evi
             await client.close();
             await reload?.close();
             await proxy.close();
-            reloaded?.close();
             await f.close();
         }
     });
@@ -589,12 +621,11 @@ for (const fault of ["disconnect", "late-ack", "worker-invalid-json", "wrong-evi
 
 for (const blockedMethod of ["newSession", "setSessionFile", "createBranchedSession", "constructor", "forkFrom"]) {
     test(`remote lifecycle ${blockedMethod} fails closed without a local writer fallback`, async () => {
-        const f = await makeControlFixture();
-        await f.ready();
+        const f = await makeSaveChannelFixture();
         const client = startClient(f, f.baseUrl, { mode: "lifecycle", blockedMethod });
         try {
             assertEquals(await client.result(), { stopped: true, readStopped: true });
-            assertEquals(f.owner.inspect().contents, f.initial);
+            assertEquals(f.read(), f.initial);
             await assertFileFree(f, false);
         } finally {
             await client.close();
@@ -604,8 +635,7 @@ for (const blockedMethod of ["newSession", "setSessionFile", "createBranchedSess
 }
 
 test("detached remote personal mount cannot create a local file store or root Session writer", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const client = startClient(f, f.baseUrl, { mode: "mount" });
     try {
         assertEquals(await client.result(), {
@@ -614,7 +644,7 @@ test("detached remote personal mount cannot create a local file store or root Se
             lifecycleStopped: true,
             file: null,
         });
-        assertStringIncludes(f.owner.inspect().contents, '"mount":"detached"');
+        assertStringIncludes(f.read(), '"mount":"detached"');
         await assertFileFree(f, false);
     } finally {
         await client.close();
@@ -623,16 +653,14 @@ test("detached remote personal mount cannot create a local file store or root Se
 });
 
 test("remote root persistence ignores caller-supplied save methods", async () => {
-    const f = await makeControlFixture();
+    const f = await makeSaveChannelFixture();
     let client: ReturnType<typeof startClient> | undefined;
     try {
-        await f.ready();
         client = startClient(f, f.baseUrl, { mode: "bridge-override" });
         const result = await client.result();
         assertEquals(result.entries, 3);
         assertEquals(result.file, null);
-        assertStringIncludes(f.owner.inspect().contents, '"immutable":true');
-        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "idle");
+        assertStringIncludes(f.read(), '"immutable":true');
     } finally {
         await client?.close();
         await f.close();
@@ -640,15 +668,14 @@ test("remote root persistence ignores caller-supplied save methods", async () =>
 });
 
 test("save qualification measures the real persistence Worker without replacing the bridge", async () => {
-    const f = await makeControlFixture();
+    const f = await makeSaveChannelFixture();
     let client: ReturnType<typeof startClient> | undefined;
     try {
-        await f.ready();
         client = startClient(f, f.baseUrl, { mode: "save", measure: true });
         const result = await client.result();
         assertEquals(
             result.samples?.map((sample) => sample.kind),
-            ["hydrate", "append", "append", "append", "checkpoint"],
+            ["hydrate", "append", "append", "append"],
         );
         assertEquals(
             result.samples?.every((sample) => sample.accepted && sample.latencyMs >= 0),
@@ -662,10 +689,9 @@ test("save qualification measures the real persistence Worker without replacing 
 });
 
 test("save qualification records a failed Worker deadline without replacing persistence", async () => {
-    const f = await makeControlFixture();
+    const f = await makeSaveChannelFixture();
     let client: ReturnType<typeof startClient> | undefined;
     try {
-        await f.ready();
         client = startClient(f, f.baseUrl, {
             mode: "fault",
             measure: true,
@@ -678,7 +704,7 @@ test("save qualification records a failed Worker deadline without replacing pers
             result.samples?.some((sample) => sample.kind === "append" && !sample.accepted && sample.latencyMs >= 900),
             true,
         );
-        assertEquals(f.owner.inspect().contents, f.initial);
+        assertEquals(f.read(), f.initial);
     } finally {
         await client?.close();
         await f.close();
@@ -686,20 +712,18 @@ test("save qualification records a failed Worker deadline without replacing pers
 });
 
 test("remote save Worker termination wakes the caller and leaves the manager permanently denied", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const client = startClient(f, f.baseUrl, { mode: "worker-fault" });
     try {
         assertEquals(await client.result(), {
             failed: true,
             readStopped: true,
             writeStopped: true,
-            checkpointStopped: true,
+            inspectStopped: true,
         });
-        assertEquals(f.owner.inspect().contents, f.initial);
-        f.owner.markUncertain();
-        f.owner.recoverUncertain();
-        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "idle");
+        assertEquals(f.read(), f.initial);
+        await f.initialChannel.close();
+        assertEquals((await (await f.begin()).send("hydrate", 0)).contents, f.initial);
         await assertFileFree(f, false);
     } finally {
         await client.close();

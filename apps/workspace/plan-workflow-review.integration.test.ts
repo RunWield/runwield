@@ -80,8 +80,6 @@ for (const variant of [
                 assert(managed);
                 await runtime.closeAllSessionsWhenIdle();
                 const { runwieldSessionId } = managed;
-                const generation = store.inspectSessionActivation(runwieldSessionId).generation;
-                assert(generation);
                 const reference = { projectId: registered.projectId, runwieldSessionId };
                 const image =
                     variant.shape === "individual" && variant.action === "run"
@@ -106,17 +104,16 @@ for (const variant of [
                         planName: ${JSON.stringify(plan.name)},
                         planContent: ${JSON.stringify(plan.body)},
                         triageMeta: { status: "approved", planId: ${JSON.stringify(plan.id)} },
-                        expectedGeneration: ${generation.generation},
                     });
                     function stop() {
                         writeSync(1, "Stopped after durable review state");
                         process.kill(process.pid, "SIGKILL");
                     }
                     if (action === "run") {
-                        const commit = store.commitLocalSegmentRollover;
-                        store.commitLocalSegmentRollover = async (proof, options) => {
-                            const result = await commit(proof, options);
-                            if (options.successor.kind === "execution") stop();
+                        const commit = store.appendSessionTranscriptSegment;
+                        store.appendSessionTranscriptSegment = async (options) => {
+                            const result = await commit(options);
+                            if (options.kind === "execution") stop();
                             return result;
                         };
                     } else {
@@ -170,8 +167,6 @@ for (const variant of [
                     new TextDecoder().decode(output.stderr),
                 );
                 if (image) await fsRm(image);
-                const afterCrash = store.inspectSessionActivation(runwieldSessionId).generation;
-                assert(afterCrash);
                 const review = store.getLastPlanReview(runwieldSessionId, registered.projectId);
                 assert(review?.submission);
                 const executionSegments = () =>
@@ -197,7 +192,6 @@ for (const variant of [
                         planName: plan.name,
                         planContent: plan.body,
                         triageMeta: { status: "approved", planId: plan.id },
-                        expectedGeneration: generation.generation,
                     });
                     assertEquals(replay.status, "completed");
                     assertEquals(turns, 0);
@@ -206,7 +200,6 @@ for (const variant of [
                 }
                 const opened = await workspace.startPlanReview({
                     ...reference,
-                    expectedGeneration: afterCrash.generation,
                     requestId: "review-after-crash",
                 });
                 assertExists(opened.operationId);

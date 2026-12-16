@@ -146,12 +146,6 @@ export interface QueueSourceSubscription {
     unsubscribe(): void;
 }
 
-export interface ManagedSyncOptions {
-    emitEvents?: boolean;
-    replayFromStart?: boolean;
-    limit?: number;
-}
-
 export interface ManagedOperationFailure {
     ok: false;
     error: string;

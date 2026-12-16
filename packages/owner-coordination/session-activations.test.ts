@@ -35,14 +35,12 @@ test("plan_action operation receipts preserve bounded results", async () => {
                 requestHash: "hash-1",
                 runwieldSessionId: "session-1",
                 projectId: "project-1",
-                expectedGeneration: 0,
                 kind: "plan_action",
                 operationId: "operation-1",
             });
             if (!receipt) throw new Error("receipt was not created");
             const completed = updateOperationReceipt(database, receipt.operationId, {
                 status: "completed",
-                resultGeneration: 0,
                 resultHttpStatus: 409,
                 resultBody: {
                     result: {
@@ -68,7 +66,6 @@ test("plan_action operation receipts preserve bounded results", async () => {
                     requestHash: "different",
                     runwieldSessionId: "session-1",
                     projectId: "project-1",
-                    expectedGeneration: 0,
                     kind: "plan_action",
                 }),
             );

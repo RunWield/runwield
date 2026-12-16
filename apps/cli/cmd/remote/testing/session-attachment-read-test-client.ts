@@ -103,7 +103,6 @@ try {
             {},
         ]);
         assertEquals(localResult.details, { ok: true });
-        bridge.request("checkpoint");
         console.log(JSON.stringify({ attachment, local, images, pathDenied, file: manager.getSessionFile() ?? null }));
     }
 } finally {

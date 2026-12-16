@@ -146,7 +146,7 @@ test("remote turn abort reaches a running laptop MCP call and prevents its delay
             true,
         );
         assertEquals(
-            reports.some((report) => report.kind === "turn" && report.dormant),
+            reports.some((report) => report.kind === "turn"),
             true,
         );
         assertEquals(f.modelRequests.length, 1, "Aborted work must not resume with a second model request");
@@ -198,7 +198,8 @@ test("a personal call cancelled behind a sequential Agent tool is never dispatch
             await child.send({ kind: "turn-start" });
             await child.read();
             let blocked = false;
-            for (let i = 0; i < 200; i++) {
+            const deadline = Date.now() + 10_000;
+            while (Date.now() < deadline) {
                 if (
                     await stat(join(f.remoteProject, "block-started")).then(
                         () => true,
@@ -263,7 +264,8 @@ test("Cancel during personal discovery on a resumed Session prevents model and t
         await child.read();
         try {
             let initializing = false;
-            for (let i = 0; i < 200; i++) {
+            const deadline = Date.now() + 10_000;
+            while (Date.now() < deadline) {
                 if ((await readFile(log, "utf8").catch(() => "")).includes('"event":"initializing"')) {
                     initializing = true;
                     break;
@@ -278,7 +280,7 @@ test("Cancel during personal discovery on a resumed Session prevents model and t
         }
         const turn = await child.read();
         assertEquals(turn.kind, "turn");
-        assertEquals(turn.dormant, true);
+        assertEquals(turn.savedId, saved.savedId);
         assertEquals(f.modelRequests.length, requestsBefore);
         assertEquals((await readFile(log, "utf8")).includes('"event":"call"'), false);
     });

@@ -108,7 +108,7 @@ export async function loadPlanActionEvidence(root: string, id: string): Promise<
                 planName: plan.name,
                 status: plan.state.status,
                 revision: planRevision(plan),
-                executionId: plan.state.executionId,
+                ...(plan.state.executionId && { executionId: plan.state.executionId }),
                 worktree,
             },
         };
@@ -267,7 +267,7 @@ export async function executePlanAction(
                     ...evidence,
                     revision: planRevision(plan),
                     status: plan.state.status,
-                    executionId: plan.state.executionId,
+                    ...(plan.state.executionId && { executionId: plan.state.executionId }),
                 },
             };
         } finally {

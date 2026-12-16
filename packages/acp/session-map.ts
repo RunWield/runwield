@@ -24,6 +24,8 @@ export interface AcpSessionRecord {
     usageCostUsd: number;
     persistedSessionId?: string;
     sessionPath?: string;
+    openedCwd?: string;
+    mcpRequestKey?: string;
 }
 
 export interface CreateAcpSessionRecordOptions {
@@ -31,6 +33,8 @@ export interface CreateAcpSessionRecordOptions {
     loaded?: boolean;
     persistedSessionId?: string;
     sessionPath?: string;
+    openedCwd?: string;
+    mcpRequestKey?: string;
 }
 
 export interface AcpRuntimeSession {
@@ -65,6 +69,8 @@ export class AcpSessionMap {
             usageCostUsd: 0,
             ...(options.persistedSessionId ? { persistedSessionId: options.persistedSessionId } : {}),
             ...(options.sessionPath ? { sessionPath: options.sessionPath } : {}),
+            ...(options.openedCwd && { openedCwd: options.openedCwd }),
+            ...(options.mcpRequestKey && { mcpRequestKey: options.mcpRequestKey }),
         };
         this.records.set(acpSessionId, record);
         this.acpIdsByRuntimeSessionId.set(session.sessionId, acpSessionId);

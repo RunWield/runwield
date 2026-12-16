@@ -1,5 +1,10 @@
 {
     "extends": "./tsconfig.json",
     "compilerOptions": { "skipLibCheck": true },
-    "include": ["packages/projects/*.ts", "packages/plan-store/**/*.ts", "packages/plan-lifecycle/*.ts", "packages/plan-server/**/*.ts"]
+    "include": [
+        "packages/projects/*.ts",
+        "packages/plan-store/**/*.ts",
+        "packages/plan-lifecycle/*.ts",
+        "packages/plan-server/**/*.ts"
+    ]
 }

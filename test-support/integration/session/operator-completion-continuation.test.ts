@@ -8,7 +8,6 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { readRequestAttemptEntries } from "@runwield/session-runtime/request-attempts";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 
 test("Operator accepts a follow-up after task_completed settles", async () => {
     await withRuntimeCommandFixture("operator-follow-up-", async ({ projectRoot, setModelResponseFactories }) => {
@@ -45,17 +44,9 @@ test("Operator accepts a follow-up after task_completed settles", async () => {
                 assertEquals(
                     attempts.filter((entry) => entry.attemptId === attempt.attemptId).at(-1)?.phase,
                     "completed",
-                    "Every dispatched turn must finish its transcript writes before the Session checkpoint",
+                    "Every dispatched turn must finish its transcript writes before the prompt returns",
                 );
             }
-            const generation = store.inspectSessionActivation(managedId).generation;
-            const evidence = await captureTranscriptEvidence({
-                transcriptPath: transcript,
-                transcriptCwd: projectRoot,
-            });
-            assertEquals(evidence.byteLength, generation?.byteLength);
-            assertEquals(evidence.digestHex, generation?.digestHex);
-            assertEquals(evidence.terminalEntryId, generation?.terminalEntryId);
             const second = await runtime.promptUserTurn(sessionId, { initialRequest: "Explain the result." });
             assertEquals(second.ok, true);
             assertEquals(second.restoreDraft, false);

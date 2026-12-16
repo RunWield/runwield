@@ -38,7 +38,6 @@ const runtimeEventKinds = new Set([
     "busy_changed",
     "cancellation",
     "interaction_resolved",
-    "managed_sync_state_changed",
     "queued_message_changed",
     "system_status",
     "tool_end",

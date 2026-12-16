@@ -15,7 +15,7 @@ import {
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
-test("Plan review captures only the selected Architect and keeps the same conversation through dehydration", async () => {
+test("Plan review keeps the selected Architect's replies when the same conversation is selected again", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     const session = new HostedSession({ id: crypto.randomUUID(), cwd });
     const other = new HostedSession({ id: crypto.randomUUID(), cwd });
@@ -38,7 +38,6 @@ test("Plan review captures only the selected Architect and keeps the same conver
             conversation.events.map((event) => event.delta),
             ["First reply"],
         );
-        session.dehydrateManagedSession();
         assertStrictEquals(session.planReviewConversations.select("epic-a", "architect"), conversation);
         assertStrictEquals(conversation.events, events);
         const unrelated = session.planReviewConversations.select("epic-b", "architect");

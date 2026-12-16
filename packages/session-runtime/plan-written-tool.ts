@@ -379,6 +379,9 @@ export function createPlanWrittenTool({
                                             planName: accepted.name,
                                             planningAgentName: agentName,
                                             submission: reviewAnswerReference(snapshot, answer),
+                                            ...(hostedSession.localInputSurface === "workspace" && {
+                                                workspaceSubmission: true,
+                                            }),
                                         });
                                     }
                                     outcome = await approvedPlanOutcome(

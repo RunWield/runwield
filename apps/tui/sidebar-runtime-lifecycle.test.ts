@@ -165,7 +165,7 @@ for (const legacy of [false, true]) {
                     });
                 } else
                     sessionValidationFeedback.emitStatus(session, "Delivered to the Plan branch.", "success", progress);
-                session.clearActiveExecutionWorkflow();
+                await runtime.clearActiveExecutionWorkflow(sessionId);
                 tui.renderNow(true);
                 await terminal.flush();
                 const screen = terminal.getScreenText();

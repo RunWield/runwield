@@ -3,7 +3,6 @@ import type { PlanCardActions, PlanCardDragActions } from "./PlanCard.tsx";
 import { detailHref } from "./PlanCard.tsx";
 import { RunWieldCard } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
-
 export interface ProjectCardChild {
     planId: string;
 }

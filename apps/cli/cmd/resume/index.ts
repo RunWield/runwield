@@ -11,7 +11,6 @@ import {
     type InteractiveSessionRuntime as SessionRuntime,
 } from "@runwield/session-runtime/services";
 import { getModelRegistry } from "@runwield/pi-ai";
-import { buildConversationRestoredMessage } from "@runwield/session-runtime/live/messages";
 import { getMergedCustomSetting } from "@runwield/pi-ai/settings";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import { getCwd } from "@runwield/resources/home";
@@ -220,7 +219,7 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
         modelOverride,
     });
     replaceRuntimeSession(loaded.sessionId);
-    let notice = buildConversationRestoredMessage();
+    let notice = "Conversation restored.";
 
     if (compact) {
         uiAPI.appendSystemMessage("Compacting session before resume... (Esc to cancel)");
@@ -243,9 +242,6 @@ export async function runResumeCommand(argv: string[], options: ResumeCommandOpt
     uiAPI.clearMessages?.();
     await sessionRuntime.replaySession(loaded.sessionId);
     const resumed = sessionRuntime.getSessionSnapshot(loaded.sessionId);
-    if (resumed?.managed?.syncState?.status === "active_elsewhere") {
-        notice = buildConversationRestoredMessage(resumed.managed.syncState.owningSurfaceKind);
-    }
     if (removedModel && inspection.model) {
         notice += `
 ${

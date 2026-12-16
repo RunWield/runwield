@@ -13,17 +13,12 @@ import {
 import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { WORKFLOW_TOOL_NAMES } from "@runwield/workflow-presentation/tools";
 import { imageTheme } from "@runwield/terminal-theme";
-import type {
-    RuntimeKeyboardHelpPayload,
-    RuntimeManagedSyncStateEvent,
-    RuntimeValidationProgress,
-} from "@runwield/session-runtime/events";
+import type { RuntimeKeyboardHelpPayload, RuntimeValidationProgress } from "@runwield/session-runtime/events";
 import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
 import {
     AgentMessageBlock,
     type EngineerReport,
     KeyboardHelpBlock,
-    ManagedSyncStatusBlock,
     PromptSelectBlock,
     PromptTextBlock,
     ReviewResultBlock,
@@ -53,15 +48,15 @@ export interface ToolExecutionBlockApi {
     setExpanded?: (expanded: boolean) => void;
 }
 
-export type ManagedSyncStatus = Omit<RuntimeManagedSyncStateEvent, "type" | "sessionId" | "timestamp">;
-
 export interface RunningTask {
     task: number;
     assignee: string;
     description: string;
 }
 
-export type SelectOption = SelectItem;
+export interface SelectOption extends SelectItem {
+    searchText?: string;
+}
 
 export interface ModelSelectorResult {
     selected: boolean;
@@ -131,7 +126,6 @@ export interface UiAPI {
     updateValidationReport?: (role: "engineer" | "reviewer", report: ValidationReport) => void;
     clearValidationPanel?: (preserveProgress?: boolean) => void;
     setValidationPanelVisible?: (visible: boolean) => void;
-    setManagedSyncStatus?: (status: ManagedSyncStatus) => void;
     getActiveToolBlock?: (id: string) => ToolExecutionBlockApi | undefined;
     toggleToolOutputsExpanded?: () => void;
     showKeyboardHelp?: (help: RuntimeKeyboardHelpPayload) => void;
@@ -181,7 +175,6 @@ export type InteractiveUiAPI = UiAPI &
             | "isOutputSuppressed"
             | "removeQueuedMessage"
             | "setBusy"
-            | "setManagedSyncStatus"
             | "setRunningTasks"
             | "showKeyboardHelp"
             | "startToolExecution"
@@ -237,7 +230,6 @@ export function createSilentUiApi(): UiAPI {
         updateValidationReport: () => {},
         clearValidationPanel: () => {},
         setValidationPanelVisible: () => {},
-        setManagedSyncStatus: () => {},
         appendSystemMessage: () => {},
         startToolExecution: () => ({
             setOutput: () => {},
@@ -303,20 +295,6 @@ export function createUiApi(
 
     let keyboardHelp: BlockWithSpacer<KeyboardHelpBlock> | null = null;
 
-    let managedSyncStatus: BlockWithSpacer<ManagedSyncStatusBlock> | null = null;
-
-    let visibleManagedSyncState: ManagedSyncStatus | null = null;
-
-    const isSameVisibleManagedSyncState = (state: ManagedSyncStatus) => {
-        return (
-            visibleManagedSyncState?.status === state.status &&
-            visibleManagedSyncState.localGeneration === state.localGeneration &&
-            visibleManagedSyncState.latestGeneration === state.latestGeneration &&
-            visibleManagedSyncState.owningSurfaceKind === state.owningSurfaceKind &&
-            visibleManagedSyncState.message === state.message
-        );
-    };
-
     let activePromptCancel: (() => void) | null = null;
 
     let activePromptFocus: (() => void) | null = null;
@@ -342,8 +320,6 @@ export function createUiApi(
     const removeInputAccessoryResources = () => {
         if (!inputAccessoryContainer) {
             keyboardHelp = null;
-            managedSyncStatus = null;
-            visibleManagedSyncState = null;
             return;
         }
         if (keyboardHelp) {
@@ -351,12 +327,6 @@ export function createUiApi(
             inputAccessoryContainer.removeChild(keyboardHelp.spacer);
             keyboardHelp = null;
         }
-        if (managedSyncStatus) {
-            inputAccessoryContainer.removeChild(managedSyncStatus.block);
-            inputAccessoryContainer.removeChild(managedSyncStatus.spacer);
-            managedSyncStatus = null;
-        }
-        visibleManagedSyncState = null;
     };
 
     const renderValidationPanel = () => {
@@ -809,33 +779,6 @@ export function createUiApi(
             inputAccessoryContainer.removeChild(keyboardHelp.block);
             inputAccessoryContainer.removeChild(keyboardHelp.spacer);
             keyboardHelp = null;
-            tui.requestRender();
-        },
-
-        setManagedSyncStatus: (state) => {
-            if (!inputAccessoryContainer || outputSuppressed) return;
-            if (state.status === "syncing" && !managedSyncStatus) return;
-            if (state.status === "current" && !state.owningSurfaceKind) {
-                if (managedSyncStatus) {
-                    inputAccessoryContainer.removeChild(managedSyncStatus.block);
-                    inputAccessoryContainer.removeChild(managedSyncStatus.spacer);
-                    managedSyncStatus = null;
-                    visibleManagedSyncState = null;
-                    tui.requestRender();
-                }
-                return;
-            }
-            if (isSameVisibleManagedSyncState(state)) return;
-            if (!managedSyncStatus) {
-                const block = new ManagedSyncStatusBlock(state);
-                const spacer = new Spacer(1);
-                managedSyncStatus = { block, spacer };
-                inputAccessoryContainer.addChild(block);
-                inputAccessoryContainer.addChild(spacer);
-            } else {
-                managedSyncStatus.block.setState(state);
-            }
-            visibleManagedSyncState = { ...state };
             tui.requestRender();
         },
 

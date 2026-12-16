@@ -130,7 +130,6 @@ export const RuntimeEventTypes = Object.freeze({
     PLAN_REVIEW_LINK: "plan_review_link",
     ATTENTION_REQUESTED: "attention_requested",
     KEYBOARD_HELP: "keyboard_help",
-    MANAGED_SYNC_STATE_CHANGED: "managed_sync_state_changed",
     COMMAND_CATALOG_CHANGED: "command_catalog_changed",
 });
 
@@ -141,7 +140,7 @@ export interface RuntimeEventBase {
     timestamp: string;
     turnId?: string;
     _meta?: RuntimeEventMetadata;
-    /** Stable committed transcript projection cursor. */
+    /** Stable saved transcript cursor. */
     eventId?: string;
 }
 
@@ -427,19 +426,6 @@ export type RuntimeKeyboardHelpEvent = RuntimeEventBase &
         type: "keyboard_help";
     };
 
-/** State of the local Session view relative to the managed transcript and its current owner. */
-export type RuntimeManagedSyncStatus = "current" | "syncing" | "active_elsewhere" | "blocked" | "degraded";
-
-/** Report synchronization status and the local and latest known transcript generations. */
-export type RuntimeManagedSyncStateEvent = RuntimeEventBase & {
-    type: "managed_sync_state_changed";
-    status: RuntimeManagedSyncStatus;
-    localGeneration: number | null;
-    latestGeneration: number | null;
-    owningSurfaceKind?: "workspace" | "tui" | "acp" | "unknown";
-    message?: string;
-};
-
 /** Publish the current prompt templates and skills available in a Session. */
 export type RuntimeCommandCatalogChangedEvent = RuntimeEventBase & {
     type: "command_catalog_changed";
@@ -476,7 +462,6 @@ export type SessionRuntimeEvent =
     | RuntimePlanReviewLinkEvent
     | RuntimeAttentionRequestedEvent
     | RuntimeKeyboardHelpEvent
-    | RuntimeManagedSyncStateEvent
     | RuntimeCommandCatalogChangedEvent;
 
 type RuntimeEventDefaultField = "sessionId" | "timestamp" | "messageId" | "images" | "level";
@@ -529,8 +514,6 @@ const VALIDATION_STAGES = new Set([
     "terminal",
 ]);
 const VALIDATION_CHECK_RESULTS = new Set(["pending", "running", "passed", "failed", "skipped", "canceled"]);
-const MANAGED_SYNC_STATUSES = new Set(["current", "syncing", "active_elsewhere", "blocked", "degraded"]);
-const MANAGED_SYNC_SURFACES = new Set(["workspace", "tui", "acp", "unknown"]);
 const BACKGROUND_TASK_STATES = new Set<BackgroundTaskState>([
     "running",
     "completed",
@@ -540,18 +523,6 @@ const BACKGROUND_TASK_STATES = new Set<BackgroundTaskState>([
 ]);
 const PROMPT_TEMPLATE_SOURCES = new Set<PromptTemplateSource>(["local", "home", "bundled", "package"]);
 const SKILL_SOURCES = new Set<SkillSource>(["local", "home", "bundled", "external"]);
-const FORBIDDEN_SYNC_STATE_KEYS = new Set([
-    "path",
-    "transcriptPath",
-    "sessionPath",
-    "piSessionId",
-    "ownerInstanceId",
-    "operationId",
-    "fence",
-    "proof",
-    "leaseProof",
-]);
-
 function validateRuntimeValidationProgress(progress: RuntimeValidationProgress, type: string) {
     requireRuntimeEvent(
         Boolean(progress && typeof progress === "object"),
@@ -1052,30 +1023,6 @@ function assertSessionRuntimeEvent(event: SessionRuntimeEvent): SessionRuntimeEv
                     "item.description must be non-empty",
                 );
             }
-            break;
-        case RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED:
-            for (const key of FORBIDDEN_SYNC_STATE_KEYS) {
-                requireRuntimeEvent(!(key in value), event.type, `${key} must not be exposed`);
-            }
-            requireRuntimeEvent(MANAGED_SYNC_STATUSES.has(value.status), event.type, "status is invalid");
-            requireRuntimeEvent(
-                value.localGeneration === null || Number.isSafeInteger(value.localGeneration),
-                event.type,
-                "localGeneration must be an integer or null",
-            );
-            requireRuntimeEvent(
-                value.latestGeneration === null || Number.isSafeInteger(value.latestGeneration),
-                event.type,
-                "latestGeneration must be an integer or null",
-            );
-            if (value.owningSurfaceKind !== undefined) {
-                requireRuntimeEvent(
-                    MANAGED_SYNC_SURFACES.has(value.owningSurfaceKind),
-                    event.type,
-                    "owningSurfaceKind is invalid",
-                );
-            }
-            if (value.message !== undefined) requireString("message", value.message);
             break;
         case RuntimeEventTypes.COMMAND_CATALOG_CHANGED:
             requireRuntimeEvent(Array.isArray(value.promptTemplates), event.type, "promptTemplates must be an array");

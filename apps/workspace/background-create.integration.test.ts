@@ -41,7 +41,9 @@ test("Workspace retains a newly created Session until its task result is saved",
                 const history = await service.timeline(id, { projectId: fixture.project.projectId });
                 const task = JSON.stringify(history.events).match(/"task_id"\s*:\s*"([0-9a-f-]+)"/);
                 assert(task);
-                const generatedId = `background:${id}:${task[1]}`;
+                const owner = service.runtime.listSessions().find((entry) => entry.managed?.runwieldSessionId === id);
+                assert(owner);
+                const generatedId = `background:${owner.id}:${task[1]}`;
                 let automatic = service.getOperation(generatedId);
                 for (let index = 0; index < 600 && automatic.status !== "completed"; index++) {
                     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -110,7 +112,9 @@ test("Workspace history replay does not revive completed background operations a
                     ),
                 ];
                 assertEquals(taskIds.length, 2);
-                const generatedIds = taskIds.map((taskId) => `background:${id}:${taskId}`);
+                const owner = service.runtime.listSessions().find((entry) => entry.managed?.runwieldSessionId === id);
+                assert(owner);
+                const generatedIds = taskIds.map((taskId) => `background:${owner.id}:${taskId}`);
                 for (const [index, gate] of gates.entries()) {
                     await fsWriteFile(gate, "ready");
                     await waitForCompletion(generatedIds[index]);
@@ -129,12 +133,9 @@ test("Workspace history replay does not revive completed background operations a
                     false,
                 );
                 const continueSession = async (requestId: string, text: string) => {
-                    const generation = service.store.inspectSessionActivation(id).generation?.generation;
-                    assert(typeof generation === "number");
                     const started = await service.startContinuation({
                         projectId: fixture.project.projectId,
                         runwieldSessionId: id,
-                        expectedGeneration: generation,
                         requestId,
                         text,
                     });
@@ -146,9 +147,7 @@ test("Workspace history replay does not revive completed background operations a
                 }
                 const completedHistory = await service.timeline(id, { projectId: fixture.project.projectId });
                 assert(JSON.stringify(completedHistory.events).includes("Operation complete."));
-                const live = await service.liveSession(fixture.project.projectId, id);
-                assertEquals(live.state, "idle");
-                assertEquals(live.operation, null);
+                assertEquals((await service.discoverSessionOperations(fixture.project.projectId, id)).targets, []);
                 await continueSession("follow-up", "Continue this conversation.");
                 const followUpHistory = await service.timeline(id, { projectId: fixture.project.projectId });
                 assert(JSON.stringify(followUpHistory.events).includes("Follow-up received."));

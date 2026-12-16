@@ -1,5 +1,4 @@
 import { executionRoles } from "@runwield/workflow/decisions";
-import { resolvePersistedExecutionRootConfiguration } from "../execution-workflow-recovery.ts";
 import { mkdirSync } from "node:fs";
 import { agentRegistry } from "@runwield/agents";
 import { drainSessionCompactionMetrics } from "../recording/pi.ts";
@@ -8,6 +7,7 @@ import { switchActiveAgent } from "../active-agent.ts";
 import { runIsolatedAgentSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes, type RuntimeKeyboardHelpItem } from "../events.ts";
+import { createReplayEvents } from "../session-transcript-projection.ts";
 import { assertModelExecutionBackendSupported, getModelRegistry, parseProviderModel } from "@runwield/pi-ai";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
@@ -79,7 +79,7 @@ type RuntimeCompactionResult = Awaited<
 
 type RuntimeEventsDependency = Pick<
     RuntimeEvents,
-    "emitCommandCatalogChanged" | "emitSessionEvent" | "runBusyOperation"
+    "appendPendingReplayEvents" | "emitCommandCatalogChanged" | "emitSessionEvent" | "runBusyOperation"
 >;
 type RuntimeLifecycleDependency = Pick<
     RuntimeLifecycle,
@@ -87,13 +87,7 @@ type RuntimeLifecycleDependency = Pick<
 >;
 type RuntimeManagedOperationsDependency = Pick<
     RuntimeManagedOperations,
-    | "clearPendingCreationProof"
-    | "getPendingCreationProof"
-    | "hasOperation"
-    | "hasPendingCreationProof"
-    | "runManagedStandaloneMutation"
-    | "runPendingCreation"
-    | "setPendingCreationProof"
+    "hasOperation" | "runManagedStandaloneMutation"
 >;
 
 export class RuntimeAgentSettings {
@@ -313,7 +307,7 @@ export class RuntimeAgentSettings {
     ): Promise<Awaited<ReturnType<typeof runIsolatedAgentSession>> | RuntimeMutationResult | ManagedOperationFailure> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runIsolatedAgent: session not found");
-        if (this.managedOperations.hasPendingCreationProof(sessionId) || this.lifecycle.hasPendingProject(sessionId)) {
+        if (this.lifecycle.hasPendingProject(sessionId)) {
             const pendingAgent =
                 session.getPendingManagedTurnIntent?.()?.agentName ||
                 session.getRootAgentName?.() ||
@@ -425,6 +419,8 @@ export class RuntimeAgentSettings {
             }
             session.setThinkingLevel(next);
             session.getRootSessionManager()?.appendThinkingLevelChange?.(next);
+            const managed = this.services.remotePersistence && session.getManagedMetadata();
+            if (managed) session.setManagedMetadata({ ...managed, thinkingLevel: next });
             this.events.emitSessionEvent(sessionId, {
                 type: RuntimeEventTypes.THINKING_LEVEL_CHANGED,
                 thinkingLevel: next,
@@ -454,6 +450,9 @@ export class RuntimeAgentSettings {
                 const rootAgentSession = getRuntimeRootAgentSession(session);
                 const compact = rootAgentSession?.compact;
                 if (!compact) throw new Error("Runtime session cannot be compacted.");
+                const manager = session.getRootSessionManager();
+                const latestCompaction = () => manager?.getBranch?.().findLast((entry) => entry.type === "compaction");
+                const previousCompactionId = latestCompaction()?.id;
                 const checkpoint = readCurrentPairCheckpoint(session);
                 const previousCommandId = session.activeCommandInvocationId;
                 if (commandInvocationId) session.activeCommandInvocationId = commandInvocationId;
@@ -463,6 +462,15 @@ export class RuntimeAgentSettings {
                     );
                     if (checkpoint) recordPairCheckpointSnapshot(session, checkpoint);
                     recordExecutionWorkflowSnapshot(session);
+                    const entry = latestCompaction();
+                    if (entry && entry.id !== previousCompactionId) {
+                        this.events.appendPendingReplayEvents(
+                            sessionId,
+                            createReplayEvents(sessionId, [entry], {
+                                segmentId: session.getManagedMetadata()?.currentSegmentId,
+                            }),
+                        );
+                    }
                     return compacted;
                 } finally {
                     await drainSessionCompactionMetrics(rootAgentSession);
@@ -528,6 +536,8 @@ export class RuntimeAgentSettings {
             root?.setThinkingLevel?.(thinkingLevel);
             session.setThinkingLevel(thinkingLevel);
             session.getRootSessionManager()?.appendThinkingLevelChange?.(thinkingLevel);
+            const managed = this.services.remotePersistence && session.getManagedMetadata();
+            if (managed) session.setManagedMetadata({ ...managed, thinkingLevel });
             this.events.emitSessionEvent(session.id, { type: RuntimeEventTypes.THINKING_LEVEL_CHANGED, thinkingLevel });
             return { ok: true, thinkingLevel };
         };
@@ -598,13 +608,8 @@ export class RuntimeAgentSettings {
         hostedSession: import("../host.ts").HostedSession,
         options: import("../active-agent.ts").AgentSwitchOptions,
     ) {
-        let pendingCreation = this.managedOperations.getPendingCreationProof(hostedSession.id);
-        if (!pendingCreation && this.lifecycle.hasPendingProject(hostedSession.id)) {
-            const prepared = await this.lifecycle.prepareDeferredManagedCreation(hostedSession);
-            if (!prepared) throw new Error("Session coordination was interrupted during creation");
-            pendingCreation = prepared.proof;
-            this.lifecycle.clearPendingProject(hostedSession.id);
-            this.managedOperations.setPendingCreationProof(hostedSession.id, pendingCreation);
+        if (this.lifecycle.hasPendingProject(hostedSession.id)) {
+            await this.lifecycle.prepareDeferredManagedCreation(hostedSession);
         }
         const mcpIntegration = options.mcpRootTools
             ? null
@@ -615,30 +620,9 @@ export class RuntimeAgentSettings {
         try {
             const capability = options.managedOperationCapability || hostedSession.getManagedOperationCapability();
             capability?.signal?.throwIfAborted();
-            if (!pendingCreation) {
-                const result = await switchActiveAgent(hostedSession, activationOptions);
-                if (mcpIntegration) await hostedSession.setMcpIntegration(mcpIntegration);
-                return result;
-            }
-        } catch (error) {
-            if (mcpIntegration) await mcpIntegration.close().catch(() => {});
-            throw error;
-        }
-        try {
-            return await this.managedOperations.runPendingCreation(
-                hostedSession,
-                pendingCreation,
-                async (capability) => {
-                    const executionRootConfiguration = resolvePersistedExecutionRootConfiguration(hostedSession);
-                    const result = await switchActiveAgent(hostedSession, {
-                        ...activationOptions,
-                        ...executionRootConfiguration,
-                        managedOperationCapability: capability,
-                    });
-                    if (mcpIntegration) await hostedSession.setMcpIntegration(mcpIntegration);
-                    return result;
-                },
-            );
+            const result = await switchActiveAgent(hostedSession, activationOptions);
+            if (mcpIntegration) await hostedSession.setMcpIntegration(mcpIntegration);
+            return result;
         } catch (error) {
             if (mcpIntegration) await mcpIntegration.close().catch(() => {});
             throw error;
@@ -692,7 +676,7 @@ export class RuntimeAgentSettings {
             if (selected.ok) await this.events.emitCommandCatalogChanged(sessionId, session);
             return selected;
         }
-        if (this.managedOperations.hasPendingCreationProof(sessionId) || this.lifecycle.hasPendingProject(sessionId)) {
+        if (this.lifecycle.hasPendingProject(sessionId)) {
             if (this.managedOperations.hasOperation(sessionId)) {
                 return { ok: false, error: "managed_operation_in_progress" };
             }
@@ -709,8 +693,8 @@ export class RuntimeAgentSettings {
             },
             { activateAgent: false },
         );
-        if (result.ok && options.releaseActiveWorkflow) {
-            session.mergePendingManagedTurnIntent({ agentName: options.agentName });
+        if (result.ok && (options.releaseActiveWorkflow || session.getPendingManagedTurnIntent().agentName)) {
+            session.mergePendingManagedTurnIntent({ agentName: result.agentName });
         }
         return result;
     }

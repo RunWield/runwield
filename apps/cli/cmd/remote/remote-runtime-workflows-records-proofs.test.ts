@@ -89,7 +89,7 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
                     contents: JSON.stringify(entry) + "\n",
                 });
             }
-            await f.control.checkpoint(operation);
+            await f.control.close(operation);
 
             const resumed = await f.start();
             await resumed.read();
@@ -268,7 +268,7 @@ test("remote reconnect releases only the active owner of the current settled del
                         contents: JSON.stringify(entry) + "\n",
                     });
                 }
-                await f.control.checkpoint(operation);
+                await f.control.close(operation);
                 const before = (await f.control.list(sessionId))[0].contents;
                 await client.send({ kind: "load", sessionId });
                 const loaded = await client.read();
@@ -326,7 +326,7 @@ test("remote turn hydration checks initial tutorial identity against committed l
     });
 });
 
-test("remote project lookup reports another Session's active and uncertain owner without taking it over", async () => {
+test("remote Plan lookup keeps a saved Session visible while another channel is open", async () => {
     await withRemoteRuntimeFixture(async (f) => {
         f.setModelResponseFactory(() => fauxAssistantMessage(fauxText("Saved history.")));
         const first = await f.start();
@@ -347,17 +347,13 @@ test("remote project lookup reports another Session's active and uncertain owner
             await second.send({ kind: "plan-sessions", planId: "laptop-only-plan" });
             const active = (await second.read()).candidates![0];
             assertEquals(active.runwieldSessionId, saved.savedId);
-            assertEquals(active.reason, "active_elsewhere");
-            assertEquals(active.safePlanningResume, false);
-            assertEquals(f.store.inspectSessionActivation(saved.savedId).activation?.state, "active");
+            assert(f.store.getCurrentSessionSegment(saved.savedId));
         } finally {
-            await f.control.markUncertain(operation);
+            await f.control.close(operation);
         }
         await second.send({ kind: "plan-sessions", planId: "laptop-only-plan" });
         const uncertain = (await second.read()).candidates![0];
-        assertEquals(uncertain.reason, "uncertain");
-        assertEquals(uncertain.safePlanningResume, false);
-        assertEquals(f.store.inspectSessionActivation(saved.savedId).activation?.state, "uncertain");
+        assertEquals(uncertain.runwieldSessionId, saved.savedId);
         await second.close();
         await assertRemoteStorageAbsent(f);
     });

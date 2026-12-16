@@ -2,7 +2,6 @@ export { SESSION_CHECKOUT_UNAVAILABLE } from "./persistence/session-checkout.ts"
 export { resolveSessionContinuation } from "./runtime/session-continuation.ts";
 export {
     createSessionRuntime as createInteractiveSessionRuntime,
-    deriveManagedSessionContinuationDecision,
     rearmPlanReviewConversation,
     SessionRuntime as InteractiveSessionRuntime,
 } from "./session-runtime.ts";

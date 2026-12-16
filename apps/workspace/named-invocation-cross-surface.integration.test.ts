@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
+
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
@@ -422,6 +423,7 @@ async function runWorkspaceSurface(projectRoot: string): Promise<SurfaceSummary>
 
 async function runAcpSurface(projectRoot: string): Promise<SurfaceSummary> {
     const handle = startTestServer();
+    const store = openOwnerCoordinationStore();
     try {
         await sendMessage(handle, {
             jsonrpc: "2.0",
@@ -437,13 +439,13 @@ async function runAcpSurface(projectRoot: string): Promise<SurfaceSummary> {
             method: "session/new",
             params: { cwd: projectRoot, mcpServers: [] },
         });
-        const newResponse = await readMessage(handle);
-        const newResult = newResponse.result as {
-            sessionId?: string;
-            _meta?: { runwield?: { persistedSessionId?: string } };
-        };
-        const acpSessionId = newResult.sessionId || "";
-        const persistedSessionId = newResult._meta?.runwield?.persistedSessionId || "";
+        const { response: newResponse } = await readThroughResponse(handle, "new");
+        const newResult = newResponse.result as
+            { sessionId?: string; _meta?: { runwield?: { persistedSessionId?: string } } } | undefined;
+        const acpSessionId = newResult?.sessionId;
+        const persistedSessionId = newResult?._meta?.runwield?.persistedSessionId;
+        assert(acpSessionId && persistedSessionId, JSON.stringify(newResponse));
+        assert(acpSessionId !== persistedSessionId);
         await sendMessage(handle, {
             jsonrpc: "2.0",
             id: "prompt",
@@ -453,8 +455,10 @@ async function runAcpSurface(projectRoot: string): Promise<SurfaceSummary> {
         const { response, messages } = await readThroughResponse(handle, "prompt");
         const result = response.result as { stopReason?: string } | undefined;
         assertEquals(result?.stopReason, "end_turn");
-        const transcriptPath = await transcriptPathForSession(projectRoot, persistedSessionId);
-        const transcript = await readTranscriptSummary(transcriptPath);
+        const segment = store.getCurrentSessionSegment(persistedSessionId);
+        assert(segment, `No saved ACP segment for ${persistedSessionId}`);
+        assertEquals(segment.transcriptCwd, projectRoot);
+        const transcript = await readTranscriptSummary(segment.transcriptPath);
         return {
             surface: "acp",
             events: acpSurfaceEvents(messages),
@@ -465,6 +469,7 @@ async function runAcpSurface(projectRoot: string): Promise<SurfaceSummary> {
             activeModel: transcript.activeModel,
         };
     } finally {
+        store.close();
         await closeTestServer(handle);
     }
 }
@@ -561,13 +566,12 @@ test("Workspace follows a conflicting template into its new Session and keeps pl
                 assert(started.operationId);
                 const original = await waitFor(started.operationId, (operation) => operation?.status !== "running");
                 assertEquals(original.status, "completed");
-                assert(original.runwieldSessionId && original.generation != null);
+                assert(original.runwieldSessionId, JSON.stringify(original));
                 const continued = await service.startContinuation({
                     projectId: project.projectId,
                     runwieldSessionId: original.runwieldSessionId,
                     requestId: "template",
                     text: "/separate",
-                    expectedGeneration: original.generation,
                 });
                 assert(continued.operationId);
                 const question = await waitFor(
@@ -575,49 +579,59 @@ test("Workspace follows a conflicting template into its new Session and keeps pl
                     (operation) => Boolean(operation.liveInteraction) || operation.status !== "running",
                 );
                 assert(question.liveInteraction, JSON.stringify(question));
-                assert(question.liveInteraction.request.prompt);
+                assert(question.liveInteraction.request.prompt && question.selection);
                 assertStringIncludes(question.liveInteraction.request.prompt, "unfinished planning");
                 await service.answerInteraction({
                     projectId: project.projectId,
                     runwieldSessionId: original.runwieldSessionId,
                     operationId: continued.operationId,
                     interactionId: question.liveInteraction.interactionId,
+                    selection: question.selection,
                     requestId: "open-new",
                     response: { outcome: "selected", value: "new_session" },
                 });
                 const finished = await waitFor(continued.operationId, (operation) => operation?.status !== "running");
                 assertEquals(finished.status, "completed", JSON.stringify(finished));
-                assert(finished.runwieldSessionId && finished.runwieldSessionId !== original.runwieldSessionId);
-                assert(finished.generation != null);
-                const newTimeline = await service.timeline(finished.runwieldSessionId, {
-                    projectId: project.projectId,
-                });
-                assert(JSON.stringify(newTimeline.events).includes("SEPARATE TEMPLATE BODY"));
-                const originalTimeline = await service.timeline(original.runwieldSessionId, {
-                    projectId: project.projectId,
-                });
-                assert("snapshot" in originalTimeline && originalTimeline.snapshot);
-                assertEquals(originalTimeline.snapshot.activeAgent, "planner");
                 assert(
-                    !originalTimeline.events.some(
-                        (event) => event.type === "user_message" && event.text === "SEPARATE TEMPLATE BODY",
-                    ),
+                    finished.runwieldSessionId && finished.runwieldSessionId !== original.runwieldSessionId,
+                    JSON.stringify(finished),
                 );
-                const followUp = await service.startContinuation({
-                    projectId: project.projectId,
-                    runwieldSessionId: finished.runwieldSessionId,
-                    requestId: "follow-up",
-                    text: "Continue.",
-                    expectedGeneration: finished.generation,
-                });
-                assert(followUp.operationId);
+                const followUp = async (runwieldSessionId: string, requestId: string, text: string) => {
+                    const started = await service.startContinuation({
+                        projectId: project.projectId,
+                        runwieldSessionId,
+                        requestId,
+                        text,
+                    });
+                    const result = await waitFor(started.operationId, (operation) => operation.status !== "running");
+                    assertEquals(result.status, "completed", JSON.stringify(result));
+                    assertEquals(result.runwieldSessionId, runwieldSessionId);
+                    const timeline = await service.timeline(runwieldSessionId, { projectId: project.projectId });
+                    assert(timeline.ok, JSON.stringify(timeline));
+                    return timeline;
+                };
+                const newTimeline = await followUp(
+                    finished.runwieldSessionId,
+                    "continue-template",
+                    "Continue as Engineer.",
+                );
+                const originalTimeline = await followUp(
+                    original.runwieldSessionId,
+                    "continue-plan",
+                    "Resume planning.",
+                );
+                assertEquals(newTimeline.snapshot.activeAgent, "engineer");
+                assertEquals(originalTimeline.snapshot.activeAgent, "planner");
                 assertEquals(
-                    (await waitFor(followUp.operationId, (operation) => operation?.status !== "running")).status,
-                    "completed",
+                    newTimeline.events.filter((event) => event.type === "user_message").map((event) => event.text),
+                    ["SEPARATE TEMPLATE BODY", "Continue as Engineer."],
+                );
+                assertEquals(
+                    originalTimeline.events.filter((event) => event.type === "user_message").map((event) => event.text),
+                    ["Plan this change.", "Resume planning."],
                 );
             } finally {
-                await service.runtime.closeAllSessionsWhenIdle();
-                service.close();
+                await service.close();
                 store.close();
             }
         },

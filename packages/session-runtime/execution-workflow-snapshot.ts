@@ -57,7 +57,7 @@ export function observeExecutionWorkflow(manager: SessionTranscriptReader | null
     return { snapshot: latest?.snapshot, clearsExecution: !!retiredWorkflow, retiredWorkflow, initiallyUnassigned };
 }
 
-/** Append to a transcript while its caller owns the Session writer lock. */
+/** Append to the execution’s selected transcript. */
 export function appendExecutionWorkflowSnapshot(
     manager: SessionTranscriptWriter,
     workflow: ActiveExecutionWorkflow | null,

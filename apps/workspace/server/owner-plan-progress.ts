@@ -1,9 +1,9 @@
-import type { OwnerProjects } from "@runwield/owner-coordination";
 import { openPlanStore } from "@runwield/plan-store";
 import { openRegisteredWorkspaceProject, readWorkspacePlan, type PlanReadAvailability } from "./plan-adapter.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
-import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
+
+import { readSavedTranscriptSegments } from "@runwield/session-runtime/transcript";
+import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import { sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import { validationStageLabel } from "@runwield/workflow-presentation/validation-progress";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
@@ -35,40 +35,7 @@ type PlanEvidence = {
     markdown: string;
     readAvailability?: PlanReadAvailability;
 };
-type OwnerSession = {
-    runwieldSessionId: string;
-    projectId: string;
-    displayName?: string | null;
-    transcriptCwd: string;
-};
-type OwnerStore = {
-    projects: OwnerProjects;
-    getSessionById: (runwieldSessionId: string) => OwnerSession | null;
-    inspectSessionActivation: (runwieldSessionId: string) => {
-        activation?: { state?: string; ownerProcessKind?: string | null; activeAgentName?: string } | null;
-        generation?: {
-            generation: number;
-            byteLength: number;
-            terminalEntryId: string | null;
-            digestHex: string;
-            currentSegmentId: string | null;
-        } | null;
-    };
-    listSessionTranscriptSegments: (runwieldSessionId: string) => Array<{
-        segmentId: string;
-        runwieldSessionId: string;
-        projectId: string;
-        piSessionId: string;
-        transcriptPath: string;
-        transcriptCwd: string;
-        ordinal: number;
-        kind: string;
-        sealedAt: string | null;
-        sealedByteLength: number | null;
-        sealedDigestHex: string | null;
-        sealedTerminalEntryId: string | null;
-    }>;
-};
+type OwnerStore = Pick<OwnerCoordinationStore, "projects" | "getSessionById" | "readSessionManifest">;
 
 type ProgressStage = {
     id:
@@ -92,7 +59,6 @@ type SafeSessionSegment = {
     ordinal: number;
     kind: string;
     label: string;
-    sealed: boolean;
     current: boolean;
 };
 
@@ -123,10 +89,7 @@ export type OwnerPlanProgress = {
     session: {
         runwieldSessionId: string;
         displayName: string;
-        state: string;
-        activeSurface: string | null;
-        activeAgent: string | null;
-        projectionState: "ok" | "degraded" | "omitted";
+        projectionState: "ok" | "degraded";
         segments: SafeSessionSegment[];
         progressUrl: string;
     } | null;
@@ -137,12 +100,9 @@ export type OwnerPlanProgress = {
     reviewKind?: string;
     continueUrl?: string;
     planWorkflowUrl?: string;
-    recoveryUrl?: string;
     canRecover?: boolean;
     canResume?: boolean;
     canRun?: boolean;
-    expectedGeneration?: number | null;
-    expectedCurrentSegmentId?: string | null;
 };
 
 function text(value: JsonValue | undefined, fallback = "") {
@@ -157,18 +117,6 @@ function savedValidationPhase(attrs: PlanAttrs): ValidationCheckpointPhase | und
 function planTitle(evidence: PlanEvidence) {
     const heading = evidence.body.split("\n").find((line) => line.startsWith("# "));
     return heading ? heading.replace(/^#\s+/, "").trim() : evidence.planName;
-}
-
-function normalizeSegmentKind(kind: string) {
-    if (kind === "planning" || kind === "execution" || kind === "semantic_repair") return kind;
-    return "session";
-}
-
-function segmentLabel(kind: string, ordinal: number) {
-    if (kind === "planning") return `Planning segment ${ordinal + 1}`;
-    if (kind === "execution") return `Execution segment ${ordinal + 1}`;
-    if (kind === "semantic_repair") return `AI review repair segment ${ordinal + 1}`;
-    return `Session segment ${ordinal + 1}`;
 }
 
 function stage(
@@ -242,40 +190,20 @@ async function sessionProjection(store: OwnerStore, projectId: string, planId: s
     if (!runwieldSessionId) return null;
     const session = store.getSessionById(runwieldSessionId);
     if (!session || !sessionBelongsToOwnerProject(store, session, projectId)) throw new Error("Session not found.");
-    const inspected = store.inspectSessionActivation(runwieldSessionId);
-    const generation = inspected.generation;
     let segments: SafeSessionSegment[] = [];
-    let projectionState: "ok" | "degraded" | "omitted" = "omitted";
-    if (generation) {
-        const projection = await projectAggregateTranscript({
-            cwd: session.transcriptCwd,
-            sessionDir: getRunWieldSessionDir(session.transcriptCwd),
-            runwieldSessionId,
-            generation,
-            segments: store.listSessionTranscriptSegments(runwieldSessionId),
-        });
-        projectionState = projection.ok ? "ok" : "degraded";
-        if (projection.ok) {
-            const currentOrdinal = projection.segments.find((segment) => segment.current)?.ordinal;
-            segments = projection.segments.map((segment) => {
-                const kind = normalizeSegmentKind(segment.kind);
-                return {
-                    ordinal: segment.ordinal,
-                    kind,
-                    label: segmentLabel(kind, segment.ordinal),
-                    sealed: segment.sealed,
-                    current: segment.ordinal === currentOrdinal,
-                };
-            });
-        }
+    let projectionState: "ok" | "degraded" = "degraded";
+    try {
+        const manifest = store.readSessionManifest(runwieldSessionId, session.projectId);
+        if (!manifest) throw new Error("Saved Session metadata is missing.");
+        const transcript = await readSavedTranscriptSegments(manifest);
+        segments = transcript.map(({ ordinal, kind, label, current }) => ({ ordinal, kind, label, current }));
+        projectionState = "ok";
+    } catch {
+        // A saved transcript can be missing or invalid. Keep the independent Plan progress.
     }
-    const activation = inspected.activation;
     return {
         runwieldSessionId,
         displayName: session.displayName || "Session",
-        state: activation?.state || "idle",
-        activeSurface: activation?.state === "active" ? activation.ownerProcessKind || null : null,
-        activeAgent: activation?.activeAgentName || null,
         projectionState,
         segments,
         progressUrl: `/projects/${encodeURIComponent(projectId)}/plans/${encodeURIComponent(planId)}?session=${encodeURIComponent(

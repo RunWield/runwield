@@ -1,4 +1,4 @@
-import type { AuthMethod, InitializeResponse } from "@agentclientprotocol/sdk/unstable";
+import type { AgentConnection, AuthMethod, InitializeResponse, SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { SessionRuntime } from "@runwield/session-runtime";
 import type { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
@@ -11,9 +11,9 @@ import type { AcpTransport } from "./transport.ts";
 export type AcpServerRuntime = Pick<
     SessionRuntime,
     | "answerInteraction"
+    | "attachInteractionPresenter"
     | "cancelSession"
     | "promptUserTurn"
-    | "setInteractionAdapter"
     | "steerSession"
     | "subscribeSessionEvents"
 > &
@@ -26,7 +26,6 @@ export type AcpServerRuntime = Pick<
         | "getSessionSnapshot"
         | "listSessionPromptTemplates"
         | "listSessionSkills"
-        | "queueNextTurnMessage"
         | "replaySession"
         | "resumeSession"
         | "setSessionThinkingLevel"
@@ -71,6 +70,8 @@ export interface AcpServerModelHost {
 export interface AcpServerOptions {
     transport: AcpTransport;
     runtime: AcpServerRuntime;
+    /** Enable discovery of saved history and same-account live operations. */
+    listSavedSessions?(cwd?: string): Promise<SessionInfo[]>;
     agentInfo?: InitializeResponse["agentInfo"];
     /** Offer this login command to clients that support terminal authentication. */
     terminalAuth?: Extract<AuthMethod, { type: "terminal" }>;
@@ -80,4 +81,14 @@ export interface AcpServerOptions {
     review?: AcpReviewServices;
     /** Provide structured ACP error data when the host declines to enter a project. */
     describeProjectRefusal?(error: Error): JsonRecord | undefined;
+}
+
+/** The ACP transport and the work accepted before the transport ended. */
+export interface AcpServerConnection extends AgentConnection {
+    /** The transport ended and its presenters and response gates were released. */
+    readonly detached: Promise<void>;
+    /** Work started by ACP requests settled. The Runtime can still own Background Tasks. */
+    readonly closed: Promise<void>;
+    /** Stop mapped Sessions and close the transport, even after the peer detached. */
+    close(error?: Error): void;
 }

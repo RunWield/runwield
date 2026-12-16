@@ -6,7 +6,12 @@ import { getCwd } from "@runwield/resources/home";
 import { isAstroDevelopmentMode } from "@runwield/browser-review/server/astro-dev-mode";
 
 import type { DevPlanCatalogVariant } from "./dev-owner-fixtures.ts";
-import type { PlanDetailResource, WorkspacePlanDetailOptions, WorkspacePlanSummary, WorkspaceLifecycleRequest } from "./plan-adapter.ts";
+import type {
+    PlanDetailResource,
+    WorkspacePlanDetailOptions,
+    WorkspacePlanSummary,
+    WorkspaceLifecycleRequest,
+} from "./plan-adapter.ts";
 
 type WorkspaceAdapter = typeof import("./plan-adapter.ts");
 type WorkspaceAdapterImporter = (specifier: string) => Promise<WorkspaceAdapter>;
@@ -155,7 +160,11 @@ export async function loadCanonicalWorkspaceDetail(
     return await adapter.loadWorkspaceDetail(cwd, planId, options);
 }
 
-export async function applyCanonicalDevLifecycleAction(cwd: string, planId: string, payload: WorkspaceLifecycleRequest | null) {
+export async function applyCanonicalDevLifecycleAction(
+    cwd: string,
+    planId: string,
+    payload: WorkspaceLifecycleRequest | null,
+) {
     if (!devMode()) throw new Error("In-memory lifecycle actions are only available in Workspace dev mode.");
     const adapter = await workspaceAdapter();
     const state = await loadDevWorkspace(cwd);

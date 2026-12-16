@@ -3,7 +3,6 @@ import { projects } from "@runwield/projects";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile as fsReadFile, rm as fsRm, stat as fsStat } from "node:fs/promises";
-import type { FileSessionGeneration } from "@runwield/session-runtime/persistence";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import { test } from "node:test";
 import { join } from "node:path";
@@ -97,10 +96,6 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         return fauxAssistantMessage(fauxText("I am implementing the approved saved Plan."));
                     });
                     for (const approvalAction of ["save", "run"]) {
-                        const generation: FileSessionGeneration | null = store.inspectSessionActivation(
-                            managed.runwieldSessionId,
-                        ).generation;
-                        assertExists(generation);
                         const requestId = crypto.randomUUID();
                         const open = async () => {
                             const response = await ownerSessionPlanWorkflowApi({
@@ -110,7 +105,6 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                                         action: "resume",
                                         requestId,
                                         planId: saved.id,
-                                        expectedGeneration: generation!.generation,
                                     }),
                                 }),
                                 params: { projectId: project.projectId, runwieldSessionId: managed.runwieldSessionId },
@@ -225,9 +219,6 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         }
                     }
                     const before = store.listSessionTranscriptSegments(managed.runwieldSessionId).at(-1);
-                    const generation: FileSessionGeneration | null = store.inspectSessionActivation(
-                        managed.runwieldSessionId,
-                    ).generation;
                     setModelResponseFactories([
                         () =>
                             fauxAssistantMessage(
@@ -249,7 +240,6 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                                     action: "resume",
                                     planId: saved.id,
                                     requestId: resumeRequestId,
-                                    expectedGeneration: generation!.generation,
                                 }),
                             }),
                             params: { projectId: project.projectId, runwieldSessionId: managed.runwieldSessionId },
@@ -289,7 +279,10 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                         false,
                     );
                     assertEquals((await plans.get(saved.id)).state.status, "implemented");
-                    await service.cancelOperation({ operationId: result.operationId });
+                    await service.cancelOperation({
+                        operationId: result.operationId,
+                        selection: service.getOperation(result.operationId).selection,
+                    });
                     for (let i = 0; i < 500 && service.getOperation(result.operationId).status === "running"; i++) {
                         const stopped = service.getOperation(result.operationId);
                         if (stopped.liveInteraction?.request.type === "select") {
@@ -321,8 +314,6 @@ for (const resumeStatus of ["in_progress", "failed"]) {
                                 action: "review_plan",
                                 planId: saved.id,
                                 requestId: crypto.randomUUID(),
-                                expectedGeneration: store.inspectSessionActivation(managed.runwieldSessionId)
-                                    .generation!.generation,
                             }),
                         }),
                         params: { projectId: project.projectId, runwieldSessionId: managed.runwieldSessionId },

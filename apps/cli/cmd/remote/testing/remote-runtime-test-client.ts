@@ -36,11 +36,7 @@ import { Buffer } from "node:buffer";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
-import {
-    appendExecutionWorkflowSnapshot,
-    recordNormalizedWorkflowContext,
-    recordTutorialContext,
-} from "@runwield/session-runtime/transcript";
+import { recordNormalizedWorkflowContext, recordTutorialContext } from "@runwield/session-runtime/transcript";
 import { runResumeCommand } from "../../resume/index.ts";
 import { requestLocalReviewInteraction } from "../../../session-interactions/local-review-interactions.ts";
 
@@ -101,7 +97,6 @@ export interface RuntimeClientCommand {
         | "image-read"
         | "resume-command"
         | "load-start"
-        | "sync-start"
         | "close-session"
         | "snapshots"
         | "image-preflight-turn";
@@ -153,6 +148,7 @@ export interface RuntimeClientReport {
     savedImageDigest?: string;
     errors?: string[];
     selectedId?: string;
+    replayedUserMessages?: string[];
     promptNames?: string[];
     notices?: string[];
     snapshots?: RuntimeClientSnapshot[];
@@ -164,7 +160,7 @@ export interface RuntimeClientReport {
     reviewCount?: number;
     reviewKind?: string;
     canReopen?: boolean;
-    rollover?: import("@runwield/session-runtime/transcript/host").SegmentRolloverResult;
+    rollover?: Awaited<ReturnType<SessionRuntime["rollManagedSessionSegment"]>>;
     workflowContext?: import("@runwield/session-runtime/events").WorkflowContext | null;
     tutorialContext?: TutorialContext | null;
     activeWorkflow?: import("@runwield/workflow/state").ActiveExecutionWorkflow | null;
@@ -286,7 +282,7 @@ async function runCommands() {
                 const deadline = Date.now() + 10000;
                 while (
                     runtime.getSessionBackgroundTaskState(sessionId)?.pending ||
-                    !runtime.isManagedSessionDormant(sessionId)
+                    runtime.getSessionSnapshot(sessionId)?.busy
                 ) {
                     if (Date.now() > deadline)
                         throw new Error("Background result did not settle in the laptop transcript");
@@ -543,25 +539,21 @@ async function runCommands() {
                 );
                 report("turn-started", true);
             } else if (command.kind === "seed-rollover-context") {
-                const id = runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId;
-                if (!id) throw new Error("Session identity is unavailable");
-                const plan = await plans.write({ name: "remote-rollover", body: "# Restore workflow ownership" });
-                await plans.approve(plan.id, approvalHash(plan.body));
-                const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id });
-                if (workflow.writer) await plans.unlock(workflow.writer);
-                const { writer: _writer, ...savedWorkflow } = workflow;
-                const operation = await control.begin(id);
-                let bridge: ReturnType<typeof getRemoteSessionSaveBridge>;
-                try {
-                    const manager = await createRemoteRootSessionManager(
-                        input.cwd,
-                        control.sessionConnection(operation),
-                    );
-                    bridge = getRemoteSessionSaveBridge(manager);
+                const manager = host.requireSession(sessionId).getRootSessionManager();
+                if (!manager) throw new Error("Session has no open channel");
+                const plan = command.catalogCheckout
+                    ? undefined
+                    : await plans.write({ name: "remote-rollover", body: "# Restore workflow ownership" });
+                let savedWorkflow: Parameters<typeof runtime.setActiveExecutionWorkflow>[1] | undefined;
+                if (plan) {
+                    await plans.approve(plan.id, approvalHash(plan.body));
+                    const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id });
+                    if (workflow.writer) await plans.unlock(workflow.writer);
+                    savedWorkflow = { ...workflow, writer: undefined };
                     recordNormalizedWorkflowContext(manager, {
                         routingIntent: "CHANGE",
                         complexity: "LOW",
-                        planName: "remote-rollover",
+                        planName: plan.name,
                         planId: plan.id,
                     });
                     recordTutorialContext(manager, {
@@ -571,14 +563,20 @@ async function runCommands() {
                         recapShown: true,
                         planId: plan.id,
                     });
-                    appendExecutionWorkflowSnapshot(manager, savedWorkflow);
-                    await control.checkpoint(operation);
-                } catch (error) {
-                    await control.markUncertain(operation).catch(() => {});
-                    throw error;
-                } finally {
-                    bridge?.close();
                 }
+                const result = await runtime.setActiveExecutionWorkflow(
+                    sessionId,
+                    savedWorkflow ?? {
+                        planName: "command-checkout",
+                        executionAgent: "engineer",
+                        executionStarted: true,
+                        executionMode: "non_git_in_place",
+                        projectRoot: input.cwd,
+                        executionCwd: command.catalogCheckout ?? input.cwd,
+                        triageMeta: { classification: "QUICK_FIX", complexity: "LOW" },
+                    },
+                );
+                if (!result.ok) throw new Error("Workflow could not be saved");
                 report("seed-rollover-context", true);
             } else if (command.kind === "rollover") {
                 const result = await runtime.rollManagedSessionSegment(sessionId, {
@@ -792,14 +790,12 @@ async function runCommands() {
                             .getEntries()
                             .flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
                         const savedImageDigest = digestOfUserImage(messages);
-                        await control.checkpoint(operation);
                         console.log(JSON.stringify({ kind: "image-read", providerImageDigest, savedImageDigest }));
                     } else if (command.planReviewImages) {
                         const images = sessionImageAttachments.readPlanReview(command.planReviewImages, {
                             runwieldSessionId: command.sessionId || "",
                             manager,
                         });
-                        await control.checkpoint(operation);
                         console.log(
                             JSON.stringify({
                                 kind: "image-read",
@@ -814,14 +810,11 @@ async function runCommands() {
                             cwd: input.cwd,
                             sessionManager: manager,
                         });
-                        await control.checkpoint(operation);
                         console.log(JSON.stringify({ kind: "image-read", ...image }));
                     }
-                } catch (error) {
-                    await control.markUncertain(operation).catch(() => {});
-                    throw error;
                 } finally {
                     bridge?.close();
+                    await control.close(operation);
                 }
             } else if (command.kind === "snapshots") {
                 console.log(JSON.stringify({ kind: "snapshots", snapshots: runtime.listSessions() }));
@@ -837,14 +830,6 @@ async function runCommands() {
                     ),
                 );
                 report("load-started", true);
-            } else if (command.kind === "sync-start") {
-                pending.push(
-                    runtime.synchronizeManagedSession(sessionId).then(
-                        (result) => report("sync", result.ok),
-                        (error: Error) => report("sync", false, String(error)),
-                    ),
-                );
-                report("sync-started", true);
             } else if (command.kind === "close-session") {
                 pending.push(
                     runtime.closeSession(command.sessionId || "").then(
@@ -856,6 +841,8 @@ async function runCommands() {
             } else if (command.kind === "resume-command") {
                 const notices: string[] = [];
                 let selectedId = "";
+                const replayedUserMessages: string[] = [];
+                let unsubscribeReplay: (() => void) | undefined;
                 await runResumeCommand([], {
                     sessionRuntime: runtime,
                     sessionId,
@@ -872,14 +859,18 @@ async function runCommands() {
                     },
                     replaceRuntimeSession(id) {
                         sessionId = id;
+                        unsubscribeReplay = runtime.subscribeSessionEvents(id, (event) => {
+                            if (event.type === RuntimeEventTypes.USER_MESSAGE) replayedUserMessages.push(event.text);
+                        });
                     },
-                });
+                }).finally(() => unsubscribeReplay?.());
                 const snapshot = runtime.getSessionSnapshot(sessionId);
                 console.log(
                     JSON.stringify({
                         kind: "resume-command",
                         ok: true,
                         selectedId,
+                        replayedUserMessages,
                         notices,
                         workflowContext: snapshot?.workflowContext,
                         activeWorkflow: runtime.getRuntimeActiveExecutionWorkflow(sessionId),

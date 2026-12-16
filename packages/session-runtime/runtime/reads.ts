@@ -1,6 +1,4 @@
 import { liveSession } from "../live/host.ts";
-import type { LiveSessionCommandCatalog } from "../live/connection.ts";
-import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import { catalogedCommandDirectory, catalogedResumeDirectory, hostedCommandDirectory } from "./cataloged-directory.ts";
 import {
@@ -18,7 +16,6 @@ import {
     listPromptTemplates,
     listSkills,
 } from "../native-commands.ts";
-import { buildActiveConversationSubmissionMessage } from "../live/messages.ts";
 import {
     classifyRootSessionLocator,
     getRootSessionBranchEntries,
@@ -28,24 +25,24 @@ import {
 import {
     buildProjectedSessionContextProjection,
     buildProjectedSessionInfo,
-    captureTranscriptEvidence,
     createReplayEvents as createProjectedReplayEvents,
     getProjectedLastAssistantText,
-    getCommittedTranscriptAuthorityFacts,
     inspectProjectedTranscript,
     toProjectionFailure,
 } from "../session-transcript-projection.ts";
+import { readTranscriptEntries } from "../persistence/read-transcript.ts";
 import type { TranscriptEntry } from "../transcript-records.ts";
-import { projectAggregateTranscript, type VerifiedTranscriptSegment } from "../session-transcript-manifest.ts";
+import { projectAggregateTranscript, type SavedTranscriptSegment } from "../session-transcript-manifest.ts";
 import {
     buildSessionExportDocument,
-    readCommittedSessionExport,
+    readSavedSessionExport,
     type SessionExport,
     type SessionExportTimelineEvent,
 } from "../session-export.ts";
 import { buildSessionContextReport } from "../session-context-report.ts";
 import { deriveWorkflowContextFromExecutionWorkflow } from "../workflow-context-session.ts";
-import { dirname, isAbsolute } from "node:path";
+import { isAbsolute } from "node:path";
+import { createSessionRuntimeEvent } from "../events.ts";
 
 import {
     getRuntimeContextCapacity,
@@ -79,11 +76,9 @@ const unavailableResumeCheckout: UnavailableResumeCheckout = Object.freeze({
 
 type ManagedProjection = Awaited<ReturnType<typeof projectAggregateTranscript>>;
 type ManagedProjectionSuccess = Extract<ManagedProjection, { ok: true }>;
-type TranscriptEntries = Awaited<ReturnType<typeof captureTranscriptEvidence>>["entries"];
-interface ManagedCommittedProjection {
+interface SavedSessionProjection {
     ok: true;
-    managed: import("../host.ts").ManagedSessionMetadata;
-    entries: TranscriptEntries;
+    entries: TranscriptEntry[];
     projection: ManagedProjectionSuccess;
 }
 interface ManagedProjectionFailure {
@@ -101,8 +96,10 @@ interface ManagedProjectionFailure {
 }
 interface ReplayOptions {
     signal?: AbortSignal;
+    /** Send history to one reader without publishing it to the live Session. */
+    onEvent?: (event: import("../events.ts").SessionRuntimeEvent) => void | Promise<void>;
 }
-interface CommittedProjectionOptions extends ReplayOptions {
+interface SavedProjectionOptions extends ReplayOptions {
     completeHistory?: boolean;
 }
 type ProjectedSessionInfo = Omit<
@@ -173,9 +170,10 @@ export class RuntimeReads {
     getSessionSnapshot(sessionId: string) {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return null;
-        const sessionManager = session.getRootSessionManager();
-        const activeSessionInfo = sessionManager ? this.getActiveSessionInfo(session, sessionManager) : null;
         const managed = session.getManagedMetadata?.() || null;
+        const remote = managed ? this.services.remotePersistence : null;
+        const sessionManager = remote ? remote.readableManager(session) : session.getRootSessionManager();
+        const activeSessionInfo = sessionManager ? this.getActiveSessionInfo(session, sessionManager) : null;
         const pendingCreation = this.lifecycle.getPendingProject(sessionId) || null;
         const managedDormant = Boolean(managed && !sessionManager);
         const pendingManagedIntent = session.getPendingManagedTurnIntent?.() || {};
@@ -243,9 +241,16 @@ export class RuntimeReads {
                   ...(baseWorkflowContext.canRecover === true || hasRepairCheckpoint ? { canRecover: true } : {}),
               }
             : null;
-        const contextCapacity = getRuntimeContextCapacity(session);
+        const contextCapacity =
+            remote && !sessionManager
+                ? { contextUsage: null, autoCompactionEnabled: false }
+                : getRuntimeContextCapacity(session);
         const systemContextTokens = session.rootAgentState.readStaticContextTokens();
-        const activeModelState = session.getActiveModelState();
+        const liveModel = session.getActiveModelState();
+        const activeModel =
+            liveModel.model || liveModel.provider
+                ? liveModel
+                : { model: managed?.model || "", provider: managed?.provider || "" };
         const foregroundAgent = session.getActiveAgentInfo();
         const reviewerInfo =
             foregroundAgent?.agentName === agentRegistry.ids.primary.REVIEWER
@@ -255,8 +260,6 @@ export class RuntimeReads {
                   : null;
         const activeAgentInfo = reviewerInfo || foregroundAgent;
         const liveSessionName = sessionManager?.getSessionName?.() || "";
-        const managedModel = managedDormant ? managed?.model || "" : "";
-        const managedProvider = managedDormant ? managed?.provider || "" : "";
         const managedThinkingLevel = managedDormant ? managed?.thinkingLevel || "" : "";
         const artifacts =
             managed && this.services.sessionStore
@@ -265,13 +268,10 @@ export class RuntimeReads {
         const planAssociations =
             activeSessionInfo?.planAssociations ||
             (managedDormant && this.services.remotePersistence
-                ? getCommittedTranscriptAuthorityFacts({ snapshot: managed?.committedSummary }).planAssociations
+                ? (managed?.planAssociations ?? []).map((association) => ({ ...association }))
                 : null) ||
             (managed && this.services.sessionStore
-                ? this.services.sessionStore
-                      .listSessionPlanAssociations(managed.runwieldSessionId, managed.projectId)
-                      .filter((association) => Number.isInteger(association.committedGeneration))
-                      .map(({ committedGeneration: _committedGeneration, ...association }) => association)
+                ? this.services.sessionStore.listSessionPlanAssociations(managed.runwieldSessionId, managed.projectId)
                 : []);
         return {
             id: session.id,
@@ -292,20 +292,6 @@ export class RuntimeReads {
                       runwieldSessionId: managed.runwieldSessionId,
                       projectId: managed.projectId,
                       currentSegmentId: managed.currentSegmentId,
-                      generation: managed.generation,
-                      acknowledgedGeneration: managed.acknowledgedGeneration ?? managed.generation ?? null,
-                      acknowledgedEventId: managed.acknowledgedEventId ?? null,
-                      syncState: managed.syncState
-                          ? {
-                                status: managed.syncState.status,
-                                localGeneration: managed.syncState.localGeneration,
-                                latestGeneration: managed.syncState.latestGeneration,
-                                ...(managed.syncState.owningSurfaceKind
-                                    ? { owningSurfaceKind: managed.syncState.owningSurfaceKind }
-                                    : {}),
-                                ...(managed.syncState.message ? { message: managed.syncState.message } : {}),
-                            }
-                          : null,
                       dormant: managedDormant,
                   }
                 : null,
@@ -314,13 +300,14 @@ export class RuntimeReads {
                 reviewerInfo?.agentName ||
                 session.getRootAgentName() ||
                 activeAgentInfo?.agentName ||
-                (managedDormant ? managed?.activeAgent || null : null),
+                managed?.activeAgent ||
+                null,
             activeAgentInfo: pendingAgentName
                 ? { displayName: pendingAgentName, model: "", provider: "", agentName: pendingAgentName }
                 : activeAgentInfo,
             activeModel: {
-                model: pendingManagedIntent.model || activeModelState.model || managedModel,
-                provider: pendingManagedIntent.provider || activeModelState.provider || managedProvider,
+                model: pendingManagedIntent.model || activeModel.model,
+                provider: pendingManagedIntent.provider || activeModel.provider,
             },
             thinkingLevel: pendingManagedIntent.thinkingLevel || managedThinkingLevel || session.getThinkingLevel(),
             busy: session.isTurnActive() || this.events.isBusy(session.id),
@@ -381,52 +368,32 @@ export class RuntimeReads {
         return Boolean(session?.getManagedMetadata?.() && !session.getRootSessionManager?.());
     }
 
-    getUserTurnSubmissionBlockMessage(sessionId: string) {
-        const session = this.services.sessionHost.getSession(sessionId);
-        const syncState = session?.getManagedMetadata?.()?.syncState || null;
-        if (!syncState) return null;
-        if (syncState.status === "active_elsewhere") {
-            return buildActiveConversationSubmissionMessage(syncState.owningSurfaceKind);
-        }
-        if (syncState.status === "blocked" || syncState.status === "degraded") {
-            return syncState.message || "This Session needs recovery before accepting new input.";
-        }
-        return null;
-    }
-
-    async readManagedCommittedProjection(
+    private async readSavedSessionProjection(
         sessionId: string,
-        options: CommittedProjectionOptions = {},
-    ): Promise<ManagedCommittedProjection | ManagedProjectionFailure> {
+        options: SavedProjectionOptions = {},
+    ): Promise<SavedSessionProjection | ManagedProjectionFailure> {
         const session = this.services.sessionHost.getSession(sessionId);
         const managed = session?.getManagedMetadata?.() || null;
         if (!session || !managed) return { ok: false, error: "not_managed", message: "Session is not managed." };
         if (!this.services.sessionStore) {
             return { ok: false, error: "session_store_unavailable", message: "This Session is unavailable." };
         }
-        let inspected;
         try {
-            inspected = this.services.sessionStore.inspectSessionActivation(managed.runwieldSessionId);
-        } catch (_error) {
-            return { ok: false, error: "managed_read_blocked", message: "Managed read is unavailable." };
-        }
-        if (!inspected.generation) {
-            return { ok: false, error: "committed_generation_unavailable", message: "Managed read is unavailable." };
-        }
-        try {
-            const segments = this.services.sessionStore.listSessionTranscriptSegments(managed.runwieldSessionId);
+            const manifest = this.services.sessionStore.readSessionManifest(
+                managed.runwieldSessionId,
+                managed.projectId,
+            );
+            if (!manifest) throw new Error("Session manifest is unavailable");
             const projectionOptions = {
                 cwd: session.cwd,
-                sessionDir: dirname(managed.transcriptPath),
                 runwieldSessionId: managed.runwieldSessionId,
                 runtimeSessionId: sessionId,
-                generation: inspected.generation,
-                segments,
+                currentSegmentId: manifest.currentSegmentId,
+                segments: manifest.segments,
             };
             let projection = await projectAggregateTranscript(projectionOptions);
             if (!projection.ok) return { ok: false, error: projection.code, message: projection.message };
-            // Pin generation and segments for the entire replay. Never mix pages from
-            // a newer writer, or emit a partial history if a later page fails validation.
+            // Read all selected segments before emitting events so damaged history cannot produce a partial replay.
             const events = [...projection.events];
             while (options.completeHistory && !projection.complete) {
                 if (
@@ -445,12 +412,8 @@ export class RuntimeReads {
                 events.push(...projection.events);
             }
             projection = { ...projection, events };
-            const evidence = await captureTranscriptEvidence({
-                transcriptPath: managed.transcriptPath,
-                transcriptCwd: session.cwd,
-                byteLength: inspected.generation.byteLength,
-            });
-            return { ok: true, managed, entries: evidence.entries, projection };
+            const entries = await readTranscriptEntries(managed.transcriptPath);
+            return { ok: true, entries, projection };
         } catch (error) {
             const failure = toProjectionFailure(error instanceof Error ? error : String(error));
             return { ok: false, error: failure.code, message: failure.message };
@@ -463,11 +426,12 @@ export class RuntimeReads {
         const canceled = () =>
             options.signal?.aborted || session.disposed || this.services.sessionHost.getSession(sessionId) !== session;
         if (canceled()) return { ok: false, replayed: 0, error: "replay_canceled" };
-        const emit = (events: Parameters<RuntimeEvents["emitSessionEvent"]>[1][]) => {
+        const emit = async (events: Parameters<RuntimeEvents["emitSessionEvent"]>[1][]) => {
             let replayed = 0;
             for (const event of events) {
                 if (canceled()) return { ok: false, replayed, error: "replay_canceled" };
-                this.events.emitSessionEvent(sessionId, event);
+                if (options.onEvent) await options.onEvent(createSessionRuntimeEvent(sessionId, event));
+                else this.events.emitSessionEvent(sessionId, event);
                 replayed += 1;
             }
             return { ok: true, replayed };
@@ -477,21 +441,20 @@ export class RuntimeReads {
             return emit(pendingEvents);
         }
         const managed = session.getManagedMetadata?.() || null;
-        const manager = session.getRootSessionManager();
-        if (managed && !manager && this.services.remotePersistence) {
+        if (managed && this.services.remotePersistence) {
             const saved = await this.services.remotePersistence.read(managed.runwieldSessionId);
             const events = createProjectedReplayEvents(sessionId, saved.entries);
-            for (const event of events) this.events.emitSessionEvent(sessionId, event);
-            return { ok: true, replayed: events.length };
+            return emit(events);
         }
-        if (managed && !manager) {
-            const projected = await this.readManagedCommittedProjection(sessionId, {
+        if (managed) {
+            const projected = await this.readSavedSessionProjection(sessionId, {
                 ...options,
                 completeHistory: true,
             });
             if (!projected.ok) return { ok: false, replayed: 0, error: projected.error };
             return emit(projected.projection.events);
         }
+        const manager = session.getRootSessionManager();
         const events = createProjectedReplayEvents(sessionId, manager ? getRootSessionBranchEntries(manager) : []);
         return emit(events);
     }
@@ -505,7 +468,7 @@ export class RuntimeReads {
             );
         }
         if (managed && !session?.getRootSessionManager?.()) {
-            const projected = await this.readManagedCommittedProjection(sessionId);
+            const projected = await this.readSavedSessionProjection(sessionId);
             return projected.ok
                 ? getProjectedLastAssistantText(projected.entries)
                 : {
@@ -542,7 +505,7 @@ export class RuntimeReads {
             });
         }
         if (managed && !manager) {
-            const projected = await this.readManagedCommittedProjection(sessionId);
+            const projected = await this.readSavedSessionProjection(sessionId);
             return projected.ok
                 ? buildProjectedSessionInfo(projected.entries, {
                       sessionId: managed.piSessionId,
@@ -567,14 +530,20 @@ export class RuntimeReads {
     async getSessionContextReport(sessionId: string): Promise<SessionContextReportResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return null;
-        if (session.getManagedMetadata?.() && !session.getRootSessionManager?.()) {
-            const managed = session.getManagedMetadata?.();
-            const projected = await this.readManagedCommittedProjection(sessionId);
-            if (!projected.ok) return { ok: false, error: projected.error, message: projected.message };
-            const info = buildProjectedSessionInfo(projected.entries, {
+        const projection = session.rootAgentState.readContextProjection();
+        if (!projection) {
+            const managed = session.getManagedMetadata();
+            const manager = session.getRootSessionManager();
+            let entries = manager ? getRootSessionBranchEntries(manager) : [];
+            if (managed && !manager) {
+                const projected = await this.readSavedSessionProjection(sessionId);
+                if (!projected.ok) return { ok: false, error: projected.error, message: projected.message };
+                entries = projected.entries;
+            }
+            const info = buildProjectedSessionInfo(entries, {
                 sessionId,
                 cwd: session.cwd,
-                transcriptPath: session.getManagedMetadata?.()?.transcriptPath,
+                transcriptPath: managed?.transcriptPath,
             });
             return buildSessionContextReport({
                 agentName: managed?.activeAgent || "",
@@ -582,7 +551,7 @@ export class RuntimeReads {
                     ? agentRegistry.displayName(managed.activeAgent, session.cwd)
                     : "",
                 model: { provider: managed?.provider || "", model: managed?.model || "" },
-                projection: buildProjectedSessionContextProjection(projected.entries),
+                projection: buildProjectedSessionContextProjection(entries),
                 contextUsage: null,
                 activeMessageTokens:
                     info.inputTokens === null ||
@@ -594,8 +563,6 @@ export class RuntimeReads {
                 contextWindow: null,
             });
         }
-        const projection = session.rootAgentState.readContextProjection();
-        if (!projection) return null;
         const rootAgentSession = getRuntimeRootAgentSession(session);
         const snapshot = this.getSessionSnapshot(sessionId);
         return buildSessionContextReport({
@@ -685,12 +652,9 @@ export class RuntimeReads {
         if (!locator) throw new Error("The Session transcript is unavailable");
         const cwd = admittedTranscriptCheckout(options.cwd, locator.sessionPath, locator.headerCwd);
         if (cwd === null) return unavailableResumeCheckout;
-        const evidence = await captureTranscriptEvidence({
-            transcriptPath: locator.sessionPath,
-            transcriptCwd: locator.headerCwd,
-        });
+        const entries = await readTranscriptEntries(locator.sessionPath);
         return {
-            ...inspectProjectedTranscript(evidence.entries),
+            ...inspectProjectedTranscript(entries),
             cwd: cwd ?? options.cwd,
         };
     }
@@ -721,9 +685,6 @@ export class RuntimeReads {
             allowCatalog: false,
         });
         if (classified.kind === "managed" && classified.session) {
-            const inspected = this.services.sessionStore?.inspectSessionActivation(
-                classified.session.runwieldSessionId,
-            );
             try {
                 const manifest = this.services.sessionStore.readSessionManifest(
                     classified.session.runwieldSessionId,
@@ -733,36 +694,8 @@ export class RuntimeReads {
                     ? await catalogedResumeDirectory(this.services.sessionStore, manifest, options.cwd)
                     : options.cwd;
                 if (cwd === null) return unavailableResumeCheckout;
-                if (!inspected?.generation) {
-                    const preview = await this.inspectUnmanagedResumableSession(options);
-                    return preview.cwd === null ? preview : { ...preview, cwd };
-                }
-                const evidence = await captureTranscriptEvidence({
-                    transcriptPath: classified.session.transcriptPath,
-                    transcriptCwd: classified.session.transcriptCwd,
-                    byteLength: inspected.generation.byteLength,
-                });
-                if (evidence.digestHex !== inspected.generation.digestHex) {
-                    return {
-                        estimatedTokens: 0,
-                        messageCount: 0,
-                        model: null,
-                        cwd: options.cwd,
-                        ok: false,
-                        error: "evidence_mismatch",
-                    };
-                }
-                if (evidence.terminalEntryId !== inspected.generation.terminalEntryId) {
-                    return {
-                        estimatedTokens: 0,
-                        messageCount: 0,
-                        model: null,
-                        cwd: options.cwd,
-                        ok: false,
-                        error: "terminal_mismatch",
-                    };
-                }
-                return { ...inspectProjectedTranscript(evidence.entries), cwd };
+                const entries = await readTranscriptEntries(classified.session.transcriptPath);
+                return { ...inspectProjectedTranscript(entries), cwd };
             } catch (error) {
                 return {
                     estimatedTokens: 0,
@@ -799,26 +732,7 @@ export class RuntimeReads {
         return await listSkills({ cwd: await hostedCommandDirectory(this.services, session) });
     }
 
-    async listSessionCommandDisplayMetadata(sessionId: string): Promise<LiveSessionCommandCatalog> {
-        const session = this.services.sessionHost.getSession(sessionId);
-        if (!session) throw new Error("Session not found.");
-        const manager = session.getRootSessionManager();
-        const capability = session.getManagedOperationCapability();
-        if (!manager || !capability || capability.settled) throw new SessionTurnInProgressError(sessionId);
-        const cwd = await hostedCommandDirectory(this.services, session);
-        const catalog = await this.readCommandDisplayMetadata(cwd);
-        const latestCwd = await hostedCommandDirectory(this.services, session);
-        if (
-            session.getRootSessionManager() !== manager ||
-            session.getManagedOperationCapability() !== capability ||
-            capability.settled ||
-            latestCwd !== cwd
-        )
-            throw new SessionTurnInProgressError(sessionId);
-        return catalog;
-    }
-
-    private async readCommandDisplayMetadata(cwd: string): Promise<LiveSessionCommandCatalog> {
+    private async readCommandDisplayMetadata(cwd: string) {
         const [templates, skills] = await Promise.all([listPromptTemplates({ cwd }), listSkills({ cwd })]);
         return {
             templates: templates.map(({ name, description }) => ({ name, description })),
@@ -826,47 +740,13 @@ export class RuntimeReads {
         };
     }
 
-    /** Ask the active writer for its catalog, or read current committed command authority after settlement. */
-    async listCatalogedSessionCommands(
-        projectId: string,
-        runwieldSessionId: string,
-    ): Promise<LiveSessionCommandCatalog> {
+    /** Read command metadata from the saved Session checkout. */
+    async listCatalogedSessionCommands(projectId: string, runwieldSessionId: string) {
         const store = this.services.sessionStore;
         if (!store) throw new Error("Session not found.");
-        let saved = store.readSessionManifest(runwieldSessionId, projectId);
+        const saved = store.readSessionManifest(runwieldSessionId, projectId);
         if (!saved) throw new Error("Session not found.");
-        const host = this.services.sessionHost;
-        const hosted = host
-            .listSessions()
-            .map(({ id }) => host.getSession(id))
-            .find((session) => {
-                const managed = session?.getManagedMetadata();
-                return managed?.runwieldSessionId === runwieldSessionId && managed.projectId === saved?.projectId;
-            });
-        if (saved.activation.state === "active") {
-            const operationId = saved.activation.operationId;
-            if (operationId && hosted?.getManagedOperationCapability()?.operationId === operationId) {
-                try {
-                    return await this.listSessionCommandDisplayMetadata(hosted.id);
-                } catch (error) {
-                    if (!(error instanceof SessionTurnInProgressError)) throw error;
-                }
-            }
-            if (operationId) {
-                try {
-                    const { catalog } = await liveSession.read(runwieldSessionId, operationId, {
-                        action: "read_command_catalog",
-                    });
-                    if (catalog) return catalog;
-                } catch {
-                    // The writer can settle or be temporarily unreachable without releasing its checkout authority.
-                }
-                saved = store.readSessionManifest(runwieldSessionId, projectId);
-                if (!saved) throw new Error("Session not found.");
-            }
-            if (saved.activation.state === "active") throw new SessionTurnInProgressError(runwieldSessionId);
-        }
-        return await this.readCommandDisplayMetadata(await catalogedCommandDirectory(store, saved, hosted));
+        return await this.readCommandDisplayMetadata(await catalogedCommandDirectory(store, saved));
     }
 
     async listSessionContextFiles(sessionId: string) {
@@ -899,7 +779,7 @@ export class RuntimeReads {
             try {
                 const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
                 if (!manifest) throw new Error("Session Manifest is unavailable.");
-                return await readCommittedSessionExport(manifest, sessionId);
+                return await readSavedSessionExport(manifest, sessionId);
             } catch (error) {
                 throw new Error(toProjectionFailure(error instanceof Error ? error : String(error)).message);
             }
@@ -915,14 +795,13 @@ export class RuntimeReads {
             cwd: session.cwd,
         };
         const entries: TranscriptEntry[] = [header, ...(manager?.getBranch() || [])];
-        const verified: VerifiedTranscriptSegment[] = [
+        const verified: SavedTranscriptSegment[] = [
             {
                 segmentId: sessionId,
                 ordinal: 0,
                 kind: "session",
                 label: "Session segment 1",
                 piSessionId: manager?.getSessionId() || sessionId,
-                sealed: false,
                 current: true,
                 transcriptCwd: session.cwd,
                 entries,

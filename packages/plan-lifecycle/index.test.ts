@@ -71,9 +71,9 @@ describe("Plan lifecycle", () => {
         expect(isComplete(failed.status)).toBe(false);
         expect(() => transition(failed, { type: "verify", at })).toThrow("complete publication");
 
-        expect(() =>
-            transition(failed, { type: "publication", outcome: { ...delivery, landingBranch: "" } }),
-        ).toThrow("landing branch and commit");
+        expect(() => transition(failed, { type: "publication", outcome: { ...delivery, landingBranch: "" } })).toThrow(
+            "landing branch and commit",
+        );
         const published = transition(failed, { type: "publication", outcome: delivery });
         const verified = transition(published, { type: "verify", at });
         expect(verified.status).toBe("verified");
@@ -133,8 +133,10 @@ describe("Plan lifecycle", () => {
 
 describe("Plan approval hash", () => {
     test("preserves approval across line endings, wrapping, and table padding", () => {
-        const original = "# Requirements\n\nSupport both platforms.\n\n| Platform | Version |\n| --- | --- |\n| Linux | 6 |\n";
-        const formatted = "# Requirements\r\n\r\nSupport both\r\nplatforms.\r\n\r\n|Platform|Version|\r\n|---|---|\r\n|Linux|6|\r\n";
+        const original =
+            "# Requirements\n\nSupport both platforms.\n\n| Platform | Version |\n| --- | --- |\n| Linux | 6 |\n";
+        const formatted =
+            "# Requirements\r\n\r\nSupport both\r\nplatforms.\r\n\r\n|Platform|Version|\r\n|---|---|\r\n|Linux|6|\r\n";
         expect(approvalHash(formatted)).toBe(approvalHash(original));
         expect(approvalHash("  Support both platforms.  ")).toBe(approvalHash("Support both platforms."));
     });
@@ -155,8 +157,6 @@ describe("Plan approval hash", () => {
             approvalHash("End this line.\nStart a new line."),
         );
         expect(approvalHash("`a  b`")).not.toBe(approvalHash("`a b`"));
-        expect(approvalHash("```py\nif ready:\n    run()\n```")).not.toBe(
-            approvalHash("```py\nif ready:\nrun()\n```"),
-        );
+        expect(approvalHash("```py\nif ready:\n    run()\n```")).not.toBe(approvalHash("```py\nif ready:\nrun()\n```"));
     });
 });

@@ -113,15 +113,7 @@ type OwnerStore = {
         projectId?: string,
     ) => Array<{
         planId?: string;
-        committedGeneration?: number | null;
     }>;
-    inspectSessionActivation?: (runwieldSessionId: string) => {
-        activation?: {
-            state?: string;
-            operationId?: string | null;
-            updatedAt?: string;
-        } | null;
-    };
 };
 
 type InteractionPlanReference = { planId?: string; planName?: string; title?: string };
@@ -140,6 +132,7 @@ type WorkspaceOperation = {
     liveInteraction?: { interactionId?: string; request?: DashboardInteractionRequest };
     error?: string;
     remote?: boolean;
+    runtimeSessionId?: string;
     events?: Array<{ timestamp: string }>;
 };
 
@@ -446,7 +439,7 @@ function operationPlanId(store: OwnerStore, projectId: string, operation: Worksp
     const sessionId = safeText(operation.runwieldSessionId);
     if (!sessionId) return "";
     const associations = store.listSessionPlanAssociations?.(sessionId, projectId) || [];
-    return safeText(associations.filter((association) => association.committedGeneration !== null).at(-1)?.planId);
+    return safeText(associations.at(-1)?.planId);
 }
 
 async function projectPayload(
@@ -552,18 +545,11 @@ async function projectPayload(
     for (const session of sessions) {
         if (!session.runwieldSessionId) continue;
         const associations = store.listSessionPlanAssociations?.(session.runwieldSessionId, project.projectId) || [];
-        const currentPlanId = associations
-            .filter((association) => association.committedGeneration !== null)
-            .at(-1)?.planId;
+        const currentPlanId = associations.at(-1)?.planId;
         if (currentPlanId) currentPlanBySession.set(session.runwieldSessionId, currentPlanId);
         const committedPlanIds = new Set(
             associations
-                .filter(
-                    (association) =>
-                        association.committedGeneration !== null &&
-                        association.planId &&
-                        planIds.has(association.planId),
-                )
+                .filter((association) => association.planId && planIds.has(association.planId))
                 .map((association) => association.planId),
         );
         for (const planId of committedPlanIds) {
@@ -583,54 +569,52 @@ async function projectPayload(
                 operation.projectId === project.projectId && operation.status === "running" && !operation.remote,
         ),
     );
-    // Observe active TUI Sessions too; never infer a pending question from transcript history.
+    const localExecutions = new Set([...currentOperations.values()].map((operation) => operation.runtimeSessionId));
+    // One observer scan per Project. Saved transcript history never implies a live question.
+    const liveTargets = liveSession.discover({ projectId: project.projectId }).catch(() => []);
     const liveBySession = new Map(
         sessions
             .filter((session) => session.runwieldSessionId)
-            .map((session) => [
-                session.runwieldSessionId!,
-                (async () => {
-                    const sessionId = session.runwieldSessionId;
-                    if (!sessionId) return;
-                    const activation = store.inspectSessionActivation?.(sessionId).activation;
-                    const planId = currentPlanBySession.get(sessionId);
-                    if (planId && activation) {
-                        const current = activeEvidenceByPlan.get(planId) || {};
-                        activeEvidenceByPlan.set(planId, {
-                            ...current,
-                            activeSession: current.activeSession || activation.state === "active",
-                            stopped:
-                                current.stopped || activation.state === "idle" || activation.state === "interrupted",
-                            attentionHref: current.attentionHref || sessionHref(project.projectId, sessionId),
-                            updatedAt: latestTimestamp(
-                                current.updatedAt,
-                                activation.updatedAt,
-                                session.headerTimestamp,
-                            ),
-                        });
-                    }
-                    if (
-                        activation?.state !== "active" ||
-                        !activation.operationId ||
-                        currentOperations.has(activation.operationId)
-                    )
-                        return;
-                    try {
-                        const live = await liveSession.read(sessionId, activation.operationId);
-                        currentOperations.set(activation.operationId, {
-                            projectId: project.projectId,
-                            runwieldSessionId: sessionId,
-                            status: "running",
-                            events: live.events,
-                            liveInteraction: live.interaction?.id
-                                ? { interactionId: live.interaction.id, request: live.interaction }
-                                : undefined,
-                        });
-                    } catch {
-                        // A turn can finish while its live socket is being observed. Retry on the next refresh.
-                    }
-                })(),
-            ]),
+            .map((session) => {
+                const sessionId = session.runwieldSessionId!;
+                return [
+                    sessionId,
+                    (async () => {
+                        const targets = (await liveTargets).filter((target) => target.runwieldSessionId === sessionId);
+                        const planId = currentPlanBySession.get(sessionId);
+                        if (planId) {
+                            const current = activeEvidenceByPlan.get(planId) || {};
+                            activeEvidenceByPlan.set(planId, {
+                                ...current,
+                                activeSession: current.activeSession || targets.length > 0,
+                                stopped: current.stopped || targets.length === 0,
+                                attentionHref: current.attentionHref || sessionHref(project.projectId, sessionId),
+                                updatedAt: latestTimestamp(current.updatedAt, session.headerTimestamp),
+                            });
+                        }
+                        await Promise.all(
+                            targets.map(async (target) => {
+                                if (
+                                    currentOperations.has(target.operationId) ||
+                                    localExecutions.has(target.runtimeSessionId)
+                                )
+                                    return;
+                                const live = await liveSession.read(sessionId, target.operationId).catch(() => null);
+                                if (!live) return;
+                                currentOperations.set(target.operationId, {
+                                    projectId: project.projectId,
+                                    runwieldSessionId: sessionId,
+                                    status: "running",
+                                    events: live.events,
+                                    liveInteraction: live.interaction?.id
+                                        ? { interactionId: live.interaction.id, request: live.interaction }
+                                        : undefined,
+                                });
+                            }),
+                        );
+                    })(),
+                ] as const;
+            }),
     );
     const allLive = Promise.all(liveBySession.values());
     // Resolve a Plan after only its own live connections (and any unassociated
@@ -897,10 +881,7 @@ export async function loadOwnerSidebar(
                     const id = session.runwieldSessionId!;
                     const committed = new Set(
                         (store.listSessionPlanAssociations?.(id, record.projectId) || [])
-                            .filter(
-                                (association) =>
-                                    association.committedGeneration !== null && planIds.has(association.planId || ""),
-                            )
+                            .filter((association) => planIds.has(association.planId || ""))
                             .map((association) => association.planId!),
                     );
                     for (const planId of committed) {

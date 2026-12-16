@@ -106,7 +106,6 @@ test("Workspace Resume continues a paused validation repair in its existing work
                 segments.map((segment) => segment.kind),
                 ["planning", "semantic_repair"],
             );
-            assertEquals(store.inspectSessionActivation(managed.runwieldSessionId).activation?.state, "idle");
             await runtime.closeAllSessionsWhenIdle();
             const service = new WorkspaceSessionContinuationService({ store });
             const resume = service.runtime.runValidation.bind(service.runtime);
@@ -127,15 +126,12 @@ test("Workspace Resume continues a paused validation repair in its existing work
                 ]);
                 const session = store.getSessionById(managed.runwieldSessionId);
                 assertExists(session);
-                const generation = store.inspectSessionActivation(managed.runwieldSessionId).generation;
-                assertExists(generation);
                 const response = await ownerSessionPlanWorkflowApi({
                     req: new Request("http://workspace.local", {
                         method: "POST",
                         body: JSON.stringify({
                             action: "resume",
                             planId: plan.id,
-                            expectedGeneration: generation.generation,
                         }),
                     }),
                     params: { projectId: project.projectId, runwieldSessionId: managed.runwieldSessionId },
@@ -166,19 +162,15 @@ test("Workspace Resume continues a paused validation repair in its existing work
                 assertEquals(resumedResult?.kind, "paused", JSON.stringify(resumedResult));
                 assertStringIncludes(resumedResult.reason, "Continue the repair in this Session.");
                 assertEquals(repairs, 1);
-                const updated = store.inspectSessionActivation(managed.runwieldSessionId).generation;
-                assertExists(updated);
                 const continuation = await service.startContinuation({
                     text: "Continue the interrupted repair.",
                     projectId: project.projectId,
                     runwieldSessionId: managed.runwieldSessionId,
-                    expectedGeneration: updated.generation,
                     requestId: crypto.randomUUID(),
                 });
                 assertExists(continuation.operationId);
                 await waitForSettlement(continuation.operationId);
                 assertEquals(repairs, 2);
-                assertEquals(store.inspectSessionActivation(managed.runwieldSessionId).activation?.state, "idle");
                 const resumedSegments = store.listSessionTranscriptSegments(managed.runwieldSessionId);
                 assertEquals(
                     resumedSegments.every((segment) => segment.kind !== "execution"),

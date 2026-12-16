@@ -1,4 +1,4 @@
-/** Native Session host integration. Callers own admission and transport. */
+/** Session file operations for hosts. */
 export {
     classifyRootSessionLocator,
     createRootSessionManager,
@@ -35,8 +35,6 @@ export type {
 export type { StoredSessionProject } from "./file-session-storage.ts";
 export type { CreatedRemoteRootTranscript, RemoteRootTranscriptInput } from "./laptop-session-files.ts";
 export type {
-    NativeSessionFileStore,
-    NativeSessionRecoveryOptions,
     RemoteSessionProjectTarget,
     SessionRemoteHost,
     SessionTranscriptSnapshot,
@@ -67,5 +65,5 @@ export {
     saveImageAttachment,
 } from "./session-attachments.ts";
 export type { ResolvedImageReference } from "./session-attachments.ts";
-export { readCommittedRemoteLineage } from "./committed-remote-lineage.ts";
+export { readSavedRemoteTranscripts } from "./saved-remote-transcripts.ts";
 export { openLocalFileSessionStore as openNativeSessionFileStore } from "./file-session-store-local.ts";

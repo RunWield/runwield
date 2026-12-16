@@ -35,23 +35,21 @@ test("Workspace Plan review command navigates to the existing interaction withou
             }
             return Promise.resolve(
                 Response.json({
-                    operation: {
-                        operationId: "review-operation",
-                        status: "running",
-                        liveInteraction: {
-                            request: {
-                                type: "plan_review",
-                                reviewUrl: "/projects/project-1/plans/saved?session=session-1",
-                            },
+                    operationId: "review-operation",
+                    status: "running",
+                    liveInteraction: {
+                        request: {
+                            type: "plan_review",
+                            reviewUrl: "/projects/project-1/plans/saved?session=session-1",
                         },
                     },
                 }),
             );
         };
-        await requestWorkspacePlanReview("project-1", "session-1", 4);
+        await requestWorkspacePlanReview("project-1", "session-1");
         assertEquals(requests, [
             { path: "/api/owner/projects/project-1/sessions/session-1/plan-review", method: "POST" },
-            { path: "/api/owner/projects/project-1/sessions/session-1/live", method: "GET" },
+            { path: "/api/owner/session-operations/review-operation?view=plan-review", method: "GET" },
         ]);
         assertEquals(navigations, ["/projects/project-1/plans/saved?session=session-1"]);
     } finally {

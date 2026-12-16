@@ -1249,36 +1249,6 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
         };
     }
 
-    async function runRecoveryAction() {
-        if (!recoveryRequest?.url) return;
-        const confirmed = globalThis.confirm?.(
-            "RunWield will recover the Workspace Session control record for this Plan review. Your Plan text is not changed. Continue?",
-        );
-        if (!confirmed) return;
-        setSubmitting("recovery");
-        setError("");
-        try {
-            const headers = { "content-type": "application/json" };
-            if (initialPayload.csrfToken) headers["x-runwield-csrf"] = initialPayload.csrfToken;
-            const response = await fetch(recoveryRequest.url, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                    expectedGeneration: recoveryRequest.expectedGeneration,
-                    expectedCurrentSegmentId: recoveryRequest.expectedCurrentSegmentId || null,
-                }),
-            });
-            const payload = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(payload.error || `Recovery failed: ${response.status}`);
-            setRecoveryRequest(null);
-            setError("Recovery finished. Refresh the review, then send the decision again.");
-        } catch (caught) {
-            setError(caught instanceof Error ? caught.message : String(caught));
-        } finally {
-            setSubmitting(null);
-        }
-    }
-
     if (reviewGroup) {
         reviewGroup.controls.current.set(initialPayload.planId, {
             read: readReview,
@@ -1484,19 +1454,6 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     onClick={() => globalThis.location.reload()}
                                 >
                                     Reload review
-                                </button>
-                            ) : recoveryRequest.url ? (
-                                <button
-                                    type="button"
-                                    className="rw-plan-review-recovery-action"
-                                    disabled={submitting !== null}
-                                    onClick={runRecoveryAction}
-                                >
-                                    {submitting === "recovery" ? (
-                                        <RunWieldThinkingDots label="Recovering" />
-                                    ) : (
-                                        "Recover in Workspace"
-                                    )}
                                 </button>
                             ) : null}
                         </section>
@@ -2104,9 +2061,6 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                     payload?.error ||
                     "Plan review recovery is required before this decision can be applied.",
                 reloadReview: result.reloadReview === true,
-                url: initialPayload.recoveryUrl,
-                expectedGeneration: initialPayload.recoveryExpectedGeneration,
-                expectedCurrentSegmentId: initialPayload.recoveryExpectedCurrentSegmentId,
             });
             return payload;
         }

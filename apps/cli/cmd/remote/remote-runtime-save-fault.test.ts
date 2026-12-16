@@ -2,6 +2,7 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { postSessionRequest } from "./testing/session-channel-fixture.ts";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
 import {
     assertRemoteStorageAbsent,
@@ -38,12 +39,17 @@ test("lost first user-save acknowledgement stops the remote turn and resume does
         assert(failed.savedId, JSON.stringify(failed));
         assertEquals(failed.ok, false, JSON.stringify(failed));
         assertEquals(modelRequests, 0);
-        assertEquals(f.store.inspectSessionActivation(failed.savedId).activation?.state, "uncertain");
-        assert(f.controls.some((entry) => entry.request.kind === "markUncertain"));
+        const failedSave = f.saves.find((save) => save.kind === "append" && save.contents.includes("violet-925"));
+        assert(failedSave);
+        await child.send({ kind: "turn", text: "Refuse this second turn on the failed channel." });
+        assertEquals((await child.read()).ok, false);
+        assertEquals(modelRequests, 0);
+        await child.close();
         f.policy.handle = undefined;
-        // Offline history must not repair unpublished data. Connected discovery must
-        // find this first interrupted turn without the caller knowing its id.
-        assertEquals(listSavedRemoteSessions(f.store.path), []);
+        const stale = await postSessionRequest(f.control.sessionConnection(failedSave.operation), failedSave);
+        assertEquals(stale.status, 409);
+        await stale.text();
+        // Both offline and connected discovery include bytes saved before the reply was lost.
         const discovered = await f.control.list();
         assertEquals(
             discovered.map((session) => session.id),
@@ -51,7 +57,6 @@ test("lost first user-save acknowledgement stops the remote turn and resume does
         );
         assertEquals(discovered[0].firstMessage, "Never replay request violet-925.");
         assertEquals(discovered[0].messageCount, 2);
-        assertEquals(f.store.inspectSessionActivation(failed.savedId).activation?.state, "idle");
         assertEquals(
             listSavedRemoteSessions(f.store.path).map((session) => session.summary.id),
             [failed.savedId],
@@ -63,7 +68,6 @@ test("lost first user-save acknowledgement stops the remote turn and resume does
         assertEquals(loaded.ok, true, loaded.error);
         assertEquals(loaded.savedId, failed.savedId);
         assertEquals(modelRequests, 0);
-        assertEquals(f.store.inspectSessionActivation(failed.savedId).activation?.state, "idle");
         const contents = (await f.control.list(failed.savedId))[0].contents || "";
         assertStringIncludes(contents, "Never replay request violet-925.");
         assertEquals(contents.split("violet-925").length - 1, 1);

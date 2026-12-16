@@ -9,10 +9,7 @@ import { tmpdir } from "node:os";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import {
-    makeManagedSessionFixture,
-    readTranscriptEvidence,
-} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 
 const publicationFixture = defineCommittedGitFixture({ "README.md": "Before publication\n" });
@@ -95,14 +92,6 @@ test("Workspace progress accepts a Session whose workflow stores the Plan name",
             const { plans } = openPlanStore(await projects.open(projectRoot));
             const plan = await plans.write({ name: "readme-wording", body: "# README wording" });
             await plans.approve(plan.id, approvalHash(plan.body));
-            let proof = fixture.store.acquireSessionActivation({
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                projectId: fixture.project.projectId,
-                ownerInstanceId: "progress-fixture",
-                ownerProcessKind: "test",
-                expectedGeneration: 0,
-                phase: "bootstrap",
-            });
             await fsWriteFile(
                 fixture.transcriptPath,
                 JSON.stringify({
@@ -115,12 +104,6 @@ test("Workspace progress accepts a Session whose workflow stores the Plan name",
                 }) + "\n",
                 { flag: "a" },
             );
-            proof = fixture.store.changeSessionActivationPhase(proof, "checkpointing");
-            fixture.store.publishGenerationAndRelease(proof, {
-                generation: 1,
-                currentSegmentId: fixture.store.getCurrentSessionSegment(fixture.session.runwieldSessionId).segmentId,
-                ...(await readTranscriptEvidence(fixture.transcriptPath)),
-            });
             const progress = await loadOwnerPlanProgress(fixture.store, {
                 projectId: fixture.project.projectId,
                 planId: plan.id,

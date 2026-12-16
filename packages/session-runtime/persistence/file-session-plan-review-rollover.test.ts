@@ -1,4 +1,3 @@
-import { openRegistry, projects } from "@runwield/projects";
 import { getRunWieldSessionDir } from "./local-root-session.ts";
 import { assertEquals } from "../../../test-support/assertions.ts";
 import {
@@ -12,20 +11,18 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
-import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
-import { manifestPath } from "@runwield/session-files";
+import { openLocalFileSessionStore, savePlanReviewImages } from "@runwield/session-runtime/persistence";
+import { manifestPath, recoveryDescriptorPath } from "@runwield/session-files";
 
-async function evidence(path: string) {
-    const bytes = await fsReadFile(path);
-    return {
-        byteLength: bytes.byteLength,
-        digestHex: createHash("sha256").update(bytes).digest("hex"),
-        terminalEntryId: null,
-    };
-}
+import { readPlanReviewSegmentImages } from "@runwield/session-runtime/persistence/host";
 
-test("the latest Plan review reference survives segment rollover and descriptor reconstruction", async () => {
+const image = {
+    name: "diagram.png",
+    mimeType: "image/png",
+    base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a714AAAAASUVORK5CYII=",
+};
+
+test("Plan review images stay on the original segment after rollover and legacy descriptor reconstruction", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "review-rollover-"));
     const projectRoot = join(root, "project");
     const baseDir = join(root, "sessions");
@@ -55,30 +52,20 @@ test("the latest Plan review reference survives segment rollover and descriptor 
         });
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
         assert(segment);
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "writer",
-            ownerProcessKind: "test",
-            expectedCurrentSegmentId: segment.segmentId,
-        });
-        const reference = store.recordLastPlanReview(proof, {
+        const review = store.recordLastPlanReview(segment, {
             planId: "reviewed-plan-id",
             planName: "reviewed-plan",
             planningAgentName: "architect",
         });
-        const registry = openRegistry(projects.openSync(projectRoot));
-        store.stagePlanAssociation(proof, {
-            planId: reference.planId,
-            planName: reference.planName,
-            purpose: "review",
-            segmentId: segment.segmentId,
-            segmentKind: segment.kind,
-            recordedAt: reference.requestedAt,
-        });
-        assertEquals(await registry.get(reference.planId), undefined);
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
+        const approvalImages = savePlanReviewImages([image], segment);
+        assert(approvalImages);
+        const submission = {
+            planId: review.planId,
+            operationId: crypto.randomUUID(),
+            documentRevision: "a".repeat(64),
+            decisionDigest: "b".repeat(64),
+        };
+        const reference = store.recordLastPlanReview(segment, { ...review, approvalImages, submission }, review);
         await fsWriteFile(
             nextPath,
             `${JSON.stringify({
@@ -89,30 +76,18 @@ test("the latest Plan review reference survives segment rollover and descriptor 
                 cwd: projectRoot,
             })}\n`,
         );
-        const safe = await store.validateSuccessorSegmentLocator({
+        const rollover = await store.appendSessionTranscriptSegment({
             runwieldSessionId: session.runwieldSessionId,
             projectId: project.projectId,
             piSessionId: "second",
             transcriptPath: nextPath,
             transcriptCwd: projectRoot,
+            kind: "execution",
+            lineageParentSegmentId: segment.segmentId,
+            lineageParentPiSessionId: segment.piSessionId,
+            idFactory: () => "next-segment",
         });
-        const rollover = await store.commitLocalSegmentRollover(proof, {
-            predecessorSegmentId: segment.segmentId,
-            predecessorEvidence: await evidence(firstPath),
-            successor: {
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                piSessionId: "second",
-                transcriptPath: nextPath,
-                transcriptCwd: projectRoot,
-                kind: "execution",
-                idFactory: () => "next-segment",
-            },
-            successorSafeLocator: safe,
-            generationEvidence: { generation: 0, currentSegmentId: "next-segment", ...(await evidence(nextPath)) },
-        });
-        assertEquals(rollover.successor.segmentId, "next-segment");
-        assertEquals(await registry.get(reference.planId), { sessions: [session.runwieldSessionId] });
+        assertEquals(rollover.segmentId, "next-segment");
         assertEquals(store.getLastPlanReview(session.runwieldSessionId, project.projectId), reference);
         store.close();
         const resumed = openLocalFileSessionStore({ baseDir });
@@ -122,11 +97,29 @@ test("the latest Plan review reference survives segment rollover and descriptor 
         } finally {
             resumed.close();
         }
-        await fsRm(manifestPath(sessionDir, session.runwieldSessionId));
+        const primary = manifestPath(sessionDir, session.runwieldSessionId);
+        const legacy = {
+            ...JSON.parse(await fsReadFile(primary, "utf8")),
+            version: 1,
+            fence: 3,
+            activation: { state: "active" },
+            generation: { generation: 2 },
+        };
+        for (const path of [firstPath, nextPath]) {
+            await fsWriteFile(recoveryDescriptorPath(path), JSON.stringify(legacy));
+        }
+        const beforeRecovery = await Promise.all([fsReadFile(firstPath), fsReadFile(nextPath)]);
+        await fsRm(primary);
         const recovered = openLocalFileSessionStore({ baseDir });
         try {
             assertEquals(recovered.getCurrentSessionSegment(session.runwieldSessionId)?.segmentId, "next-segment");
-            assertEquals(recovered.getLastPlanReview(session.runwieldSessionId, project.projectId), reference);
+            const recoveredReview = recovered.getLastPlanReview(session.runwieldSessionId, project.projectId);
+            assertEquals(recoveredReview, reference);
+            const [original, successor] = recovered.listSessionTranscriptSegments(session.runwieldSessionId);
+            assertEquals(successor.lineageParentSegmentId, original.segmentId);
+            assert(recoveredReview?.approvalImages);
+            assertEquals(readPlanReviewSegmentImages(recoveredReview.approvalImages, original), [image]);
+            assertEquals(await Promise.all([fsReadFile(firstPath), fsReadFile(nextPath)]), beforeRecovery);
         } finally {
             recovered.close();
         }

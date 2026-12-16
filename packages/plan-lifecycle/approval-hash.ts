@@ -74,5 +74,7 @@ function normalizeToken(token: MarkedToken): Markdown {
 
 export function approvalHash(body: string): string {
     const tokens = Lexer.lex(body, { gfm: true });
-    return createHash("sha256").update(JSON.stringify(normalizeTokens(tokens))).digest("hex");
+    return createHash("sha256")
+        .update(JSON.stringify(normalizeTokens(tokens)))
+        .digest("hex");
 }

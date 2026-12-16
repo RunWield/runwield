@@ -70,12 +70,12 @@ test("remote record receipts support identical retries and refuse conflicting, o
         assertEquals([...tested].sort(), [...recordKinds].sort());
         assert(result.savedId);
         assertEquals(f.store.listSessionPlanAssociations(result.savedId).length, 1);
+        await client.close();
         for (const save of receipts) {
             const stale = await request(f, save);
             assertEquals(stale.status, 409);
             await stale.text();
         }
-        await client.close();
         await assertRemoteStorageAbsent(f);
     });
 });
@@ -123,7 +123,7 @@ for (const kind of recordKinds) {
             const created = f.controls.find((control) => control.request.kind === "create")!.request;
             assert(created.kind === "create");
             const id = created.sessionId;
-            assertEquals(f.store.inspectSessionActivation(id).activation?.state, "uncertain");
+            assert(f.store.getCurrentSessionSegment(id));
             const count = f.modelRequests.length;
             await client.close();
             f.policy.handle = undefined;

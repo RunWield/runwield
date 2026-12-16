@@ -34,7 +34,7 @@ test("remote plan_written commits its association and review and a fresh runtime
         const associations = f.store.listSessionPlanAssociations(id);
         assertEquals(associations.length, 1);
         assertEquals(associations[0].planId, planId);
-        assert(Number.isInteger(associations[0].committedGeneration));
+        assertEquals(associations[0].segmentId, f.store.getCurrentSessionSegment(id)?.segmentId);
         const reference = f.store.getLastPlanReview(id);
         assertEquals(reference?.planName, "remote-records");
         assertEquals(reference?.planId, planId);

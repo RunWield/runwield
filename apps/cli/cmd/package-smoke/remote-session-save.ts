@@ -13,9 +13,11 @@ export function checkPackagedRemoteSessionSave(): void {
     const input: SaveCheckInput = JSON.parse(readFileSync(0, "utf8"));
     const bridge = new RemoteSessionSaveBridge(input.connection);
     try {
-        bridge.request("hydrate");
+        const before = bridge.request("hydrate").contents;
         bridge.request("append", input.contents);
-        bridge.request("checkpoint");
+        if (bridge.request("inspect").contents !== before + input.contents) {
+            throw new Error("Packaged Session save did not retain the exact append");
+        }
     } finally {
         bridge.close();
     }

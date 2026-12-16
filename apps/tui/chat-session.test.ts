@@ -283,10 +283,6 @@ test("chat session startup does not show busy or thinking output before a turn",
                     transientEvents.push("messages:clear");
                     originalClearMessages?.();
                 };
-                const originalSetManagedSyncStatus = uiAPI.setManagedSyncStatus?.bind(uiAPI);
-                uiAPI.setManagedSyncStatus = (status) => {
-                    originalSetManagedSyncStatus?.(status);
-                };
                 const originalSetRunningTasks = uiAPI.setRunningTasks?.bind(uiAPI);
                 uiAPI.setRunningTasks = (tasks) => {
                     if (tasks.length > 0) transientEvents.push("tasks:set");
@@ -801,19 +797,14 @@ for (const explicit of [true, false]) {
                     path,
                     JSON.stringify({ type: "session", version: 3, id: "pi-successor", cwd: homeDir, timestamp }) + "\n",
                 );
-                const { readTranscriptEvidence } =
-                    await import("../../test-support/integration/session-runtime/testing/managed-session-fixture.ts");
-                store.sealSessionTranscriptSegment({
-                    runwieldSessionId: id,
-                    segmentId: previous.segmentId,
-                    evidence: await readTranscriptEvidence(previous.transcriptPath),
-                });
                 await store.appendSessionTranscriptSegment({
                     runwieldSessionId: id,
                     projectId: saved.projectId,
                     piSessionId: "pi-successor",
                     transcriptPath: path,
                     transcriptCwd: homeDir,
+                    lineageParentSegmentId: previous.segmentId,
+                    lineageParentPiSessionId: previous.piSessionId,
                     kind: "execution",
                 });
                 assertEquals(store.getSessionById(id)?.transcriptCwd, projectRoot);

@@ -1,6 +1,7 @@
 import { isStandaloneExecutable } from "bun";
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
 import { Buffer } from "node:buffer";
+import type { LastPlanReviewReference } from "../persistence/file-session-store-types.ts";
 import type { ImageAttachment } from "../image-attachment.ts";
 import { MAX_SESSION_BYTES, serializeSessionTranscript, sessionDigest } from "../persistence/session-jsonl.ts";
 import {
@@ -14,6 +15,7 @@ import {
     type RemoteSessionConnection,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
+    type RemoteTranscriptSelection,
     validateSessionRequest,
 } from "./save-protocol.ts";
 import { hasRemoteSessionAttachmentFields } from "./attachment-payloads.ts";
@@ -34,7 +36,8 @@ export class RemoteSessionSaveBridge {
     #fault = new SharedArrayBuffer(4);
     #abort = new AbortController();
     #worker: Worker;
-    #savedContents: string | null = null;
+    #selection?: RemoteTranscriptSelection;
+    #reviewOperationId?: string;
     #reviewAttachments = new Map<
         string,
         { reference: RemotePlanReviewAttachmentQuery; digest: string; mimeType: string }
@@ -75,6 +78,12 @@ export class RemoteSessionSaveBridge {
             Atomics.store(new Int32Array(this.#fault), 0, 1);
         };
         Object.freeze(this);
+    }
+
+    get selection(): RemoteTranscriptSelection {
+        this.assertHealthy();
+        if (!this.#selection) throw new Error("Laptop Session transcript selection is unavailable");
+        return { ...this.#selection };
     }
 
     get signal(): AbortSignal {
@@ -240,29 +249,44 @@ export class RemoteSessionSaveBridge {
             if (
                 response.operation !== input.operation ||
                 response.sequence !== input.sequence ||
-                typeof response.contents !== "string" ||
-                !response.evidence ||
-                !Number.isSafeInteger(response.evidence.byteLength) ||
-                response.evidence.byteLength < 0 ||
-                !/^[a-f0-9]{64}$/.test(response.evidence.digestHex)
+                typeof response.contents !== "string"
             )
                 throw new Error("Invalid laptop Session acknowledgement");
             const intended =
                 kind === "hydrate" || kind === "inspect"
                     ? response.contents
                     : kind === "append" || kind === "plan-review-append"
-                      ? (this.#savedContents ?? "") + (expandedAppend ?? contents)
-                      : kind === "rewrite"
-                        ? contents
-                        : this.#savedContents;
-            if (
-                intended !== null &&
-                (response.evidence.byteLength !== new TextEncoder().encode(intended).length ||
-                    response.evidence.digestHex !== sessionDigest(intended))
-            ) {
-                throw new Error("Laptop Session acknowledgement did not match intended bytes");
+                      ? (expandedAppend ?? contents)
+                      : null;
+            if (intended !== null) {
+                if (
+                    !response.evidence ||
+                    response.evidence.byteLength !== new TextEncoder().encode(intended).length ||
+                    response.evidence.digestHex !== sessionDigest(intended)
+                ) {
+                    throw new Error("Laptop Session acknowledgement did not match intended bytes");
+                }
+            } else if (response.evidence !== null) {
+                throw new Error("Invalid laptop Session acknowledgement");
             }
-            this.#savedContents = intended;
+            if (kind === "hydrate") {
+                const selection = response.selection;
+                if (
+                    !selection ||
+                    ![selection.projectId, selection.segmentId, selection.piSessionId].every(
+                        (id) => typeof id === "string" && id.length > 0,
+                    )
+                ) {
+                    throw new Error("Invalid laptop Session transcript selection");
+                }
+                this.#selection = selection;
+            }
+            if (kind === "plan-review") {
+                const review: LastPlanReviewReference = JSON.parse(response.contents);
+                const operationId = review.submission?.operationId;
+                if (this.#reviewOperationId !== operationId) this.#reviewAttachments.clear();
+                this.#reviewOperationId = operationId;
+            }
             this.#sequence++;
             return response;
         } catch (error) {

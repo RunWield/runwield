@@ -86,7 +86,7 @@ export async function resolveBoundedRemoteModelSelection(
 
 /**
  * Integration-only bootstrap. Call after supervisor authentication and mount verification.
- * This does not start a turn, expose tools, or create a managed Session writer.
+ * This does not start a turn, expose tools, or open a laptop save channel.
  * The caller must dispose the returned session when the connection closes.
  */
 export async function createBoundedRemoteModelSession(options: {

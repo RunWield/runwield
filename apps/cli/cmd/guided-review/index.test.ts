@@ -1,3 +1,4 @@
+import { liveSession } from "@runwield/session-runtime/live/host";
 import process from "node:process";
 import { test } from "node:test";
 import { realpath } from "node:fs/promises";
@@ -153,10 +154,24 @@ test("guided-review emits the exact runtime usage frame before completing and cl
                 if (!project) throw new Error("Expected the guided-review command to create a Session project.");
                 const sessions = await store.listProjectSessions(project.projectId);
                 assertEquals(sessions.sessions.length, 1);
-                const cleanedUp = store.inspectSessionActivation(sessions.sessions[0].runwieldSessionId);
-                assertEquals(cleanedUp.activation?.state, "idle");
-                assertEquals(cleanedUp.activation?.ownerProcessKind, null);
-                assertEquals(cleanedUp.activation?.operationId, null);
+                const { runwieldSessionId } = sessions.sessions[0];
+                const segment = store.getCurrentSessionSegment(runwieldSessionId);
+                if (!segment) throw new Error("Expected a saved Guided Review transcript.");
+                const replies = store
+                    .readSessionTranscript(segment)
+                    .split("\n")
+                    .filter(Boolean)
+                    .flatMap((line) => {
+                        const entry = JSON.parse(line);
+                        return entry.type === "message" && entry.message.role === "assistant"
+                            ? entry.message.content
+                            : [];
+                    });
+                assertEquals(
+                    replies.some((block) => block.type === "text" && block.text === reviewJson),
+                    true,
+                );
+                assertEquals(await liveSession.discover({ projectId: project.projectId, runwieldSessionId }), []);
             } finally {
                 store.close();
             }

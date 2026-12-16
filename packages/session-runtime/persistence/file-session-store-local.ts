@@ -1,12 +1,11 @@
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
 import { createInitialSessionManifest } from "./file-session-catalog-manifest.ts";
-import { requireLocalSessionWriter } from "./local-writer.ts";
-import { openNativeFileLock } from "@runwield/resources/fs";
-import { readFileSync } from "node:fs";
-import { stat, unlink } from "node:fs/promises";
+import { requireLocalSessionStorage } from "./local-storage-guard.ts";
+import { closeSync, constants, fsyncSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { decodeSessionTranscript } from "./session-jsonl.ts";
 import { dirname, resolve } from "node:path";
-import { createHash } from "node:crypto";
-import { createFileSessionControl } from "./file-session-control.ts";
+import { readPlanReviewSegmentImages } from "./session-attachments.ts";
+import { requestWorkspaceSearchRefreshSync } from "@runwield/resources/workspace-search-refresh";
 import {
     getRunWieldSessionsBaseDir,
     listCatalogSafeRootSessionLocators,
@@ -15,17 +14,14 @@ import {
 import { readLineage, reconstructManifestFromLineage } from "./file-session-lineage.ts";
 import {
     catalogedSession,
-    catalogLockPath,
     ensurePrivateDir,
     ensureProject,
     FileSessionManifestCache,
     isoNow,
     listManifests,
     listProjectsFromDisk,
-    lockPath,
     manifestPath,
     readStoredProject,
-    recoveryDescriptorPath,
     rootEvidence,
     relatedSessionProjects,
     requireStoredSessionProjectRoot,
@@ -33,12 +29,14 @@ import {
     sessionProjectView,
     sessionDirForManifestPath,
     sessionDirForSuccessor,
+    writeTextAtomically,
     type StoredSessionProject,
 } from "./file-session-storage.ts";
 import type {
     CatalogedTranscriptLocator,
-    NativeSessionFileStore,
-    HeldFileLock,
+    LocalFileSessionStore,
+    EnsureSessionCatalogOptions,
+    SessionTranscriptReference,
     LocatedSegmentLineage,
     OpenFileSessionStoreOptions,
     SessionArtifactReference,
@@ -51,71 +49,89 @@ export { FILE_SESSION_STORE_VERSION } from "./file-session-storage.ts";
  * Open the file-authoritative Session store. The store has no database and no
  * Workspace registration side effects.
  */
-export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions = {}): NativeSessionFileStore {
-    requireLocalSessionWriter();
+export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions = {}): LocalFileSessionStore {
+    requireLocalSessionStorage();
     const baseDir = resolve(options.baseDir || getRunWieldSessionsBaseDir());
     const storagePath = (path: string) => sessionStoragePath(path, baseDir);
     ensurePrivateDir(baseDir);
-    const locks = new Map<string, HeldFileLock>();
     const manifests = new FileSessionManifestCache(baseDir);
 
-    async function ensureCatalogRecord(
-        locator: import("./file-session-store-types.ts").EnsureSessionCatalogOptions,
-        activationOptions?: import("./file-session-store-types.ts").InitialSessionActivationOptions,
-    ) {
+    async function ensureCatalogRecord(locator: EnsureSessionCatalogOptions) {
         const transcriptDir = dirname(storagePath(locator.transcriptPath));
         const project = relatedSessionProjects(baseDir, locator.projectId).find(
             (item) => item.sessionDirectory === transcriptDir,
         );
         if (!project) throw new Error("Session project is unavailable");
-        const sessionDir = project.sessionDirectory;
         const safe = await readCatalogSafeRootSessionLocator({
             cwd: locator.transcriptCwd,
-            sessionDir,
+            sessionDir: project.sessionDirectory,
             sessionPath: locator.transcriptPath,
         });
         const transcript = sessionTranscriptStoragePath(safe.sessionPath, baseDir);
-        const catalogLock = openNativeFileLock(catalogLockPath(sessionDir, transcript));
-        if (!catalogLock.tryLockSync(true)) {
-            catalogLock.close();
-            throw new Error("Session migration is already running in another RunWield surface");
-        }
-        try {
-            let session = store.findSessionByLocator({ transcriptPath: safe.sessionPath });
-            if (!session && locator.source !== "created") {
-                session = store.findSessionByLocator({ projectId: locator.projectId, piSessionId: safe.piSessionId });
+        const existing = store.findSessionByLocator({ transcriptPath: safe.sessionPath, projectId: project.projectId });
+        if (existing) return existing;
+        const lineage = readLineage(transcript);
+        if (lineage.kind === "malformed") throw new Error(lineage.reason);
+        if (lineage.kind === "valid") {
+            const found = manifests.resolve(lineage.lineage.runwieldSessionId, project.projectId);
+            if (!found) {
+                const recovered = reconstructManifestFromLineage(project, [
+                    { locator: safe, lineage: lineage.lineage },
+                ]);
+                if (!recovered) throw new Error("Session lineage is missing its parent transcript");
+                manifests.write(recovered, manifestPath(project.sessionDirectory, recovered.runwieldSessionId));
+                return catalogedSession(recovered);
             }
-            if (!session) {
-                const lineageResult = readLineage(transcript);
-                if (lineageResult.kind === "malformed") throw new Error(lineageResult.reason);
-                if (lineageResult.kind === "valid") {
-                    const lineageManifest = manifests.resolve(
-                        lineageResult.lineage.runwieldSessionId,
-                        locator.projectId,
-                    );
-                    if (!lineageManifest) throw new Error("Session lineage exists without a recoverable manifest");
-                    session = catalogedSession(lineageManifest.manifest);
-                } else {
-                    const manifest = createInitialSessionManifest(project.projectId, safe, locator, options.now);
-                    manifests.write(manifest, manifestPath(sessionDir, manifest.runwieldSessionId));
-                    session = catalogedSession(manifest);
-                }
+            if (!found.manifest.segments.some((segment) => storagePath(segment.transcriptPath) === transcript)) {
+                throw new Error("Session manifest is missing this transcript segment");
             }
-            if (!activationOptions) return { session, segment: null, proof: null };
-            const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
-            if (!segment) throw new Error("The Session transcript could not be prepared");
-            const proof = store.acquireSessionActivation({
-                ...activationOptions,
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: session.projectId,
-                expectedGeneration: null,
-                expectedCurrentSegmentId: segment.segmentId,
-            });
-            return { session, segment, proof };
-        } finally {
-            catalogLock.unlockSync();
-            catalogLock.close();
+            return catalogedSession(found.manifest);
         }
+        if (locator.source !== "created") {
+            const aliased = store.findSessionByLocator({ projectId: project.projectId, piSessionId: safe.piSessionId });
+            if (aliased) {
+                // Another process may have cataloged this transcript after the first lookup.
+                const imported = store.findSessionByLocator({
+                    transcriptPath: safe.sessionPath,
+                    projectId: project.projectId,
+                    piSessionId: safe.piSessionId,
+                });
+                if (imported?.runwieldSessionId === aliased.runwieldSessionId) return imported;
+                throw new Error("Conflicting transcript paths for Pi Session identity");
+            }
+        }
+        const manifest = createInitialSessionManifest(project.projectId, safe, locator, options.now);
+        manifests.write(manifest, manifestPath(project.sessionDirectory, manifest.runwieldSessionId));
+        return catalogedSession(manifest);
+    }
+
+    function requireManifest(runwieldSessionId: string, projectId?: string) {
+        const found = manifests.resolve(runwieldSessionId, projectId);
+        if (!found) throw new Error("Session identity is unavailable");
+        return found;
+    }
+
+    function selectedManifest(transcript: SessionTranscriptReference) {
+        const found = requireManifest(transcript.runwieldSessionId, transcript.projectId);
+        const segment = found.manifest.segments.find(({ segmentId }) => segmentId === transcript.segmentId);
+        if (
+            !segment ||
+            segment.piSessionId !== transcript.piSessionId ||
+            segment.transcriptCwd !== transcript.transcriptCwd ||
+            storagePath(segment.transcriptPath) !== storagePath(transcript.transcriptPath)
+        ) {
+            throw new Error("Selected Session transcript is unavailable");
+        }
+        return found;
+    }
+
+    function setArchiveState(runwieldSessionId: string, projectId: string | undefined, archived: boolean) {
+        const { manifest, path } = requireManifest(runwieldSessionId, projectId);
+        if (Boolean(manifest.archivedAt) !== archived) {
+            manifest.archivedAt = archived ? isoNow(options.now) : null;
+            manifests.write(manifest, path);
+        }
+        return catalogedSession(manifest);
     }
 
     async function listStoredProjectSessions(
@@ -274,19 +290,9 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
         };
     }
 
-    const store: NativeSessionFileStore = {
+    const store: LocalFileSessionStore = {
         path: baseDir,
-        close() {
-            for (const [operationId, held] of locks) {
-                locks.delete(operationId);
-                try {
-                    held.file.unlockSync();
-                } catch {
-                    // Closing still releases the operating-system lock.
-                }
-                held.file.close();
-            }
-        },
+        close() {},
         ensureRuntimeProject(projectOptions) {
             return ensureProject(baseDir, projectOptions.root, projectOptions.now || options.now);
         },
@@ -347,13 +353,12 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
         readSessionManifest(runwieldSessionId, projectId) {
             return manifests.resolve(runwieldSessionId, projectId, true)?.manifest ?? null;
         },
-        async ensureSessionCatalogRecord(locator) {
-            return (await ensureCatalogRecord(locator)).session;
+        ensureSessionCatalogRecord: ensureCatalogRecord,
+        archiveSession(runwieldSessionId, projectId) {
+            return setArchiveState(runwieldSessionId, projectId, true);
         },
-        async ensureSessionCatalogRecordAndAcquire(options) {
-            const result = await ensureCatalogRecord(options.locator, options.activation);
-            if (!result.segment || !result.proof) throw new Error("The Session writer lock could not be acquired");
-            return { session: result.session, segment: result.segment, proof: result.proof };
+        unarchiveSession(runwieldSessionId, projectId) {
+            return setArchiveState(runwieldSessionId, projectId, false);
         },
         async listProjectSessions(projectId, sessionOptions = {}) {
             const projects = relatedSessionProjects(baseDir, projectId);
@@ -407,9 +412,7 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
         listSessionPlanAssociations(runwieldSessionId, projectId) {
             const found = manifests.resolve(runwieldSessionId, projectId);
             if (!found) return [];
-            return (found.manifest.planAssociations || [])
-                .filter((association) => association.committedGeneration !== null)
-                .map((association) => ({ ...association }));
+            return (found.manifest.planAssociations || []).map((association) => ({ ...association }));
         },
         getLastPlanReview(runwieldSessionId, projectId) {
             const found = manifests.resolve(runwieldSessionId, projectId);
@@ -422,214 +425,191 @@ export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions =
                 found.manifest.segments.find((segment) => segment.segmentId === found.manifest.currentSegmentId) || null
             );
         },
+        readSessionTranscript(transcript) {
+            selectedManifest(transcript);
+            const path = sessionTranscriptStoragePath(transcript.transcriptPath, baseDir);
+            return decodeSessionTranscript(readFileSync(path));
+        },
+        appendSessionTranscript(transcript, entries) {
+            selectedManifest(transcript);
+            const path = sessionTranscriptStoragePath(transcript.transcriptPath, baseDir);
+            // Append without O_CREAT: a missing transcript has no Pi header.
+            const file = openSync(path, constants.O_WRONLY | constants.O_APPEND);
+            try {
+                writeFileSync(file, entries);
+                fsyncSync(file);
+            } finally {
+                closeSync(file);
+            }
+        },
+        rewriteSessionTranscript(transcript, contents) {
+            selectedManifest(transcript);
+            const path = sessionTranscriptStoragePath(transcript.transcriptPath, baseDir);
+            // Surface a missing transcript instead of creating a replacement file.
+            closeSync(openSync(path, "r"));
+            writeTextAtomically(path, contents);
+        },
         async appendSessionTranscriptSegment(segmentOptions) {
-            const found = manifests.resolve(segmentOptions.runwieldSessionId, segmentOptions.projectId);
-            if (!found) throw new Error("Session identity is unavailable");
-            const safe = await store.validateSuccessorSegmentLocator({
-                ...segmentOptions,
-                projectId: found.manifest.projectId,
+            const { runwieldSessionId, projectId } = segmentOptions;
+            const found = requireManifest(runwieldSessionId, projectId);
+            const safe = await readCatalogSafeRootSessionLocator({
+                cwd: segmentOptions.transcriptCwd,
+                sessionDir: sessionDirForSuccessor(
+                    baseDir,
+                    found.path,
+                    found.manifest.projectId,
+                    segmentOptions.transcriptCwd,
+                ),
+                sessionPath: segmentOptions.transcriptPath,
             });
-            const sessionDir = sessionDirForManifestPath(found.path);
-            const file = openNativeFileLock(lockPath(sessionDir, found.manifest.runwieldSessionId));
-            if (!file.tryLockSync(true)) {
-                file.close();
-                throw new Error("Session is open in another RunWield surface");
-            }
-            try {
-                const manifest = manifests.requirePath(found.path);
-                const current = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
-                if (!current?.sealedAt) throw new Error("Current segment is still writable");
-                const now = isoNow(segmentOptions.now || options.now);
-                const successor: SessionTranscriptSegment = {
-                    segmentId: segmentOptions.idFactory ? segmentOptions.idFactory() : crypto.randomUUID(),
-                    runwieldSessionId: manifest.runwieldSessionId,
-                    projectId: manifest.projectId,
-                    piSessionId: safe.piSessionId,
-                    transcriptPath: safe.sessionPath,
-                    transcriptCwd: safe.headerCwd,
-                    ordinal: manifest.segments.length,
-                    kind: segmentOptions.kind,
-                    sealedAt: null,
-                    headerVersion: safe.headerVersion,
-                    headerTimestamp: safe.headerTimestamp,
-                    firstCatalogedAt: now,
-                    lastCatalogedAt: now,
-                    lineageParentSegmentId: segmentOptions.lineageParentSegmentId ?? null,
-                    lineageParentPiSessionId: segmentOptions.lineageParentPiSessionId ?? null,
-                    lineageGroupKey: segmentOptions.lineageGroupKey ?? null,
-                    lineageRecordedAt: now,
-                    sealedByteLength: null,
-                    sealedDigestHex: null,
-                    sealedTerminalEntryId: null,
-                };
-                manifest.segments.push(successor);
-                manifest.currentSegmentId = successor.segmentId;
-                manifests.write(manifest, found.path);
-                return successor;
-            } finally {
-                file.unlockSync();
-                file.close();
-            }
-        },
-        sealSessionTranscriptSegment(sealOptions) {
-            const found = manifests.resolve(sealOptions.runwieldSessionId);
-            if (!found) throw new Error("Session identity is unavailable");
-            const sessionDir = sessionDirForManifestPath(found.path);
-            const file = openNativeFileLock(lockPath(sessionDir, found.manifest.runwieldSessionId));
-            if (!file.tryLockSync(true)) {
-                file.close();
-                throw new Error("Session is open in another RunWield surface");
-            }
-            try {
-                const manifest = manifests.requirePath(found.path);
-                const current = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
-                if (!current || current.segmentId !== sealOptions.segmentId || current.sealedAt) {
-                    throw new Error("Segment is not current");
-                }
-                const evidence = sealOptions.evidence;
-                if (!evidence) throw new Error("Sealed segment evidence is required");
-                const bytes = readFileSync(sessionTranscriptStoragePath(current.transcriptPath, baseDir));
-                if (
-                    bytes.byteLength !== evidence.byteLength ||
-                    createHash("sha256").update(bytes).digest("hex") !== evidence.digestHex
-                ) {
-                    throw new Error("Sealed segment evidence does not match transcript");
-                }
-                const now = isoNow(sealOptions.now || options.now);
-                current.sealedAt = now;
-                current.sealedByteLength = evidence.byteLength;
-                current.sealedDigestHex = evidence.digestHex;
-                current.sealedTerminalEntryId = evidence.terminalEntryId ?? null;
-                current.lastCatalogedAt = now;
-                manifests.write(manifest, found.path);
-                return { ...current };
-            } finally {
-                file.unlockSync();
-                file.close();
-            }
-        },
-        async findOrphanRolloverCandidates(orphanOptions) {
-            const found = manifests.resolve(orphanOptions.runwieldSessionId, orphanOptions.projectId);
-            if (!found) return [];
-            const known = new Set(found.manifest.segments.map((segment) => storagePath(segment.transcriptPath)));
-            const sessionDir = sessionDirForSuccessor(
-                baseDir,
-                found.path,
-                found.manifest.projectId,
-                orphanOptions.transcriptCwd,
+            const { manifest, path } = requireManifest(runwieldSessionId, projectId);
+            const predecessor = manifest.segments.find(
+                (segment) => segment.segmentId === segmentOptions.lineageParentSegmentId,
             );
-            const { locators } = await listCatalogSafeRootSessionLocators(orphanOptions.transcriptCwd, { sessionDir });
-            const candidates = [];
-            for (const locator of locators) {
-                if (known.has(storagePath(locator.sessionPath))) continue;
-                const lineageResult = readLineage(locator.sessionPath);
-                const parentSegmentId = lineageResult.kind === "valid" ? lineageResult.lineage.parentSegmentId : null;
-                if (
-                    lineageResult.kind !== "valid" ||
-                    lineageResult.lineage.runwieldSessionId !== orphanOptions.runwieldSessionId ||
-                    !parentSegmentId
-                )
-                    continue;
-                const lineage = lineageResult.lineage;
-                const predecessor = found.manifest.segments.find((segment) => segment.segmentId === parentSegmentId);
-                candidates.push({
-                    runwieldSessionId: orphanOptions.runwieldSessionId,
-                    projectId: found.manifest.projectId,
-                    transcriptPath: sessionStoragePath(locator.sessionPath, predecessor?.transcriptPath ?? sessionDir),
-                    transcriptCwd: locator.headerCwd,
-                    piSessionId: locator.piSessionId,
-                    parentSegmentId,
-                    parentPiSessionId: lineage.parentPiSessionId ?? null,
-                    lineageGroupKey: lineage.lineageGroupKey ?? null,
-                });
+            if (!predecessor || predecessor.piSessionId !== segmentOptions.lineageParentPiSessionId) {
+                throw new Error("Rollover predecessor does not belong to the Session");
             }
-            return candidates;
-        },
-        async inspectSegmentRolloverRecovery(rolloverOptions) {
-            const path = rolloverOptions.successorTranscriptPath
-                ? resolve(rolloverOptions.successorTranscriptPath)
-                : null;
-            const transcript = path ? sessionTranscriptStoragePath(path, baseDir) : null;
-            let successorExists = false;
-            if (transcript) {
-                try {
-                    await stat(transcript);
-                    successorExists = true;
-                } catch (error) {
-                    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-                }
+            if (safe.piSessionId !== segmentOptions.piSessionId || safe.headerCwd !== segmentOptions.transcriptCwd) {
+                throw new Error("Rollover transcript header does not match the successor");
             }
-            if (!transcript || !successorExists) {
-                return { state: "no_op_retry", transcriptPath: path, segmentId: null, reason: "successor_not_created" };
-            }
-            const committed = store
-                .listSessionTranscriptSegments(rolloverOptions.runwieldSessionId)
-                .find((segment) => storagePath(segment.transcriptPath) === transcript);
-            if (committed) {
-                return {
-                    state: "database_ahead",
-                    transcriptPath: path,
-                    segmentId: committed.segmentId,
-                    reason: "successor_is_in_manifest_without_matching_generation",
-                };
-            }
-            const lineageResult = readLineage(transcript);
-            return lineageResult.kind === "valid"
-                ? {
-                      state: "recoverable_orphan",
-                      transcriptPath: path,
-                      segmentId: lineageResult.lineage.segmentId,
-                      reason: "orphan_lineage_valid",
-                  }
-                : lineageResult.kind === "malformed"
-                  ? {
-                        state: "database_ahead",
-                        transcriptPath: path,
-                        segmentId: null,
-                        reason: "orphan_lineage_malformed",
-                    }
-                  : {
-                        state: "removable_orphan",
-                        transcriptPath: path,
-                        segmentId: null,
-                        reason: "orphan_has_no_lineage",
-                    };
-        },
-        async discardOrphanRolloverCandidate(orphanOptions) {
-            const path = sessionTranscriptStoragePath(orphanOptions.transcriptPath, baseDir);
-            if (store.findSessionByLocator({ transcriptPath: path })) {
-                throw new Error("Committed Session transcript cannot be discarded");
-            }
-            const lineageResult = readLineage(path);
+            const now = isoNow(segmentOptions.now || options.now);
+            const successor: SessionTranscriptSegment = {
+                segmentId: segmentOptions.idFactory ? segmentOptions.idFactory() : crypto.randomUUID(),
+                runwieldSessionId,
+                projectId: manifest.projectId,
+                piSessionId: safe.piSessionId,
+                transcriptPath: safe.sessionPath,
+                transcriptCwd: safe.headerCwd,
+                ordinal: Math.max(...manifest.segments.map(({ ordinal }) => ordinal)) + 1,
+                kind: segmentOptions.kind,
+                headerVersion: safe.headerVersion,
+                headerTimestamp: safe.headerTimestamp,
+                firstCatalogedAt: now,
+                lastCatalogedAt: now,
+                lineageParentSegmentId: predecessor.segmentId,
+                lineageParentPiSessionId: predecessor.piSessionId,
+                lineageGroupKey: segmentOptions.lineageGroupKey ?? null,
+                lineageRecordedAt: now,
+            };
             if (
-                lineageResult.kind !== "valid" ||
-                lineageResult.lineage.runwieldSessionId !== orphanOptions.runwieldSessionId
+                manifest.segments.some(
+                    (segment) =>
+                        segment.segmentId === successor.segmentId ||
+                        storagePath(segment.transcriptPath) === storagePath(successor.transcriptPath),
+                )
             ) {
-                throw new Error("Rollover candidate lineage changed");
+                throw new Error("Successor segment already exists");
             }
-            await unlink(path);
-            try {
-                await unlink(recoveryDescriptorPath(path));
-            } catch (error) {
-                if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-            }
+            manifest.segments.push(successor);
+            manifest.currentSegmentId = successor.segmentId;
+            manifests.write(manifest, path);
+            return successor;
         },
-        async validateSuccessorSegmentLocator(locator) {
-            const found = manifests.resolve(locator.runwieldSessionId, locator.projectId);
-            if (!found) throw new Error("Session identity is unavailable");
-            const sessionDir = sessionDirForSuccessor(
-                baseDir,
-                found.path,
-                found.manifest.projectId,
-                locator.transcriptCwd,
+        registerSessionArtifact(transcript, artifactOptions) {
+            const { manifest, path } = selectedManifest(transcript);
+            const artifacts = manifest.artifacts || [];
+            const existing = artifacts.find(
+                (artifact) => artifact.kind === artifactOptions.kind && artifact.path === artifactOptions.path,
             );
-            return await readCatalogSafeRootSessionLocator({
-                cwd: locator.transcriptCwd,
-                sessionDir,
-                sessionPath: locator.transcriptPath,
-            });
+            if (existing) return { ...existing };
+            const artifact: SessionArtifactReference = {
+                artifactId: artifactOptions.idFactory ? artifactOptions.idFactory() : crypto.randomUUID(),
+                kind: artifactOptions.kind,
+                path: artifactOptions.path,
+                title: artifactOptions.title,
+                registeredAt: isoNow(artifactOptions.now || options.now),
+                registeredBy: artifactOptions.registeredBy,
+                sourceSegmentId: artifactOptions.sourceSegmentId ?? transcript.segmentId,
+            };
+            manifest.artifacts = [...artifacts, artifact];
+            manifests.write(manifest, path);
+            const project = readStoredProject(baseDir, sessionDirForManifestPath(path));
+            if (project && !project.remote) requestWorkspaceSearchRefreshSync(transcript.transcriptCwd);
+            return { ...artifact };
         },
-        ...createFileSessionControl({ baseDir, locks, manifests, now: options.now }),
+
+        recordPlanAssociation(transcript, entry) {
+            const { manifest, path } = selectedManifest(transcript);
+            if (entry.segmentId !== transcript.segmentId)
+                throw new Error("Plan Association refers to a different transcript");
+            const association = { ...entry };
+            manifest.planAssociations = [...(manifest.planAssociations || []), association];
+            manifests.write(manifest, path);
+            return { ...association };
+        },
+
+        recordLastPlanReview(transcript, review, prior) {
+            const { manifest, path } = selectedManifest(transcript);
+            if (!review.planId?.trim() || !review.planName?.trim() || !review.planningAgentName?.trim()) {
+                throw new Error("Plan review requires a Plan ID, name, and planning Agent");
+            }
+            const { submission, handledOperationId, workspaceSubmission, approvalImages } = review;
+            if (
+                submission &&
+                (prior?.planId !== review.planId ||
+                    prior.planName !== review.planName ||
+                    prior.planningAgentName !== review.planningAgentName ||
+                    submission.planId !== review.planId ||
+                    Object.keys(submission).sort().join(",") !== "decisionDigest,documentRevision,operationId,planId" ||
+                    typeof submission.operationId !== "string" ||
+                    !/^[a-f0-9-]{36}$/.test(submission.operationId) ||
+                    typeof submission.documentRevision !== "string" ||
+                    !/^[a-f0-9]{64}$/.test(submission.documentRevision) ||
+                    typeof submission.decisionDigest !== "string" ||
+                    !/^[a-f0-9]{64}$/.test(submission.decisionDigest))
+            )
+                throw new Error("Plan review submission does not match the execution review");
+            const sameSubmission =
+                submission &&
+                prior?.submission?.operationId === submission.operationId &&
+                prior.submission.documentRevision === submission.documentRevision &&
+                prior.submission.decisionDigest === submission.decisionDigest;
+            if (handledOperationId !== undefined && (!sameSubmission || handledOperationId !== submission.operationId))
+                throw new Error("Plan review completion does not match the Session submission");
+            if (workspaceSubmission !== undefined && (workspaceSubmission !== true || !submission))
+                throw new Error("Workspace review ownership requires a Session submission");
+            if (
+                approvalImages &&
+                (!submission ||
+                    Object.keys(approvalImages).sort().join(",") !== "attachments,segmentId" ||
+                    (!sameSubmission && approvalImages.segmentId !== transcript.segmentId) ||
+                    !Array.isArray(approvalImages.attachments) ||
+                    !approvalImages.attachments.every(
+                        (image) =>
+                            image &&
+                            Object.keys(image).sort().join(",") === "digest,mimeType,name,ref" &&
+                            typeof image.ref === "string" &&
+                            /^attachment:[0-9a-f-]{36}$/.test(image.ref) &&
+                            typeof image.name === "string" &&
+                            typeof image.mimeType === "string" &&
+                            typeof image.digest === "string" &&
+                            /^[a-f0-9]{64}$/.test(image.digest),
+                    ))
+            )
+                throw new Error("Plan review images require attachments from the original Session segment");
+            if (approvalImages && !sameSubmission) {
+                const segment = manifest.segments.find(({ segmentId }) => segmentId === approvalImages.segmentId);
+                if (!segment) throw new Error("The original Plan review attachment segment is missing.");
+                readPlanReviewSegmentImages(approvalImages, segment);
+            }
+            const retainedImages = sameSubmission ? prior.approvalImages : approvalImages;
+            const handled = handledOperationId ?? (sameSubmission ? prior.handledOperationId : undefined);
+            const reference = {
+                planId: review.planId,
+                planName: review.planName,
+                planningAgentName: review.planningAgentName,
+                requestedAt: submission && prior ? prior.requestedAt : isoNow(options.now),
+                ...(submission && { submission: { ...submission } }),
+                ...(retainedImages && { approvalImages: structuredClone(retainedImages) }),
+                ...(handled && { handledOperationId: handled }),
+                ...((workspaceSubmission || (sameSubmission && prior.workspaceSubmission)) && {
+                    workspaceSubmission: true,
+                }),
+            };
+            manifest.lastPlanReview = reference;
+            manifests.write(manifest, path);
+            return structuredClone(reference);
+        },
     };
     return store;
 }

@@ -10,26 +10,17 @@ import { getSettingsManager } from "@runwield/pi-ai/settings";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 
 import type { LocalFileSessionStore } from "../persistence.ts";
-import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
 import { releasedSessionProjectRoot } from "./cataloged-checkout.ts";
 import type { HostedSession } from "../host.ts";
 
 /** Read publication release before opening a Session manager that can migrate the transcript. */
-export async function readPublishedSessionProjectRoot(
-    session: HostedSession,
-    store: LocalFileSessionStore,
-    captured?: CommittedTranscriptEvidence,
-) {
+export async function readPublishedSessionProjectRoot(session: HostedSession, store: LocalFileSessionStore) {
     const managed = session.getManagedMetadata();
     if (!managed) return;
-    const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
-    if (!segment) return;
     const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
-    if (!manifest || segment.segmentId !== manifest.generation?.currentSegmentId) return;
-    // Dormant synchronization only needs a release check if its checkout went away.
-    // A foreign writer can migrate the committed prefix while its activation is held.
-    if (!captured && (manifest.activation.state !== "idle" || existsSync(session.getActiveExecutionCwd()))) return;
-    return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment, captured);
+    const segment = manifest?.segments.find(({ segmentId }) => segmentId === managed.currentSegmentId);
+    if (!manifest || !segment || existsSync(session.getActiveExecutionCwd())) return;
+    return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment);
 }
 
 /** A delivered execution keeps its transcript origin, but runs in the registered project. */
@@ -254,24 +245,6 @@ export function resolvePersistedResumeModel(sessionManager: import("@earendil-wo
     } catch {
         return undefined;
     }
-}
-
-/**
- * @param {NonNullable<import('../host.ts').ManagedSessionMetadata['syncState']> | null | undefined} previous
- * @param {NonNullable<import('../host.ts').ManagedSessionMetadata['syncState']>} next
- * @returns {boolean}
- */
-export function isSameManagedSyncState(
-    previous: NonNullable<import("../host.ts").ManagedSessionMetadata["syncState"]> | null | undefined,
-    next: NonNullable<import("../host.ts").ManagedSessionMetadata["syncState"]>,
-) {
-    return (
-        previous?.status === next.status &&
-        previous.localGeneration === next.localGeneration &&
-        previous.latestGeneration === next.latestGeneration &&
-        previous.owningSurfaceKind === next.owningSurfaceKind &&
-        previous.message === next.message
-    );
 }
 
 interface SemanticRepairSource {

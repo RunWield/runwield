@@ -19,6 +19,7 @@ import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
 import { ownerProjectPlanProgressApi } from "./routes/owner-api.ts";
+import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 
 type FixtureWorkflowStarted = Pick<WorkspacePlanReviewStarted, "operationId">;
 type FixtureSelectRequest = Pick<RuntimeInteractionRequest, "prompt">;
@@ -124,7 +125,6 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                     turns++;
                     return fauxAssistantMessage(fauxText("Preparing the Epic decomposition."));
                 });
-                const generation = store.inspectSessionActivation(managed.runwieldSessionId).generation;
                 const response = await ownerSessionPlanWorkflowApi({
                     req: new Request("http://workspace.local", {
                         method: "POST",
@@ -132,7 +132,6 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                             action: "resume",
                             requestId: crypto.randomUUID(),
                             planId,
-                            expectedGeneration: generation.generation,
                         }),
                     }),
                     params: { projectId: project.projectId, runwieldSessionId: managed.runwieldSessionId },
@@ -148,9 +147,9 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                     const operation = service.getOperation(started.operationId);
                     assertEquals(operation.status, "completed", JSON.stringify(operation));
                     assertEquals(turns, 1);
-                    const timeline = await service.timeline(managed.runwieldSessionId, {
-                        projectId: project.projectId,
-                    });
+                    const manifest = store.readSessionManifest(managed.runwieldSessionId, project.projectId);
+                    assertExists(manifest);
+                    const timeline = await projectAggregateTranscript({ cwd: root, ...manifest });
                     assertEquals(
                         timeline.events.some(
                             (event) => event.type === "system_status" && event.message === "Agent switched to Slicer",
@@ -190,6 +189,7 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                                 state: { store, sessionContinuation: service },
                             })
                         ).json();
+                    assertEquals((await otherProgress()).canResume, true, "A different Plan can still be opened");
                     assertEquals(
                         (await otherProgress()).interactionHref,
                         "",
@@ -228,8 +228,21 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                     });
                     const reopened = await interaction("code_review");
                     assertEquals(reopened.interactionId === review.interactionId, false);
-                    const stopped = await service.cancelOperation({ operationId: started.operationId });
-                    assertEquals(stopped.ok && stopped.aborted, true);
+                    await service.answerInteraction({
+                        projectId: project.projectId,
+                        operationId: started.operationId,
+                        interactionId: reopened.interactionId,
+                        requestId: crypto.randomUUID(),
+                        response: { outcome: "canceled" },
+                    });
+                    const exit = await interaction("select");
+                    await service.answerInteraction({
+                        projectId: project.projectId,
+                        operationId: started.operationId,
+                        interactionId: exit.interactionId,
+                        requestId: crypto.randomUUID(),
+                        response: { outcome: "canceled" },
+                    });
                     for (let i = 0; i < 500 && service.getOperation(started.operationId).status === "running"; i++) {
                         await new Promise((resolve) => setTimeout(resolve, 20));
                     }
@@ -238,8 +251,7 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                     assertEquals(turns, 0, "Canceling Code Review must not start a repair turn");
                 }
             } finally {
-                await service.runtime.closeAllSessions();
-                service.close();
+                await service.close();
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
                 await fsRm(root, { recursive: true });

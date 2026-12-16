@@ -72,7 +72,6 @@ for (const columns of [60, 140]) {
                     isModelSetupRecoveryCommand: () => false,
                     shouldBlockForModelSetup: () => false,
                     isInitCommandAvailable: () => false,
-                    managedSyncController: { pause: () => Promise.resolve(), resume() {} },
                     replaceRuntimeSession: (id) => {
                         adapter.dispose();
                         runtime.closeSession(activeId);
@@ -185,7 +184,10 @@ for (const columns of [60, 140]) {
                             await waitFor(() => terminal.getScreenText().includes("Load Plan")).catch((error) => {
                                 throw new Error(`${error}\n${terminal.getScreenText()}`);
                             });
-                            assertStringIncludes(terminal.getScreenText(), "next-change");
+                            assertStringIncludes(
+                                terminal.getScreenText().replace(/ +/g, " "),
+                                "Next change Planned Change Draft",
+                            );
                             terminal.pressEscape();
                         }
                         await terminal.flush();

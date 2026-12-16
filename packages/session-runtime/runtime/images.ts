@@ -85,7 +85,6 @@ export class RuntimeImages {
                 sessionId,
                 {
                     name: "submit_user_turn",
-                    options: { expectedGeneration: managed.generation ?? undefined },
                     activateAgent: false,
                 },
                 async () => await this.persistSessionImage(sessionId, image),

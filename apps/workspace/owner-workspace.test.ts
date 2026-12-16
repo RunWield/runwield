@@ -1,12 +1,7 @@
 import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
-import {
-    capturePlanReview,
-    decodePlanReview,
-    reviewRequest,
-    saveReviewDecision,
-} from "@runwield/session-runtime/plan-review";
-import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
+import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
+
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
@@ -17,7 +12,7 @@ import {
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertExists, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
+import { assertEquals, assertStringIncludes, assertThrows } from "../../test-support/assertions.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createRootSessionManager, resolveCreatedRootSessionPath } from "@runwield/session-runtime/persistence/host";
 import { createOwnerWorkspaceApp, startWorkspaceServer } from "./server.ts";
@@ -193,7 +188,7 @@ test("owner Workspace requires CSRF for Project mutation and resolves Project Pl
             csrfFactory: () => "csrf-secret",
         });
         const project = store.projects.register({ root: projectRoot, displayName: "Owner Project" });
-        const otherProject = store.projects.register({ root: otherProjectRoot, displayName: "Other Project" });
+        store.projects.register({ root: otherProjectRoot, displayName: "Other Project" });
         let closedConnections = 0;
         appObject = /** @type {any} */ createOwnerWorkspaceApp({
             mode: "owner",
@@ -388,10 +383,6 @@ test("owner Workspace requires CSRF for Project mutation and resolves Project Pl
                     },
                 ],
             });
-        /** @type {any} */ store.inspectSessionActivation = () => ({
-            activation: { state: "idle", ownerProcessKind: null },
-            generation: { generation: 1 },
-        });
         const sessionsApi = await app(
             new Request(`http://127.0.0.1:8787/api/owner/projects/${project.projectId}/sessions`, {
                 headers: { cookie: cookiePair(claimed.credential) },
@@ -426,133 +417,6 @@ test("owner Workspace requires CSRF for Project mutation and resolves Project Pl
         assertStringIncludes(optionsText, "thinkingLevels");
         assertEquals(optionsText.includes(projectRoot), false);
         assertEquals(optionsText.includes("apiKey"), false);
-
-        let configurePayload = null;
-        appObject.sessionContinuation.configureSession = (payload) => {
-            configurePayload = payload;
-            return Promise.resolve({ ok: true, generation: payload.expectedGeneration + 1 });
-        };
-        const configureApi = await app(
-            new Request(
-                `http://127.0.0.1:8787/api/owner/projects/${project.projectId}/sessions/session-owned/configure`,
-                {
-                    method: "POST",
-                    headers: {
-                        origin: "http://127.0.0.1:8787",
-                        cookie: cookiePair(claimed.credential),
-                        "x-runwield-csrf": "csrf-secret",
-                        "content-type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        expectedGeneration: 3,
-                        agentName: "engineer",
-                        model: "model-a",
-                        provider: "provider-a",
-                        thinkingLevel: "medium",
-                    }),
-                },
-            ),
-        );
-        assertEquals(configureApi.status, 202);
-        assertEquals(configurePayload, {
-            projectId: project.projectId,
-            runwieldSessionId: "session-owned",
-            expectedGeneration: 3,
-            agentName: "engineer",
-            model: "model-a",
-            provider: "provider-a",
-            thinkingLevel: "medium",
-        });
-
-        let cancelledOperationId = "";
-        appObject.sessionContinuation.cancelOperation = ({ operationId }) => {
-            cancelledOperationId = operationId;
-            return { ok: true, aborted: true };
-        };
-        const cancelApi = await app(
-            new Request("http://127.0.0.1:8787/api/owner/session-operations/operation-owned/cancel", {
-                method: "POST",
-                headers: {
-                    origin: "http://127.0.0.1:8787",
-                    cookie: cookiePair(claimed.credential),
-                    "x-runwield-csrf": "csrf-secret",
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({}),
-            }),
-        );
-        assertEquals(cancelApi.status, 202);
-        assertEquals(cancelledOperationId, "operation-owned");
-
-        appObject.sessionContinuation.timeline = () =>
-            Promise.resolve({
-                ok: true,
-                generation: 1,
-                events: [],
-                complete: true,
-                segments: [{ byteLength: 123, terminalEntryId: "entry-secret" }],
-            });
-        const timelineApi = await app(
-            new Request(
-                `http://127.0.0.1:8787/api/owner/projects/${project.projectId}/sessions/session-owned/timeline`,
-                {
-                    headers: { cookie: cookiePair(claimed.credential) },
-                },
-            ),
-        );
-        assertEquals(timelineApi.status, 200);
-        const timelineText = JSON.stringify(await timelineApi.json());
-        assertEquals(timelineText.includes("segments"), false);
-        assertEquals(timelineText.includes("byteLength"), false);
-        assertEquals(timelineText.includes("terminalEntryId"), false);
-
-        let answered = false;
-        appObject.sessionContinuation.operations.set("operation-owned", {
-            status: "running",
-            projectId: project.projectId,
-            runwieldSessionId: "session-owned",
-            events: [],
-            liveInteraction: { interactionId: "interaction-owned", request: { prompt: "Pick" } },
-            answer: { resolve: () => (answered = true), reject: () => {} },
-        });
-        const wrongProjectAnswer = await app(
-            new Request(
-                `http://127.0.0.1:8787/api/owner/projects/${otherProject.projectId}/session-operations/operation-owned/interactions/interaction-owned/answer`,
-                {
-                    method: "POST",
-                    headers: {
-                        origin: "http://127.0.0.1:8787",
-                        cookie: cookiePair(claimed.credential),
-                        "x-runwield-csrf": "csrf-secret",
-                        "content-type": "application/json",
-                    },
-                    body: JSON.stringify({ requestId: "answer-wrong-project", response: "yes" }),
-                },
-            ),
-        );
-        assertEquals(wrongProjectAnswer.status, 409);
-        assertEquals(answered, false);
-        const answerApi = await app(
-            new Request(
-                `http://127.0.0.1:8787/api/owner/projects/${project.projectId}/session-operations/operation-owned/interactions/interaction-owned/answer`,
-                {
-                    method: "POST",
-                    headers: {
-                        origin: "http://127.0.0.1:8787",
-                        cookie: cookiePair(claimed.credential),
-                        "x-runwield-csrf": "csrf-secret",
-                        "content-type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        requestId: "answer-owned",
-                        runwieldSessionId: "session-owned",
-                        response: "yes",
-                    }),
-                },
-            ),
-        );
-        assertEquals(answerApi.status, 202);
-        assertEquals(answered, true);
 
         const sessionsPage = await app(
             new Request(`http://127.0.0.1:8787/projects/${project.projectId}/sessions`, {
@@ -909,119 +773,6 @@ test("owner Workspace asks Runtime to reopen a stale live Plan review", async ()
         assertEquals((await plans.get(plan.id)).state.status, "draft");
     } finally {
         await app.close();
-        store.close();
-        await fsRm(dir, { recursive: true });
-    }
-});
-
-test("owner Workspace rejects stale Sequence evidence and delivers the current Plans in order", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-owner-sequence-review-"));
-    const root = `${dir}/project`;
-    await fsMkdir(root);
-    const { plans } = openPlanStore(await projects.open(root));
-    const sequence = await plans.write({ name: "sequence", type: "sequence", body: "# Sequence" });
-    const first = await plans.write({
-        name: "first",
-        parentId: sequence.id,
-        body: "# First",
-        initialSettings: { order: 1 },
-    });
-    const second = await plans.write({
-        name: "second",
-        parentId: sequence.id,
-        body: "# Second",
-        initialSettings: { order: 2 },
-    });
-    const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
-    const service = new WorkspaceSessionContinuationService({ store });
-    try {
-        const project = store.projects.register({ root });
-        service.operations.set("sequence-review", {
-            status: "running",
-            projectId: project.projectId,
-            runwieldSessionId: "sequence-session",
-            events: [],
-        });
-        const open = async (interactionId: string) => {
-            const snapshot = await capturePlanReview(plans, sequence.id);
-            const request = reviewRequest(snapshot, "architect", root);
-            const answer = service.createInteractionAdapter({ operationId: "sequence-review" }).requestInteraction({
-                id: interactionId,
-                type: "plan_review",
-                prompt: "Review Sequence",
-                _meta: request,
-            });
-            const address = {
-                deviceId: "sequence-device",
-                projectId: project.projectId,
-                operationId: "sequence-review",
-                interactionId,
-                runwieldSessionId: "sequence-session",
-            };
-            const displayed = await service.getLivePlanReview({ ...address, planId: sequence.id });
-            const documentRevision = displayed?.request.planReview?.documentRevision;
-            assertExists(documentRevision);
-            const documents = request.sequenceDocuments!.map(({ planId, plan }) => ({ planId, plan }));
-            return { snapshot, answer, address, documentRevision, documents };
-        };
-        const stale = await open("stale-sequence");
-        await plans.write({ id: second.id, body: "# Second step\n\nNew requirements.", expectedBody: second.body });
-        const rejected = await service.answerInteraction({
-            ...stale.address,
-            requestId: "stale-sequence-decision",
-            response: { approved: true, documentRevision: stale.documentRevision, documents: stale.documents },
-        });
-        assertEquals(rejected.status, "review_changed");
-        assertEquals((await stale.answer)._meta?.planReviewChanged, true);
-        assertEquals((await plans.get(first.id)).state.status, "draft");
-
-        const current = await open("current-sequence");
-        await service.answerInteraction({
-            ...current.address,
-            requestId: "current-sequence-decision",
-            response: {
-                approved: true,
-                approvalAction: "save",
-                documentRevision: current.documentRevision,
-                documents: current.documents,
-            },
-        });
-        const accepted = decodePlanReview(await current.answer);
-        assertEquals(
-            accepted.sequenceDecision?.documents?.map(({ planId }) => planId),
-            [sequence.id, first.id, second.id],
-        );
-        const writers = await Promise.all(current.documents.map(({ planId }) => plans.lock(planId, "sequence review")));
-        try {
-            await saveReviewDecision(
-                plans,
-                current.snapshot,
-                accepted,
-                new Map(writers.map((writer) => [writer.id, writer])),
-            );
-        } finally {
-            await Promise.all(writers.map((writer) => plans.unlock(writer)));
-        }
-        assertEquals((await plans.get(sequence.id)).state.status, "approved");
-        assertEquals((await plans.get(second.id)).state.status, "approved");
-
-        const chat = await open("sequence-chat");
-        await service.answerInteraction({
-            ...chat.address,
-            requestId: "sequence-chat-decision",
-            response: {
-                approved: false,
-                feedback: "Clarify the group.",
-                conversationTurn: true,
-                documentRevision: chat.documentRevision,
-                documents: chat.documents,
-            },
-        });
-        const reply = decodePlanReview(await chat.answer);
-        assertEquals(reply.conversationTurn, true);
-        assertEquals(reply.feedback, "Clarify the group.");
-    } finally {
-        service.close();
         store.close();
         await fsRm(dir, { recursive: true });
     }

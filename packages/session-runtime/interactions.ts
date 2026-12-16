@@ -290,8 +290,18 @@ export interface RuntimeInteractionResult {
     error?: string;
 }
 
+/** Presentation failed before an answer. The broker keeps the request available for another presenter. */
+export class InteractionPresenterUnavailableError extends Error {
+    constructor(cause?: Error) {
+        super("The interaction presenter is unavailable.", { cause });
+        this.name = "InteractionPresenterUnavailableError";
+    }
+}
+
 /** Presents a Session's interaction using the host's user interface. */
 export interface RuntimeInteractionAdapter {
+    /** Keep requests pending after removal or an InteractionPresenterUnavailableError. */
+    detachable?: true;
     /** Resolve a prompt or stop presenting it when the supplied signal aborts. */
     requestInteraction: (
         request: RuntimeInteractionRequest,

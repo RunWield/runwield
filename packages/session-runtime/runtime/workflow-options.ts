@@ -77,13 +77,12 @@ export interface RuntimeValidationOptions {
     validationCheckpoint?: ValidationCheckpoint;
     trigger?: ValidationTrigger;
     taskCompletionId?: string;
-    expectedGeneration?: number;
     skipPendingSegmentResume?: boolean;
     /** The enclosing prompt owns Epic continuation after validation settles. */
     suppressEpicContinuation?: boolean;
 }
 
-/** Plan execution inputs, including the expected Session generation and optional initial request. */
+/** Plan execution inputs, including an optional initial request. */
 export interface RuntimeExecutePlanOptions {
     planName?: string;
     triageMeta?: RuntimeTriageInput;
@@ -95,11 +94,10 @@ export interface RuntimeExecutePlanOptions {
     approvalEvidence?: PlanActionEvidence;
     prepareSegmentHandoff?: boolean;
     resumePreviousRequest?: boolean;
-    expectedGeneration?: number;
     initialRequest?: string;
     planContent?: string;
 }
-/** Accepted execution intent returned to the runtime before its planning writer is released. */
+/** Accepted execution intent returned after Plan approval. */
 export interface DeferredPlanExecution {
     kind: "approved_execution";
     executionToStart: RuntimeExecutePlanOptions;

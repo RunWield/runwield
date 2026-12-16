@@ -442,6 +442,11 @@ export class BackgroundTasks {
         return this.snapshot(record);
     }
 
+    /** Wait for tasks already started, without suppressing their results. */
+    async awaitSettlement(): Promise<void> {
+        await Promise.all([...this.records.values()].map((record) => record.finished));
+    }
+
     /** Called by the owning host at explicit Stop/shutdown, not at turn settlement. */
     async cancelAllAndSuppress(): Promise<void> {
         this.suppressed = true;

@@ -101,13 +101,15 @@ wld plans …                      # list and manage Plans; see Plans and workfl
 wld load-plan <name-or-path>     # continue a Plan
 wld wr …                         # Work Records; see below
 wld workspace serve              # start Workspace; see Workspace
+wld acp                          # serve an ACP client over stdio
 wld theme <name> | --list        # set or list themes
 wld install <source>             # install a package (themes, prompt templates)
 wld remove <source>              # remove a package
 ```
 
 Plan commands are covered in [Plans and workflows](workflows.md#working-with-plans), and sharing commands in
-[Self-hosted collaboration](collaboration.md).
+[Self-hosted collaboration](collaboration.md). See [Reconnect an ACP client](sessions.md#reconnect-an-acp-client) for
+saved history and live work.
 
 ## Files and shell commands
 

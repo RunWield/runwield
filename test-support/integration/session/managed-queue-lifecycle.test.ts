@@ -1,131 +1,95 @@
 import { assertEquals } from "../../assertions.ts";
-import { readFile as fsReadFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
-import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
+import { createInteractiveCompositionHarness } from "../../../apps/tui/testing/interactive-composition-fixture.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
-import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
-function delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
+test("the TUI delivers a deferred message once and canceled messages stay cleared after reopen", async () => {
+    await withRuntimeCommandFixture("managed-queue-lifecycle-", async ({ setModelResponseFactories }) => {
+        const firstModelStarted = Promise.withResolvers<void>();
+        const finishFirstResponse = Promise.withResolvers<void>();
+        const canceledToolStarted = Promise.withResolvers<void>();
+        let modelCalls = 0;
+        setModelResponseFactories([
+            async () => {
+                modelCalls += 1;
+                firstModelStarted.resolve();
+                await finishFirstResponse.promise;
+                return fauxAssistantMessage(fauxToolCall("bash", { command: "true" }));
+            },
+            () => {
+                modelCalls += 1;
+                return fauxAssistantMessage(fauxText("Steering message applied."));
+            },
+            () => {
+                modelCalls += 1;
+                return fauxAssistantMessage(fauxText("Deferred message applied."));
+            },
+            () => {
+                modelCalls += 1;
+                return fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 5" }));
+            },
+        ]);
+        const tui = createInteractiveCompositionHarness({ initialAgentName: "engineer" });
+        await tui.waitForIdle(20_000);
+        const { runtime, sessionId } = tui;
+        try {
+            const statuses: string[] = [];
+            runtime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.QUEUED_MESSAGE_CHANGED) statuses.push(event.status);
+                if (event.type === RuntimeEventTypes.TOOL_START && modelCalls === 4) canceledToolStarted.resolve();
+            });
 
-test("managed deferred messages deliver once and canceled messages stay cleared after reopen", async () => {
-    await withRuntimeCommandFixture(
-        "managed-queue-lifecycle-",
-        async ({ homeDir: home, projectRoot: cwd, setModelResponseFactories }) => {
-            let modelCalls = 0;
-            setModelResponseFactories([
-                () => {
-                    modelCalls += 1;
-                    return fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 0.2" }));
-                },
-                () => {
-                    modelCalls += 1;
-                    return fauxAssistantMessage(fauxText("Steering and deferred messages applied."));
-                },
-                () => {
-                    modelCalls += 1;
-                    return fauxAssistantMessage(fauxText("Deferred message applied."));
-                },
-                () => {
-                    modelCalls += 1;
-                    return fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 5" }));
-                },
-            ]);
-            const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
-            const runtime = createSessionRuntime({
-                sessionStore: store,
-                ownerProcessKind: "test",
-                ownerInstanceId: "managed-queue-lifecycle-owner",
+            await tui.type("start the managed turn");
+            await tui.pressKey("enter");
+            await firstModelStarted.promise;
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.busy, true);
+            const steeredText = "consume this steering message exactly once";
+            assertEquals((await runtime.steerSession(sessionId, steeredText, [])).queued, true);
+            const deliveredText = "deliver this deferred message exactly once";
+            assertEquals(runtime.queueNextTurnMessage(sessionId, deliveredText, []).queued, true);
+            assertEquals(modelCalls, 1);
+            finishFirstResponse.resolve();
+            await tui.waitForIdle(20_000);
+            assertEquals(modelCalls, 3);
+            assertEquals(runtime.getQueuedMessages(sessionId), []);
+
+            const canceledText = "cancel this message before delivery";
+            const canceledTurn = runtime.promptUserTurn(sessionId, {
+                initialRequest: "start the turn that will be canceled",
+            });
+            await Promise.race([canceledToolStarted.promise, canceledTurn]);
+            assertEquals(modelCalls, 4);
+            assertEquals(runtime.getSessionSnapshot(sessionId)?.busy, true);
+            assertEquals(runtime.queueNextTurnMessage(sessionId, canceledText, []).queued, true);
+            assertEquals(runtime.cancelSession(sessionId).ok, true);
+            await canceledTurn;
+            await tui.waitForIdle(20_000);
+            assertEquals(modelCalls, 4);
+            assertEquals(runtime.getQueuedMessages(sessionId), []);
+            assertEquals(statuses, ["queued", "queued", "consumed", "consumed", "queued", "dequeued"]);
+
+            const snapshot = runtime.getSessionSnapshot(sessionId);
+            if (!snapshot?.managed) throw new Error("Expected managed Session metadata");
+            assertEquals(await runtime.closeSession(sessionId), { ok: true, closed: true });
+            const reopened = await runtime.resumeSession({
+                cwd: snapshot.cwd,
+                sessionId: snapshot.managed.runwieldSessionId,
             });
             try {
-                store.projects.register({ root: cwd });
-                const created = await runtime.createSession({ cwd });
-                await runtime.switchAgent(created.sessionId, { agentName: "engineer" });
-                const managed = runtime.getSessionSnapshot(created.sessionId)?.managed;
-                if (!managed) throw new Error("Expected managed Session metadata");
-                const statuses: string[] = [];
-                let toolStarts = 0;
-                let resolveFirstToolStarted = () => {};
-                let resolveCanceledToolStarted = () => {};
-                const firstToolStarted = new Promise<void>((resolve) => {
-                    resolveFirstToolStarted = resolve;
-                });
-                const canceledToolStarted = new Promise<void>((resolve) => {
-                    resolveCanceledToolStarted = resolve;
-                });
-                runtime.subscribeSessionEvents(created.sessionId, (event) => {
-                    if (event.type === RuntimeEventTypes.QUEUED_MESSAGE_CHANGED) statuses.push(event.status);
-                    if (event.type === RuntimeEventTypes.TOOL_START) {
-                        toolStarts += 1;
-                        if (toolStarts === 1) resolveFirstToolStarted();
-                        if (toolStarts === 2) resolveCanceledToolStarted();
-                    }
-                });
-
-                const first = runtime.promptManagedSession(created.sessionId, {
-                    initialRequest: "start the managed turn",
-                    expectedGeneration: managed.generation,
-                });
-                await firstToolStarted;
-                assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, true);
-
-                const steeredText = "consume this steering message exactly once";
-                assertEquals((await runtime.steerSession(created.sessionId, steeredText, [])).queued, true);
-                const deliveredText = "deliver this deferred message exactly once";
-                const queued = runtime.queueNextTurnMessage(created.sessionId, deliveredText, [], {
-                    deliverWhenAvailable: true,
-                });
-                assertEquals(queued.queued, true);
-                assertEquals((await first).ok, true);
-                // The drain delivers the deferred message as its own turn (model call 3).
-                // Wait for settlement before starting the turn to cancel.
-                for (let attempt = 0; attempt < 1_000; attempt += 1) {
-                    if (modelCalls >= 3 && !runtime.getSessionSnapshot(created.sessionId)?.busy) break;
-                    await delay(10);
-                }
-                assertEquals(modelCalls, 3);
-                assertEquals(runtime.getQueuedMessages(created.sessionId), []);
-                assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, false);
-
-                const canceledText = "cancel this message before delivery";
-                const canceledTurn = runtime.promptManagedSession(created.sessionId, {
-                    initialRequest: "start the turn that will be canceled",
-                    expectedGeneration: runtime.getSessionSnapshot(created.sessionId)?.managed?.generation ?? null,
-                });
-                await canceledToolStarted;
-                assertEquals(modelCalls, 4);
-                assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, true);
-                runtime.queueNextTurnMessage(created.sessionId, canceledText, [], { deliverWhenAvailable: true });
-                assertEquals(runtime.cancelSession(created.sessionId).ok, true);
-                await canceledTurn;
-                for (let attempt = 0; attempt < 1_000; attempt += 1) {
-                    if (!runtime.getSessionSnapshot(created.sessionId)?.busy) break;
-                    await delay(10);
-                }
-                assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, false);
-                assertEquals(modelCalls, 4);
-                assertEquals(runtime.getQueuedMessages(created.sessionId), []);
-                assertEquals(statuses, ["queued", "queued", "consumed", "consumed", "queued", "dequeued"]);
-
-                const cataloged = store.getSessionById(managed.runwieldSessionId);
-                if (!cataloged) throw new Error("Expected cataloged Session");
-                assertEquals(await runtime.closeSession(created.sessionId), { ok: true, closed: true });
-                const reopened = await runtime.resumeSession({
-                    cwd,
-                    sessionId: cataloged.piSessionId,
-                    sessionPath: cataloged.transcriptPath,
-                });
                 assertEquals(runtime.getQueuedMessages(reopened.sessionId), []);
-                const transcript = await fsReadFile(cataloged.transcriptPath, "utf8");
-                assertEquals(transcript.split(deliveredText).length - 1, 1);
-                assertEquals(transcript.includes(canceledText), false);
+                const messages = reopened.replayEvents.flatMap((event) =>
+                    event.type === RuntimeEventTypes.USER_MESSAGE ? [event.text] : [],
+                );
+                assertEquals(messages.filter((text) => text === deliveredText).length, 1);
+                assertEquals(messages.includes(canceledText), false);
             } finally {
-                await runtime.closeAllSessionsWhenIdle();
-                store.close();
+                await runtime.closeSession(reopened.sessionId);
             }
-        },
-    );
+        } finally {
+            finishFirstResponse.resolve();
+            await tui.dispose();
+        }
+    });
 });

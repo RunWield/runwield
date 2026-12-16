@@ -53,12 +53,6 @@ function buildPresentation(payload, progress) {
                 : typeof payload.workflow?.degradedMessage === "string"
                   ? payload.workflow.degradedMessage
                   : "",
-        sessionState:
-            typeof progress?.session?.state === "string"
-                ? progress.session.state
-                : typeof payload.workflow?.sessionState === "string"
-                  ? payload.workflow.sessionState
-                  : "",
         hasWorkingSession: Boolean(
             valueFromProgress(payload, progress, "sessionHref") || progress?.session?.runwieldSessionId,
         ),
@@ -152,9 +146,7 @@ export function PlanHomeSurface({ payload, presentation = "standalone" }) {
     async function runAction(action) {
         const actionPayload = {
             requestId: crypto.randomUUID(),
-            expectedGeneration: progress?.expectedGeneration ?? payload.expectedGeneration,
             expectedRevision: progress?.expectedRevision ?? payload.expectedRevision,
-            expectedCurrentSegmentId: progress?.expectedCurrentSegmentId ?? payload.expectedCurrentSegmentId,
             planId: payload.planId,
             action: action.kind,
         };

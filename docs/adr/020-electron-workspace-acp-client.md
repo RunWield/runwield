@@ -49,7 +49,7 @@ flowchart TD
 
 Electron packages the local renderer and owns windows, native menus/dialogs, notifications, process supervision, and
 desktop preferences. Its main process uses Electron's Node runtime. It does not import Bun-dependent Core execution
-modules, construct `SessionRuntime`, acquire Session writer locks, or mutate Plan lifecycle files.
+modules, construct `SessionRuntime`, or mutate Plan lifecycle files.
 
 The bundled `wld` executable owns runtime execution and canonical storage through existing Core services. Project
 registration and access grants are runtime-side facts; window state, drafts, and connection preferences can remain
@@ -70,8 +70,9 @@ outside this Epic.
 ### ACP and workbench access
 
 Use supported standard ACP messages for initialization, Sessions, prompts, cancellation, configuration, and streamed
-updates. Implement standard Session discovery where the negotiated baseline supports it instead of inventing a
-RunWield-only list method. Preserve existing generic interactions and the negotiated `_session/steering` extension.
+updates. Reuse the CLI's `session/list`, `session/load`, and `session/resume` contract from
+[ADR-021](021-detachable-acp-operations.md). Preserve existing generic interactions and the negotiated `_session/steering`
+extension. The workbench integration and extensions in this ADR remain proposed.
 
 Expose remaining workbench capabilities through explicitly advertised, versioned ACP extensions: Project admission and
 discovery, richer history/observation, Plan and artifact reads, revision-checked saves and workflow decisions, search,
@@ -81,7 +82,7 @@ unimplemented methods or reinterpret a standard method to carry incompatible sem
 
 Map extensions to existing Core owners. Move reusable domain orchestration out of `apps/workspace/server/` when the
 ACP server needs it; never introduce a dependency from Core or ACP back into the Workspace UI. Preserve request
-receipts, expected generations/revisions, access checks, and cancellation settlement at the authoritative owner.
+receipts, Plan revision checks, access checks, and cancellation settlement at the responsible service.
 Transport request IDs alone do not provide durable mutation deduplication.
 
 RunWield ACP's pinned implementation, current ACP v1, and v2 draft semantics must be compared explicitly before pinning
@@ -103,14 +104,16 @@ provider setup, Projects, and saved Sessions remain usable. Bundling does not ov
 An external executable override is not required for the first product; development can use an explicit source build.
 
 One desktop instance per user supervises its local runtime connection, which can serve multiple Projects and Sessions.
-All operations carry explicit Project and Session identity; neither process cwd nor the currently selected UI tab
-authorizes an operation. The runtime remains the writer authority when a separate TUI or browser is also open.
+Operations carry explicit Project and Session identity. Live input and Stop also target the selected execution.
+Neither the launch directory nor the selected tab grants access. Desktop can open saved history for independent work
+or attach to a chosen live operation. A separate TUI or browser does not block either choice.
 
 Closing a window keeps running local work and the desktop supervisor alive. Reopening reattaches the renderer. Explicit
 Quit with active work offers staying open or stopping and quitting; stopping waits for Core cancellation and durable
 settlement before process disposal. An unexpected process exit leaves interrupted work recoverable from Core evidence.
-Restarting the connection may reload observations, but never automatically resubmits an uncertain prompt, decision, or
-publication action. An always-on service that survives application exit is a separate future capability.
+Restarting the connection can reattach to a reachable live operation or reopen saved history. The supervisor must
+preserve the execution process if reattachment is intended. The client never automatically resubmits an uncertain prompt,
+decision, or publication action. An always-on service remains outside this proposal's initial delivery.
 
 Use Vite to build the desktop renderer/main/preload and retain Bun as repository orchestration. Packaging tooling must
 bundle the matching executable and existing assets, follow the frozen-lock/no-lifecycle-script policy, and qualify the

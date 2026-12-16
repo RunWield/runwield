@@ -1,3 +1,5 @@
+import type { JsonValue } from "@runwield/parsing/jsonc";
+import type { AcpPromptBlock } from "./prompt-codec.ts";
 import {
     isApprovalAcceptedValue,
     RuntimeInteractionOutcomes,
@@ -98,4 +100,42 @@ export function parseChatReply(
         valueLabel: "Other",
         otherText: trimmed,
     };
+}
+
+function isOpenAbSenderContext(text: string) {
+    const match = /^<sender_context>\s*([\s\S]*?)\s*<\/sender_context>$/.exec(text.trim());
+    if (!match) return false;
+    try {
+        const envelope: JsonValue = JSON.parse(match[1]);
+        return Boolean(
+            envelope &&
+            typeof envelope === "object" &&
+            !Array.isArray(envelope) &&
+            envelope.schema === "openab.sender.v1",
+        );
+    } catch {
+        return false;
+    }
+}
+
+/** Parse a chat reply without treating attachments or sender metadata as an answer. */
+export function parseAcpChatPrompt(interaction: RuntimeInteractionRequest, blocks: readonly AcpPromptBlock[]) {
+    const textOnly =
+        Array.isArray(blocks) && blocks.every((block) => block?.type === "text" && typeof block.text === "string");
+    const reply = textOnly
+        ? parseChatReply(
+              interaction,
+              blocks
+                  .map((block) => String(block.text ?? ""))
+                  .filter((text) => !isOpenAbSenderContext(text))
+                  .join("\n"),
+          )
+        : null;
+    const feedback =
+        interaction._meta?.source === "user_interview"
+            ? textOnly
+                ? "An answer is required. Reply with text."
+                : "This interview needs a text answer. Attachments were not submitted; reply with text."
+            : `The reply did not match. Reply with text.\n\n${formatChatQuestion(interaction)}`;
+    return { reply, feedback };
 }
