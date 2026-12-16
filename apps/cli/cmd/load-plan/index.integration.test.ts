@@ -2,10 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { approvalHash, openPlanStore, type Plan } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, type Plan, type PlanStatus, type PlanSummary } from "@runwield/plan-store";
 import { projects, type Project } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { runSavedPlanMenu } from "./plan-menu.ts";
+import { comparePlans } from "./plan-picker.ts";
+import { getLoadPlanCompletions } from "./getArgumentCompletions.ts";
+import { PromptSelectBlock } from "../../../tui/blocks.ts";
+import { initRunWieldTheme } from "@runwield/terminal-theme";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import stripAnsi from "strip-ansi";
+import type { UiAPI } from "../../../tui/api.ts";
 
 async function withProject(run: (project: Project) => Promise<void>) {
     const root = await mkdtemp(join(tmpdir(), "load-saved-plan-"));
@@ -62,6 +69,132 @@ function scenario(selections: string[], text?: string) {
         },
     };
 }
+
+test("the picker prioritizes failed and reviewable work and treats both verification outcomes equally", () => {
+    const statuses: PlanStatus[] = [
+        "failed",
+        "implemented",
+        "reviewed",
+        "ready_for_work",
+        "ready_for_decomposition",
+        "draft",
+        "approved",
+        "in_progress",
+        "verified",
+        "user_verified",
+        "closed_without_verification",
+        "on_hold",
+    ];
+    const row = (status: PlanStatus): PlanSummary => ({
+        id: status,
+        name: status,
+        kind: "plan",
+        type: "change",
+        archived: false,
+        status,
+        title: status === "verified" ? "Alpha" : "Beta",
+    });
+    expect(
+        statuses
+            .map(row)
+            .reverse()
+            .sort(comparePlans)
+            .map((p) => p.status),
+    ).toEqual(statuses);
+    expect(comparePlans({ ...row("user_verified"), title: "A" }, row("verified"))).toBeLessThan(0);
+});
+
+test("a broken Plan leaves healthy Plans available by picker, completion and ID", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const broken = await plans.write({ name: "broken", body: "# Damaged" });
+        const healthy = await plans.write({ name: "healthy", body: "# Original" });
+        await writeFile(join(project.path, "plans", broken.name, broken.id + ".json"), "{");
+        await writeFile(join(project.path, "plans", healthy.name, "body.md"), "# Changed externally");
+        expect((await getLoadPlanCompletions("hea", project.root)).map((c) => c.value)).toEqual(["healthy"]);
+        const flow = scenario([healthy.id, "view", "view"]);
+        await runSavedPlanMenu(project, undefined, flow.ui, flow.workflows);
+        expect((await plans.summaries()).find((p) => p.id === healthy.id)?.title).toBe("Changed externally");
+        await runSavedPlanMenu(project, healthy.id, flow.ui, flow.workflows);
+        expect(flow.messages.filter((message) => message === "# Changed externally")).toHaveLength(2);
+    });
+});
+
+test("the picker and completions order by status, group and H1, and the child picker honors explicit order", async () => {
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const change = await plans.write({ name: "aaa", body: "# First change" });
+        const epic = await plans.write({ name: "bbb", type: "epic", body: "# Zulu" });
+        const sequence = await plans.write({ name: "ccc", type: "sequence", body: "# Alpha" });
+        const ready = await plans.write({ name: "zzz", body: "# Ready change" });
+        const writer = await plans.lock(ready.id, "test");
+        await plans.approve(ready.id, approvalHash(ready.body), writer);
+        await plans.advance(writer, { type: "manual_move", status: "ready_for_work" });
+        await plans.unlock(writer);
+        for (const [name, order] of [
+            ["apple", 2],
+            ["zebra", 1],
+        ] as const)
+            await plans.write({ name, parentId: epic.id, body: "# " + name, initialSettings: { order } });
+        const flow = scenario([epic.id, "children"]);
+        const menus = new Map<string, string[]>();
+        const promptSelect: UiAPI["promptSelect"] = (prompt, options) => {
+            menus.set(
+                prompt,
+                options.map(({ label }) => label),
+            );
+            return flow.ui.promptSelect(prompt, options);
+        };
+        await runSavedPlanMenu(project, undefined, { ...flow.ui, promptSelect }, flow.workflows);
+        expect(menus.get("Load Plan")).toEqual([
+            "Ready change  Planned Change  Ready for work",
+            "Alpha  Sequence  Draft",
+            "Zulu  Epic  Draft",
+            "First change  Planned Change  Draft",
+        ]);
+        expect(menus.get("Open child Plan")).toEqual(["zebra  Planned Change  Draft", "apple  Planned Change  Draft"]);
+        const completions = await getLoadPlanCompletions("", project.root);
+        expect(completions.filter((c) => !c.description).map((c) => c.value)).toEqual([
+            ready.name,
+            sequence.name,
+            epic.name,
+            change.name,
+        ]);
+    });
+});
+
+test("the picker uses the available terminal cells and keeps the original name searchable", async () => {
+    initRunWieldTheme();
+    await withProject(async (project) => {
+        const { plans } = openPlanStore(project);
+        const title = "更新 " + "long title ".repeat(6).trim();
+        const change = await plans.write({ name: "find-this", body: "# " + title });
+        await plans.write({ name: "other", type: "epic", body: "# Short" });
+        const flow = scenario([]);
+        const promptSelect: UiAPI["promptSelect"] = (prompt, options, hooks) => {
+            const picker = new PromptSelectBlock(prompt, options, "", hooks?.layout);
+            const lines = picker
+                .render(56)
+                .map(stripAnsi)
+                .filter((line) => line.includes("Draft"));
+            expect(lines).toHaveLength(2);
+            expect(lines[1]).toMatch(/更新 .*\.\.\. {2}Planned Change {2}Draft/);
+            const wider = picker
+                .render(61)
+                .map(stripAnsi)
+                .find((line) => line.includes("Planned Change"));
+            expect(wider).toContain("...");
+            expect(visibleWidth(wider!.split("...")[0]) - visibleWidth(lines[1].split("...")[0])).toBe(5);
+            expect(visibleWidth(lines[0].split("Epic")[0])).toBe(visibleWidth(lines[1].split("Planned Change")[0]));
+            expect(visibleWidth(lines[0].split("Draft")[0])).toBe(visibleWidth(lines[1].split("Draft")[0]));
+            expect(picker.render(125).map(stripAnsi).join("\n")).toContain(title);
+            picker.list.setFilter("find-this");
+            expect(picker.list.getSelectedItem()?.value).toBe(change.id);
+            return Promise.resolve(null);
+        };
+        await runSavedPlanMenu(project, undefined, { ...flow.ui, promptSelect }, flow.workflows);
+    });
+});
 
 test("the picker opens a child by ID and browsing leaves its writer intact", async () => {
     await withProject(async (project) => {
