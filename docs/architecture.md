@@ -747,8 +747,9 @@ operations and leave path construction and serialization to the adapter.
 
 ### Project identity and portable storage
 
-Projects uses the checkout's `.wld/project.json` marker when present. With no marker, it looks for a
-saved Project with the same normalized Git URI. In the absence of a Git URI, it matches the last known
+The checkout's `.wld/project.json` holds only the Project ID. RunWield reads the remote from Git configuration
+and keeps the normalized URI in the saved Project record. With no marker, RunWield looks for a saved Project
+with the same Git URI. In the absence of a Git URI, it matches the last known
 absolute folder path. A single match reuses its ID. Several matches require the user to choose a saved
 Project or create a new one. With no match, opening the folder creates a new ID and marker. Linked Git
 worktrees share the primary checkout's identity.

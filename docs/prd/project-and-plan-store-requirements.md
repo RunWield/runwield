@@ -60,7 +60,7 @@ need to construct a storage path, parse a file, issue SQL, or select a backend f
 
 ## Project identity
 
-A Project is a folder. The folder's `.wld/project.json` holds a stable Project ID and metadata.
+A Project is a folder. The folder's `.wld/project.json` holds only its stable Project ID.
 When available, a stable Git URI helps RunWield match folders across machines, including a remote folder
 and a laptop Project. A folder can be a Project without Git.
 
