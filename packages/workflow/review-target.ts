@@ -1,8 +1,8 @@
-import type { PlanFrontMatter } from "@runwield/plans";
-import { resolveTargetBranchName } from "@runwield/project-runtime/retained-worktree-git";
+import type { TriageMeta } from "./state.ts";
+import { projectGit } from "@runwield/projects";
 import { effectiveDeliveryBranch } from "./publication-receipt.ts";
 
-type ReviewDeliveryTarget = Pick<PlanFrontMatter, "deliveryBranch" | "targetBranch">;
+type ReviewDeliveryTarget = Pick<TriageMeta, "deliveryBranch" | "targetBranch">;
 
 export interface ReviewTarget {
     branch: string;
@@ -16,6 +16,7 @@ export async function resolveReviewTarget(
     recorded: ReviewTarget,
 ): Promise<ReviewTarget> {
     const target = effectiveDeliveryBranch(plan);
-    const branch = target ? await resolveTargetBranchName(projectRoot, target) : recorded.branch;
+    const branch = target || recorded.branch;
+    if (target && branch !== recorded.branch) await projectGit.branchHead(projectRoot, branch);
     return branch === recorded.branch ? recorded : { branch };
 }

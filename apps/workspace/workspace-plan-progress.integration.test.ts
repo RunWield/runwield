@@ -1,25 +1,18 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { openRegistry, projects } from "@runwield/projects";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-import {
-    mkdtemp as fsMkdtemp,
-    readFile as fsReadFile,
-    rm as fsRm,
-    rename as fsRename,
-    writeFile as fsWriteFile,
-} from "node:fs/promises";
+import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { parsePlanFrontMatter } from "@runwield/plans/format";
-import { addEntry, getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
-import { createPublicationAttempt, recordPublicationFailure } from "@runwield/workflow/publication";
-import { makeValidationCheckpoint } from "@runwield/workflow/state";
+import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { loadOwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import {
+    makeManagedSessionFixture,
+    readTranscriptEvidence,
+} from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 
 const publicationFixture = defineCommittedGitFixture({ "README.md": "Before publication\n" });
@@ -36,61 +29,61 @@ async function loadProgress(projectRoot: string, options: Parameters<typeof load
     }
 }
 
-async function readIfExists(path: string) {
+async function withExecution(run: (fixture: Awaited<ReturnType<typeof implementPlan>>) => Promise<void>) {
+    const projectRoot = await publicationFixture.checkout();
     try {
-        return await fsReadFile(path, "utf8");
-    } catch {
-        return "";
+        await run(await implementPlan(projectRoot));
+    } finally {
+        await fsRm(projectRoot, { recursive: true, force: true });
     }
 }
 
-test("Workspace progress does not infer publication from a remote or tracking ref without saved proof", async () => {
-    const projectRoot = await publicationFixture.checkout();
-    return await withRetainedPlanFixture(projectRoot, async () => {
-        const remoteRoot = await fsMkdtemp(join(tmpdir(), "workspace-progress-upstream-"));
-        try {
-            await git(remoteRoot, ["init", "--bare"]);
-            await git(projectRoot, ["remote", "add", "origin", remoteRoot]);
-            await git(projectRoot, ["push", "-u", "origin", "main"]);
-            const originalHead = await git(projectRoot, ["rev-parse", "HEAD"]);
-            await git(projectRoot, ["switch", "-c", "candidate"]);
-            await fsWriteFile(`${projectRoot}/README.md`, "Published wording\n");
-            await git(projectRoot, ["commit", "-am", "Update wording"]);
-            const candidate = await git(projectRoot, ["rev-parse", "HEAD"]);
-            await git(projectRoot, ["switch", "main"]);
-            await seedPlan(projectRoot, "wording", "# Wording", {
-                planId: "wording-id",
-                classification: "PLANNED_CHANGE",
-                status: "ready_for_work",
-                validatedAt: "2026-09-10T20:00:00.000Z",
-                deliveryEvidence: {
-                    version: 1,
-                    mode: "worktree_merge",
-                    executionCommit: candidate,
-                    targetBranch: "main",
-                    targetHeadBeforeMerge: originalHead,
-                },
-            });
-            const options = { projectId: "project-1", planId: "wording-id" };
-            const before = await loadProgress(projectRoot, options);
-            assertEquals(before.overall.settled, false);
-            const planPath = `${projectRoot}/docs/plans/wording.md`;
-            const originalPlan = await fsReadFile(planPath, "utf8");
-            await git(projectRoot, ["push", "origin", "candidate:main"]);
+async function implementPlan(projectRoot: string) {
+    const project = await projects.open(projectRoot);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({
+        name: "wording",
+        body: "# Word the README more clearly",
+        initialSettings: { targetBranch: "main", executionAgent: "frontend-engineer" },
+    });
+    await plans.approve(plan.id, approvalHash(plan.body));
+    const active = await startActiveExecutionWorkflow({ project, planId: plan.id });
+    const writer = active.writer;
+    assertExists(writer);
+    const { executionCwd } = active;
+    await fsWriteFile(join(executionCwd, "README.md"), "Implemented wording\n");
+    await git(executionCwd, ["add", "README.md"]);
+    await git(executionCwd, ["commit", "-m", "Update wording"]);
+    const commit = await git(executionCwd, ["rev-parse", "HEAD"]);
+    await plans.advance(writer, { type: "implement", commit });
+    const progress = () => loadProgress(projectRoot, { projectId: project.id, planId: plan.id });
+    const reviewed = async () => {
+        await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+        return await plans.advance(writer, { type: "set_status", status: "reviewed" });
+    };
+    return { project, plans, plan, writer, executionCwd, commit, progress, reviewed };
+}
 
-            const after = await loadProgress(projectRoot, options);
-            assertEquals(after.overall.state, before.overall.state);
+test("Workspace progress does not infer publication from an upstream containing the implementation commit", async () => {
+    await withExecution(async ({ project, progress, reviewed, commit }) => {
+        const remote = await fsMkdtemp(join(tmpdir(), "workspace-progress-upstream-"));
+        try {
+            await git(remote, ["init", "--bare"]);
+            await git(project.root, ["remote", "add", "origin", remote]);
+            await git(project.root, ["push", "-u", "origin", "main"]);
+            const original = await git(project.root, ["rev-parse", "HEAD"]);
+            await reviewed();
+            const before = await progress();
+            await git(project.root, ["push", "origin", `${commit}:refs/heads/main`]);
+            await git(project.root, ["fetch", "origin"]);
+            const after = await progress();
+            assertEquals(after.plan.status, "reviewed");
             assertEquals(after.overall.settled, false);
-            assertEquals(after.plan.status, "ready_for_work");
-            // Even a refreshed local ref cannot establish fresh remote publication proof.
-            await git(projectRoot, ["fetch", "origin"]);
-            assertEquals((await loadProgress(projectRoot, options)).overall.settled, false);
-            assertEquals(await git(projectRoot, ["rev-parse", "HEAD"]), originalHead);
-            assertEquals(await fsReadFile(`${projectRoot}/README.md`, "utf8"), "Before publication\n");
-            assertEquals(await fsReadFile(planPath, "utf8"), originalPlan);
+            assertEquals(after.overall, before.overall);
+            assertEquals(await git(project.root, ["rev-parse", "HEAD"]), original);
+            assertEquals(await fsReadFile(join(project.root, "README.md"), "utf8"), "Before publication\n");
         } finally {
-            await fsRm(projectRoot, { recursive: true });
-            await fsRm(remoteRoot, { recursive: true });
+            await fsRm(remote, { recursive: true, force: true });
         }
     });
 });
@@ -99,11 +92,9 @@ test("Workspace progress accepts a Session whose workflow stores the Plan name",
     await withRuntimeCommandFixture("workspace-progress-session-", async ({ homeDir, projectRoot }) => {
         const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
         try {
-            await seedPlan(projectRoot, "readme-wording", "# README wording", {
-                planId: "readme-plan-id",
-                classification: "PLANNED_CHANGE",
-                status: "approved",
-            });
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.write({ name: "readme-wording", body: "# README wording" });
+            await plans.approve(plan.id, approvalHash(plan.body));
             let proof = fixture.store.acquireSessionActivation({
                 runwieldSessionId: fixture.session.runwieldSessionId,
                 projectId: fixture.project.projectId,
@@ -132,11 +123,11 @@ test("Workspace progress accepts a Session whose workflow stores the Plan name",
             });
             const progress = await loadOwnerPlanProgress(fixture.store, {
                 projectId: fixture.project.projectId,
-                planId: "readme-plan-id",
+                planId: plan.id,
                 runwieldSessionId: fixture.session.runwieldSessionId,
             });
             assertEquals(progress.ok, true);
-            assertEquals(progress.plan.planId, "readme-plan-id");
+            assertEquals(progress.plan.planId, plan.id);
             assertEquals(progress.session?.projectionState, "ok");
         } finally {
             await fixture.cleanup();
@@ -144,283 +135,77 @@ test("Workspace progress accepts a Session whose workflow stores the Plan name",
     });
 });
 
-test("Workspace progress uses the authoritative execution Plan and never mutates workflow state", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-progress-"));
-    const projectRoot = `${dir}/project`;
-    const worktreeRoot = `${dir}/worktree`;
-    await fsRename(await publicationFixture.checkout(), projectRoot);
-    return await withRetainedPlanFixture(projectRoot, async () => {
-        await git(projectRoot, ["worktree", "add", "-b", "runwield/progress", worktreeRoot]);
-        await seedPlan(projectRoot, "feature-a", "# Feature A\n\nPrimary copy", {
-            planId: "feature-a-id",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Feature A",
-            status: "in_progress",
-            executionAgent: "frontend-engineer",
-        });
-        await seedPlan(worktreeRoot, "feature-a", "# Feature A\n\nExecution copy", {
-            planId: "feature-a-id",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Feature A",
-            status: "implemented",
-            validationPhase: "semantic",
-            executionAgent: "frontend-engineer",
-            validationCheckpoint: makeValidationCheckpoint({
-                attemptId: "attempt-1",
-                generation: "generation-1",
-                status: "implemented",
-                phase: "semantic",
-                state: "awaiting_repair",
-            }),
-        });
-        await addEntry(projectRoot, {
-            id: "attempt-1",
-            planName: "feature-a",
-            planId: "feature-a-id",
-            baseBranch: "main",
-            baseRef: "main",
-            baseCommit: "0123456789abcdef0123456789abcdef01234567",
-            branch: "runwield/feature-a",
-            path: worktreeRoot,
-            status: "active",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:01.000Z",
-        });
-        const { seedPlanController } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
-        await seedPlanController(
-            projectRoot,
-            { planName: "feature-a", planId: "feature-a-id" },
-            {
-                validationPhase: "semantic",
-                validationCheckpoint: makeValidationCheckpoint({
-                    attemptId: "attempt-1",
-                    generation: "generation-1",
-                    status: "implemented",
-                    phase: "semantic",
-                    state: "awaiting_repair",
-                }),
-            },
+test("Workspace progress reads the authoritative Plan once and leaves Git and saved evidence intact", async () => {
+    await withExecution(async ({ project, plans, plan, writer, executionCwd, commit, progress }) => {
+        const registryPath = join(project.path, "registry.json");
+        const before = await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+        const registry = await fsReadFile(registryPath, "utf8");
+        const report = await progress();
+        assertEquals(report.plan.status, "implemented");
+        assertEquals(report.stages.find(({ id }) => id === "execution")?.state, "passed");
+        assertEquals(report.stages.find(({ id }) => id === "mechanical")?.state, "passed");
+        assertEquals(
+            report.progressFacts.some(({ kind, phase }) => kind === "validation_checkpoint" && phase === "semantic"),
+            true,
         );
-        const primaryPath = `${projectRoot}/docs/plans/feature-a.md`;
-        const worktreePath = `${worktreeRoot}/docs/plans/feature-a.md`;
-        const registryPath = getWorktreeRegistryPath(projectRoot);
-        const before = {
-            primary: await readIfExists(primaryPath),
-            worktree: await readIfExists(worktreePath),
-            registry: await readIfExists(registryPath),
-        };
-        try {
-            const progress = await loadProgress(projectRoot, {
-                projectId: "project-1",
-                planId: "feature-a-id",
-            });
-            assertEquals(progress.plan.status, "implemented");
-            assertEquals(progress.stages.find((stage) => stage.id === "execution")?.state, "passed");
-            assertEquals(progress.stages.find((stage) => stage.id === "mechanical")?.state, "passed");
-            assertEquals(progress.stages.find((stage) => stage.id === "semantic")?.state, "needs_attention");
-            assertEquals(progress.stages.find((stage) => stage.id === "mechanical")?.state, "passed");
-            assertEquals(
-                progress.progressFacts.some(
-                    (fact) => fact.kind === "validation_checkpoint" && fact.phase === "semantic",
-                ),
-                true,
-            );
-            assertEquals(progress.readOnly, true);
-            const serialized = JSON.stringify(progress);
-            assertEquals(serialized.includes(dir), false);
-            assertEquals(serialized.includes(worktreeRoot), false);
-            assertEquals(serialized.includes("attempt-1"), false);
-            assertStringIncludes(serialized, "AI review");
-            assertStringIncludes(serialized, "Verification Command");
-            assertEquals(serialized.includes("Semantic Code Review"), false);
-            assertEquals(serialized.includes("Mechanical Validation"), false);
-            assertEquals(await readIfExists(primaryPath), before.primary);
-            assertEquals(await readIfExists(worktreePath), before.worktree);
-            assertEquals(await readIfExists(registryPath), before.registry);
-        } finally {
-            await fsRm(dir, { recursive: true });
-        }
+        assertEquals(report.readOnly, true);
+        assertEquals(JSON.stringify(report).includes(project.path), false);
+        assertEquals(JSON.stringify(report).includes(executionCwd), false);
+        assertEquals(JSON.stringify(report).includes(before.state.executionId!), false);
+        assertEquals(await fsReadFile(registryPath, "utf8"), registry);
+        assertEquals(await git(executionCwd, ["rev-parse", "HEAD"]), commit);
+        assertEquals(planRevision(await plans.get(plan.id)), planRevision(before));
     });
 });
 
-test("Workspace progress shows publication states without treating reviewed work as complete", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-progress-publication-"));
-    const projectRoot = `${dir}/project`;
-    const worktreeRoot = `${dir}/worktree`;
-    await fsRename(await publicationFixture.checkout(), projectRoot);
-    return await withRetainedPlanFixture(projectRoot, async () => {
-        await git(projectRoot, ["worktree", "add", "-b", "runwield/progress", worktreeRoot]);
-        await seedPlan(projectRoot, "feature-b", "# Feature B\n\nBody", {
-            planId: "feature-b-id",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Feature B",
-            status: "reviewed",
+test("Workspace shows a publication failure while leaving the Plan reviewed", async () => {
+    await withExecution(async ({ plans, writer, progress, reviewed }) => {
+        await reviewed();
+        await plans.advance(writer, {
+            type: "publication",
+            outcome: { status: "failed", reason: "Upstream unavailable." },
         });
-        await seedPlan(worktreeRoot, "feature-b", "# Feature B\n\nBody", {
-            planId: "feature-b-id",
-            classification: "PLANNED_CHANGE",
-            complexity: "LOW",
-            summary: "Feature B",
-            status: "reviewed",
+        const report = await progress();
+        assertEquals(report.plan.status, "reviewed");
+        assertEquals(report.overall.state, "needs_attention");
+        assertEquals(report.stages.find(({ id }) => id === "delivery")?.state, "needs_attention");
+        assertEquals(report.stages.find(({ id }) => id === "completion")?.state, "pending");
+        assertStringIncludes(JSON.stringify(report.progressFacts), "Upstream unavailable.");
+    });
+});
+
+test("Workspace retains verified publication proof after execution worktree removal", async () => {
+    await withExecution(async ({ project, plans, plan, writer, executionCwd, commit, progress, reviewed }) => {
+        await reviewed();
+        await git(project.root, ["merge", "--ff-only", commit]);
+        await plans.advance(writer, {
+            type: "publication",
+            outcome: { status: "published", landingBranch: "main", commit },
         });
-        const publication = recordPublicationFailure(
-            createPublicationAttempt({
-                attemptId: "attempt-b",
-                planId: "feature-b-id",
-                planName: "feature-b",
-                targetBranch: "main",
-                executionBranch: "runwield/feature-b",
-                executionCwd: worktreeRoot,
-                publicationRoot: `${dir}/publication`,
-                validatedCommit: "0123456789abcdef0123456789abcdef01234567",
-                targetHeadAtSeal: "fedcba9876543210fedcba9876543210fedcba98",
-                now: "2026-01-01T00:00:00.000Z",
-            }),
-            {
-                kind: "remote_unavailable",
-                message: "Remote unavailable.",
-                recordedAt: "2026-01-01T00:00:01.000Z",
-            },
-            "2026-01-01T00:00:01.000Z",
+        const verified = await plans.advance(writer, { type: "verify", at: new Date().toISOString() });
+        await git(project.root, ["worktree", "remove", executionCwd]);
+        await openRegistry(project).setWorktree(plan.id, undefined);
+        for (let repeat = 0; repeat < 2; repeat++) {
+            const report = await progress();
+            assertEquals(report.overall.state, "completed");
+            assertEquals(report.plan.status, "verified");
+        }
+        await assertRejects(() => plans.start(writer), Error);
+        assertEquals(planRevision(await plans.get(plan.id)), planRevision(verified));
+    });
+});
+
+test("Workspace leaves reviewed work unsettled until the Store records publication proof", async () => {
+    await withExecution(async ({ plans, writer, progress, reviewed }) => {
+        await reviewed();
+        await assertRejects(
+            () => plans.advance(writer, { type: "verify", at: new Date().toISOString() }),
+            Error,
+            "complete publication",
         );
-        await addEntry(projectRoot, {
-            id: "attempt-b",
-            planName: "feature-b",
-            planId: "feature-b-id",
-            baseBranch: "main",
-            baseRef: "main",
-            baseCommit: "0123456789abcdef0123456789abcdef01234567",
-            branch: "runwield/feature-b",
-            path: worktreeRoot,
-            status: "validated",
-            publication,
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:01.000Z",
-        });
-        try {
-            const progress = await loadProgress(projectRoot, {
-                projectId: "project-1",
-                planId: "feature-b-id",
-            });
-            assertEquals(progress.overall.state, "needs_attention");
-            assertEquals(progress.stages.find((stage) => stage.id === "delivery")?.state, "needs_attention");
-            assertEquals(progress.stages.find((stage) => stage.id === "completion")?.state, "pending");
-        } finally {
-            await fsRm(dir, { recursive: true });
-        }
-    });
-});
-
-test("Workspace progress retains saved publication proof after cleanup and invalidates it on reopen and execution", async () => {
-    const projectRoot = await publicationFixture.checkout();
-    return await withRetainedPlanFixture(projectRoot, async () => {
-        try {
-            const { seedPlanController } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
-            const { recordPlanEvent } = await import("../../test-support/integration/plans/testing/plan-state-fixture.ts");
-            await seedPlan(projectRoot, "receipt", "# Saved publication", {
-                planId: "receipt-id",
-                classification: "PLANNED_CHANGE",
-                status: "reviewed",
-            });
-            await seedPlanController(
-                projectRoot,
-                { planId: "receipt-id", planName: "receipt" },
-                {
-                    publicationReceipt: {
-                        validatedCommit: "a".repeat(40),
-                        publishedCommit: "b".repeat(40),
-                        targetBranch: "main",
-                    },
-                },
-            );
-            // No registry, remote, or tracking ref is needed to retain already-recorded proof.
-            const before = await fsReadFile(`${projectRoot}/docs/plans/receipt.md`, "utf8");
-            const options = { projectId: "project-1", planId: "receipt-id" };
-            for (let repeat = 0; repeat < 2; repeat++) {
-                const progress = await loadProgress(projectRoot, options);
-                assertEquals(progress.overall.state, "completed");
-                assertEquals(progress.plan.status, "verified");
-            }
-            assertEquals(await fsReadFile(`${projectRoot}/docs/plans/receipt.md`, "utf8"), before);
-            await recordPlanEvent({
-                cwd: projectRoot,
-                planName: "receipt",
-                event: "review_reopened",
-                currentStatus: "verified",
-            });
-            const reopened = await loadProgress(projectRoot, options);
-            assertEquals(reopened.overall.settled, false);
-            assertEquals(reopened.plan.status, "draft");
-            await recordPlanEvent({
-                cwd: projectRoot,
-                planName: "receipt",
-                event: "review_approved",
-                currentStatus: "draft",
-            });
-            await recordPlanEvent({
-                cwd: projectRoot,
-                planName: "receipt",
-                event: "readiness_passed",
-                currentStatus: "approved",
-            });
-            await recordPlanEvent({
-                cwd: projectRoot,
-                planName: "receipt",
-                event: "execution_started",
-                currentStatus: "ready_for_work",
-                details: { nonGitInPlace: true },
-            });
-            const execution = await loadProgress(projectRoot, options);
-            assertEquals(execution.plan.status, "in_progress");
-            assertEquals(execution.overall.settled, false);
-            assertEquals(
-                (await checkoutPlanDocuments.open(projectRoot).byId("receipt-id")).attrs.publicationReceipt ?? null,
-                null,
-            );
-        } finally {
-            await fsRm(projectRoot, { recursive: true, force: true });
-        }
-    });
-});
-
-test("raw verified status without publication proof stays unconfirmed and unsettled", async () => {
-    const projectRoot = await publicationFixture.checkout();
-    return await withRetainedPlanFixture(projectRoot, async () => {
-        try {
-            const commit = await git(projectRoot, ["rev-parse", "HEAD"]);
-            await seedPlan(projectRoot, "unconfirmed", "# Unconfirmed", {
-                planId: "unconfirmed-id",
-                status: "verified",
-                targetBranch: "main",
-                deliveryEvidence: {
-                    version: 1,
-                    mode: "worktree_merge",
-                    executionCommit: commit,
-                    targetBranch: "main",
-                    targetHeadBeforeMerge: commit,
-                },
-            });
-            const progress = await loadProgress(projectRoot, {
-                projectId: "project-1",
-                planId: "unconfirmed-id",
-            });
-            assertEquals(progress.overall.state, "delivering");
-            assertEquals(progress.plan.status, "reviewed");
-            assertEquals(
-                parsePlanFrontMatter(await fsReadFile(`${projectRoot}/docs/plans/unconfirmed.md`, "utf8")).attrs.status,
-                "verified",
-            );
-            assertEquals(progress.overall.settled, false);
-            assertStringIncludes(progress.overall.detail, "Publication is unconfirmed");
-            assertEquals(
-                progress.stages.some((item) => item.id === "completion" && item.state === "completed"),
-                false,
-            );
-        } finally {
-            await fsRm(projectRoot, { recursive: true, force: true });
-        }
+        const report = await progress();
+        assertEquals(report.plan.status, "reviewed");
+        assertEquals(report.overall.settled, false);
+        assertEquals(report.stages.find(({ id }) => id === "completion")?.state, "pending");
     });
 });

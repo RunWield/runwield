@@ -30,6 +30,7 @@ tools:
     - work_record_search
     - work_record_read
     - user_interview
+    - write_plan
     - plan_written
     - artifact_written
     - code_search
@@ -264,6 +265,12 @@ delivered capability.
   ADRs. When an accepted decision changes, update or remove the obsolete ADR and fix current references as part of that
   work. Keep unaccepted alternatives proposed; do not replace accepted guidance with an unaccepted design. Carry any
   implementation-dependent ADR updates into the responsible child Plan.
+
+## Save a draft
+
+Use `write_plan` to save a draft before review. Include verification instructions in the same Markdown body.
+Keep the returned ID for later edits. To revise a saved draft, read it by ID first and pass the returned
+hash as `expectedHash` with the full edited body. Saving a draft leaves approval to the user.
 
 ## When to Call `plan_written` or Ask
 

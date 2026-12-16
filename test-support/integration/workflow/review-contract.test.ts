@@ -14,7 +14,7 @@ import {
     normalizeLedger,
     openItems,
 } from "@runwield/workflow/state";
-import { buildSemanticReviewAttempt, reviewFindingMetrics } from "@runwield/workflow/validation-semantic";
+import { reviewerPrompt } from "@runwield/workflow/validation-semantic";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
 import { executeWorkflowTestTools } from "./testing/workflow-agent-tools.ts";
 
@@ -288,22 +288,9 @@ test("normal session binding enforces coverage and supplies the Plan without los
     const inspection = new ReviewInspection(
         parseDiffFiles(DIFF).map((file) => ({ scope: "full", path: file.path, byteLength: file.byteLength })),
     );
-    const state = {
-        semanticRound: 2,
-        reviewLedger: createLedger(),
-        repairBaselineTree: "before",
-        lastRepairReport: "Report",
-    };
-    const config = buildSemanticReviewAttempt(
-        1,
-        undefined,
-        state,
-        "discovery",
-        DIFF,
-        DIFF,
-        "# Approved\nPreserve empty selection.",
-        inspection,
-    );
+    const ledger = createLedger();
+    const prompt = reviewerPrompt("# Approved\nPreserve empty selection.", DIFF, ledger);
+    const review = { fullDiff: DIFF, repairDiff: "", requiredScope: "full" as const, inspection };
     let invoked = false;
     const port = createValidationSessionPort(hostedSession, {
         semanticReviewPort: {
@@ -332,10 +319,10 @@ test("normal session binding enforces coverage and supplies the Plan without los
             kind: "reviewer",
             agentName: "reviewer",
             reviewerMode: "discovery",
-            userRequest: config.prompt,
+            userRequest: prompt,
             cwd: ROOT,
-            review: config.review,
-            ledger: state.reviewLedger,
+            review,
+            ledger,
         });
         assertEquals(invoked, true);
         assertEquals(result.outcome, "completed");
@@ -423,29 +410,4 @@ test("accepted Reviewer completion clears live continuation for the same candida
     } finally {
         await hostedSession.dispose();
     }
-});
-
-test("finding origin metrics stay separate from repair status", () => {
-    const base = { title: "Issue", requirement: "Step", evidence: "a.ts", resolved: false };
-    assertEquals(
-        reviewFindingMetrics(
-            [
-                { ...base, origin: "missed_original" },
-                { ...base, origin: "repair_regression" },
-                { ...base, id: "R1-1", status: "fix_rejected" },
-                { ...base, id: "R1-2", resolved: true },
-            ],
-            2,
-        ),
-        {
-            initialFindingCount: 0,
-            missedOriginalCount: 1,
-            repairRegressionCount: 1,
-            unclassifiedNewCount: 0,
-            existingStillOpenCount: 1,
-            fixConfirmedCount: 1,
-        },
-    );
-    assertEquals(reviewFindingMetrics([base], 2).unclassifiedNewCount, 1);
-    assertEquals(reviewFindingMetrics([base], 1).initialFindingCount, 1);
 });

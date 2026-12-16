@@ -14,18 +14,12 @@ import { assertEquals, assertRejects, assertStringIncludes } from "../../test-su
 import {
     captureWorktreeTree,
     diffTrees,
-    getWorkflowDiff,
     getWorktreeReviewDiff,
-    listCommitsTouchingPathsSince,
     readWorktreeReviewBaseFile,
-    resolveWorktreeReviewBaseTree,
-    restoreWorktreeTree,
     WorktreeReviewComparisonError,
     WorktreeReviewTargetError,
-} from "@runwield/project-runtime/git-snapshot";
+} from "@runwield/projects";
 import { parseDiffFiles } from "@runwield/workflow/review";
-import { getWorktreeStatus } from "@runwield/project-runtime/test-fixtures";
-import { GitRepositoryRequiredError } from "@runwield/project-runtime/git-probe";
 
 async function git(cwd: string, args: string[]): Promise<string> {
     const { code, stdout, stderr } = await captureForegroundProcess("git", { cwd, args });
@@ -38,7 +32,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
     return out;
 }
 
-test("getWorkflowDiff excludes dirty worktree changes that existed before the baseline", async () => {
+test("diffTrees excludes dirty worktree changes that existed before the baseline", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-snapshot-test-"));
     try {
         await git(dir, ["init"]);
@@ -49,7 +43,7 @@ test("getWorkflowDiff excludes dirty worktree changes that existed before the ba
         await fsWriteFile(`${dir}/preexisting.js`, "before baseline\n");
         await fsWriteFile(`${dir}/changed.js`, "workflow change\n");
 
-        const diff = await getWorkflowDiff(dir, baselineTree);
+        const diff = await diffTrees(dir, baselineTree, await captureWorktreeTree(dir));
 
         assertEquals(diff.includes("preexisting.js"), false);
         assertStringIncludes(diff, "changed.js");
@@ -82,7 +76,7 @@ test("getWorktreeReviewDiff excludes target work imported after the execution ba
         await git(dir, ["merge", "--no-edit", "target"]);
         await fsWriteFile(`${dir}/plan-change.js`, "plan behavior\n");
 
-        const oldDiff = await getWorkflowDiff(dir, executionBaseline);
+        const oldDiff = await diffTrees(dir, executionBaseline, await captureWorktreeTree(dir));
         const reviewDiff = await getWorktreeReviewDiff(dir, "target");
 
         assertStringIncludes(oldDiff, "inherited.js");
@@ -299,7 +293,7 @@ test("getWorktreeReviewDiff rejects a missing target", async () => {
         await assertRejects(
             () => getWorktreeReviewDiff(dir, "missing-target"),
             WorktreeReviewTargetError,
-            "refs/heads/missing-target",
+            "Review target is unavailable: missing-target",
         );
     } finally {
         await fsRm(dir, { recursive: true });
@@ -351,34 +345,6 @@ test("getWorktreeReviewDiff rejects unrelated target and execution histories", a
     }
 });
 
-test("listCommitsTouchingPathsSince returns commits scoped to affected paths", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-snapshot-test-"));
-    try {
-        await git(dir, ["init"]);
-        await git(dir, ["config", "user.email", "test@example.com"]);
-        await git(dir, ["config", "user.name", "Test User"]);
-        await fsMkdir(`${dir}/src`);
-
-        await fsWriteFile(`${dir}/src/a.js`, "a1\n");
-        await git(dir, ["add", "src/a.js"]);
-        await git(dir, ["commit", "-m", "touch a"]);
-
-        await fsWriteFile(`${dir}/src/b.js`, "b1\n");
-        await git(dir, ["add", "src/b.js"]);
-        await git(dir, ["commit", "-m", "touch b"]);
-
-        const commits = await listCommitsTouchingPathsSince(dir, "1970-01-01T00:00:00Z", ["src/a.js"]);
-        assertEquals(commits.length, 1);
-        assertEquals(commits[0].subject, "touch a");
-
-        const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-        const futureCommits = await listCommitsTouchingPathsSince(dir, tomorrow, ["src/a.js"]);
-        assertEquals(futureCommits, []);
-    } finally {
-        await fsRm(dir, { recursive: true });
-    }
-});
-
 test("workflow snapshots include later tracked edits and preserve the real index", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "runwield-snapshot-test-"));
     try {
@@ -391,7 +357,7 @@ test("workflow snapshots include later tracked edits and preserve the real index
         const baselineTree = await captureWorktreeTree(dir);
 
         await fsWriteFile(`${dir}/tracked.js`, "baseline\nworkflow edit\n");
-        const diff = await getWorkflowDiff(dir, baselineTree);
+        const diff = await diffTrees(dir, baselineTree, await captureWorktreeTree(dir));
         const statusAfter = await git(dir, ["status", "--short"]);
 
         assertStringIncludes(diff, "tracked.js");
@@ -402,75 +368,13 @@ test("workflow snapshots include later tracked edits and preserve the real index
     }
 });
 
-test("restoreWorktreeTree refuses to overwrite checkout changes", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-snapshot-test-"));
+test("review fails outside Git without creating a repository", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "review-non-git-"));
     try {
-        await git(dir, ["init"]);
-        await fsWriteFile(`${dir}/kept.js`, "baseline\n");
-        await fsMkdir(`${dir}/nested`);
-        await fsWriteFile(`${dir}/nested/baseline.js`, "nested baseline\n");
-        const baselineTree = await captureWorktreeTree(dir);
-
-        await fsWriteFile(`${dir}/kept.js`, "changed after baseline\n");
-        await fsWriteFile(`${dir}/added.js`, "added after baseline\n");
-        await fsWriteFile(`${dir}/nested/later.js`, "later nested\n");
-
-        await assertRejects(
-            () => restoreWorktreeTree(dir, baselineTree),
-            Error,
-            "Refusing to restore execution baseline tree",
-        );
-
-        assertEquals(await fsReadFile(`${dir}/kept.js`, "utf8"), "changed after baseline\n");
-        assertEquals(await fsReadFile(`${dir}/added.js`, "utf8"), "added after baseline\n");
-        assertEquals(await fsReadFile(`${dir}/nested/later.js`, "utf8"), "later nested\n");
+        await assertRejects(() => captureWorktreeTree(cwd), WorktreeReviewComparisonError);
+        await assertRejects(() => getWorktreeReviewDiff(cwd, "main"), WorktreeReviewTargetError);
     } finally {
-        await fsRm(dir, { recursive: true });
-    }
-});
-
-test("restoreWorktreeTree keeps a matching checkout unchanged", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-snapshot-test-"));
-    try {
-        await git(dir, ["init"]);
-        await git(dir, ["config", "core.autocrlf", "false"]);
-        await fsWriteFile(`${dir}/kept.js`, "baseline\n");
-        const baselineTree = await captureWorktreeTree(dir);
-
-        await restoreWorktreeTree(dir, baselineTree);
-
-        assertEquals(await fsReadFile(`${dir}/kept.js`, "utf8"), "baseline\n");
-        assertEquals(await captureWorktreeTree(dir), baselineTree);
-    } finally {
-        await fsRm(dir, { recursive: true });
-    }
-});
-
-test("git snapshot helpers fail gracefully outside Git", async () => {
-    const dir = await fsMkdtemp(join(tmpdir(), "runwield-non-git-snapshot-"));
-    try {
-        await assertRejects(
-            () => captureWorktreeTree(dir),
-            GitRepositoryRequiredError,
-            "Capturing an execution baseline tree requires a Git repository",
-        );
-        await assertRejects(
-            () => getWorkflowDiff(dir, undefined),
-            GitRepositoryRequiredError,
-            "Computing a workflow diff requires a Git repository",
-        );
-        await assertRejects(
-            () => listCommitsTouchingPathsSince(dir, new Date().toISOString(), ["README.md"]),
-            GitRepositoryRequiredError,
-            "Checking affected path commit history requires a Git repository",
-        );
-        await assertRejects(
-            () => restoreWorktreeTree(dir, "abc123"),
-            GitRepositoryRequiredError,
-            "Restoring an execution baseline tree requires a Git repository",
-        );
-    } finally {
-        await fsRm(dir, { recursive: true });
+        await fsRm(cwd, { recursive: true });
     }
 });
 
@@ -492,10 +396,6 @@ test("review base file returns merge-base text rather than advanced target or wo
     const cwd = await reviewBaseFixture.checkout();
     try {
         assertEquals(await readWorktreeReviewBaseFile(cwd, "main", "shared.js"), "merge base\n");
-        assertEquals(
-            await resolveWorktreeReviewBaseTree(cwd, "main"),
-            await fixtureGit(cwd, ["rev-parse", "HEAD^{tree}"]),
-        );
     } finally {
         await fsRm(cwd, { recursive: true });
     }
@@ -554,12 +454,7 @@ for (const settings of reviewFormatSettings) {
             }
             // Run from a subfolder so diff.relative and mnemonic worktree prefixes take effect.
             const nested = join(cwd, "nested");
-            const patches = [
-                await diffTrees(nested, base, current),
-                await getWorktreeReviewDiff(nested, "main"),
-                await getWorkflowDiff(nested, undefined),
-                (await getWorktreeStatus({ projectRoot: cwd, path: nested, baseTree: "missing-review-base" })).diff,
-            ];
+            const patches = [await diffTrees(nested, base, current), await getWorktreeReviewDiff(nested, "main")];
             for (const patch of patches) {
                 assertEquals(
                     parseDiffFiles(patch).map((file) => file.path),

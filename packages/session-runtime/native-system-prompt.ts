@@ -10,8 +10,8 @@ import {
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { agentRegistry, type AgentDefinition } from "@runwield/agents";
-import { formatGitPromptState, readGitPromptState } from "@runwield/project-runtime/git-probe";
-import { inspectMemoryCollection } from "@runwield/project-runtime/memory-collection";
+import { isGitCheckout, executionGit } from "@runwield/workflow/execution-git";
+import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { personalGlobalRoot, remotePersonalResourcesActive } from "@runwield/resources/personal";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -241,10 +241,16 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
     }
     finalSystemPrompt = finalSystemPrompt.replace("{{PROJECT_AGENTSMD}}", projectAgentsMd);
 
-    const gitPromptState = hasProjectStatePlaceholder ? await readGitPromptState(cwd) : null;
+    const gitPromptState = hasProjectStatePlaceholder
+        ? (await isGitCheckout(cwd))
+            ? await executionGit(cwd, "status", "--short", "--branch", "--untracked-files=no").then(
+                  (status) => status.split("\n", 1)[0],
+              )
+            : "Git is unavailable for this folder."
+        : null;
     const projectStateSections = [];
     if (projectStateContext) projectStateSections.push(["### Project State", "", projectStateContext].join("\n"));
-    if (gitPromptState) projectStateSections.push(formatGitPromptState(gitPromptState));
+    if (gitPromptState) projectStateSections.push("### Git\n\n" + gitPromptState);
     const projectStateContextSection =
         hasProjectStatePlaceholder && projectStateSections.length > 0 ? `${projectStateSections.join("\n\n")}\n` : "";
     finalSystemPrompt = finalSystemPrompt.replace("{{PROJECT_STATE_CONTEXT}}", projectStateContextSection);
@@ -259,7 +265,7 @@ export async function assembleNativeSystemPrompt(options: NativeSystemPromptOpti
                     .join("\n")
                     .trim();
             } else {
-                const collection = inspectMemoryCollection(cwd);
+                const collection = projects.inspect(cwd)?.id;
                 if (collection) {
                     const output = await captureForegroundProcess("mnemoteca", {
                         args: ["list", "--name", collection, "-t", "core", "-f", "plain"],

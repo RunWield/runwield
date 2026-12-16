@@ -9,7 +9,6 @@ import {
 } from "./state.ts";
 import type { ValidationSessionPort, ValidationStatusLevel } from "./host-contract.ts";
 import { readCiAttempts, SEMANTIC_REVIEW_CYCLES } from "./validation-policy.ts";
-import { validationHostEvidence } from "./validation-host-evidence.ts";
 import { agentRegistry } from "@runwield/agents";
 import { buildValidationUserMessage, validationUserMessage } from "./validation-user-messages.ts";
 
@@ -71,7 +70,7 @@ function seedProgressForStatus(triageMeta: TriageMeta): ValidationProgressRecord
         semanticDone ||
         status === "validated_ci" ||
         (status === "implemented" && triageMeta.validationPhase === "semantic");
-    const rounds = validationHostEvidence.reviewer.readLegacyRound(triageMeta);
+    const rounds = triageMeta.validationSemanticRounds ?? 0;
     return createValidationProgress({
         kind: "workflow",
         outcome: "running",

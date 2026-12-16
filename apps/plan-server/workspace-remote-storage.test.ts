@@ -7,7 +7,7 @@ import { DatabaseSync } from "@runwield/resources/sqlite";
 
 import { createRemoteWorkspaceApp } from "./server.ts";
 
-import { hashCapability, SHARED_SPACE_IDEMPOTENCY_HEADER } from "@runwield/plans/plan-server";
+import { hashCapability, SHARED_SPACE_IDEMPOTENCY_HEADER } from "@runwield/plan-server";
 import { openRemoteDatabase } from "./server/remote-db.ts";
 import {
     createRemoteWorkspaceAdapter,

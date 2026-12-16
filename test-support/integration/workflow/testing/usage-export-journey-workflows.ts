@@ -1,191 +1,100 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import type { UiAPI } from "../../../../apps/tui/api.ts";
-import { seedPlanState, seedPlan } from "../../plans/testing/plan-state-fixture.ts";
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { join } from "node:path";
-import { ok as assert } from "node:assert/strict";
+import { ok as assert, equal } from "node:assert/strict";
 import { fauxAssistantMessage, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
-import { assertEquals } from "../../../assertions.ts";
-
-import { createGitPort } from "@runwield/project-runtime/git-port";
-import { git } from "../../../git-test-fixture.ts";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { projects } from "@runwield/projects";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { runValidationLoop } from "@runwield/session-runtime/host/validation";
 import { ensureRootAgentSession } from "@runwield/session-runtime/host/native-session";
-import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
-import { findById } from "@runwield/project-runtime/test-fixtures";
-import { createTestWorktreeAttempt } from "../../project-runtime/testing/worktree-test-helpers.ts";
-import { openPublication } from "@runwield/workflow/publication-runtime";
-import { buildPlanEventUpdates, type PlanEvent, type PlanEventDetails } from "@runwield/plans/lifecycle";
-import { runPlanLifecycleEventTransition } from "@runwield/plans/testing/checkout-transitions";
-import { makePublicationOutcomeFixture } from "./publication-outcome-fixture.ts";
-import { runValidationPhase } from "@runwield/session-runtime/host/validation";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import {
-    attachRecorder,
-    makeUi,
-    UNEXPECTED_VALIDATION_PORTS,
-} from "../validation-test-helpers.ts";
-import { handlePlanRecovery, SYSTEM_RECOVERY_FLOW_PORTS } from "../../../../apps/cli/cmd/load-plan/plan-recovery-flow.ts";
-import { createPlanSessionSurface } from "../../../../apps/cli/cmd/load-plan/plan-session-surface.ts";
+import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { executePlanAction, loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import { projectGit } from "@runwield/projects";
+import { planTriage } from "@runwield/workflow/state";
+import type { makePublicationOutcomeFixture } from "./publication-outcome-fixture.ts";
 
-/** Real failed CI, Agent repair using real tools, rerun, publication and idempotent cleanup. */
+/** Fail verification, repair through tools and confirm Git delivery through the live Session. */
 export async function runJourneyPublication(
     root: string,
     publication: Awaited<ReturnType<typeof makePublicationOutcomeFixture>>,
     respond: (...messages: AssistantMessage[]) => void,
 ) {
-    const session = attachRecorder(new HostedSession({ id: crypto.randomUUID(), cwd: root }), makeUi());
+    const hostedSession = new HostedSession({ id: crypto.randomUUID(), cwd: root });
     try {
-        await ensureRootAgentSession({ hostedSession: session, agentName: "engineer", cwd: publication.executionCwd });
+        const { plans, planId } = publication;
+        const writer = await plans.lock(planId, "validation");
+        const plan = await plans.get(planId);
+        hostedSession.setActiveExecutionWorkflow({ ...publication.state, writer });
+        await ensureRootAgentSession({ hostedSession, agentName: "engineer", cwd: publication.executionCwd });
         setExactProjectCustomSetting("verification_command", "test -f repair-done", publication.executionCwd);
-        const plan = await checkoutPlanDocuments.open(publication.executionCwd).load("demo");
-        assert(plan);
-        session.setActiveExecutionWorkflow({
-            planName: "demo",
-            triageMeta: plan.attrs,
-            executionAgent: "engineer",
-            projectRoot: root,
-            executionCwd: publication.executionCwd,
-            executionMode: "worktree",
-            worktreeId: "attempt-demo",
-            worktreeBranch: "worktree/demo",
-            worktreeBaseBranch: "main",
-            baselineTree: await git(publication.executionCwd, ["rev-parse", "HEAD^{tree}"]),
-            validationContinuation: true,
-        });
+        setExactProjectCustomSetting("codereview", "none", root);
+        await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
         respond(
             fauxAssistantMessage(fauxToolCall("bash", { command: "touch repair-done" })),
-            fauxAssistantMessage(fauxToolCall("task_completed", { message: "- Fixed the failed check." })),
+            fauxAssistantMessage(fauxToolCall("task_completed", { message: "Fixed the failed check." })),
+            fauxAssistantMessage(fauxToolCall("review_diff", { command: "show", path: "feature.txt" })),
+            fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+            fauxAssistantMessage(fauxToolCall("manual_qa_completed", { checklistMarkdown: "- [ ] Read feature.txt." })),
         );
-        const result = await runValidationPhase({
-            hostedSession: session,
-            planName: "demo",
-            planContent: plan.markdown,
-            triageMeta: plan.attrs,
-            git: createGitPort(),
-            localCI: { run: (args) => sessionMechanicalValidation.run({ ...args, settingsPolicy: "exact-project" }) },
-            workRecordMnemotecaPort: UNEXPECTED_VALIDATION_PORTS.workRecordMnemotecaPort,
+        const result = await runValidationLoop({
+            hostedSession,
+            planName: plan.name,
+            planContent: plan.body,
+            triageMeta: planTriage(plan),
+            git: projectGit,
+            localCI: sessionMechanicalValidation,
         });
-        assertEquals(result.kind, "paused");
-        assert("continueValidation" in result && result.continueValidation);
-        const cleanup = await openPublication(root)
-            .resume(await publication.confirm())
-            .cleanup();
-        assert(cleanup.complete, cleanup.details.join("\n"));
-        assert((await openPublication(root).resume(cleanup.attempt).cleanup()).complete);
+        assert(result.kind === "verified", JSON.stringify(result));
+        equal((await plans.get(planId)).state.publication.status, "published");
     } finally {
-        session.dispose();
+        await hostedSession.dispose();
     }
 }
 
-/** Commit actual lifecycle events in the execution checkout, with their actual attempt identity. */
-async function lifecycle(root: string, name: string, attemptId: string, event: PlanEvent, details: PlanEventDetails) {
-    const result = await runPlanLifecycleEventTransition({
-        projectRoot: root,
-        planName: name,
-        worktreeId: attemptId,
-        event,
-        record: async ({ beforePlan }) => {
-            assert(beforePlan);
-            return await seedPlanState(
-                root,
-                name,
-                buildPlanEventUpdates(event, beforePlan.attrs.status, { ...details, triageMeta: beforePlan.attrs }),
-                beforePlan.attrs,
-                { expectedRevision: beforePlan.revision },
-            );
-        },
-    });
-    assertEquals(result.status, "committed", JSON.stringify(result));
-}
-
-/** One interrupted execution and one separately confirmed recovery abandonment, with no repair rounds. */
+/** Interrupt live implementation and separately close an explicitly abandoned Plan. */
 export async function runJourneyRecovery(
-    home: string,
+    _home: string,
     root: string,
     runtime: SessionRuntime,
     interruptNext: (cancel: () => void) => void,
 ) {
-    for (const name of ["ongoing", "abandon"]) {
-        await seedPlan(root, name, `# ${name}\n`, {
-            planId: `plan-${name}`,
-            classification: "PLANNED_CHANGE",
-            status: "ready_for_work",
-            executionAgent: "engineer",
-            humanReviewMode: "none",
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({ name: "ongoing", body: "# Ongoing implementation" });
+    await plans.approve(plan.id, approvalHash(plan.body));
+    const created = await runtime.createSession({ cwd: root });
+    let interrupted = false;
+    try {
+        interruptNext(() => {
+            interrupted = runtime.cancelSession(created.sessionId).aborted;
         });
-    }
-    await git(root, ["add", "docs/plans/ongoing.md", "docs/plans/abandon.md"]);
-    await git(root, ["commit", "-m", "Journey recovery Plans"]);
-    for (const name of ["ongoing", "abandon"]) {
-        if (name === "ongoing") {
-            const created = await runtime.createSession({ cwd: root });
-            let interrupted = false;
-            interruptNext(() => {
-                interrupted = runtime.cancelSession(created.sessionId).aborted;
-            });
-            const plan = await checkoutPlanDocuments.open(root).load(name);
-            assert(plan);
-            const evidence = await loadPlanActionEvidence(root, `plan-${name}`);
-            assert(evidence.kind === "success");
-            await runtime.executePlan(created.sessionId, {
-                planName: name,
-                triageMeta: {
-                    ...plan.attrs,
-                    revision: evidence.evidence.revision,
-                    status: evidence.evidence.status,
-                    worktree: evidence.evidence.worktree,
-                },
-            });
-            assert(interrupted, "Execution must reach the model and be canceled");
-            const workflow = runtime.getRuntimeActiveExecutionWorkflow(created.sessionId);
-            assert(workflow?.executionCwd);
-            const ongoing = await checkoutPlanDocuments.open(workflow.executionCwd).load(name);
-            assertEquals(ongoing?.attrs.status, "in_progress");
-            await runtime.closeSessionWhenIdle(created.sessionId);
-            continue;
-        }
-        const entry = await createTestWorktreeAttempt({
-            projectRoot: root,
-            planName: name,
-            planId: `plan-${name}`,
-            attemptId: `attempt-${name}`,
-            baseBranch: "main",
-            baseRef: "main",
-            worktreeRoot: join(home, "journey-worktrees"),
+        await runtime.executePlan(created.sessionId, {
+            planName: plan.name,
+            triageMeta: planTriage(await plans.get(plan.id)),
         });
-        await lifecycle(entry.path, name, entry.id, "execution_started", {
-            worktreeId: entry.id,
-            worktreePath: entry.path,
-            worktreeBranch: entry.branch,
-            worktreeBaseBranch: entry.baseBranch,
-            executionBaselineTree: await git(entry.path, ["rev-parse", "HEAD^{tree}"]),
-        });
-        const created = await runtime.createSession({ cwd: root });
-        const surface = createPlanSessionSurface(runtime, created.sessionId, {
-            executePlan: (options) => runtime.executePlan(created.sessionId, options),
-            runPlanningAgent: (options) => runtime.runPlanningAgent(created.sessionId, options),
-            runValidation: (options) => runtime.runValidation(created.sessionId, options),
-            runSlicerAgent: (options) => runtime.runSlicerAgent(created.sessionId, options),
-        });
-        const ui = makeUi();
-        const answers = ["abandon", "confirm", "cancel"];
-        ui.promptSelect = () => Promise.resolve(answers.shift() || "cancel");
-        // This journey only uses these recorder methods from the legacy TUI interface.
-        const recoveryUi: Pick<UiAPI, "appendSystemMessage" | "promptSelect" | "promptText"> = ui;
-        const plan = await checkoutPlanDocuments.open(entry.path).load(name);
-        assert(plan);
-        await handlePlanRecovery({
-            projectRoot: root,
-            plan: { ...plan, planName: name },
-            agentName: "engineer",
-            uiAPI: recoveryUi as UiAPI,
-            session: surface,
-            recordedAttempt: entry,
-            ports: SYSTEM_RECOVERY_FLOW_PORTS,
-        });
-        assertEquals((await findById(root, entry.id))?.status, "abandoned");
+        assert(interrupted, "Execution must reach the model and be canceled");
+        equal((await plans.get(plan.id)).state.status, "in_progress");
+    } finally {
         await runtime.closeSessionWhenIdle(created.sessionId);
     }
+
+    const abandoned = await plans.write({ name: "abandon", body: "# Canceled work" });
+    await plans.approve(abandoned.id, approvalHash(abandoned.body));
+    const workflow = await openCheckoutWorkflow({ cwd: root, planName: abandoned.name, planId: abandoned.id });
+    const attempt = await workflow.startOrResume();
+    await attempt.release();
+    const proof = await loadPlanActionEvidence(root, abandoned.id);
+    equal(proof.kind, "success");
+    const result = await executePlanAction(root, {
+        planId: abandoned.id,
+        expectedRevision: proof.evidence.revision,
+        expectedStatus: proof.evidence.status,
+        expectedWorktree: proof.evidence.worktree,
+        action: "close_without_verification",
+        closedWithoutVerificationReason: "The user confirmed ending the work.",
+    });
+    equal(result.kind, "success", JSON.stringify(result));
+    return { ongoingPlanId: plan.id, abandonedPlanId: abandoned.id };
 }

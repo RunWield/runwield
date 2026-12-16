@@ -1,7 +1,7 @@
 import { isProjectAvailable } from "../project-availability.ts";
 import { loadUsageSummary } from "./owner-usage-settings.ts";
 import { queryUsageReport } from "@runwield/workflow/usage-reporting";
-import type { ProjectRegistry } from "@runwield/projects";
+import type { OwnerProjects } from "@runwield/owner-coordination";
 import type { UsageLink } from "@runwield/workflow/usage-reporting";
 import { listOwnerProjects, requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
 import type { OwnerProjectStore } from "./owner-projects.ts";
@@ -9,7 +9,7 @@ import type { LocalFileSessionStore as FileSessionStore } from "@runwield/sessio
 import { loadRegisteredWorkspaceDetail } from "./plan-adapter.ts";
 
 interface UsageOwnerStore extends OwnerProjectStore {
-    projects: ProjectRegistry;
+    projects: OwnerProjects;
     listProjectSessions: FileSessionStore["listProjectSessions"];
 }
 

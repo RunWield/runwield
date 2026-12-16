@@ -18,23 +18,39 @@ import { startArtifactReadSurface } from "@runwield/browser-review/review-launch
  * @returns {Promise<import("@runwield/session-runtime/interactions").RuntimeInteractionResponse>}
  */
 export async function requestLocalReviewInteraction(request, signal, options = {}) {
-    const meta = /** @type {Record<string, any>} */ request._meta || {};
+    const meta = request._meta || {};
     if (request.type === RuntimeInteractionTypes.PLAN_REVIEW) {
+        if (
+            !meta.cwd ||
+            !meta.planId ||
+            !meta.planName ||
+            typeof meta.planContent !== "string" ||
+            !meta.expectedRevision
+        ) {
+            return {
+                outcome: RuntimeInteractionOutcomes.UNSUPPORTED,
+                message: "Plan Review requires a saved Plan and the revision to display.",
+            };
+        }
         const result = await submitPlanForReview({
             cwd: meta.cwd,
             sequenceDocuments: meta.sequenceDocuments,
             displayedVersion: meta.displayedVersion,
+            refreshPlanReview: meta.refreshPlanReview,
+            planId: meta.planId,
             planName: meta.planName,
             planPath: meta.planPath,
-            previousPlan: typeof meta.previousPlan === "string" ? meta.previousPlan : undefined,
-            planVersions: Array.isArray(meta.planVersions) ? meta.planVersions : undefined,
+            planContent: meta.planContent,
+            expectedRevision: meta.expectedRevision,
+            changed: meta.changed,
+            previousPlan: meta.previousPlan,
             reviewConversation: meta.reviewConversation,
             agentLabel: typeof meta.agentLabel === "string" ? meta.agentLabel : undefined,
             triageMeta: meta.triageMeta,
             onOutput: typeof meta.onOutput === "function" ? meta.onOutput : undefined,
-            onSurfaceReady: (surface) => {
-                meta.onSurfaceReady?.(surface);
-                options.onSurfaceReady?.(surface.url);
+            onSurfaceReady: async (surface) => {
+                await meta.onSurfaceReady?.(surface);
+                await options.onSurfaceReady?.(surface.url);
             },
             signal,
             browser: NO_OPEN_BROWSER_PORT,
@@ -42,7 +58,7 @@ export async function requestLocalReviewInteraction(request, signal, options = {
         return {
             outcome: result.canceled
                 ? RuntimeInteractionOutcomes.CANCELED
-                : result.approved
+                : result.approved || (meta.changed && result.documentRevision)
                   ? RuntimeInteractionOutcomes.ACCEPTED
                   : RuntimeInteractionOutcomes.SELECTED,
             _meta: result,
@@ -53,6 +69,7 @@ export async function requestLocalReviewInteraction(request, signal, options = {
             planName: meta.planName,
             planTitle: meta.planTitle,
             diffText: meta.diffText,
+            readCodeReviewPatch: meta.readCodeReviewPatch,
             planContent: meta.planContent,
             planAttrs: meta.planAttrs,
             executionCwd: meta.executionCwd,

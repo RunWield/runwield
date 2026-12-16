@@ -27,7 +27,7 @@ import {
     editJson,
     putFile,
     RECORD,
-    CONTROLLER,
+    editCheckpoint,
 } from "./evidence-test-fixture.ts";
 
 function snapshot(evidence: AcceptanceEvidence, phase: Phase): Snapshot {
@@ -214,41 +214,40 @@ const approvalMutations: ReplyProofMutation[] = [
     {
         name: "unknown pending decision",
         change(e) {
-            editJson(snapshot(e, "code-change"), CONTROLLER, (row) => {
-                delete jsonMap(field(row, "state", "validationCheckpoint"))!.pendingHostDecision;
+            editCheckpoint(snapshot(e, "code-change"), (checkpoint) => {
+                delete checkpoint.pending;
             });
         },
     },
     {
-        name: "wrong controller attempt",
+        name: "wrong saved validation attempt",
         change(e) {
-            editJson(snapshot(e, "code-approved"), CONTROLLER, (row) => {
-                jsonMap(field(row, "state", "validationCheckpoint"))!.attemptId = "other";
+            editCheckpoint(snapshot(e, "code-approved"), (checkpoint) => {
+                checkpoint.attemptId = "other";
             });
         },
     },
     {
-        name: "wrong controller generation",
+        name: "wrong saved validation generation",
         change(e) {
-            editJson(snapshot(e, "code-approved"), CONTROLLER, (row) => {
-                jsonMap(field(row, "state", "validationCheckpoint"))!.generation = "other";
+            editCheckpoint(snapshot(e, "code-approved"), (checkpoint) => {
+                checkpoint.generation = "other";
             });
         },
     },
     {
         name: "missing durable approved choice",
         change(e) {
-            editJson(snapshot(e, "code-approved"), CONTROLLER, (row) => {
-                jsonMap(field(row, "state", "validationCheckpoint"))!.hostDecisionChoices = {};
+            editCheckpoint(snapshot(e, "code-approved"), (checkpoint) => {
+                delete checkpoint.response;
             });
         },
     },
     {
         name: "durable choice was feedback",
         change(e) {
-            editJson(snapshot(e, "code-approved"), CONTROLLER, (row) => {
-                jsonMap(field(row, "state", "validationCheckpoint", "hostDecisionChoices", "candidate-2"))!.outcome =
-                    "feedback";
+            editCheckpoint(snapshot(e, "code-approved"), (checkpoint) => {
+                checkpoint.response = { digest: "different-decision" };
             });
         },
     },
@@ -325,25 +324,15 @@ test("actual Core browser approval links its durable receipt and fails closed wh
                 ["code-approved", afterPlan],
             ] as const) {
                 const saved = snapshot(evidence, phase);
-                const project = "runwield-home/.wld/projects/project";
+                const projectId: string | undefined = before.record.projectId;
+                assert(projectId);
+                const project = "runwield-home/.wld/projects/" + projectId;
                 const { planId, planName } = before.record.plan!;
-                putFile(saved, project + "/project.wld.json", {
-                    projectId: "project",
-                    personalOwner: { kind: "execution-account", identity: "/home/fixture" },
-                    repositories: [{ repositoryId: "repo", checkouts: [{ root: before.record.projectRoot }] }],
-                });
-                putFile(saved, project + `/plans/${planName}/context.md`, plan.markdown);
-                putFile(saved, project + `/plans/${planName}/plan.wld.json`, {
-                    planId,
-                    name: planName,
-                    definition: { status: plan.attrs.status },
-                    workflow: { controller: { planId, revisionId: phase } },
-                });
-                putFile(saved, project + `/internal/plan-packages/controller-evidence/${phase}.json`, {
-                    planId,
-                    planName: planId,
-                    state: { validationCheckpoint: JSON.parse(JSON.stringify(plan.attrs.validationCheckpoint)) },
-                });
+                putFile(saved, project + "/project.json", { id: projectId, root: before.record.projectRoot });
+                const { body, ...metadata } = plan;
+                const directory = project + "/plans/" + planName;
+                putFile(saved, directory + "/body.md", body);
+                putFile(saved, directory + "/" + planId + ".json", JSON.parse(JSON.stringify(metadata)));
             }
             evidence.http = [http];
             assertEquals(field(http.response, "operationId"), newIds[0]);

@@ -144,8 +144,8 @@ function startClient(f: ControlFixture, baseUrl: string, options: ClientOptions)
                 writer.releaseLock();
             }
         },
-        async result(timeoutMs = 20_000): Promise<ClientResult> {
-            const result = await within(output, timeoutMs);
+        async result(timeoutMs: number | null = 20_000): Promise<ClientResult> {
+            const result = await (timeoutMs === null ? output : within(output, timeoutMs));
             const stderr = new TextDecoder().decode(result.stderr);
             assertEquals(result.code, 0, stderr);
             return Object.assign(
@@ -438,15 +438,16 @@ test("real HostedSession workflow waiter cannot advance before accepted event sa
     }
 });
 
-test("a fresh Session dispatches a native Sequence approved by the laptop-backed pathless manager", async () => {
+test("a fresh Session manager dispatches the Sequence approval saved in the laptop transcript", async () => {
     const f = await makeControlFixture();
     await f.ready();
     const client = startClient(f, f.baseUrl, { mode: "sequence-handoff", timeoutMs: 15_000 });
     try {
-        assertEquals(await client.result(), { reviews: 1, started: true, file: null });
+        // The runner bounds the full workflow; the connection bounds each remote save.
+        assertEquals(await client.result(null), { reviews: 1, started: true, file: null });
         const saved = f.owner.inspect().contents;
         assertStringIncludes(saved, "Approve the Sequence.");
-        assertEquals(saved.includes("runwield.workflow_tool_event"), false);
+        assertEquals(saved.includes("runwield.workflow_tool_event"), true);
         await assertRejects(() => fsStat(join(f.home, ".wld", "sessions")), Error, "ENOENT");
         await assertRejects(() => fsStat(join(f.home, ".pi", "agent", "sessions")), Error, "ENOENT");
     } finally {

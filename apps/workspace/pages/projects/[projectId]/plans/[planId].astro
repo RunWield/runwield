@@ -6,8 +6,7 @@ import { PlanDetail, type PlanDetailData } from "../../../../components/PlanDeta
 import { PlanReviewSurface } from "@runwield/browser-review/react/PlanReviewSurface";
 import { PlanHomeSurface } from "../../../../react/PlanHomeSurface.tsx";
 import { serializeCanonicalPlanError } from "../../../../server/astro-canonical-data.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { WorkspaceSessionContinuationService } from "../../../../server/session-continuation.ts";
 import {
     getAstroOwnerWorkspaceSessionContinuation,
     getAstroOwnerWorkspaceStore,
@@ -16,29 +15,7 @@ import {
 
 type CanonicalPlanError = { error: string; repair: string };
 
-type WorkspaceSessionContinuation = {
-    getLivePlanReview?: (options: {
-        projectId: string;
-        planId: string;
-        runwieldSessionId: string;
-        operationId: string;
-        interactionId: string;
-    }) => Promise<{
-        recovery?: { message: string };
-        request?: {
-            planReview?: {
-                plan?: string;
-                documentRevision?: string;
-                frontmatter?: PlanFrontMatter;
-                sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
-                previousPlan?: string;
-                planVersions?: Array<{ label?: string; markdown?: string; createdAt?: string }>;
-                classification?: string;
-                agentLabel?: string;
-            };
-        };
-    } | null>;
-};
+type WorkspaceSessionContinuation = Pick<WorkspaceSessionContinuationService, "getLivePlanReview">;
 
 type OwnerWorkspaceStore = {
     inspectSessionActivation?: (runwieldSessionId: string) => {
@@ -80,7 +57,6 @@ if (provenSessionId && operationId && interactionId) {
             operationId,
             interactionId,
         }) || null;
-        if (liveReview?.recovery) Astro.response.status = 409;
     } catch (caught) {
         reviewError = await serializeCanonicalPlanError(caught) as CanonicalPlanError;
         Astro.response.status = 409;
@@ -152,7 +128,7 @@ const planHomePayload = plan
         },
     }
     : null;
-const reviewPayload = plan && liveReview && !liveReview.recovery
+const reviewPayload = plan && liveReview
     ? {
         mode: "workspace",
         csrfToken: Astro.cookies.get("rw_owner_csrf")?.value || "",
@@ -160,8 +136,8 @@ const reviewPayload = plan && liveReview && !liveReview.recovery
         plan: liveReview.request?.planReview?.plan ?? plan.markdown ?? plan.body ?? "",
         documentRevision: liveReview.request?.planReview?.documentRevision,
         frontmatter: liveReview.request?.planReview?.frontmatter,
-        previousPlan: liveReview.request?.planReview?.previousPlan || undefined,
-        planVersions: liveReview.request?.planReview?.planVersions || undefined,
+        previousPlan: liveReview.request?.planReview?.previousPlan,
+        changed: liveReview.request?.planReview?.changed === true,
         projectId,
         planId,
         planPath: plan.path,
@@ -196,7 +172,7 @@ const reviewPayload = plan && liveReview && !liveReview.recovery
         }`,
     }
     : null;
-const Layout = reviewPayload || liveReview?.recovery || reviewError ? OwnerReviewLayout : WorkspaceLayout;
+const Layout = reviewPayload || reviewError ? OwnerReviewLayout : WorkspaceLayout;
 const workspaceProps = Layout === WorkspaceLayout
     ? { surfaceTitle: planHomePayload?.title || "", selectedTab: "projects", url: Astro.url.href }
     : {};
@@ -205,10 +181,10 @@ const workspaceProps = Layout === WorkspaceLayout
     title={plan ? `${plan.planName} · RunWield Workspace` : "Project Plan · RunWield Workspace"}
     {...workspaceProps}
 >
-    {liveReview?.recovery || reviewError ? (
+    {reviewError ? (
         <section class="error-panel" role="alert">
-            <h2>{liveReview?.recovery ? "Recovery needed" : "Plan review could not be refreshed"}</h2>
-            <p>{liveReview?.recovery?.message || reviewError?.error}</p>
+            <h2>Plan review could not be refreshed</h2>
+            <p>{reviewError.error}</p>
             {reviewError?.repair && <p>{reviewError.repair}</p>}
             <a href={Astro.url.pathname + Astro.url.search}>Reload review</a>
         </section>

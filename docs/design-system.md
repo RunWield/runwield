@@ -266,11 +266,12 @@ their text intact; matching callout styling there is deferred.
 ### Plan Review document defaults
 
 Plan Review starts Wide unless a valid standalone width choice is saved. Workspace review uses the full document width.
-The front matter card starts hidden; a framed `.rw-review-toolbar-trigger` in the View toolbar switches between Show
-front matter and Hide front matter and exposes `aria-expanded`. It shares its border, fill, spacing, and active state
-with Files. Use the document-field icon, a tooltip, and an accessible label; keep the icon visible when toolbar text is
-hidden on phones. Omit the toggle for documents without front matter.
-Edit keeps the full Markdown and editable YAML, independent of the card's visibility.
+Keep Plan details collapsed when the document opens. For documents with front matter, the framed
+`.rw-review-toolbar-trigger` in the View toolbar switches between Show front matter and Hide front matter and
+exposes `aria-expanded`. It shares its border, fill, spacing, and active state with Files. Use the document-field
+icon, a tooltip, and an accessible label. Keep the icon visible when toolbar text is hidden on phones. Omit the
+front matter toggle for documents without front matter. Edit shows the full Markdown body, including any YAML,
+regardless of which details are visible.
 
 ### Phone review layout
 

@@ -1,3 +1,4 @@
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { projects } from "@runwield/projects";
 import { tmpdir } from "node:os";
 import {
@@ -31,8 +32,8 @@ export async function makeSessionFixture(options: SessionFixtureOptions = {}) {
     const home = join(root, "remote-home");
     for (const path of [project, remoteProject, mount, home]) await fsMkdir(path);
     const cwd = await fsRealpath(project);
-    const baseDir = options.homeSessions ? join(home, ".wld", "sessions") : join(root, "sessions");
-    const sessionDir = join(baseDir, projects.directory.sessionKey(cwd));
+    const baseDir = options.homeSessions ? getRunWieldSessionsBaseDir() : join(root, "sessions");
+    const sessionDir = join((await projects.open(cwd)).path, "sessions");
     await fsMkdir(sessionDir, { recursive: true });
     const piSessionId = crypto.randomUUID();
     const transcriptPath = join(sessionDir, `2026-01-01T00-00-00-000Z_${piSessionId}.jsonl`);

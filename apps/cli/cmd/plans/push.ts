@@ -1,6 +1,7 @@
 /** Publish the current local shared Plan body as a new encrypted revision. */
 import { CLI_BIN } from "@runwield/resources/cli-name";
-import { pushPlanRevision } from "@runwield/plans/checkout-plan-sharing";
+import { openPlanSharing } from "@runwield/plan-server";
+import { openLocalProject } from "./local-store.ts";
 import { parseArgs } from "../../args.ts";
 
 type PlansPushArgs = { help: true } | { help: false; target: string; planServer?: string; projectSecrets: boolean };
@@ -31,8 +32,12 @@ export async function runPlansPushCommand(argv: string[]): Promise<void> {
 Publishes the current local shared Plan body as a new encrypted remote Revision using maintainer secrets.`);
         return;
     }
-    const { help: _help, ...intent } = options;
-    const pushed = await pushPlanRevision(intent);
+    const sharing = openPlanSharing(await openLocalProject());
+    const pushed = await sharing.push(options.target, { serverUrl: options.planServer });
+    if (pushed.existing) {
+        console.log(`[RunWield] Shared Space ${pushed.spaceId} is already up to date at revision ${pushed.revision}.`);
+        return;
+    }
     console.log(
         `[RunWield] Pushed Shared Space ${pushed.spaceId} revision ${pushed.revision} from local Plan: ${pushed.planName}.`,
     );

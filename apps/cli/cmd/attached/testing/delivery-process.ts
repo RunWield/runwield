@@ -13,68 +13,37 @@ type DriverConfig = {
     timing?: "before" | "after";
     cleanupGate?: { registryPath: string; attemptId: string; entered: string; release: string };
 };
-type SavedRequest = { kind?: string; interaction?: { type?: string } };
-type SavedRecorder = { sections?: { title: string }; invalidSubmissions?: number; failure?: string };
-type SavedController = {
-    status?: string;
-    deliveryEvidence?: { mode?: string };
-    validationCheckpoint?: { hostRecorder?: SavedRecorder; pendingHostDecision?: SavedRequest };
-};
-type SavedWrite = {
+interface SavedWrite {
     schemaVersion?: number;
-    definition?: { status?: string };
-    workflow?: { controller?: { revisionId: string } };
-    controller?: { executionMode?: string };
-    state?: SavedController | string;
-    validation?: { request?: SavedRequest; resume?: { kind: string } };
-    entries?: Array<{ publication?: { phase: string } }>;
-    closure?: { reason?: string };
-};
+    kind?: string;
+    state?: { status?: string; publication?: { status: string } };
+    validationCheckpoint?: string;
+}
 const config: DriverConfig = JSON.parse(await promises.readFile(process.argv[2], "utf8"));
+
 function crashPoint(from: fs.PathLike, to: fs.PathLike): string {
-    let point = "";
     try {
-        const contents = fs.readFileSync(from, "utf8");
-        if (String(to).endsWith("/docs/plans/p.md") && /^status:\s*["']?verified["']?\s*$/m.test(contents)) {
-            point = "in_place_verified";
+        const target = String(to);
+        if (target.includes("/work-records/") && fs.statSync(from).isDirectory()) return "record_saved";
+        const saved: SavedWrite = JSON.parse(fs.readFileSync(from, "utf8"));
+        if (target.includes("/attached/workflows/") && saved.schemaVersion) {
+            const record = readAttachedRecord(String(from));
+            if (record.closure?.reason === "delivered") return "delivered_record";
+            if (record.validation?.resume?.kind === "decision") return "code_review_decision";
+            const request = record.validation?.request;
+            if (request?.kind === "decision" && request.interaction.type === "code_review") return "code_review_wait";
+            if (request?.kind === "recorder") return "recorder_wait";
         }
-        const saved: SavedWrite = JSON.parse(contents);
-        if (saved.definition?.status === "verified" && saved.controller?.executionMode === "non_git_in_place")
-            point = "in_place_verified";
-        // Inspect the decoded workflow, while still crashing at the actual atomic rename.
-        const request: SavedRequest | undefined =
-            saved.schemaVersion === 2
-                ? readAttachedRecord(String(from)).validation?.request
-                : saved.validation?.request;
-        if (request?.kind === "decision" && request.interaction?.type === "code_review") point = "code_review_wait";
-        if (request?.kind === "recorder") point = "recorder_wait";
-        if (saved.validation?.resume?.kind === "decision") point = "code_review_decision";
-        if (String(to).endsWith("/plan.wld.json") && saved.workflow?.controller) {
-            const projectHome = String(to).slice(0, String(to).lastIndexOf("/plans/"));
-            const evidence: SavedWrite = JSON.parse(
-                fs.readFileSync(
-                    `${projectHome}/internal/plan-packages/controller-evidence/${saved.workflow.controller.revisionId}.json`,
-                    "utf8",
-                ),
-            );
-            saved.state = evidence.state;
+        if (saved.kind === "plan") {
+            if (saved.state?.status === "verified" && saved.state.publication?.status === "in_place")
+                return "in_place_verified";
+            const checkpoint: { recordSections?: string } = JSON.parse(saved.validationCheckpoint ?? "{}");
+            if (checkpoint.recordSections) return "recorder_sections";
         }
-        if (typeof saved.state === "object" && !String(to).includes("/internal/plan-packages/controller-evidence/")) {
-            if (saved.state.status === "verified" && saved.state.deliveryEvidence?.mode === "non_git_in_place") {
-                point = "in_place_verified";
-            }
-            const recorder = saved.state.validationCheckpoint?.hostRecorder;
-            if (recorder?.failure) point = "recorder_failure";
-            else if (recorder?.sections) point = "recorder_sections";
-            else if (recorder?.invalidSubmissions) point = "recorder_rejected";
-        }
-        const phase = saved.entries?.find((entry) => entry.publication)?.publication?.phase;
-        if (phase) point = phase;
-        if (saved.closure?.reason === "delivered") point = "delivered_record";
     } catch {
-        /* Only JSON receipts define a crash boundary. */
+        // Files that are not workflow evidence do not define a crash boundary.
     }
-    return point;
+    return "";
 }
 function crashIf(point: string, timing: "before" | "after") {
     if (point === config.crashPoint && (config.timing ?? "after") === timing) process.exit(86);
@@ -106,13 +75,6 @@ fs.renameSync = (from, to) => {
     crashIf(point, "before");
     renameSync(from, to);
     crashIf(point, "after");
-};
-const remove = promises.rm;
-promises.rm = async (path, options) => {
-    await remove(path, options);
-    if (config.crashPoint === "record_saved" && /\/(?:docs\/)?work-records\/\.[^/]+\.tmp$/.test(String(path))) {
-        process.exit(86);
-    }
 };
 // Bun's named builtin exports need an explicit module refresh after instrumentation.
 const { mock } = await import("bun:test");

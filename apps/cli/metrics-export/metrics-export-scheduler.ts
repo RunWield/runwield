@@ -44,19 +44,68 @@ function code(value?: string): string | undefined {
           ? value
           : "unrecognized";
 }
+function workerScriptUrl(): URL {
+    // The compiled entry URL is at the bundle root, and the worker retains its repository path.
+    return new URL(
+        isStandaloneExecutable()
+            ? "./apps/cli/metrics-export/metrics-exporter-worker.ts"
+            : "./metrics-exporter-worker.ts",
+        import.meta.url,
+    );
+}
+
+class ExportWorkerSlot {
+    private worker: Worker | undefined;
+    private entryPath = "";
+    private disposed = false;
+
+    acquire(entryPath: string): Worker {
+        if (this.worker && this.entryPath === entryPath && !this.disposed) {
+            const existing = this.worker;
+            this.worker = undefined;
+            this.entryPath = "";
+            return existing;
+        }
+        if (this.worker) {
+            this.discard(this.worker);
+            this.worker = undefined;
+            this.entryPath = "";
+        }
+        return new Worker(workerScriptUrl(), { type: "module" });
+    }
+
+    release(entryPath: string, worker: Worker): void {
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.onmessageerror = null;
+        if (this.disposed || this.worker) {
+            worker.terminate();
+            return;
+        }
+        this.worker = worker;
+        this.entryPath = entryPath;
+    }
+
+    discard(worker: Worker): void {
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.onmessageerror = null;
+        worker.terminate();
+    }
+
+    terminate(): void {
+        this.disposed = true;
+        if (!this.worker) return;
+        this.discard(this.worker);
+        this.worker = undefined;
+        this.entryPath = "";
+    }
+}
+
 /** A pre-spawned worker has no authority until the locked dispatch hands it a request. */
 export class PreparedMetricsExportRequest {
-    // The compiled entry URL is at the bundle root, and the worker retains its repository path.
-    private worker = new Worker(
-        new URL(
-            isStandaloneExecutable()
-                ? "./apps/cli/metrics-export/metrics-exporter-worker.ts"
-                : "./metrics-exporter-worker.ts",
-            import.meta.url,
-        ),
-        { type: "module" },
-    );
-    private stop = () => this.worker.terminate();
+    private worker: Worker;
+    private stop: () => void;
     private dispatched = false;
     private canceled = false;
     constructor(
@@ -65,7 +114,15 @@ export class PreparedMetricsExportRequest {
         readonly row: MetricsJournalRow,
         private observation: MetricsExportObservation,
         private signal?: AbortSignal,
+        private workerSlot?: ExportWorkerSlot,
     ) {
+        this.worker = workerSlot
+            ? workerSlot.acquire(exporter.entryPath)
+            : new Worker(workerScriptUrl(), { type: "module" });
+        this.stop = () => {
+            if (this.workerSlot) this.workerSlot.discard(this.worker);
+            else this.worker.terminate();
+        };
         this.worker.onerror = (event) => {
             event.preventDefault();
             this.cancel();
@@ -86,15 +143,22 @@ export class PreparedMetricsExportRequest {
         this.dispatched = true;
         return new Promise((resolve) => {
             let finished = false;
-            const finish = (result: WorkerResult) => {
+            const finish = (result: WorkerResult, reusable = false) => {
                 if (finished) return;
                 finished = true;
                 clearTimeout(timer);
-                this.cancel();
+                this.signal?.removeEventListener("abort", this.cancel);
+                if (reusable && this.workerSlot && !this.canceled && !this.signal?.aborted) {
+                    this.workerSlot.release(this.exporter.entryPath, this.worker);
+                } else {
+                    this.canceled = true;
+                    this.stop();
+                }
                 resolve(result);
             };
             this.stop = () => {
-                this.worker.terminate();
+                if (this.workerSlot) this.workerSlot.discard(this.worker);
+                else this.worker.terminate();
                 if (!finished) finish({ outcome: "uncertain", code: "shutdown" });
             };
             const timer = setTimeout(
@@ -123,12 +187,19 @@ export class PreparedMetricsExportRequest {
                 ) {
                     finish({ outcome: "uncertain", code: "malformed_result" });
                 } else {
-                    finish({
-                        outcome: result.outcome,
-                        retry: result.retry,
-                        code: code(result.code),
-                        status: result.status,
-                    });
+                    const reusable =
+                        this.method === "deliver"
+                            ? result.outcome === "accepted" || result.outcome === "not_accepted"
+                            : ["present", "not_found_yet", "mismatch", "unsupported"].includes(result.status ?? "");
+                    finish(
+                        {
+                            outcome: result.outcome,
+                            retry: result.retry,
+                            code: code(result.code),
+                            status: result.status,
+                        },
+                        reusable,
+                    );
                 }
             };
             const request: MetricsExporterRequest = {
@@ -278,6 +349,16 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
         if (options.signal?.aborted) break;
         const destination = workflowMetrics.export.tryOpenDestination(grant.destinationId);
         if (!destination) continue;
+        const workerSlot = new ExportWorkerSlot();
+        let exporterResolved = false;
+        let cachedExporter: InstalledMetricsExporter | undefined;
+        const getExporter = async () => {
+            if (!exporterResolved) {
+                cachedExporter = await findApprovedExporter(grant, options.signal);
+                exporterResolved = true;
+            }
+            return cachedExporter;
+        };
         try {
             destination.recover();
             for (const project of grant.projects) {
@@ -306,7 +387,7 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         }
                         continue;
                     }
-                    const exporter = await findApprovedExporter(grant, options.signal);
+                    const exporter = await getExporter();
                     if (!exporter || options.signal?.aborted) continue;
                     const candidate = workflowMetrics.export.readRow(path, position, delivery.historyEpoch);
                     const observation = candidate
@@ -319,6 +400,7 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         candidate,
                         observation,
                         options.signal,
+                        workerSlot,
                     );
                     let authorized;
                     try {
@@ -384,7 +466,7 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                 for (const item of delivery.deliveries()) {
                     if (options.signal?.aborted || !currentProject(grant, project)) break;
                     if (!["accepted", "unconfirmed"].includes(item.state) || item.confirmations >= 3) continue;
-                    const exporter = await findApprovedExporter(grant, options.signal);
+                    const exporter = await getExporter();
                     if (!exporter || options.signal?.aborted) continue;
                     const candidate = workflowMetrics.export.readRow(
                         path,
@@ -401,6 +483,7 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
                         candidate!,
                         observation,
                         options.signal,
+                        workerSlot,
                     );
                     let authorized;
                     try {
@@ -447,6 +530,7 @@ export async function runMetricsExportCycle(options: CycleOptions = {}): Promise
         } catch {
             /* Local collection and workflows do not depend on export storage or transport. */
         } finally {
+            workerSlot.terminate();
             destination.close();
         }
     }

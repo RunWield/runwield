@@ -1,58 +1,36 @@
 import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../assertions.ts";
-import { type PlanExecutionPolicy, parsePlanFrontMatter, resolvePlanExecutionPolicy } from "@runwield/plans/format";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { planTriage } from "@runwield/workflow/state";
 import { HostedSession } from "@runwield/session-runtime/host";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { decidePostExecution, executionRoles, type PostExecutionOptions } from "@runwield/workflow/decisions";
 import { buildPairPausedMessage } from "@runwield/workflow/prompts";
 
-test("Plan metadata normalizes explicit pair execution ownership", () => {
-    const parsed = parsePlanFrontMatter(`---
-classification: FEATURE
-executionAgent: frontend-engineer
-collaborationRecommendation: pair
----
-# UI
-`);
-    assertEquals(parsed.attrs.executionAgent, "frontend-engineer");
-    assertEquals(parsed.attrs.collaborationRecommendation, "pair");
-    assertEquals(resolvePlanExecutionPolicy(parsed.attrs), {
-        ok: true,
-        policy: {
-            executionAgent: "frontend-engineer",
-            collaborationRecommendation: "pair",
-            source: "canonical",
-        },
+test("saved Plan metadata retains explicit Pair execution ownership", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "runwield-pair-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({
+        name: "ui",
+        body: "# UI",
+        initialSettings: { executionAgent: "frontend-engineer", collaborationRecommendation: "pair" },
     });
-    assertEquals(executionRoles.planPolicyOwner(parsed.attrs), "frontend-engineer");
+    await plans.approve(plan.id, approvalHash(plan.body));
+    const triage = planTriage(await openPlanStore(project).plans.get(plan.id));
+    assertEquals(triage.executionAgent, "frontend-engineer");
+    assertEquals(triage.collaborationRecommendation, "pair");
+    assertEquals(executionRoles.planPolicyOwner(triage), "frontend-engineer");
 });
 
-test("legacy frontend true resolves to autonomous Frontend Engineer", () => {
-    const parsed = parsePlanFrontMatter(`---
-classification: FEATURE
-frontend: true
----
-# Legacy UI
-`);
-    assertEquals(resolvePlanExecutionPolicy(parsed.attrs), {
-        ok: true,
-        policy: {
-            executionAgent: "frontend-engineer",
-            collaborationRecommendation: "autonomous",
-            source: "legacy_frontend",
-        },
-    });
-    assertEquals(executionRoles.planPolicyOwner(parsed.attrs), "frontend-engineer");
-});
-
-test("missing and frontend false ownership resolve to Engineer", () => {
+test("a Plan without a recorded execution owner defaults to Engineer", () => {
     assertEquals(executionRoles.planPolicyOwner({}), "engineer");
-    assertEquals(executionRoles.planPolicyOwner({ frontend: false }), "engineer");
-});
-
-test("an Epic without execution policy retains the Engineer fallback for Workflow bookkeeping", () => {
-    assertEquals(executionRoles.planPolicyOwner({ classification: "PROJECT" }), "engineer");
 });
 
 test("post-execution decisions keep Pair pauses out of validation", () => {
@@ -129,7 +107,7 @@ test("deliberate Pair resume preserves execution attempt timestamp", () => {
 });
 
 test("Workflow selects Pair only for canonical Pair policy with a capable host", () => {
-    const policy: PlanExecutionPolicy = {
+    const policy: Parameters<typeof executionRoles.collaboration>[0] = {
         executionAgent: "engineer",
         collaborationRecommendation: "pair",
         source: "canonical",
@@ -153,7 +131,7 @@ test("Workflow selects Pair only for canonical Pair policy with a capable host",
         pairCapable: true,
         resolutionReason: "canonical_autonomous",
     });
-    assertEquals(executionRoles.collaboration({ ...policy, source: "legacy_frontend" }, true), {
+    assertEquals(executionRoles.collaboration({ ...policy, source: "legacy" }, true), {
         style: "autonomous",
         recommendation: "pair",
         pairCapable: true,

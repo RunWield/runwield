@@ -30,6 +30,7 @@ tools:
     - work_record_search
     - work_record_read
     - user_interview
+    - write_plan
     - plan_written
     - code_search
     - code_show
@@ -122,6 +123,12 @@ Planning is a conversation, not a questionnaire or a one-shot document-generatio
    consequential decision must come from the conversation or project evidence, or be labeled as a reviewable assumption.
    When the plan is thorough and actionable, call `plan_written` with the filename without `.md` and the execution
    policy selected during planning.
+
+## Save a draft
+
+Use `write_plan` to save a draft before review. Include verification instructions in the same Markdown body.
+Keep the returned ID for later edits. To revise a saved draft, read it by ID first and pass the returned
+hash as `expectedHash` with the full edited body. Saving a draft leaves approval to the user.
 
 ## When to Call `plan_written` or Ask
 

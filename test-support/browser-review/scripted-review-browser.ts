@@ -1,5 +1,9 @@
 import type { BrowserPort } from "@runwield/resources/browser";
-import type { PlanSequenceDocumentDecision, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type {
+    PlanApprovalAction,
+    SequenceDocumentDecision,
+    SequenceReviewPresentation,
+} from "@runwield/session-runtime/interactions";
 
 export interface ReviewImageDecision {
     path: string;
@@ -23,7 +27,7 @@ export interface ReviewAnnotationDecision {
 
 export interface ReviewDecisionBody {
     reviewRevision?: number;
-    documents?: PlanSequenceDocumentDecision[];
+    documents?: SequenceDocumentDecision[];
     approved?: boolean;
     conversationTurn?: boolean;
     feedback?: string;
@@ -31,7 +35,7 @@ export interface ReviewDecisionBody {
     images?: ReviewImageDecision[];
     globalAttachments?: ReviewImageDecision[];
     plan?: string;
-    approvalAction?: "run" | "decompose" | "later";
+    approvalAction?: PlanApprovalAction;
     executionAgent?: "engineer" | "frontend-engineer";
     collaborationRecommendation?: "autonomous" | "pair";
     reviewType?: "plan" | "code";

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { assertEquals, assertArrayIncludes } from "../../../../test-support/assertions.ts";
 import { match as assertMatch } from "node:assert/strict";
@@ -59,9 +59,7 @@ let projectRoot: string;
 let projectId: string;
 
 async function admit(root: string): Promise<string> {
-    const result = await projects.checkout.admit(root);
-    if (result.kind !== "existing") throw new ProjectIdentityEntryRequired(result);
-    return result.identity.projectId;
+    return (await projects.open(root)).id;
 }
 
 test.before(async () => {

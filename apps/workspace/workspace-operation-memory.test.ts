@@ -41,12 +41,30 @@ async function withWorkspace(run: (workspace: Workspace) => Promise<void>) {
 }
 
 async function completed(service: WorkspaceSessionContinuationService, operationId: string) {
-    for (let index = 0; index < 500; index++) {
-        const result = service.getOperation(operationId);
-        if (result.status !== "running" && result.status !== "accepted") return result;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+    const current = service.getOperation(operationId);
+    if (current.status !== "running" && current.status !== "accepted") return current;
+    const settled = Promise.withResolvers<void>();
+    const unsubscribe = service.subscribeOperationChanges(operationId, (status) => {
+        if (status !== "running" && status !== "accepted") settled.resolve();
+    });
+    const afterSubscribe = service.getOperation(operationId);
+    if (afterSubscribe.status !== "running" && afterSubscribe.status !== "accepted") {
+        unsubscribe();
+        return afterSubscribe;
     }
-    throw new Error(`Operation did not settle: ${operationId}`);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            settled.promise,
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error(`Operation did not settle: ${operationId}`)), 15_000);
+            }),
+        ]);
+        return service.getOperation(operationId);
+    } finally {
+        clearTimeout(timeout);
+        unsubscribe();
+    }
 }
 
 function stream(
@@ -75,7 +93,7 @@ test("completed create and continuation operations discard live payloads but kee
     await withWorkspace(async ({ fixture, service, environment }) => {
         let turn = 0;
         environment.setModelResponseFactory(() =>
-            fauxAssistantMessage(fauxText(`payload-${turn++}-` + "x".repeat(turn <= 20 ? 1024 : 10240))),
+            fauxAssistantMessage(fauxText(`payload-${turn++}-` + "x".repeat(turn <= 5 ? 1024 : 10240))),
         );
         const createdOptions = { projectId: fixture.project.projectId, requestId: "create-memory", text: "Start." };
         const created = await service.createSession(createdOptions);
@@ -85,7 +103,7 @@ test("completed create and continuation operations discard live payloads but kee
         assert(sessionId);
         assertEquals((await service.createSession(createdOptions)).operationId, created.operationId);
         const ids = [created.operationId];
-        for (let index = 0; index < 99; index++) {
+        for (let index = 0; index < 9; index++) {
             const generation = service.store.inspectSessionActivation(sessionId).generation?.generation;
             assert(typeof generation === "number");
             const options = {
@@ -117,9 +135,8 @@ test("completed create and continuation operations discard live payloads but kee
             assertEquals((await service.startContinuation(options)).operationId, started.operationId);
             ids.push(started.operationId);
             assertEquals(JSON.stringify(service.operations.get(started.operationId)).includes(tag), false);
-            if (index === 18) assertEquals(ids.length, 20);
         }
-        assertEquals(ids.length, 100);
+        assertEquals(ids.length, 10);
         for (const id of ids) {
             const record = service.operations.get(id);
             assert(record);

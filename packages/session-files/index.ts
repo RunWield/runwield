@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join, parse, resolve, sep } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 export const FILE_SESSION_STORE_VERSION = 1;
+export const MAX_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
 
 type JsonValue = null | boolean | number | string | JsonRecord | JsonValue[];
 interface JsonRecord {
@@ -30,8 +31,12 @@ interface SessionAccountPath {
 }
 
 function sessionAccountPath(path: string): SessionAccountPath | undefined {
-    const marker = `${sep}.wld${sep}sessions`;
-    const start = path.endsWith(marker) ? path.length - marker.length : path.lastIndexOf(`${marker}${sep}`);
+    const start = Math.max(
+        ...["sessions", "projects"].map((directory) => {
+            const marker = `${sep}.wld${sep}${directory}`;
+            return path.endsWith(marker) ? path.length - marker.length : path.lastIndexOf(`${marker}${sep}`);
+        }),
+    );
     if (start < 0) return undefined;
     const { root } = parse(path);
     return { home: start < root.length ? root : path.slice(0, start), suffix: path.slice(start + 1) };
@@ -63,6 +68,29 @@ export function sessionTranscriptStoragePath(path: string, storePath: string): s
         throw new Error("Persisted session path belongs to a different execution account home");
     }
     return storagePath;
+}
+
+function validSessionPathPart(part: string): boolean {
+    return (
+        part !== "" && part !== "." && part !== ".." && !part.includes("\0") && (sep !== "\\" || !/[\\:]/.test(part))
+    );
+}
+
+/** Store paths inside the Session directory relative to the copied Project. */
+export function sessionRelativePath(path: string, sessionDir: string): string {
+    const storagePath = sessionStoragePath(path, sessionDir);
+    const child = relative(sessionDir, storagePath);
+    const parts = child.split(sep);
+    if (isAbsolute(child) || !parts.every(validSessionPathPart)) return path;
+    return `./${parts.join("/")}`;
+}
+
+export function resolveSessionRelativePath(path: string, sessionDir: string): string {
+    const parts = path.slice(2).split("/");
+    if (!path.startsWith("./") || !parts.every(validSessionPathPart)) {
+        throw new Error("Invalid relative Session path");
+    }
+    return join(sessionDir, ...parts);
 }
 
 export function metadataDir(sessionDir: string): string {

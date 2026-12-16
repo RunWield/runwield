@@ -160,9 +160,10 @@ A Plan connects:
 
 Plans are prospective: they describe what the team intends to do and how.
 
-Every Session and interface uses the same current Plan for the Project. Users can import Plans from a repository
-and choose to publish copies with delivered work. [Core Plan authoring](runwield-core-prd.md#plan-authoring-and-external-adoption)
-defines Plan access and editing. [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle) covers approval and history.
+Every Session and interface uses the same current Plan for the Project, regardless of branch or worktree.
+Users can [import Plans](runwield-core-prd.md#plan-authoring-and-external-adoption) from a repository.
+[Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle) covers approval, progress, and completion.
+[Publishing optional copies](runwield-core-prd.md#delivery-and-publication) with delivered work is a target.
 
 Users can link a Plan to the external Ticket that prompted the work. RunWield works without an external tracker
 and neither fetches Ticket data nor updates Ticket status.

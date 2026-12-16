@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import { publicationConfirmedEventId } from "@runwield/workflow-publication-format/observation-id";
 import { recordWorkflowMetric, type WorkflowMetricV2Input } from "./metrics-recording.ts";
 import { normalizeObservedTime } from "./metrics-export-record.ts";
@@ -91,9 +92,17 @@ export async function recordWorkflowOutcomeWithAttempt(
     let planId = fields.planId;
     if (!planId && fields.attemptId) {
         try {
-            const entry = await readCheckoutWorktree(cwd, fields.attemptId);
-            if (entry && Date.parse(entry.createdAt) <= Date.parse(ts) && (!planName || entry.planName === planName)) {
-                planId = entry.planId;
+            const project = projects.inspect(cwd);
+            if (project) {
+                const { plans } = openPlanStore(project);
+                const entries = (await plans.list()).filter((entry) => !planName || entry.name === planName);
+                for (const entry of entries) {
+                    const plan = await plans.get(entry.id);
+                    if (plan.state.executionId === fields.attemptId) {
+                        planId = plan.id;
+                        break;
+                    }
+                }
             }
         } catch {
             // Missing registry evidence leaves the observation without a Plan.

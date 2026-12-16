@@ -1,6 +1,6 @@
 /** Browser decisions use the same durable validation operation as the MCP carrier. */
 import { saveAttachedReviewChat, runValidationOperation, type AttachedReviewDecision } from "./coordinator.ts";
-import { loadReviewFeedbackImagePaths } from "@runwield/plans/review-images";
+import { loadReviewFeedbackImagePaths } from "./review-images.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import { buildHumanReviewFeedbackText } from "@runwield/workflow/validation-human-review";
 import type { CodeReviewAnnotation } from "@runwield/workflow/host-contract";
@@ -39,14 +39,7 @@ export async function acceptAttachedCodeReview(
     const request = record.validation.request;
     if (request?.kind !== "decision") throw new Error("The code review decision identity is missing.");
     const canceled = answer.canceled || answer.exit;
-    const paths = await loadReviewFeedbackImagePaths(
-        decision,
-        String(
-            record.validation?.request?.kind === "decision"
-                ? record.validation.request.interaction._meta?.executionCwd
-                : projectRoot,
-        ),
-    );
+    const paths = await loadReviewFeedbackImagePaths(decision, record.execution?.executionCwd ?? projectRoot);
     const feedback = [
         buildHumanReviewFeedbackText(answer.feedback, answer.annotations),
         paths.length ? `Read these review image attachments before repairing:\n${paths.join("\n")}` : "",

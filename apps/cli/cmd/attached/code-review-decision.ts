@@ -8,6 +8,8 @@ export async function applyAttachedCodeReviewDecision(
     actionId: string,
     decision: ReviewDecision,
 ): Promise<void | AttachedCodeReviewReceipt> {
-    const answer = normalizeCodeReviewDecision(JSON.parse(JSON.stringify(decision)));
+    const answer = normalizeCodeReviewDecision(
+        JSON.parse(JSON.stringify({ ...decision, images: decision.images ?? decision.globalAttachments })),
+    );
     return await acceptAttachedCodeReview(projectRoot, workflowId, actionId, decision, answer);
 }

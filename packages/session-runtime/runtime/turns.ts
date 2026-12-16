@@ -689,10 +689,12 @@ export class RuntimeTurns {
         });
     }
 
-    cancelSession(sessionId: string): CancelSessionResult {
+    cancelSession(sessionId: string, intent: "cancel" | "stop" = "cancel"): CancelSessionResult {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return { ok: false, aborted: false, error: "not_found" };
         session.planReviewConversations.canceled = true;
+        // Dismissing a review still offers Retry. Explicit Stop ends the whole operation.
+        if (intent === "stop") session.signalOperationStop();
         const hasBackgroundWork =
             session.backgroundTasks.activeCount > 0 || session.backgroundTasks.pendingCompletions().length > 0;
         void session.backgroundTasks.cancelAllAndSuppress();

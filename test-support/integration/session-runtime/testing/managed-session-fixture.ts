@@ -5,7 +5,9 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
+import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
@@ -16,6 +18,7 @@ type ManagedSessionFixtureOptions = {
     dbPath?: string;
     assistantMessages?: string[];
     workflowContext?: WorkflowContext;
+    executionWorkflow?: ActiveExecutionWorkflow;
 };
 type RecordedModelRequest = {
     messages: string;
@@ -71,6 +74,7 @@ async function writeManagedTranscript(
     piSessionId: string,
     assistantMessages: string[] = [],
     workflowContext?: WorkflowContext,
+    executionWorkflow?: ActiveExecutionWorkflow,
 ): Promise<string> {
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
@@ -102,6 +106,17 @@ async function writeManagedTranscript(
                   },
               ]
             : []),
+        ...(executionWorkflow
+            ? [
+                  {
+                      type: "custom",
+                      id: "entry-execution",
+                      timestamp,
+                      customType: "runwield.execution_workflow",
+                      data: { version: 1, workflow: executionWorkflow },
+                  },
+              ]
+            : []),
     ];
     const savedEntries = assistantMessages.length
         ? [
@@ -127,11 +142,11 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
     const home = options.home ?? createdHome ?? "";
     const projectRoot = options.projectRoot ?? join(home, "project");
     const dbPath = options.dbPath ?? join(home, ".wld", "owner-coordination.sqlite3");
-    const sessionBaseDir = join(home, ".wld", "sessions");
+    const sessionBaseDir = getRunWieldSessionsBaseDir();
     await fsMkdir(projectRoot, { recursive: true });
     const modelRequests: RecordedModelRequest[] = [];
     const store = openOwnerCoordinationStore({ dbPath, sessionBaseDir });
-    const project = store.projects.register({ root: projectRoot, now: () => "t0" });
+    const project = store.projects.register({ root: projectRoot });
     const sessionDir = sessionDirForProject(sessionBaseDir, store.ensureRuntimeProject({ root: projectRoot }));
     const piSessionId = "pi-managed-fixture";
     const transcriptPath = await writeManagedTranscript(
@@ -140,6 +155,7 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
         piSessionId,
         options.assistantMessages,
         options.workflowContext,
+        options.executionWorkflow,
     );
     const session = await store.ensureSessionCatalogRecord({
         projectId: project.projectId,

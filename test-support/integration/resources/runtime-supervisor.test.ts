@@ -87,7 +87,7 @@ test(
         const before = terminal.localFlags;
         const cli = fileURLToPath(new URL("../../../apps/cli/cli.ts", import.meta.url));
         try {
-            const child = spawnPty([process.execPath, cli, "plans", "import"], {
+            const child = spawnPty([process.execPath, cli, "plans", "import", "one.md", "two.md"], {
                 cwd: root,
                 terminal,
                 env: runtimeEnvironment(),

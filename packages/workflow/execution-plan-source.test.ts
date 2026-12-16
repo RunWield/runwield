@@ -1,51 +1,39 @@
-import {
-    getPlanFrontMatterRevisionForText,
-    getPlanRevisionForText,
-    mergeFrontMatterText,
-} from "@runwield/plans/format";
-import { checkoutExecutionDocuments } from "@runwield/plans/checkout-execution-documents";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { test, expect } from "bun:test";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
-import { assertEquals, assertExists, assertRejects } from "../../test-support/assertions.ts";
-import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
-import { readExecutionPlanSource } from "./execution-plan-source.ts";
+import { tmpdir } from "node:os";
+import { projects } from "@runwield/projects";
+import { openPlanStore, approvalHash, planRevision } from "@runwield/plan-store";
+import { readValidationPlan } from "./validation-attempt.ts";
 
-const planName = "execution-plan";
-const path = `docs/plans/${planName}.md`;
-const repo = defineCommittedGitFixture({
-    [path]: "---\nplanId: execution-plan\nclassification: PLANNED_CHANGE\nstatus: ready_for_work\n---\n# Plan\n",
-});
-
-test("execution preparation accepts body edits and rejects a changed lifecycle after its snapshot", async () => {
-    const root = await repo.checkout();
-    try {
-        const snapshot = await checkoutExecutionDocuments.inspect(root, planName);
-        if (snapshot.kind !== "loaded") throw new Error("Fixture Plan could not be read.");
-        const frontMatterRevision = await getPlanFrontMatterRevisionForText(snapshot.markdown);
-        assertExists(frontMatterRevision);
-        const lockedSnapshot = {
-            revision: await getPlanRevisionForText(snapshot.markdown),
-            frontMatterRevision,
-            attrs: snapshot.attrs,
-        };
-        const planPath = join(root, path);
-
-        const bodyEdit = snapshot.markdown + "\nBody edited after the snapshot.\n";
-        await writeFile(planPath, bodyEdit);
-        const materializationSource = await readExecutionPlanSource(root, planName, { snapshot: lockedSnapshot });
-        assertEquals(materializationSource.markdown, bodyEdit);
-        assertEquals(materializationSource.attrs.status, "ready_for_work");
-
-        const lifecycleEdit = mergeFrontMatterText(bodyEdit, { status: "on_hold" });
-        await writeFile(planPath, lifecycleEdit);
-        await assertRejects(
-            () => readExecutionPlanSource(root, planName, { snapshot: lockedSnapshot }),
-            Error,
-            "front matter change while preparing execution",
-        );
-        assertEquals(await readFile(planPath, "utf8"), lifecycleEdit);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
+test("validation reopens the exact approved Plan and attempt, including the current Markdown formatting", async () => {
+    const root = await mkdtemp(join(tmpdir(), "execution-source-"));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const draft = await plans.write({ name: "feature", body: "# Heading\n\nOne line.\n" });
+    const writer = await plans.lock(draft.id, "test");
+    const approved = await plans.approve(draft.id, approvalHash(draft.body), writer);
+    const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+    const request = {
+        projectRoot: root,
+        planName: draft.name,
+        expectedPlanId: draft.id,
+        expectedExecutionId: started.state.executionId,
+        writer,
+    };
+    const body = draft.body.replaceAll("\n", "\r\n");
+    const path = join(project.path, "plans", draft.name, "body.md");
+    await writeFile(path, body);
+    expect((await readValidationPlan(request)).plan.body).toBe(body);
+    await expect(readValidationPlan({ ...request, expectedExecutionId: "previous" })).rejects.toThrow(
+        "attempt changed",
+    );
+    await expect(readValidationPlan({ ...request, expectedPlanId: "replacement" })).rejects.toThrow(
+        "no longer matches",
+    );
+    await writeFile(path, "A different requirement.");
+    await expect(readValidationPlan(request)).rejects.toThrow("changed after approval");
+    const newWriter = await plans.lock(draft.id, "takeover", () => Promise.resolve(true));
+    await expect(readValidationPlan(request)).rejects.toThrow("lock lost");
+    await plans.unlock(newWriter);
 });

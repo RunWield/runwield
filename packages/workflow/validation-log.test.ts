@@ -3,13 +3,12 @@ import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:f
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { openValidationLog, formatValidationOutput } from "./validation-log.ts";
+import { openValidationLog, formatValidationOutput, validationLogDirectory } from "./validation-log.ts";
 
 test("opening a validation log keeps the newest 19 logs and non-log files", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "validation-log-retention-"));
     try {
-        const dir = resolveProjectRuntimeLayout(cwd).selected.validationLogsDir;
+        const dir = validationLogDirectory(cwd);
         await mkdir(dir, { recursive: true });
         const names = Array.from({ length: 25 }, (_, i) => `old-${String(24 - i).padStart(2, "0")}.log`);
         for (const [index, name] of names.entries()) {

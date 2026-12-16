@@ -1,4 +1,3 @@
-import type { WorkRecordAccessMode } from "@runwield/plans/work-records";
 import type { TextContent } from "@earendil-works/pi-ai/compat";
 import type { createSetSessionNameTool } from "@runwield/session-runtime/host/native-tools/set-session-name";
 import type { createBackgroundTaskTool } from "@runwield/session-runtime/host/native-tools/background-task";
@@ -9,10 +8,7 @@ import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { withRuntimeCommandFixture } from "../../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
 import { delimiter } from "node:path";
-import {
-    writeWorkflowBinaryFixtures,
-    assertWorkflowBinaryCallsSupported,
-} from "../../../workflow-binary-fixtures.ts";
+import { writeWorkflowBinaryFixtures, assertWorkflowBinaryCallsSupported } from "../../../workflow-binary-fixtures.ts";
 import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../../temp-file.ts";
@@ -48,7 +44,7 @@ import { mcpFixtureHost } from "../../pi-ai/mcp/integration-fixture.ts";
 const { primary: primaryAgentIds, isolated: isolatedAgentIds } = agentRegistry.ids;
 
 interface WorkRecordAccessDetails {
-    accessMode: WorkRecordAccessMode;
+    accessMode: "all" | "current";
 }
 
 type ToolExecutionContext = Parameters<ToolDefinition["execute"]>[4];

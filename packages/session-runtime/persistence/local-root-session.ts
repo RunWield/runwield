@@ -1,9 +1,10 @@
 /**
  * @module session-runtime/persistence/local-root-session
- * Root interactive session lifecycle helpers (persisted in ~/.wld/sessions).
+ * Root interactive Session lifecycle helpers.
  */
 
 import { projects } from "@runwield/projects";
+import { getHomeDir } from "@runwield/resources/home";
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
 import type { SessionEntry, SessionHeader, SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@runwield/parsing/jsonc";
@@ -16,8 +17,15 @@ import type {
 import type { FileSessionManifest } from "./file-session-store-types.ts";
 import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { open, readdir, realpath, stat as fsStat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
-import { listManifests, sessionDirForCheckout, sessionProjectMatches } from "./file-session-storage.ts";
+import { basename, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
+import {
+    ensureProject,
+    isCatalogedPlanningTranscript,
+    listManifests,
+    projectSessionDirectory,
+    readStoredProject,
+    sessionProjectMatches,
+} from "./file-session-storage.ts";
 import { requireLocalSessionWriter } from "./local-writer.ts";
 import {
     serializeSessionManagerTranscript,
@@ -142,7 +150,7 @@ type DisposableSessionManager = SessionManager & { dispose?(): void };
  */
 export function getRunWieldSessionsBaseDir(executionAccountHome?: string) {
     requireLocalSessionWriter();
-    const home = executionAccountHome ?? projects.storage.launchContext().executionAccountHome;
+    const home = executionAccountHome ?? getHomeDir();
     return join(home || "~", ".wld", "sessions");
 }
 
@@ -156,11 +164,21 @@ function canonicalizeCwd(cwd: string) {
     return canonicalCwd;
 }
 
+function existingProject(cwd: string) {
+    try {
+        return projects.inspect(cwd);
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+        throw error;
+    }
+}
+
 /**
  * Resolve RunWield root session directory for a cwd.
  */
 export function getRunWieldSessionDir(cwd: string) {
-    return sessionDirForCheckout(getRunWieldSessionsBaseDir(), cwd);
+    requireLocalSessionWriter();
+    return projectSessionDirectory(projects.openSync(cwd));
 }
 
 /**
@@ -196,6 +214,7 @@ export async function createRootSessionManager(
     requireLocalSessionWriter();
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     const canonicalCwd = directory ? cwd : canonicalizeCwd(cwd);
+    if (!directory) ensureProject(getRunWieldSessionsBaseDir(), canonicalCwd);
     const sessionDir = directory || getRunWieldSessionDir(canonicalCwd);
     ensureDir(sessionDir);
 
@@ -356,13 +375,10 @@ export async function classifyRootSessionLocator(
         if (exactHistorical) exactHistoricalProjects.push(project);
         else if (canonicalHistorical) canonicalHistoricalProjects.push(project);
     }
-    const bindings = projects.storage
-        .inspect(options.cwd)
-        .filter((binding) => dirname(sessionStoragePath(binding.sessionDirectory, baseDir)) === resolve(baseDir));
-    const boundIds = new Set<string>(bindings.map((item) => item.projectId));
+    const identity = existingProject(options.cwd);
     const candidates = exactCurrentProjects.length > 0 ? exactCurrentProjects : canonicalCurrentProjects;
-    const currentProjects = boundIds.size
-        ? candidates.filter((project) => boundIds.has(project.projectId)).slice(0, 1)
+    const currentProjects = identity
+        ? sessionProjects.filter((project) => project.projectId === identity.id)
         : candidates;
     const historicalProjects =
         exactHistoricalProjects.length > 0 ? exactHistoricalProjects : canonicalHistoricalProjects;
@@ -374,21 +390,6 @@ export async function classifyRootSessionLocator(
     }
     const project = currentProjects[0] || null;
     if (!project) return { kind: "uncataloged", reason: "session_project_absent" };
-    const currentRoots = store
-        .listProjectRootEvidence(project.projectId)
-        .filter(
-            (root) =>
-                root.rootState === "current" &&
-                (isSameOrInsidePath(realCwd, root.canonicalRoot) || isSameOrInsidePath(requestedCwd, root.enteredRoot)),
-        );
-    if (
-        !boundIds.has(project.projectId) &&
-        currentRoots.some(
-            (root) => resolve(realCwd) !== resolve(root.canonicalRoot) && requestedCwd !== resolve(root.enteredRoot),
-        )
-    ) {
-        return { kind: "blocked", reason: "nested_project_root" };
-    }
     if (project.lifecycle !== "enabled") return { kind: "blocked", reason: "project_not_enabled" };
     try {
         store.requireSessionProjectRoot(project.projectId);
@@ -405,28 +406,9 @@ export async function classifyRootSessionLocator(
         if (!inspected.activation) return { kind: "blocked", reason: "missing_activation_row" };
         return { kind: "managed", session: cataloged, project: { projectId: project.projectId, cwd: realCwd } };
     }
-    const requestedSessionPath = sessionStoragePath(String(options.sessionPath), baseDir);
-    const projectRoot = store.requireSessionProjectRoot(project.projectId);
-    const projectSessionDir = join(baseDir, projects.directory.sessionKey(canonicalizeCwd(projectRoot)));
-    const catalogedByPath = store.findSessionByLocator({
-        projectId: project.projectId,
-        transcriptPath: requestedSessionPath,
-    });
-    const catalogedSegment = catalogedByPath
-        ? store
-              .listSessionTranscriptSegments(catalogedByPath.runwieldSessionId)
-              .find((segment) => sessionStoragePath(segment.transcriptPath, baseDir) === requestedSessionPath)
-        : null;
-    const boundSessionDir = bindings
-        .map((binding) => sessionStoragePath(binding.sessionDirectory, baseDir))
-        .find((sessionDir) => isPathInside(requestedSessionPath, sessionDir));
-    const locatorSessionDir =
-        boundSessionDir ||
-        (isPathInside(requestedSessionPath, projectSessionDir)
-            ? projectSessionDir
-            : catalogedSegment
-              ? sessionDirForCheckout(baseDir, catalogedSegment.transcriptCwd)
-              : undefined);
+    const saved = projects.byIdSync(project.projectId);
+    const locatorSessionDir = saved && projectSessionDirectory(saved);
+    if (!locatorSessionDir) return { kind: "blocked", reason: "invalid_transcript_locator" };
     let locator;
     try {
         locator = await readCatalogSafeRootSessionLocator({
@@ -487,27 +469,8 @@ export async function classifyRootSessionLocator(
 export async function listPersistedRootSessions(cwd: string): Promise<PersistedRootSessionInfo[]> {
     if (!cwd || !isAbsolute(cwd)) throw new Error("listPersistedRootSessions requires an absolute cwd");
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
-    const canonicalCwd = canonicalizeCwd(cwd);
-    const enteredCwd = resolve(cwd);
-    const bindings = projects.storage.inspect(cwd);
-    if (bindings.length) {
-        const listed = await Promise.all(
-            bindings.map((binding) => SessionManager.list(binding.root, binding.sessionDirectory)),
-        );
-        const sessions = listed.flat();
-        return sessions.filter((session, index) => sessions.findIndex((item) => item.path === session.path) === index);
-    }
-    const sessionDir = getRunWieldSessionDir(canonicalCwd);
-    const sessions = await SessionManager.list(canonicalCwd, sessionDir);
-    if (enteredCwd !== canonicalCwd) {
-        const legacySessions = await SessionManager.list(enteredCwd, sessionDir);
-        const seen = new Set(sessions.map((session) => `${session.id}:${resolve(session.path)}`));
-        for (const session of legacySessions) {
-            const key = `${session.id}:${resolve(session.path)}`;
-            if (!seen.has(key)) sessions.push(session);
-        }
-    }
-    return sessions;
+    const project = existingProject(cwd);
+    return project ? await SessionManager.listAll(projectSessionDirectory(project)) : [];
 }
 
 /**
@@ -523,35 +486,21 @@ export async function resolvePersistedRootSession(
         throw new Error("resolvePersistedRootSession requires a session id");
     }
     const canonicalCwd = canonicalizeCwd(options.cwd);
-    const defaultSessionDir = getRunWieldSessionDir(canonicalCwd);
     const requestedPath = options.sessionPath ? resolve(options.sessionPath) : "";
-    const bindings = projects.storage.inspect(options.cwd);
-    const requestedBinding = bindings.find(
-        (item) =>
-            requestedPath &&
-            isPathInside(sessionStoragePath(requestedPath, item.sessionDirectory), item.sessionDirectory),
-    );
-    const sessionDir = options.sessionDir
-        ? resolve(options.sessionDir)
-        : (requestedBinding?.sessionDirectory ?? defaultSessionDir);
-    const binding = bindings.find((item) => sessionStoragePath(item.sessionDirectory, sessionDir) === sessionDir);
-    const usesManagedProjectSessionDir = sessionStoragePath(defaultSessionDir, sessionDir) !== sessionDir;
-    if (usesManagedProjectSessionDir && !binding) {
+    const project = existingProject(options.cwd);
+    const defaultSessionDir = project && projectSessionDirectory(project);
+    const sessionDir = options.sessionDir ? resolve(options.sessionDir) : defaultSessionDir;
+    if (!sessionDir) throw new Error(`Persisted session not found for cwd: ${options.sessionId}`);
+    const usesManagedProjectSessionDir = defaultSessionDir !== sessionDir;
+    if (usesManagedProjectSessionDir) {
         if (!options.managedProjectRoot || !isAbsolute(options.managedProjectRoot)) {
             throw new Error("Cross-root persisted session path requires managed Project evidence");
         }
         if (!options.managedSegmentCwd || canonicalizeCwd(options.managedSegmentCwd) !== canonicalCwd) {
             throw new Error("Cross-root persisted session path requires managed segment evidence");
         }
-        const projectBindings = projects.storage.inspect(options.managedProjectRoot);
-        const establishedDirectory = projectBindings.some(
-            (item) => sessionStoragePath(item.sessionDirectory, sessionDir) === sessionDir,
-        );
-        if (
-            !establishedDirectory &&
-            (projectBindings.length ||
-                basename(sessionDir) !== projects.directory.sessionKey(canonicalizeCwd(options.managedProjectRoot)))
-        ) {
+        const owner = existingProject(options.managedProjectRoot);
+        if (!owner || projectSessionDirectory(owner) !== sessionDir) {
             throw new Error("Cross-root persisted session directory does not match managed Project evidence");
         }
     }
@@ -564,9 +513,14 @@ export async function resolvePersistedRootSession(
         if (locator.piSessionId !== options.sessionId) {
             throw new Error(`Persisted session not found for cwd: ${options.sessionId}`);
         }
+        const baseDir = getRunWieldSessionsBaseDir();
+        const stored = readStoredProject(baseDir, sessionDir);
         if (
             canonicalizeCwd(locator.headerCwd) !== canonicalCwd &&
-            (!binding || !(binding.historicalRoots ?? [binding.root]).includes(resolve(locator.headerCwd)))
+            (!stored || !isPathInside(locator.headerCwd, stored.registeredRoot)) &&
+            (!project || existingProject(locator.headerCwd)?.id !== project.id) &&
+            (!stored ||
+                !isCatalogedPlanningTranscript(sessionDir, stored.projectId, locator.sessionPath, locator.headerCwd))
         ) {
             throw new Error(
                 usesManagedProjectSessionDir
@@ -588,21 +542,10 @@ export async function resolvePersistedRootSession(
         };
     }
 
-    const sessions = await listPersistedRootSessions(options.cwd);
-    const match = sessions.find((session) => session.id === options.sessionId);
+    const { locators } = await listCatalogSafeRootSessionLocators(options.cwd, { sessionDir });
+    const match = locators.find((locator) => locator.piSessionId === options.sessionId);
     if (!match) throw new Error(`Persisted session not found for cwd: ${options.sessionId}`);
-
-    return {
-        cwd: projects.storage.inspect(options.cwd).length
-            ? canonicalCwd
-            : typeof match.cwd === "string" && isAbsolute(match.cwd)
-              ? match.cwd
-              : canonicalCwd,
-        sessionDir: dirname(resolve(match.path)),
-        sessionId: match.id,
-        sessionPath: resolve(match.path),
-        info: match,
-    };
+    return await resolvePersistedRootSession({ ...options, sessionPath: match.sessionPath });
 }
 
 /**
@@ -645,7 +588,9 @@ export async function readCatalogSafeRootSessionLocator(
     if (!options?.cwd || !isAbsolute(options.cwd)) {
         throw new Error("readCatalogSafeRootSessionLocator requires an absolute cwd");
     }
-    const sessionDir = options.sessionDir || getRunWieldSessionDir(options.cwd);
+    const project = options.sessionDir ? undefined : existingProject(options.cwd);
+    const sessionDir = options.sessionDir || (project && projectSessionDirectory(project));
+    if (!sessionDir) throw new Error("RunWield Session project is unavailable");
     const enteredPath = resolve(options.sessionPath || "");
     const sessionPath = sessionStoragePath(enteredPath, sessionDir);
     if (!isPathInside(sessionPath, sessionDir)) {
@@ -749,24 +694,11 @@ export async function listCatalogSafeRootSessionLocators(
     options: ListCatalogSafeLocatorsOptions = {},
 ): Promise<CatalogSafeLocatorList> {
     if (!cwd || !isAbsolute(cwd)) throw new Error("listCatalogSafeRootSessionLocators requires an absolute cwd");
-    const bindings = !options.sessionDir ? projects.storage.inspect(cwd) : [];
-    if (bindings.length) {
-        const listed = await Promise.all(
-            bindings.map((binding) =>
-                listCatalogSafeRootSessionLocators(binding.root, { ...options, sessionDir: binding.sessionDirectory }),
-            ),
-        );
-        const locators = listed.flatMap((item) => item.locators);
-        return {
-            locators: locators.filter(
-                (locator, index) => locators.findIndex((item) => item.sessionPath === locator.sessionPath) === index,
-            ),
-            diagnostics: listed.flatMap((item) => item.diagnostics),
-        };
-    }
-    const sessionDir = options.sessionDir || getRunWieldSessionDir(cwd);
+    const project = options.sessionDir ? undefined : existingProject(cwd);
+    const sessionDir = options.sessionDir || (project && projectSessionDirectory(project));
     const locators: CatalogSafeRootSessionLocator[] = [];
     const diagnostics: CatalogSafeLocatorDiagnostic[] = [];
+    if (!sessionDir) return { locators, diagnostics };
     const candidates: CatalogSafeRootSessionCandidate[] = [];
     const recentLimit =
         typeof options.recentLimit === "number" && Number.isFinite(options.recentLimit)

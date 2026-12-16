@@ -1,4 +1,9 @@
-import type { ReviewDocumentSource } from "@runwield/plans/review-markdown";
+import type { TriageMeta } from "@runwield/workflow/state";
+
+interface ReviewDocumentSource {
+    attrs: TriageMeta;
+    body: string;
+}
 import { RuntimeEventTypes, type HostedRuntimeEventObservation } from "./events.ts";
 import type { ReviewConversation, ReviewConversationEvent } from "./interactions.ts";
 

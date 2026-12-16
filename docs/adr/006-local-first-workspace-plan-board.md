@@ -4,13 +4,14 @@ status: accepted
 
 # Local-First Workspace Plan Board
 
+The board uses the selected Project's Plan Store. The
+[portable Project storage decision](019-home-project-state-and-launch-mode-ownership.md) defines
+Project identity, imports, and storage ownership.
+
 ## Context
 
-RunWield stores Plans as markdown files with YAML front matter under
-`docs/plans/`. Planner, Architect, Slicer, `wld plans`, and `wld load-plan` all
-depend on those files as the canonical workflow state. The new local-first Plan
-Management UI needs a browser workspace for reading, editing, and moving Plans
-through their lifecycle without replacing that markdown source of truth.
+Workspace gives users a browser for reading, editing, and moving Plans through their lifecycle.
+Planner, Architect, Slicer, and the CLI use the same saved Plans.
 
 The related collaborative-planning direction expects future hosted/self-hosted
 sharing, durable links, and client-side encrypted remote storage. The local Plan
@@ -31,22 +32,17 @@ Build the v1 Plan Management UI as a local-first Workspace shell launched by
 - Production UI code lives under `apps/workspace/`.
 - The CLI launch boundary is `apps/cli/cmd/plans/ui.ts`, invoked as a subcommand from
   the existing `wld plans` command.
-- The UI server is scoped to the current checkout and reads/writes only that
-  checkout's canonical `docs/plans/` tree.
-- The top-level Plan Board is custom RunWield UI backed by Plan store and Plan
-  Lifecycle APIs, not a BlockSuite/AFFiNE database board.
+- The launch folder selects the Project. The UI server reads and saves its Plans through the Plan Store.
+- RunWield owns the top-level Plan Board and uses the Plan Store and Plan Lifecycle APIs.
 - The v1 editor is a conservative body-only markdown editor using a
   CodeMirror-style editing surface. BlockSuite is deferred behind a future
   replaceable editor adapter.
-- Plans gain a stable globally unique `planId` front matter field. Existing
-  Plans are lazily/backfilled so project-scoped browser routes can use durable
-  identifiers independent of file name/title changes.
-- The local API is REST/JSON. It exposes Plan resources, Epic hierarchy, body
-  save, and lifecycle actions through server-side adapters rather than letting
-  the browser mutate markdown files directly.
+- Plan links use stable IDs and survive file or title changes.
+- The local REST/JSON API exposes Plans, Epic hierarchy, body saves, and lifecycle actions
+  through the Workspace server.
 - State-changing requests require a random per-server session token. The server
-  binds to `127.0.0.1` by default, rejects permissive CORS by default, and
-  path-sandboxes all file access beneath the launched checkout.
+  binds to `127.0.0.1` by default and rejects permissive CORS by default.
+  The server limits document access to the selected Project.
 - Remote encrypted collaboration, real-time editing, and a database-backed
   hosted service remain future work. The local architecture should keep
   route/resource concepts compatible with that direction without implementing
@@ -56,8 +52,7 @@ Build the v1 Plan Management UI as a local-first Workspace shell launched by
 
 ### Positive
 
-- Existing CLI and agent workflows continue to treat markdown Plan files as
-  canonical.
+- CLI and agent workflows see saved Workspace edits without a Git commit.
 - The browser UI can manage lifecycle state without duplicating or bypassing the
   central Plan Lifecycle module.
 - Durable `planId` values give local links a migration path to future
@@ -69,7 +64,6 @@ Build the v1 Plan Management UI as a local-first Workspace shell launched by
 
 ### Negative
 
-- Adding `planId` front matter mutates existing Plan files during backfill.
 - The UI stack introduces a Vite/Fresh browser app inside a CLI-oriented Deno
   project.
 - Lifecycle support must grow to cover manual board actions such as closing
@@ -79,12 +73,9 @@ Build the v1 Plan Management UI as a local-first Workspace shell launched by
 
 ### Mitigations
 
-- Backfill is explicit, idempotent, collision-checked, and preserves the
-  markdown body.
 - The Workspace app has its own clear package boundary and verification
   commands.
-- Board actions call existing/extended Plan Lifecycle helpers; raw front matter
-  editing remains out of the default path.
+- Board actions use Plan Lifecycle helpers to change status and progress.
 - Editor integration sits behind an adapter boundary so BlockSuite can be
   reintroduced later only after fidelity tests prove canonical markdown safety.
 
@@ -95,7 +86,7 @@ of upstream Plannotator UI modules.
 
 Component reuse follows these boundaries:
 
-- canonical Plan markdown and Plan Lifecycle APIs remain the source of truth;
+- the Plan Store supplies the saved Markdown and Plan Lifecycle governs state changes;
 - Workspace server and workflow code use TypeScript;
 - upstream Plannotator source is consumed through a pinned, reviewed checkout
   under `third_party/plannotator/`, not as an unreviewed moving dependency;
@@ -126,15 +117,11 @@ Astro SSR application using React islands, Radix-compatible React primitives,
 Tailwind 4, and selective reuse of pinned Plannotator UI source for document,
 review, editor, and diff surfaces.
 
-The stable decisions from the original ADR remain binding:
+The board keeps its original launch and access model.
 
 - `wld plans ui` remains the user-facing launch command for the local Workspace.
-- Workspace remains local-first, cwd-scoped, token-protected, and backed by
-  canonical markdown Plan files.
-- Plan store, Plan Lifecycle, body hash, hierarchy, dependency, and workflow
-  APIs remain the source of truth.
-- The top-level Plan Board and lifecycle semantics remain RunWield-owned, not
-  Plannotator-owned.
+- Workspace remains local-first and token-protected.
+- RunWield owns the Plan Board and its lifecycle rules.
 - RunWield visual identity remains the browser UI source of truth, independent
   of the selected TUI theme.
 

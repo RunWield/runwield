@@ -1,4 +1,4 @@
-import type { ValidationRecoveryClass } from "@runwield/plans/controller-state";
+export type ValidationRecoveryClass = "transient" | "correctable" | "missing_information" | "fatal";
 
 export type ValidationOperation =
     "local_ci" | "semantic_review" | "publication" | "validation_state" | "worktree" | "agent_session";

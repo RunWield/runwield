@@ -81,37 +81,11 @@ test("engineerRequest emits only the approved Plan envelope when optional contex
     assertEquals(request.includes("Annotations Submitted With Approval"), false);
 });
 
-test("engineerRequest removes protected Plan Front Matter and preserves the projected body exactly", () => {
-    const projectedBody =
-        "# Approved body\n\nUNIQUE BODY SENTINEL\n\n## Router Handoff Message\nThis is ordinary Plan Markdown.";
-    const request = workflowPrompts.engineerRequest({
-        planName: "feature-plan",
-        planBody: `---\nsummary: SECRET FRONT MATTER\nworktreeId: secret-worktree\n---\n${projectedBody}\n`,
-    });
-
-    assertEquals(request, `## Approved Plan: feature-plan\n\n## Approved Plan Body\n\n${projectedBody}`);
-    assertEquals(request.includes("SECRET FRONT MATTER"), false);
-    assertEquals(request.includes("worktreeId"), false);
-});
-
-test("engineerRequest includes confirmed Plan Deviations after the body", () => {
-    const request = workflowPrompts.engineerRequest({
-        planName: "feature-plan",
-        planBody: `---
-planDeviations:
-  - id: call-1
-    supersededRequirement: "Replace nav."
-    replacementRequirement: "Keep nav."
-    approvedAt: "2026-09-10T00:00:00.000Z"
----
-# Approved body
-`,
-    });
-
-    assertStringIncludes(request, "## Approved Plan Body\n\n# Approved body");
-    assertStringIncludes(request, "## Approved Plan Deviations");
-    assertStringIncludes(request, "Superseded requirement: Replace nav.");
-    assertStringIncludes(request, "Replacement requirement: Keep nav.");
+test("engineerRequest preserves every approved line including a Markdown thematic break", () => {
+    const planBody =
+        "---\nsummary: preserve this text\n---\n# Approved body\n\n## Router Handoff Message\nThis is ordinary Plan Markdown.";
+    const request = workflowPrompts.engineerRequest({ planName: "feature-plan", planBody });
+    assertEquals(request, `## Approved Plan: feature-plan\n\n## Approved Plan Body\n\n${planBody}`);
 });
 
 test("triageReport preserves the Router's structured context", () => {
@@ -183,24 +157,24 @@ test("reAnchorMessage names the draft Plan and its sections for Planner", () => 
     const message = workflowPrompts.reAnchorMessage({ agentName: "planner", planName: "some-plan" });
 
     assertStringIncludes(String(message), "Context was compacted.");
-    assertStringIncludes(String(message), "draft Plan is `docs/plans/some-plan.md`");
+    assertStringIncludes(String(message), "draft Plan is `some-plan`");
     assertStringIncludes(String(message), "Implementation Steps");
 });
 
 test("reAnchorMessage names the Epic for Architect", () => {
     const message = workflowPrompts.reAnchorMessage({ agentName: "architect", planName: "some-epic" });
 
-    assertStringIncludes(String(message), "Epic is `docs/plans/some-epic.md`");
+    assertStringIncludes(String(message), "Epic is `some-epic`");
     assertStringIncludes(String(message), "Vertical Slice Findings");
 });
 
-test("reAnchorMessage gives both Plan executors only the parsed Plan body", () => {
+test("reAnchorMessage gives both Plan executors the approved body without a checkout path", () => {
     for (const agentName of ["plan-engineer", "frontend-engineer"]) {
         const message = String(
             workflowPrompts.reAnchorMessage({
                 agentName,
                 planName: "some-plan",
-                planBody: "---\nsummary: SECRET\n---\n# Body\n\nVerification Plan",
+                planBody: "# Body\n\nVerification Plan",
             }),
         );
 
@@ -219,7 +193,7 @@ test("reAnchorMessage re-anchors no Plan for the Quick Fix Engineer", () => {
         workflowPrompts.reAnchorMessage({
             agentName: "engineer",
             planName: "some-plan",
-            planBody: "---\nsummary: SECRET\n---\n# Body\n\nVerification Plan",
+            planBody: "# Body\n\nVerification Plan",
         }),
         null,
     );

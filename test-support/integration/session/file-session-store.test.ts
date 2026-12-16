@@ -46,7 +46,7 @@ async function makeFixture() {
     const sessionBaseDir = join(rootDir, "sessions");
     await mkdir(projectRoot);
     const canonicalProjectRoot = await realpath(projectRoot);
-    const sessionDir = join(sessionBaseDir, projects.directory.sessionKey(canonicalProjectRoot));
+    const sessionDir = sessionDirForRoot(sessionBaseDir, canonicalProjectRoot);
     return { rootDir, projectRoot, sessionBaseDir, sessionDir };
 }
 
@@ -55,7 +55,6 @@ test(
     { skip: platform === "win32" },
     async () => {
         const { withProcessGlobalTestLock } = await import("../../process-global-lock.ts");
-        const { packageFixture } = await import("../plans/testing/plan-package-fixture.ts");
         await withProcessGlobalTestLock(async () => {
             const base = await realpath(await mkdtemp(join(tmpdir(), "session-home-alias-")));
             const physical = join(base, "physical");
@@ -65,29 +64,31 @@ test(
             await symlink(physical, alias);
             try {
                 process.env.HOME = alias;
-                const f = await packageFixture();
+                const projectRoot = join(base, "project");
+                await mkdir(projectRoot);
                 try {
-                    const binding = projects.storage.inspect(f.root)[0]!;
+                    const project = await projects.open(projectRoot);
                     const sessions = join(alias, ".wld", "sessions");
                     const store = openLocalFileSessionStore({ baseDir: sessions });
-                    const current = store.ensureRuntimeProject({ root: f.root });
-                    assertEquals(current.projectId, binding.sessionProjectId);
-                    const transcript = await writeTranscript(binding.sessionDirectory, f.root, "alias-test");
+                    const current = store.ensureRuntimeProject({ root: projectRoot });
+                    assertEquals(current.projectId, project.id);
+                    const transcript = await writeTranscript(join(project.path, "sessions"), projectRoot, "alias-test");
                     const found = await store.ensureSessionCatalogRecord({
                         projectId: current.projectId,
                         piSessionId: "alias-test",
-                        transcriptCwd: f.root,
+                        transcriptCwd: projectRoot,
                         transcriptPath: transcript,
                         source: "created",
                     });
-                    assertEquals(projects.storage.sessionRoots(current.projectId), [f.root]);
-                    assertEquals(projects.storage.inspect(f.root)[0]?.sessionStoreEstablished, true);
                     store.close();
                     for (const home of [physical, alias]) {
                         process.env.HOME = home;
                         const reopened = openLocalFileSessionStore({ baseDir: join(home, ".wld", "sessions") });
                         try {
-                            assertEquals(reopened.ensureRuntimeProject({ root: f.root }).projectId, current.projectId);
+                            assertEquals(
+                                reopened.ensureRuntimeProject({ root: projectRoot }).projectId,
+                                current.projectId,
+                            );
                             assertEquals(
                                 (await reopened.listProjectSessions(current.projectId)).sessions.map(
                                     (s) => s.runwieldSessionId,
@@ -101,7 +102,7 @@ test(
                             for (const spelling of [physical, alias]) {
                                 const sessionPath = transcript.replace(physical, spelling);
                                 const classified = await classifyRootSessionLocator({
-                                    cwd: f.root,
+                                    cwd: projectRoot,
                                     sessionPath,
                                     ownerCoordinationStore: reopened,
                                 });
@@ -117,7 +118,7 @@ test(
                             const resumed = await reopened.ensureSessionCatalogRecord({
                                 projectId: current.projectId,
                                 piSessionId: "alias-test",
-                                transcriptCwd: f.root,
+                                transcriptCwd: projectRoot,
                                 transcriptPath: transcript.replace(physical, home),
                                 source: "catalog",
                             });
@@ -127,7 +128,7 @@ test(
                         }
                     }
                 } finally {
-                    await f.cleanup();
+                    await rm(projectRoot, { recursive: true });
                 }
             } finally {
                 if (previous === undefined) delete process.env.HOME;
@@ -211,7 +212,10 @@ test(
             const project = store.ensureRuntimeProject({ root: alias });
             assertEquals(project.currentRoot, canonicalRoot);
             assertEquals(store.ensureRuntimeProject({ root: canonicalRoot }).projectId, project.projectId);
-            assertEquals(store.listSessionProjects().length, 1);
+            assertEquals(
+                store.listSessionProjects().filter((entry) => entry.projectId === project.projectId).length,
+                1,
+            );
             assertEquals(sessionDirForRoot(fixture.sessionBaseDir, alias), fixture.sessionDir);
             const transcriptPath = await writeTranscript(fixture.sessionDir, alias, "Alias Transcript");
             assertEquals(
@@ -273,7 +277,10 @@ test("real and symlinked Project roots share one file authority", async () => {
         const realProject = store.ensureRuntimeProject({ root: fixture.projectRoot });
         const linkedProject = store.ensureRuntimeProject({ root: linkedRoot });
         assertEquals(linkedProject.projectId, realProject.projectId);
-        assertEquals(store.listSessionProjects().length, 1);
+        assertEquals(
+            store.listSessionProjects().filter((project) => project.projectId === realProject.projectId).length,
+            1,
+        );
         const linkedSessionDir = fixture.sessionDir;
         assertEquals(
             (await classifyRootSessionLocator({ cwd: linkedRoot, ownerCoordinationStore: store })).project?.projectId,
@@ -301,7 +308,7 @@ test("real and symlinked Project roots share one file authority", async () => {
     }
 });
 
-test("successor segments can live under their transcript cwd", async () => {
+test("successor segments stay in the saved Project store when their transcript cwd changes", async () => {
     const fixture = await makeFixture();
     const worktreeRoot = join(fixture.rootDir, "worktree-project");
     const linkedWorktreeRoot = join(fixture.rootDir, "worktree-link");
@@ -317,7 +324,7 @@ test("successor segments can live under their transcript cwd", async () => {
             transcriptPath: originalPath,
             transcriptCwd: fixture.projectRoot,
         });
-        const worktreeSessionDir = sessionDirForRoot(fixture.sessionBaseDir, linkedWorktreeRoot);
+        const worktreeSessionDir = fixture.sessionDir;
         const transcriptPath = await writeTranscript(worktreeSessionDir, linkedWorktreeRoot, "successor-session");
 
         const safe = await store.validateSuccessorSegmentLocator({
@@ -328,7 +335,6 @@ test("successor segments can live under their transcript cwd", async () => {
             transcriptCwd: linkedWorktreeRoot,
         });
 
-        assertEquals(worktreeSessionDir, sessionDirForRoot(fixture.sessionBaseDir, worktreeRoot));
         assertEquals(safe.piSessionId, "successor-session");
         assertEquals(safe.sessionPath, transcriptPath);
         store.close();
@@ -445,7 +451,7 @@ test("created and loaded Sessions do not scan unrelated Session manifests", asyn
     try {
         await mkdir(siblingRoot);
         const canonicalSiblingRoot = await realpath(siblingRoot);
-        const siblingSessionDir = join(fixture.sessionBaseDir, projects.directory.sessionKey(canonicalSiblingRoot));
+        const siblingSessionDir = sessionDirForRoot(fixture.sessionBaseDir, canonicalSiblingRoot);
         const siblingTranscript = await writeTranscript(siblingSessionDir, canonicalSiblingRoot, "sibling-session");
         const seedStore = openLocalFileSessionStore({ baseDir: fixture.sessionBaseDir });
         const siblingProject = seedStore.ensureRuntimeProject({ root: canonicalSiblingRoot, now: () => TIMESTAMP });

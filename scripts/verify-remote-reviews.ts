@@ -30,7 +30,7 @@ import {
     releaseRuntimeName,
 } from "../apps/cli/cmd/remote/release-artifact.ts";
 import { sha256Bytes } from "./build-metadata.ts";
-import { deliveryPlan } from "../apps/cli/cmd/remote/testing/remote-runtime-workflows-fixture.ts";
+import { deliveryContextMarkdown } from "../apps/cli/cmd/remote/testing/remote-runtime-workflows-fixture.ts";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 interface Metadata {
@@ -207,22 +207,26 @@ async function main(): Promise<void> {
                 summary: "Plan a remote-only sentinel change.",
             });
         else if (names.includes("plan_written")) {
-            if (last?.role === "tool" && previous === "write")
+            const revise = turnText.includes("QUALIFY_REVISE");
+            const toolOutput =
+                typeof last?.content === "string"
+                    ? last.content
+                    : (last?.content?.map((part) => part.text).join("\n") ?? "");
+            const savedRevision =
+                last?.role === "tool" && previous === "plan_written"
+                    ? /(?:^|\n)expectedRevision: ([a-f0-9]{64})\b/.exec(toolOutput)?.[1]
+                    : undefined;
+            if (savedRevision || (!revise && !text.includes("Plan review conversation") && revision === 0)) {
+                revision++;
                 call = tool("plan_written", {
                     planName: "remote-delivery",
+                    contextMarkdown: `${deliveryContextMarkdown.trim()}\n\n## Live revision ${revision}\n\nRemote browser qualification.`,
+                    ...(savedRevision ? { expectedRevision: savedRevision } : { targetBranch: "main" }),
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
                 });
-            else if (
-                turnText.includes("QUALIFY_REVISE") ||
-                (!text.includes("Plan review conversation") && revision === 0)
-            ) {
-                revision++;
-                call = tool("write", {
-                    path: "docs/plans/remote-delivery.md",
-                    content: deliveryPlan + `\n## Live revision ${revision}\n\nRemote browser qualification.\n`,
-                });
-            }
+            } else if (revise && last?.role !== "tool")
+                call = tool("plan_written", { planName: "remote-delivery", readForRevision: true });
         } else if (names.includes("task_completed")) {
             if (last?.role === "tool" && previous === "write")
                 call = tool("task_completed", {

@@ -8,6 +8,7 @@ import {
     createRootSessionManager,
     resolveCreatedRootSessionPath,
     openPersistedRootSession,
+    sessionDirForRoot,
 } from "@runwield/session-runtime/persistence/host";
 import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "./server/owner-projects.ts";
@@ -57,7 +58,7 @@ test("Workspace stores receipts but leaves Session authority in files", async ()
     const databasePath = join(rootDir, "workspace.sqlite3");
     await fsMkdir(projectRoot);
     const canonicalProjectRoot = await fsRealpath(projectRoot);
-    const sessionDir = join(sessionBaseDir, projects.directory.sessionKey(canonicalProjectRoot));
+    const sessionDir = sessionDirForRoot(sessionBaseDir, canonicalProjectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
     const piSessionId = "workspace-file-session";
@@ -152,9 +153,9 @@ test("Workspace relink preserves registration and history; removing SQLite leave
                 digestHex: evidence.digestHex,
                 terminalEntryId: evidence.terminalEntryId,
             });
-            assertEquals((await projects.checkout.admit(root)).kind, "existing");
+            assertEquals((await projects.open(root)).id, project.projectId);
             await rename(root, moved);
-            assertEquals((await projects.checkout.admit(moved)).kind, "existing");
+            assertEquals((await projects.open(moved)).id, project.projectId);
             const relinked = store.projects.relink({ projectId: registered.projectId, newRoot: moved });
             assertEquals(relinked.projectId, registered.projectId);
             assertEquals(
@@ -257,32 +258,36 @@ test("scoped Workspace catalogs and lists Sessions in its launch account", async
             const outside = openOwnerCoordinationStore();
             try {
                 const first = await recordSession(outside, "Process account Session");
-                assert.ok(first.transcriptPath.startsWith(join(processHome, ".wld", "sessions") + sep));
-                const second = await projects.launch.withContext(
-                    {
-                        executionAccountHome: scopedHome,
-                        personalOwner: { kind: "execution-account", identity: scopedHome },
-                    },
-                    async () => {
-                        const scoped = openOwnerCoordinationStore();
-                        try {
-                            assertEquals(scoped.path, join(scopedHome, ".wld", "owner-coordination.sqlite3"));
-                            assertEquals(scoped.projects.list(), []);
-                            assertEquals(scoped.listSessionProjects(), []);
-
-                            const recorded = await recordSession(scoped, "Scoped account Session");
-                            assert.ok(recorded.transcriptPath.startsWith(join(scopedHome, ".wld", "sessions") + sep));
-                            const listed = await scoped.listProjectSessions(recorded.registration.projectId);
-                            assertEquals(
-                                listed.sessions.map(({ runwieldSessionId }) => runwieldSessionId),
-                                [recorded.session.runwieldSessionId],
-                            );
-                            return recorded;
-                        } finally {
-                            scoped.close();
-                        }
-                    },
+                assert.ok(
+                    first.transcriptPath.startsWith(
+                        join(processHome, ".wld", "projects", first.registration.projectId, "sessions") + sep,
+                    ),
                 );
+                process.env.HOME = scopedHome;
+                const scoped = openOwnerCoordinationStore();
+                const second = await (async () => {
+                    try {
+                        assertEquals(scoped.path, join(scopedHome, ".wld", "owner-coordination.sqlite3"));
+                        assertEquals(scoped.projects.list(), []);
+                        assertEquals(scoped.listSessionProjects(), []);
+
+                        const recorded = await recordSession(scoped, "Scoped account Session");
+                        assert.ok(
+                            recorded.transcriptPath.startsWith(
+                                join(scopedHome, ".wld", "projects", recorded.registration.projectId, "sessions") + sep,
+                            ),
+                        );
+                        const listed = await scoped.listProjectSessions(recorded.registration.projectId);
+                        assertEquals(
+                            listed.sessions.map(({ runwieldSessionId }) => runwieldSessionId),
+                            [recorded.session.runwieldSessionId],
+                        );
+                        return recorded;
+                    } finally {
+                        scoped.close();
+                        process.env.HOME = processHome;
+                    }
+                })();
                 assertEquals(second.registration.projectId, first.registration.projectId);
                 assertEquals(outside.projects.get(second.registration.projectId), first.registration);
                 assertEquals(outside.getSessionById(second.session.runwieldSessionId), null);

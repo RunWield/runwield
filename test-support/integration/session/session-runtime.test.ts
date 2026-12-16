@@ -1,12 +1,8 @@
+import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { planTriage } from "@runwield/workflow/state";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import {
-    withMissingSequenceOperationRecords,
-    withUnavailableSequenceApprovalAuthority,
-} from "@runwield/plans/testing/retained-review";
-import { projects } from "@runwield/projects";
+import { projectGit, projects } from "@runwield/projects";
 import type {
     RuntimeBusyChangedEvent,
     RuntimeToolEndEvent,
@@ -23,28 +19,21 @@ import type {
 import type { RunWieldModel } from "@runwield/pi-ai/models";
 import type { ExecutionSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { HostedSession, SessionHost, type AgentHandler, type DisposableLike } from "@runwield/session-runtime/host";
+import { reviewLoadedPlanDirectly } from "@runwield/session-runtime/saved-plan-review";
+import { requestSessionPlanReview } from "@runwield/session-runtime/plan-review";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 interface QueueFixtureEvent {
     type: "queue_update";
     steering: string[];
     followUp: string[];
 }
-interface MutableTestSessionManager {
-    _rewriteFile?: () => void;
-    dispose?: () => void | Promise<void>;
-}
 import type { FauxResponseFactory, Context } from "@earendil-works/pi-ai";
-import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import type { LastPlanReviewReference } from "@runwield/session-runtime/persistence";
-import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
-import { serializePlanReviewVersion } from "@runwield/plans/retained-plan-review";
 import { delimiter } from "node:path";
-import {
-    writeWorkflowBinaryFixtures,
-    assertWorkflowBinaryCallsSupported,
-} from "../../workflow-binary-fixtures.ts";
+import { writeWorkflowBinaryFixtures, assertWorkflowBinaryCallsSupported } from "../../workflow-binary-fixtures.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { makeTempFile } from "../../temp-file.ts";
+import { configureFixtureIdentity, git } from "../../git-test-fixture.ts";
 import { tmpdir } from "node:os";
 import { after, before, test } from "node:test";
 import {
@@ -59,7 +48,8 @@ import {
 } from "node:fs/promises";
 import { mkdirSync as fsMkdirSync, statSync as fsStatSync, writeFileSync as fsWriteFileSync } from "node:fs";
 import process from "node:process";
-import { ok as assert, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { equal, match, ok as assert, rejects, strictEqual as assertStrictEquals } from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { assertEquals, assertExists, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import {
     fauxAssistantMessage,
@@ -72,8 +62,8 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { runLoadPlanCommand } from "../../../apps/cli/cmd/load-plan/index.ts";
 import { __resetSettingsForTests, setCustomSetting } from "@runwield/pi-ai/settings";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { switchActiveAgent } from "@runwield/session-runtime/host/active-agent";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import { RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
@@ -89,23 +79,17 @@ import {
     createRootSessionManager,
     getRunWieldSessionDir,
     resolveCreatedRootSessionPath,
-    sessionDirForRoot,
 } from "@runwield/session-runtime/persistence/host";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { withProcessGlobalTestLock } from "../../process-global-lock.ts";
-import { getPlanRevisionForText } from "@runwield/plans/format";
 
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost, mcpFixtureServer } from "../pi-ai/mcp/integration-fixture.ts";
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
-import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { agentRegistry } from "@runwield/agents";
 import { getHomeDir } from "@runwield/resources/home";
-import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
-import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
 interface DeferredVoidResult {
     promise: Promise<void>;
@@ -142,7 +126,6 @@ const RUNTIME_TEST_MODEL = "fixture-model";
 const RUNTIME_TEST_API = "session-runtime-faux";
 // A real PNG is required: invalid image bytes are omitted during prompt preparation.
 const RUNTIME_TEST_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const RUNTIME_REPAIR_GIT_FIXTURE = defineCommittedGitFixture({ "README.md": "# Runtime repair fixture\n" });
 
 let runtimeFauxProvider: ReturnType<typeof registerFauxProvider> | null = null;
 
@@ -801,7 +784,7 @@ test("SessionRuntime persists a newly managed Pi transcript before cataloging it
         const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
         try {
             ensureRuntimeModelFixture();
-            store.projects.register({ root: cwd, now: () => "2026-01-01T00:00:01.000Z" });
+            store.projects.register({ root: cwd });
             const runtime = createSessionRuntime({
                 sessionStore: store,
                 ownerProcessKind: "test",
@@ -840,271 +823,6 @@ test("SessionRuntime persists a newly managed Pi transcript before cataloging it
             await removeTempDir(home);
         }
     });
-});
-
-async function exerciseRepairCompactionFollowUp(disconnect: boolean) {
-    await withProcessGlobalTestLock(async () => {
-        const previousHome = getHomeDir();
-        const home = await fsMkdtemp(join(tmpdir(), "runwield-runtime-worktree-header-"));
-        process.env["HOME"] = home;
-        const projectRoot = await RUNTIME_REPAIR_GIT_FIXTURE.checkout({ prefix: "runwield-runtime-project-" });
-        const worktreeRoot = `${home}/worktree`;
-        await git(projectRoot, ["worktree", "add", "-b", "repair-worktree", worktreeRoot]);
-        const store = openFileSessionStore();
-        let manager;
-        try {
-            ensureRuntimeModelFixture();
-            const planBody = "# Repair Follow Up\n\nApproved Plan body";
-            const planId = "runtime-repair-follow-up-plan";
-            await seedPlan(worktreeRoot, "repair-follow-up", planBody, {
-                planId,
-                status: "implemented",
-                classification: "PLANNED_CHANGE",
-                executionAgent: "engineer",
-            });
-            const attemptId = "29c0436d";
-            await addEntry(projectRoot, {
-                id: attemptId,
-                planId,
-                planName: "repair-follow-up",
-                path: worktreeRoot,
-                branch: "repair-worktree",
-                baseBranch: "main",
-                baseRef: "refs/heads/main",
-                baseCommit: await git(projectRoot, ["rev-parse", "HEAD"]),
-                status: "active",
-                createdAt: "2026-01-01T00:00:00.000Z",
-                updatedAt: "2026-01-01T00:00:00.000Z",
-            });
-            const actionEvidence = await loadPlanActionEvidence(worktreeRoot, planId);
-            if (actionEvidence.kind !== "success") throw new Error(actionEvidence.message);
-            const observedWorktree = actionEvidence.evidence.worktree;
-            assertEquals(observedWorktree.kind === "attempt" && observedWorktree.id, attemptId);
-            const approvedRevision = await getPlanRevisionForText(planBody);
-            const activeWorkflow: ActiveExecutionWorkflow = {
-                planName: "repair-follow-up",
-                projectRoot: worktreeRoot,
-                executionCwd: worktreeRoot,
-                executionAgent: "engineer",
-                worktreeId: attemptId,
-                worktreeBranch: "repair-worktree",
-                worktreeBaseBranch: "main",
-                triageMeta: {
-                    planId,
-                    status: "validated_ci",
-                    executionAgent: "engineer",
-                },
-            };
-            const project = store.ensureRuntimeProject({ root: projectRoot });
-            const projectSessionDir = sessionDirForRoot(store.path, projectRoot);
-            manager = SessionManager.create(worktreeRoot, projectSessionDir, { id: "worktree-follow-up" });
-            manager.appendMessage({
-                role: "user",
-                timestamp: Date.now(),
-                content: [{ type: "text", text: "Initial repair blocker context" }],
-            });
-            const transcriptPath = manager.getSessionFile?.();
-            if (!transcriptPath) throw new Error("Expected a persisted transcript path");
-            const writableManager = manager as unknown as MutableTestSessionManager;
-            if (typeof writableManager._rewriteFile === "function") writableManager._rewriteFile();
-
-            const acquired = await store.ensureSessionCatalogRecordAndAcquire({
-                locator: {
-                    projectId: project.projectId,
-                    piSessionId: "worktree-follow-up",
-                    transcriptPath,
-                    transcriptCwd: worktreeRoot,
-                    source: "created",
-                },
-                activation: {
-                    ownerInstanceId: "runtime-test-owner",
-                    ownerProcessKind: "test",
-                    operationId: "fixture-create",
-                },
-            });
-            const evidence = await captureTranscriptEvidence({
-                transcriptPath,
-                transcriptCwd: worktreeRoot,
-            });
-            const hydratedProof = store.changeSessionActivationPhase(acquired.proof, "hydrated");
-            const checkpointProof = store.changeSessionActivationPhase(hydratedProof, "checkpointing");
-            store.publishGenerationAndRelease(checkpointProof, { ...evidence, generation: 0 });
-            const runtime = createSessionRuntime({
-                sessionStore: store,
-                ownerProcessKind: "test",
-                ownerInstanceId: "runtime-test-owner",
-            });
-            const blockerNeedle =
-                "R1-2 blocked: missing reviewer artifact must be restored before this repair can finish.";
-            const blockerText = `${blockerNeedle}\n${"Repair blocker evidence. ".repeat(6000)}`;
-            let promptText = "";
-            let repairPromptText = "";
-            let deliveries = 0;
-            try {
-                const adopted = runtime.adoptManagedSession({
-                    session: acquired.session,
-                    generation: 0,
-                    activeAgent: "reviewer-feedback-engineer",
-                });
-                const imagePreflight = await runtime.preflightUserTurnImages(adopted.sessionId, {
-                    initialRequest: "Describe this pasted image.",
-                    initialImages: [{ base64: btoa("img"), mimeType: "image/png" }],
-                });
-                assertEquals(imagePreflight.ok, true, JSON.stringify(imagePreflight));
-                const continuation = workflowSegmentHandoffs.prepareRepair({
-                    runwieldSessionId: acquired.session.runwieldSessionId,
-                    planId,
-                    planName: "repair-follow-up",
-                    approvedRevision,
-                    approvedStatus: "implemented",
-                    approvedMarkdown: planBody,
-                    preparedEvidence: actionEvidence.evidence,
-                    activeWorkflow,
-                    executionOwner: "plan-engineer",
-                    semanticRound: 2,
-                    repairGeneration: "repair-generation-2",
-                    reviewLedger: { sequence: 1, items: [{ id: "R1-2", title: "Missing blocked repair" }] },
-                    executionState: { executionCwd: worktreeRoot },
-                    ciState: { status: "validated_ci" },
-                    diffText: "diff --git a/file.js b/file.js\n",
-                    findingsSection: "R1-2 — The required blocked-repair regression is still incomplete.",
-                });
-                await runtime.rollManagedSessionSegment(adopted.sessionId, {
-                    kind: "semantic_repair",
-                    continuation,
-                    expectedGeneration: 0,
-                });
-                const rolledImagePreflight = await runtime.preflightUserTurnImages(adopted.sessionId, {
-                    initialRequest: "Describe this pasted image.",
-                    initialImages: [{ base64: btoa("img"), mimeType: "image/png" }],
-                });
-                assertEquals(rolledImagePreflight.ok, true, JSON.stringify(rolledImagePreflight));
-                if (disconnect) await setCustomSetting("retry", { enabled: false }, "project", worktreeRoot);
-                setRuntimeModelResponseFactories([
-                    (context) => {
-                        repairPromptText = JSON.stringify(context.messages.at(-1));
-                        return disconnect
-                            ? fauxAssistantMessage(fauxText(blockerText.repeat(3)), {
-                                  stopReason: "error",
-                                  errorMessage: "Unexpected EOF",
-                              })
-                            : fauxAssistantMessage(fauxText(blockerText));
-                    },
-                    () => fauxAssistantMessage(fauxText(`Compacted repair context keeps: ${blockerNeedle}`)),
-                ]);
-                const repairUserMessages: string[] = [];
-                const unsubscribeRepair = runtime.subscribeSessionEvents(adopted.sessionId, (event) => {
-                    if (event.type === "user_message") repairUserMessages.push(event.text);
-                });
-                // Handoffs carry the original request as context, not as a new user turn.
-                const repairOptions = {
-                    planName: "repair-follow-up",
-                    planContent: planBody,
-                    triageMeta: activeWorkflow.triageMeta,
-                    initialRequest: "Make a plan for this",
-                };
-                const repairResult = await runtime.executePlan(adopted.sessionId, repairOptions);
-                unsubscribeRepair();
-                assertEquals(repairUserMessages, []);
-                assertEquals(repairResult.kind, "paused");
-                assertStringIncludes(repairPromptText, `Repair checkout: \`${worktreeRoot}\``);
-                assertStringIncludes(repairPromptText, "The workflow diff is 0 B across 0 file(s).");
-                assertEquals(repairPromptText.includes("file.js"), false);
-                const blockedSegment = store.getCurrentSessionSegment(acquired.session.runwieldSessionId);
-                if (!blockedSegment) throw new Error("Expected a blocked repair segment");
-                assertStringIncludes(await fsReadFile(blockedSegment.transcriptPath, "utf8"), blockerNeedle);
-                assertEquals(
-                    runtime.getRuntimeActiveExecutionWorkflow(adopted.sessionId)?.planName,
-                    "repair-follow-up",
-                );
-
-                if (disconnect) {
-                    const transcript = await captureTranscriptEvidence({
-                        transcriptPath: blockedSegment.transcriptPath,
-                        transcriptCwd: worktreeRoot,
-                    });
-                    assert(transcript.entries.some((entry) => entry.type === "compaction"));
-                } else {
-                    setRuntimeModelResponseFactories([
-                        () => fauxAssistantMessage(fauxText(`Compacted repair context keeps: ${blockerNeedle}`)),
-                    ]);
-                    const compaction = await runtime.compactSession(adopted.sessionId);
-                    assertEquals(compaction.error, undefined);
-                }
-                setRuntimeModelResponseFactories([
-                    (context) => {
-                        deliveries += 1;
-                        promptText = JSON.stringify(context);
-                        return fauxAssistantMessage(fauxText("Follow-up reached the repair Agent."));
-                    },
-                ]);
-                const result = await runtime.promptUserTurn(adopted.sessionId, {
-                    initialRequest: "Summarize remaining repair work.",
-                });
-                assertEquals(result.ok, true);
-                assertEquals(deliveries, 1);
-                assertStringIncludes(promptText, "Summarize remaining repair work.");
-                assertStringIncludes(promptText, blockerNeedle);
-                assertEquals(runtime.getSessionSnapshot(adopted.sessionId)?.activeAgent, "reviewer-feedback-engineer");
-                assertEquals(runtime.getSessionSnapshot(adopted.sessionId)?.cwd, worktreeRoot);
-                assert((runtime.getSessionSnapshot(adopted.sessionId)?.managed?.generation || 0) >= 2);
-            } finally {
-                await runtime.closeAllSessionsWhenIdle?.();
-            }
-
-            const currentSegment = store.getCurrentSessionSegment(acquired.session.runwieldSessionId);
-            if (!currentSegment) throw new Error("Expected a current repair segment after compaction");
-            assertEquals(currentSegment.kind, "semantic_repair");
-            const reloadedRuntime = createSessionRuntime({
-                sessionStore: store,
-                ownerProcessKind: "test",
-                ownerInstanceId: "runtime-test-owner-reloaded",
-            });
-            setRuntimeModelResponseFactories([
-                (context) => {
-                    deliveries += 1;
-                    promptText = JSON.stringify(context);
-                    return fauxAssistantMessage(fauxText("Reloaded follow-up reached the repair Agent."));
-                },
-            ]);
-            try {
-                const loaded = reloadedRuntime.adoptManagedSession({
-                    session: acquired.session,
-                    generation: null,
-                    activeAgent: "reviewer-feedback-engineer",
-                });
-                assertEquals(reloadedRuntime.getRuntimeActiveExecutionWorkflow(loaded.sessionId), null);
-                const result = await reloadedRuntime.promptUserTurn(loaded.sessionId, {
-                    initialRequest: "Continue after disposal.",
-                });
-                assertEquals(result.ok, true);
-                assertEquals(deliveries, 2);
-                assertEquals(
-                    reloadedRuntime.getSessionSnapshot(loaded.sessionId)?.activeAgent,
-                    "reviewer-feedback-engineer",
-                );
-                assertStringIncludes(promptText, "Continue after disposal.");
-                assertStringIncludes(promptText, blockerNeedle);
-                assertEquals(reloadedRuntime.getSessionSnapshot(loaded.sessionId)?.cwd, await fsRealpath(worktreeRoot));
-            } finally {
-                await reloadedRuntime.closeAllSessionsWhenIdle?.();
-            }
-        } finally {
-            await Promise.resolve((manager as unknown as MutableTestSessionManager)?.dispose?.());
-            store.close();
-            process.env["HOME"] = previousHome;
-            await removeTempDir(home);
-            await removeTempDir(projectRoot);
-        }
-    });
-}
-
-test("SessionRuntime preserves a blocked semantic repair through compaction and follow-up", async () => {
-    await exerciseRepairCompactionFollowUp(false);
-});
-
-test("SessionRuntime preserves repair follow-up after provider EOF and automatic compaction", async () => {
-    await exerciseRepairCompactionFollowUp(true);
 });
 
 test("SessionRuntime automatically segments new Sessions in unregistered local projects", async () => {
@@ -1149,7 +867,7 @@ test("SessionRuntime publishes generation zero before dehydrating newly managed 
         const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
         try {
             ensureRuntimeModelFixture();
-            const project = store.projects.register({ root: cwd, now: () => "2026-01-01T00:00:01.000Z" });
+            const project = store.projects.register({ root: cwd });
             const runtime = createSessionRuntime({
                 sessionStore: store,
                 ownerProcessKind: "test",
@@ -1369,12 +1087,12 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
         "runtime-managed-plan-workflow-",
         async ({ homeDir: home, projectRoot: cwd, setModelMessages }) => {
             setModelMessages([fauxAssistantMessage(fauxText("Planning remains active after hydration."))]);
-            const planId = crypto.randomUUID();
             const planName = "existing-plan";
-            await seedPlan(cwd, planName, "# Existing Plan", { planId });
+            const { plans } = openPlanStore(await projects.open(cwd));
+            const { id: planId } = await plans.write({ name: planName, body: "# Existing Plan" });
             const store = openOwnerCoordinationStore({ dbPath: `${home}/owner.sqlite3` });
             try {
-                store.projects.register({ root: cwd, now: () => "2026-01-01T00:00:01.000Z" });
+                store.projects.register({ root: cwd });
                 const runtime = createSessionRuntime({
                     sessionStore: store,
                     ownerProcessKind: "test",
@@ -1416,6 +1134,312 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
     );
 });
 
+test("resuming a draft owns its writer before the Agent runs and reuses it for editing and review", async () => {
+    await withRuntimeCommandFixture("resume-plan-writer-", async ({ projectRoot, setModelResponseFactories }) => {
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const epic = await plans.write({ name: "parent", body: "Parent Epic", type: "epic" });
+        await plans.approve(epic.id, approvalHash(epic.body));
+        const plan = await plans.write({ name: "existing", body: "Draft to resume", parentId: epic.id });
+        const editedBody = "Draft edited in the terminal.";
+        const other = await plans.lock(plan.id, "Another Session");
+        const runtime = new SessionRuntime({
+            sessionHost: new SessionHost(),
+            sessionStore: openFileSessionStore(),
+            ownerProcessKind: "test",
+            ownerInstanceId: crypto.randomUUID(),
+        });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+            let providerCalls = 0;
+            let reviewCalls = 0;
+            let takeoverPrompts = 0;
+            let confirmTakeover = false;
+            runtime.setInteractionAdapter(sessionId, {
+                supportsInteraction: () => true,
+                async requestInteraction(request) {
+                    equal(request.type, "plan_review");
+                    if (request._meta?.planId === epic.id) {
+                        equal(reviewCalls, 0, "The child submission must never reopen the previous Epic.");
+                        return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                    }
+                    reviewCalls++;
+                    equal(request._meta?.planId, plan.id);
+                    equal(request._meta?.triageMeta?.classification, "PLANNED_CHANGE");
+                    equal(request._meta?.planContent, "Updated draft");
+                    await rejects(plans.lock(plan.id, "Concurrent Session"), PlanInUse);
+                    return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                },
+            });
+            equal((await runtime.reviewSavedPlan(sessionId, epic.id)).kind, "saved");
+            equal(runtime.getSessionSnapshot(sessionId)?.workflowContext?.planId, epic.id);
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxText("Should I update this draft?")),
+                async () => {
+                    providerCalls++;
+                    await rejects(plans.lock(plan.id, "Concurrent Session"), PlanInUse);
+                    return fauxAssistantMessage(
+                        fauxToolCall("write_plan", {
+                            id: plan.id,
+                            body: "Updated draft",
+                            expectedHash: createHash("sha256").update(editedBody).digest("hex"),
+                        }),
+                    );
+                },
+                () => {
+                    providerCalls++;
+                    return fauxAssistantMessage(fauxToolCall("plan_written", { planName: plan.name }));
+                },
+            ]);
+            const resume = (selected = plan) =>
+                reviewLoadedPlanDirectly({
+                    intent: "resume",
+                    projectRoot,
+                    plan: selected,
+                    agentName: "planner",
+                    uiAPI: {
+                        appendSystemMessage() {},
+                        promptSelect(prompt) {
+                            takeoverPrompts++;
+                            match(prompt, /Another Session/);
+                            return Promise.resolve(confirmTakeover ? "confirm" : "cancel");
+                        },
+                    },
+                    session: {
+                        async switchAgent(agentName) {
+                            await runtime.switchAgent(sessionId, { agentName });
+                        },
+                        executePlan: (options) => runtime.executePlan(sessionId, options),
+                        runPlanningAgent: (options) => runtime.runPlanningAgent(sessionId, options),
+                        runSlicerAgent: (options) => runtime.runSlicerAgent(sessionId, options),
+                        reviewPlan: (request) => requestSessionPlanReview(runtime, sessionId, projectRoot, request),
+                    },
+                });
+            await resume();
+            equal(providerCalls, 0);
+            await plans.checkWriter(other);
+            confirmTakeover = true;
+            equal((await resume()).keepPlanAgentActive, true);
+            await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
+            const selectAction = async (action: "edit" | "hold", answer: string | null, selected = plan) => {
+                let prompts = 0;
+                await runLoadPlanCommand([selected.id], {
+                    sessionRuntime: runtime,
+                    sessionId,
+                    uiAPI: {
+                        appendSystemMessage(message, isError) {
+                            assert(!isError, message);
+                        },
+                        appendAgentMessageStart() {
+                            throw new Error("Only the menu should be active.");
+                        },
+                        requestRender() {},
+                        promptSelect() {
+                            equal(++prompts, 1, "This Session should reuse its own draft writer.");
+                            return Promise.resolve(action);
+                        },
+                        async promptText() {
+                            await rejects(plans.lock(selected.id, "Concurrent Session during the prompt"), PlanInUse);
+                            return answer;
+                        },
+                        showModelSelector() {},
+                        abortActivePrompt() {},
+                    },
+                });
+                equal(prompts, 1);
+                if (action === "edit" || answer === null)
+                    await rejects(plans.lock(selected.id, "Concurrent Session after the menu"), PlanInUse);
+            };
+            await selectAction("edit", null);
+            equal((await plans.get(plan.id)).body, plan.body);
+            await selectAction("hold", null);
+            equal((await plans.get(plan.id)).state.status, "draft");
+            await selectAction("edit", editedBody);
+            equal((await plans.get(plan.id)).body, editedBody);
+            const next = await runtime.promptUserTurn(sessionId, {
+                initialRequest: "Update the draft and request review.",
+            });
+            equal(next.ok, true);
+            equal(takeoverPrompts, 2);
+            equal(providerCalls, 2);
+            equal(reviewCalls, 1);
+            const saved = await plans.get(plan.id);
+            equal(saved.state.approvedHash, approvalHash("Updated draft"));
+            await plans.unlock(await plans.lock(plan.id, "New Session"));
+
+            const draftToHold = await plans.write({ name: "hold-this", body: "Draft to hold", parentId: epic.id });
+            setModelResponseFactories([() => fauxAssistantMessage(fauxText("What would you like to change?"))]);
+            equal((await resume(draftToHold)).keepPlanAgentActive, true);
+            await rejects(plans.lock(draftToHold.id, "Concurrent Session before Hold"), PlanInUse);
+            await selectAction("hold", "Waiting for feedback.", draftToHold);
+            const held = await plans.get(draftToHold.id);
+            equal(held.state.status, "on_hold");
+            equal(held.state.holdReason, "Waiting for feedback.");
+            await plans.unlock(await plans.lock(draftToHold.id, "New Session after Hold"));
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
+for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Workspace chat"]) {
+    test(`saved Plan review keeps its writer through real Planner work after ${entry}`, async () => {
+        const conversationTurn = entry.endsWith("chat");
+        let rounds = 0;
+        await withRuntimeCommandFixture(
+            "review-feedback-writer-",
+            async ({ projectRoot, setModelResponseFactories }) => {
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const plan = await plans.write({ name: "proposal", body: "Draft" });
+                const body = "Clarified draft";
+                const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+                try {
+                    runtime.setInteractionAdapter(sessionId, {
+                        supportsInteraction: () => true,
+                        async requestInteraction(request) {
+                            equal(request.type, "plan_review");
+                            equal(request._meta?.planId, plan.id);
+                            await rejects(plans.lock(plan.id, "Another Session during review"), PlanInUse);
+                            if (++rounds === 2 && entry === "Workspace chat")
+                                return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+                            equal(rounds, 1);
+                            return {
+                                outcome: "accepted",
+                                _meta: { approved: false, feedback: "Clarify this draft.", conversationTurn },
+                            };
+                        },
+                    });
+                    setModelResponseFactories([
+                        async () => {
+                            await rejects(plans.lock(plan.id, "Another Session during Planner turn"), PlanInUse);
+                            return fauxAssistantMessage(
+                                fauxToolCall("write_plan", {
+                                    id: plan.id,
+                                    body,
+                                    expectedHash: createHash("sha256").update(plan.body).digest("hex"),
+                                }),
+                            );
+                        },
+                        () => fauxAssistantMessage(fauxText("I clarified the draft.")),
+                    ]);
+                    if (entry.startsWith("Workspace")) {
+                        await plans.approve(plan.id, approvalHash(plan.body));
+                        await runtime.reviewSavedPlan(sessionId, plan.id);
+                    } else if (conversationTurn) {
+                        const result = await runtime.continuePlanReviewConversation(sessionId, plan.name, "planner");
+                        equal(result.outcome, "saved");
+                    } else {
+                        await runLoadPlanCommand([plan.id], {
+                            sessionRuntime: runtime,
+                            sessionId,
+                            uiAPI: {
+                                appendSystemMessage(message, isError) {
+                                    assert(!isError, message);
+                                },
+                                appendAgentMessageStart() {
+                                    throw new Error("Planner messages belong to the Session.");
+                                },
+                                requestRender() {},
+                                promptSelect(prompt) {
+                                    equal(prompt, `Work on ${plan.name}`);
+                                    return Promise.resolve("review");
+                                },
+                                promptText: () => Promise.resolve(null),
+                                showModelSelector() {},
+                                abortActivePrompt() {},
+                            },
+                        });
+                    }
+                    equal((await plans.get(plan.id)).body, body);
+                    if (entry === "Workspace chat") {
+                        equal(rounds, 2);
+                        equal((await plans.get(plan.id)).state.approvedHash, approvalHash(body));
+                        await plans.unlock(await plans.lock(plan.id, "Another Session after approval"));
+                    } else {
+                        await rejects(plans.lock(plan.id, "Another Session after Planner turn"), PlanInUse);
+                    }
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                }
+                await plans.unlock(await plans.lock(plan.id, "Another Session after exit"));
+            },
+        );
+    });
+}
+
+test("Engineer follow-up holds the Plan writer through the next turn after confirmed takeover", async () => {
+    await withRuntimeCommandFixture("execution-follow-up-writer-", async ({ projectRoot, setModelResponseFactory }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const draft = await plans.write({ name: "example", body: "Follow up on the implementation." });
+        const worktree = await projectGit.prepareWorktree(project, draft.id, "main");
+        const baseCommit = await git(worktree.path, ["rev-parse", "HEAD"]);
+        const baselineTree = await git(worktree.path, ["rev-parse", "HEAD^{tree}"]);
+        await plans.approve(draft.id, approvalHash(draft.body));
+        const previous = await plans.lock(draft.id, "Another Session");
+        await plans.start(previous, undefined, { mode: "worktree", baseBranch: "main", baseCommit, baselineTree });
+        const plan = await plans.advance(previous, { type: "implement", commit: baseCommit });
+        const workflow = await openCheckoutWorkflow({ cwd: projectRoot, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.resumeAttempt({ attemptId: plan.state.executionId });
+        const runtime = createSessionRuntime({ sessionStore: openFileSessionStore() });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, selectDefaultAgent: true });
+            const followUp = (
+                confirm: boolean,
+                expectedRevision = planRevision(plan),
+                beforeTakeover?: () => Promise<void>,
+            ) =>
+                runtime.replaceSessionForExecutionFollowUp(
+                    sessionId,
+                    { ...attempt.state, executionStarted: true },
+                    {
+                        expectedRevision,
+                        confirmTakeover: async (owner) => {
+                            equal(owner, "Another Session");
+                            await beforeTakeover?.();
+                            return confirm;
+                        },
+                    },
+                );
+            await rejects(followUp(false), PlanInUse);
+            equal(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            await plans.checkWriter(previous);
+
+            await rejects(
+                followUp(true, planRevision(plan), async () => {
+                    await plans.advance(previous, { type: "validation", outcome: { status: "passed" } });
+                }),
+                /The saved Plan changed/,
+            );
+            equal(runtime.getRuntimeActiveExecutionWorkflow(sessionId), null);
+            await rejects(plans.checkWriter(previous), /Plan lock lost/);
+            const refreshedWriter = await plans.lock(plan.id, "Another Session");
+            const refreshed = await plans.checkWriter(refreshedWriter);
+            assert(planRevision(refreshed) !== planRevision(plan));
+            equal(await followUp(true, planRevision(refreshed)), sessionId);
+            await rejects(plans.checkWriter(refreshedWriter), /Plan lock lost/);
+            await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
+            let enteredEngineer = false;
+            setModelResponseFactory(async () => {
+                await rejects(plans.lock(plan.id, "Concurrent Session during the Engineer turn"), PlanInUse);
+                enteredEngineer = true;
+                return fauxAssistantMessage(fauxText("Ready to continue."));
+            });
+            equal((await runtime.promptUserTurn(sessionId, { initialRequest: "What is left to do?" })).ok, true);
+            equal(enteredEngineer, true);
+            await runtime.closeAllSessionsWhenIdle();
+            await plans.unlock(await plans.lock(plan.id, "Later Session"));
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
 test("SessionRuntime lazy materialization creates missing Project roots", async () => {
     ensureRuntimeModelFixture();
     const cwd = join(runtimeProjectRoot(), `lazy-missing-root-${crypto.randomUUID()}`);
@@ -1438,7 +1462,7 @@ test("SessionRuntime lazy materialization creates missing Project roots", async 
 test("SessionRuntime keeps first-turn materialization failures retryable", async () => {
     ensureRuntimeModelFixture();
     const cwd = join(runtimeProjectRoot(), `lazy-file-root-${crypto.randomUUID()}`);
-    await fsWriteFile(cwd, "not a directory");
+    await fsMkdir(cwd, { recursive: true });
     const runtime = createSessionRuntime({ sessionStore: null, ownerProcessKind: "test" });
     const created = await runtime.createSession({
         cwd,
@@ -1446,11 +1470,9 @@ test("SessionRuntime keeps first-turn materialization failures retryable", async
     });
     try {
         runtime.markPromptReadyAgent(created.sessionId, { agentName: "router" });
-        await assertRejects(
-            () => runtime.promptUserTurn(created.sessionId, { initialRequest: "first try" }),
-            Error,
-            "Project root must be a directory",
-        );
+        await fsRm(cwd, { recursive: true });
+        await fsWriteFile(cwd, "not a directory");
+        await assertRejects(() => runtime.promptUserTurn(created.sessionId, { initialRequest: "first try" }), Error);
         assertEquals(runtime.getSessionSnapshot(created.sessionId)?.busy, false);
         assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed, null);
         await fsRm(cwd);
@@ -1482,7 +1504,7 @@ test("SessionRuntime can defer managed creation cataloging until Agent readiness
     const home = getHomeDir();
     const store = openOwnerCoordinationStore({ dbPath: join(home, "owner-defer.sqlite3") });
     try {
-        const project = store.projects.register({ root: cwd, now: () => "2026-01-01T00:00:01.000Z" });
+        const project = store.projects.register({ root: cwd });
 
         const runtime = createSessionRuntime({
             sessionStore: store,
@@ -2187,20 +2209,22 @@ test("SessionRuntime uses one segmented user-turn submission path", async () => 
 });
 
 test("SessionRuntime routes execution continuation input to the resolved Plan owner", async () => {
-    await seedPlan(runtimeProjectRoot(), "p", "# Execution continuation", {
-        classification: "PLANNED_CHANGE",
-        complexity: "LOW",
-        summary: "Execution continuation",
-        affectedPaths: ["src/example.ts"],
-        status: "ready_for_work",
-    });
+    const project = await projects.open(runtimeProjectRoot());
+    const { plans } = openPlanStore(project);
+    const draft = await plans.write({ name: "p", body: "# Execution continuation" });
+    await plans.approve(draft.id, approvalHash(draft.body));
+    const writer = await plans.lock(draft.id, "test continuation");
+    const plan = await plans.start(writer, undefined, { mode: "non_git_in_place" });
+    await plans.unlock(writer);
     setRuntimeModelMessages([fauxAssistantMessage(fauxText("Engineer continuation received."))]);
     const runtime = makeRuntime();
     const { sessionId } = await runtime.createSession({ cwd: runtimeProjectRoot(), agentName: "router" });
     await runtime.switchAgent(sessionId, { agentName: "planner" });
     await runtime.setActiveExecutionWorkflow(sessionId, {
-        planName: "p",
-        triageMeta: { classification: "PLANNED_CHANGE" },
+        planName: plan.name,
+        project,
+        executionId: plan.state.executionId,
+        triageMeta: planTriage(plan),
         executionAgent: "engineer",
         executionCwd: runtimeProjectRoot(),
         validationContinuation: true,
@@ -2225,13 +2249,12 @@ test("SessionRuntime routes execution continuation input to the resolved Plan ow
 test("SessionRuntime keeps the next Epic decomposition reply with Slicer", async () => {
     const projectRoot = join(runtimeProjectRoot(), `slicer-resume-${crypto.randomUUID()}`);
     await fsMkdir(projectRoot, { recursive: true });
-    await seedPlan(projectRoot, "epic-a", "# Epic A", {
-        classification: "PROJECT",
-        complexity: "HIGH",
-        summary: "Epic A",
-        affectedPaths: ["src/epic.ts"],
-        status: "ready_for_decomposition",
-    });
+    const { plans } = openPlanStore(await projects.open(projectRoot));
+    const epic = await plans.write({ name: "epic-a", body: "# Epic A", type: "epic" });
+    const writer = await plans.lock(epic.id, "test approval");
+    await plans.approve(epic.id, approvalHash(epic.body), writer);
+    await plans.advance(writer, { type: "set_status", status: "ready_for_decomposition" });
+    await plans.unlock(writer);
     let resumedSystemPrompt = "";
     const resumedToolNames = new Set([""]);
     resumedToolNames.clear();
@@ -2525,25 +2548,10 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
             return fauxAssistantMessage(fauxText("Execution remains paused in the fixture."));
         });
         const planName = "execute-busy-plan";
-        await seedPlan(cwd, planName, `# ${planName}`, {
-            classification: "PLANNED_CHANGE",
-            status: "draft",
-            summary: planName,
-            affectedPaths: [],
-            planId: "execute-busy-plan-id",
-        });
-        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-        const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
-        await checkoutPlanAccess.withWorkflow(cwd, planName, async () => {
-            await recordPlanEvent({ cwd, planName, event: "review_approved", currentStatus: "draft" });
-            await recordPlanEvent({ cwd, planName, event: "readiness_passed", currentStatus: "approved" });
-        });
-        // Exercise the real persisted-consent path against the fixture HOME. This keeps
-        // the test on the non-Git execution branch without replacing workflow machinery
-        // or opening an interactive prompt.
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const saved = await plans.write({ name: planName, body: `# ${planName}` });
+        const approved = await plans.approve(saved.id, approvalHash(saved.body));
         workflowExecutionPreferences.rememberNonGitConsent(cwd, "featurePlan");
-        const approvalEvidence = await loadPlanActionEvidence(cwd, "execute-busy-plan-id");
-        if (approvalEvidence.kind !== "success") throw new Error(approvalEvidence.message);
         const { sessionId } = await runtime.createSession({ cwd, selectDefaultAgent: true });
         const busyStates: boolean[] = [];
         const preparationMessages: RuntimePreparationBusySample[] = [];
@@ -2554,12 +2562,7 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
         runtime.subscribeSessionEvents(sessionId, (event) => {
             if (event.type === RuntimeEventTypes.BUSY_CHANGED) busyStates.push(event.busy);
             if ("message" in event && typeof event.message === "string") {
-                if (
-                    event.message.includes("Preparing the implementation target") ||
-                    event.message.includes("Preparing in-place work because Git is unavailable") ||
-                    event.message.includes("Marking the Plan as in progress") ||
-                    event.message.includes("Starting Plan Engineer")
-                ) {
+                if (event.message.includes("Starting Plan Engineer")) {
                     preparationMessages.push({
                         message: event.message,
                         busy: runtime.getSessionSnapshot(sessionId)?.busy,
@@ -2571,13 +2574,7 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
 
         const execution = runtime.executePlan(sessionId, {
             planName,
-            triageMeta: {
-                planId: "execute-busy-plan-id",
-                classification: "PLANNED_CHANGE",
-                revision: approvalEvidence.evidence.revision,
-                status: approvalEvidence.evidence.status,
-                worktree: approvalEvidence.evidence.worktree,
-            },
+            triageMeta: planTriage(approved),
         });
 
         const preparation = await Promise.race([
@@ -2594,16 +2591,11 @@ test("SessionRuntime keeps executePlan workflow operations busy while preparatio
         assertEquals(busyStates, [true, false]);
         assertEquals(
             preparationMessages.map((entry) => entry.message),
-            [
-                "Preparing the implementation target...",
-                "Preparing in-place work because Git is unavailable...",
-                "Marking the Plan as in progress...",
-                "Starting Plan Engineer...",
-            ],
+            ["Starting Plan Engineer..."],
         );
         assertEquals(
             preparationMessages.map((entry) => entry.busy),
-            [true, true, true, true],
+            [true],
         );
         assertEquals(runtime.getSessionSnapshot(sessionId)?.busy, false);
         runtime.closeAllSessions();
@@ -4362,21 +4354,12 @@ test("user-authorized agent switch releases active workflows", async () => {
         projectRoot: runtimeProjectRoot(),
         executionCwd: runtimeProjectRoot(),
     });
-    const notices: string[] = [];
-    runtime.subscribeSessionEvents(sessionId, (event) => {
-        if (event.type === RuntimeEventTypes.SYSTEM_STATUS) notices.push(event.message || "");
-    });
-
     await runtime.switchAgent(sessionId, { agentName: "planner", releaseActiveWorkflow: true });
 
     const snapshot = runtime.getSessionSnapshot(sessionId);
     assertEquals(snapshot?.activeAgent, "planner");
     assertEquals(snapshot?.activeExecutionWorkflow, null);
     assertEquals(snapshot?.workflowContext?.planName, "release-plan");
-    assertEquals(
-        notices.some((message) => message.includes("/load-plan")),
-        true,
-    );
 });
 
 test("SessionRuntime rejects image user turns before submission events", async () => {
@@ -4450,8 +4433,10 @@ test("Workspace gets a stop alert even when the handler suppresses its normal at
 
 test("managed Plan review requests persist the container before the adapter starts", async () => {
     await withRuntimeCommandFixture("runtime-review-bookmark-", async ({ homeDir, projectRoot }) => {
-        await seedPlan(projectRoot, "first", "# First\n", { planId: "first-id", status: "draft" });
-        await seedPlan(projectRoot, "sequence", "# Sequence\n", { planId: "sequence-id", status: "draft" });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const first = await plans.write({ name: "first", body: "# First" });
+        const sequence = await plans.write({ name: "sequence", body: "# Sequence", type: "sequence" });
+        const child = await plans.write({ name: "child", body: "# Child", parentId: sequence.id });
         const ownerStore = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
         const fileStore = openFileSessionStore();
         const runtime = createSessionRuntime({
@@ -4485,19 +4470,19 @@ test("managed Plan review requests persist the container before the adapter star
                         ...extra,
                     },
                 });
-            assertEquals((await request("first-id", "first")).outcome, "canceled");
-            assertEquals(seenAtLaunch[0]?.planId, "first-id");
+            assertEquals((await request(first.id, "first")).outcome, "canceled");
+            assertEquals(seenAtLaunch[0]?.planId, first.id);
             assertEquals(
                 (
-                    await request("child-id", "child", {
-                        reviewContainerPlanId: "sequence-id",
+                    await request(child.id, "child", {
+                        reviewContainerPlanId: sequence.id,
                         reviewContainerPlanName: "sequence",
                         planningAgentName: "architect",
                     })
                 ).outcome,
                 "canceled",
             );
-            assertEquals(seenAtLaunch[1]?.planId, "sequence-id");
+            assertEquals(seenAtLaunch[1]?.planId, sequence.id);
             assertEquals(fileStore.getLastPlanReview(managed.runwieldSessionId, managed.projectId), seenAtLaunch[1]);
             assertEquals(Object.keys(seenAtLaunch[1] || {}).sort(), [
                 "planId",
@@ -4512,822 +4497,6 @@ test("managed Plan review requests persist the container before the adapter star
         }
     });
 });
-
-test("a fresh managed Session retries the same Sequence approval after a transient authority read failure", async () => {
-    await withRuntimeCommandFixture(
-        "runtime-reopen-sequence-approval-",
-        async ({ projectRoot, setModelResponseFactory }) => {
-            const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
-            const { planReviewDocumentRevision } = await import("@runwield/plans/retained-plan-review");
-            const { workflowEvents } = await import("@runwield/workflow/events");
-            const planId = "runtime-review-sequence";
-            await seedPlan(projectRoot, "sequence", "# Sequence", {
-                planId,
-                status: "draft",
-                classification: "PROJECT",
-                type: "sequence",
-            });
-            await seedPlan(projectRoot, "sequence/first", "# First", {
-                parentPlan: "sequence",
-                status: "draft",
-                classification: "PLANNED_CHANGE",
-                order: 1,
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
-            });
-            const original = new HostedSession({
-                id: "original-sequence",
-                cwd: projectRoot,
-                sessionManager: SessionManager.inMemory(projectRoot),
-            });
-            original.setRootAgentSession({ dispose() {} });
-            original.beginTurn("approve-sequence");
-            let reviews = 0;
-            original.setInteractionAdapter({
-                requestInteraction(request) {
-                    reviews++;
-                    const documents = request._meta?.sequenceDocuments;
-                    const version = request._meta?.displayedVersion;
-                    assert(documents && version);
-                    return {
-                        outcome: "accepted",
-                        _meta: {
-                            documentRevision: planReviewDocumentRevision(version),
-                            sequenceDecision: {
-                                approved: true,
-                                approvalAction: "run",
-                                documents: documents.map(({ planId, plan }) => ({ planId, plan })),
-                            },
-                        },
-                    };
-                },
-            });
-            const approved = await createPlanWrittenTool({ hostedSession: original }).execute(
-                "approval-before-downtime",
-                { planName: "sequence" },
-                undefined,
-                undefined,
-                {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
-            );
-            assertEquals(approved.details?.outcome, "approved_execute");
-            const abandoned = workflowEvents(original).claim({ kinds: ["plan_written"], owningSession: null });
-            assert(abandoned);
-            workflowEvents(original).settle(abandoned);
-            const store = openFileSessionStore();
-            const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
-            try {
-                setModelResponseFactory(() => fauxAssistantMessage(fauxText("Continuing the approved child.")));
-                const { sessionId } = await runtime.createSession({ cwd: projectRoot });
-                runtime.setInteractionAdapter(sessionId, {
-                    requestInteraction() {
-                        throw new Error("Reopening the accepted Sequence requested another review.");
-                    },
-                });
-                const result = await runtime.runPlanningAgent(sessionId, {
-                    intent: "resume",
-                    planName: "sequence",
-                    agentName: "architect",
-                    initialRequest: "Continue the saved Sequence.",
-                });
-                assertEquals(result.outcome, "approved_execute");
-                const approval = result.approval;
-                assert(approval?.sequenceReview && result.planName);
-                const operationId = approval.sequenceReview.operationId;
-                const managed = runtime.getSessionSnapshot(sessionId)?.managed;
-                assert(managed);
-                const savedReview = () => store.getLastPlanReview(managed.runwieldSessionId, managed.projectId);
-                assertEquals(savedReview()?.submission?.operationId, operationId);
-                const project = await projects.checkout.admit(projectRoot);
-                assert(project.kind === "existing");
-                for (const fault of ["directory", "missing"] as const) {
-                    await withUnavailableSequenceApprovalAuthority(project.identity, planId, fault, async () => {
-                        const error = fault === "missing" ? "approval authority is temporarily unavailable" : "EISDIR";
-                        await assertRejects(() => runtime.recoverAcceptedPlanReview(sessionId), Error, error);
-                        assertEquals(savedReview()?.submission?.operationId, operationId);
-                        assertEquals(savedReview()?.handledOperationId, undefined);
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load("sequence/first"))?.attrs.status,
-                            "ready_for_work",
-                        );
-                        assertEquals(
-                            await checkoutPlanAccess.readExecutionAttemptId(projectRoot, approval.planId),
-                            undefined,
-                        );
-                    });
-                }
-                for (const record of ["operations", "sequence-review-results"] as const) {
-                    await withMissingSequenceOperationRecords(project.identity, operationId, [record], async () => {
-                        await assertRejects(
-                            async () => {
-                                if (record === "operations") await runtime.reopenPlanReview(sessionId);
-                                else await runtime.recoverAcceptedPlanReview(sessionId);
-                            },
-                            Error,
-                            "approval authority is temporarily unavailable",
-                        );
-                        assertEquals(savedReview()?.submission?.operationId, operationId);
-                        assertEquals(savedReview()?.handledOperationId, undefined);
-                        assertEquals(
-                            await checkoutPlanAccess.readExecutionAttemptId(projectRoot, approval.planId),
-                            undefined,
-                        );
-                    });
-                }
-                let consents = 0;
-                runtime.setInteractionAdapter(sessionId, {
-                    async requestInteraction(request) {
-                        assertEquals(request.type, RuntimeInteractionTypes.SELECT);
-                        assertStringIncludes(request.prompt, "Git is not available");
-                        consents++;
-                        const before = await checkoutPlanDocuments.open(projectRoot).load("sequence/first");
-                        assertExists(before);
-                        await checkoutPlanUpdates.saveDefinition(
-                            projectRoot,
-                            "sequence/first",
-                            { summary: "Refreshed catalog summary." },
-                            { expectedPlanId: before.attrs.planId, expectedRevision: before.revision },
-                        );
-                        const after = await checkoutPlanDocuments.open(projectRoot).load("sequence/first");
-                        assertExists(after);
-                        assert(after.revision !== before.revision);
-                        return { outcome: "selected", value: "proceed" };
-                    },
-                });
-                assertEquals(await runtime.recoverAcceptedPlanReview(sessionId), "handled");
-                assertEquals(await runtime.recoverAcceptedPlanReview(sessionId), "absent");
-                assertEquals(consents, 1);
-                assertEquals(savedReview()?.handledOperationId, operationId);
-                assertEquals(
-                    await checkoutPlanAccess.readExecutionAttemptId(projectRoot, approval.planId),
-                    operationId,
-                );
-                assertEquals(
-                    (await checkoutPlanDocuments.open(projectRoot).load("sequence/first"))?.attrs.status,
-                    "in_progress",
-                );
-                assertEquals(reviews, 1);
-            } finally {
-                await runtime.closeAllSessionsWhenIdle();
-                store.close();
-            }
-        },
-    );
-});
-
-test("review conversation rearm carries the committed approval into Plan execution", async () => {
-    await withRuntimeCommandFixture("runtime-rearmed-approval-", async ({ projectRoot, setModelResponseFactory }) => {
-        const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
-        const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
-        const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
-        const planId = "rearmed-review";
-        const planName = "rearmed";
-        await seedPlan(projectRoot, planName, "# Reviewed Work\n", {
-            planId,
-            status: "draft",
-            classification: "PLANNED_CHANGE",
-            executionAgent: "engineer",
-            collaborationRecommendation: "autonomous",
-        });
-        await recordPlanEvent({ cwd: projectRoot, planName, event: "review_approved", currentStatus: "draft" });
-        workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
-        const store = openFileSessionStore();
-        const runtime = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
-        try {
-            const { sessionId } = await runtime.createSession({ cwd: projectRoot });
-            const managed = runtime.getSessionSnapshot(sessionId)?.managed;
-            assert(managed);
-            let reviewRounds = 0;
-            let acceptedOperationId = "";
-            setModelResponseFactory(() => fauxAssistantMessage(fauxText("I'll follow the current Plan.")));
-            runtime.setInteractionAdapter(sessionId, {
-                async requestInteraction(request) {
-                    if (request.type !== "plan_review") return { outcome: "canceled" };
-                    reviewRounds += 1;
-                    if (reviewRounds === 1)
-                        return {
-                            outcome: "accepted",
-                            _meta: { approved: false, conversationTurn: true, feedback: "Clarify the Plan." },
-                        };
-                    const version = request._meta?.displayedVersion;
-                    assert(version && request.id);
-                    const decision = {
-                        approved: true,
-                        approvalAction: "run",
-                        executionAgent: "engineer",
-                        collaborationRecommendation: "autonomous",
-                    } as const;
-                    const submission = createPlanReviewSubmission(version, decision);
-                    assert(submission);
-                    assert(runtime.recordPlanReviewSubmission(sessionId, request.id, submission));
-                    const accepted = await checkoutPlanReview.accept(projectRoot, version, decision, submission);
-                    assertEquals(accepted.approved, true, accepted.feedback);
-                    acceptedOperationId = submission.operationId;
-                    return { outcome: "accepted", _meta: { approved: true, committedPlanReview: submission } };
-                },
-            });
-            const result = await runtime.reviewSavedPlan(sessionId, planId);
-            assertEquals(result.kind === "repair_required", false, JSON.stringify(result));
-            assertEquals(reviewRounds, 2);
-            assert(acceptedOperationId);
-            assertEquals(
-                store.getLastPlanReview(managed.runwieldSessionId, managed.projectId)?.handledOperationId,
-                acceptedOperationId,
-            );
-            assert(
-                store
-                    .listSessionPlanAssociations(managed.runwieldSessionId, managed.projectId)
-                    .some(
-                        (entry) =>
-                            entry.planId === planId &&
-                            entry.purpose === "execution" &&
-                            entry.reviewOperationId === acceptedOperationId,
-                    ),
-            );
-        } finally {
-            await runtime.closeAllSessionsWhenIdle();
-            store.close();
-        }
-    });
-});
-
-for (const { approvalAction, retained, edited, dispatched, partial, readinessOnly, name } of [
-    {
-        approvalAction: "run",
-        retained: false,
-        edited: false,
-        dispatched: false,
-        partial: false,
-        readinessOnly: false,
-        name: "Approve & Run after owner acceptance",
-    },
-    {
-        approvalAction: "later",
-        retained: false,
-        edited: false,
-        dispatched: false,
-        partial: false,
-        readinessOnly: false,
-        name: "Approve Later after owner acceptance",
-    },
-    {
-        approvalAction: "run",
-        retained: true,
-        edited: false,
-        dispatched: false,
-        partial: false,
-        readinessOnly: false,
-        name: "retained in-place preparation with unchanged markdown",
-    },
-    {
-        approvalAction: "run",
-        retained: true,
-        edited: true,
-        dispatched: false,
-        partial: false,
-        readinessOnly: false,
-        name: "retained in-place preparation with changed markdown",
-    },
-    {
-        approvalAction: "run",
-        retained: false,
-        edited: false,
-        dispatched: true,
-        partial: false,
-        readinessOnly: false,
-        name: "Engineer dispatch before Session acknowledgment",
-    },
-    {
-        approvalAction: "run",
-        retained: true,
-        edited: false,
-        dispatched: false,
-        partial: true,
-        readinessOnly: false,
-        name: "interrupted retained execution write",
-    },
-    {
-        approvalAction: "run",
-        retained: true,
-        edited: true,
-        dispatched: false,
-        partial: true,
-        readinessOnly: false,
-        name: "interrupted retained execution write with changed markdown",
-    },
-    {
-        approvalAction: "later",
-        retained: true,
-        edited: false,
-        dispatched: false,
-        partial: false,
-        readinessOnly: true,
-        name: "retained Approve Later after owner acceptance and bookkeeping",
-    },
-    {
-        approvalAction: "run",
-        retained: true,
-        edited: false,
-        dispatched: false,
-        partial: false,
-        readinessOnly: true,
-        name: "retained Approve & Run after readiness and bookkeeping",
-    },
-] as const) {
-    test(`reattaching recovers ${name}`, async () => {
-        await withRuntimeCommandFixture(
-            "runtime-accepted-review-",
-            async ({ projectRoot, setModelResponseFactory }) => {
-                const { projects } = await import("@runwield/projects");
-                const { create, driver, read } = await import("../plans/testing/plan-package-fixture.ts");
-                const { preparePlanReviewVersion, createPlanReviewSubmission } =
-                    await import("@runwield/plans/retained-plan-review");
-                const admitted = await projects.checkout.admit(projectRoot);
-                assert(admitted.kind === "existing");
-                const identity = admitted.identity;
-                const { withRetainedPlanFixture } =
-                    await import("../plans/testing/retained-plan-fixture.ts");
-                const run = async () => {
-                    const definition = {
-                        classification: "PLANNED_CHANGE",
-                        status: "draft",
-                        executionAgent: "engineer",
-                        collaborationRecommendation: "autonomous",
-                    } as const;
-                    const planId = crypto.randomUUID();
-                    if (retained)
-                        await seedPlan(projectRoot, "one", "# Original approved requirements\n", {
-                            ...definition,
-                            planId,
-                        });
-                    else await create(identity, { planId, definition });
-                    workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
-                    const fileStore = openFileSessionStore();
-                    const openRuntime = () =>
-                        createSessionRuntime({
-                            sessionStore: fileStore,
-                            ownerProcessKind: "test",
-                            ownerInstanceId: crypto.randomUUID(),
-                        });
-                    const writerRuntime = openRuntime();
-                    const recoveredRuntime = openRuntime();
-                    const secondRuntime = openRuntime();
-                    try {
-                        const { sessionId } = await writerRuntime.createSession({
-                            cwd: projectRoot,
-                            selectDefaultAgent: true,
-                        });
-                        const managed = writerRuntime.getSessionSnapshot(sessionId)?.managed;
-                        assert(managed);
-                        const { runwieldSessionId, projectId } = managed;
-                        await writerRuntime.closeAllSessionsWhenIdle();
-                        const plan = await checkoutPlanDocuments.open(projectRoot).load("one");
-                        assert(plan);
-                        const { displayedVersion } = await preparePlanReviewVersion(projectRoot, "one", plan.path, {
-                            runwieldSessionId,
-                        });
-                        const decision = {
-                            approved: true,
-                            approvalAction,
-                            executionAgent: "engineer",
-                            collaborationRecommendation: "autonomous",
-                        } as const;
-                        const submission = createPlanReviewSubmission(displayedVersion, decision);
-                        const version = serializePlanReviewVersion(displayedVersion);
-                        assert(submission && version);
-                        const proof = fileStore.acquireSessionActivation({
-                            runwieldSessionId,
-                            projectId,
-                            ownerInstanceId: "browser-owner",
-                            ownerProcessKind: "test",
-                            expectedGeneration:
-                                fileStore.inspectSessionActivation(runwieldSessionId).generation?.generation,
-                        });
-                        const review = {
-                            planId,
-                            planName: "one",
-                            planningAgentName: "planner",
-                        };
-                        fileStore.recordLastPlanReview(proof, review);
-                        fileStore.recordLastPlanReview(proof, { ...review, submission });
-                        fileStore.releaseUnchangedActivation(proof);
-                        const acceptedIndividualReview = {
-                            version,
-                            decision,
-                            submission,
-                            sessionId: runwieldSessionId,
-                            retained,
-                        };
-                        const killed = await driver({
-                            identity,
-                            command: "accept-individual-review",
-                            planId,
-                            acceptedIndividualReview,
-                            boundary: "accepted-before-ack",
-                        });
-                        assertEquals(killed.code, 86, killed.output + killed.errors);
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load("one"))?.attrs.status,
-                            "approved",
-                        );
-                        const { seedPlanController } =
-                            await import("../plans/testing/plan-state-fixture.ts");
-                        const writeBookkeeping = (year: string) =>
-                            seedPlanController(
-                                projectRoot,
-                                { planName: "one", planId },
-                                {
-                                    updatedAt: `${year}-01-01T00:00:00.000Z`,
-                                    collaborationSyncedAt: `${year}-01-02T00:00:00.000Z`,
-                                },
-                            );
-                        if (retained) await writeBookkeeping("2041");
-                        if (readinessOnly && approvalAction === "run") {
-                            const ready = await driver({
-                                identity,
-                                planId,
-                                acceptedIndividualReview,
-                                command: "finish-individual-readiness",
-                            });
-                            assertEquals(ready.code, 0, ready.output + ready.errors);
-                            assertEquals(
-                                (await checkoutPlanDocuments.open(projectRoot).load("one"))?.attrs.status,
-                                "ready_for_work",
-                            );
-                            await writeBookkeeping("2042");
-                        } else if (!readinessOnly) {
-                            const interrupted = await driver({
-                                identity,
-                                planId,
-                                command:
-                                    retained || dispatched
-                                        ? "recover-accepted-review-execution"
-                                        : "finish-individual-readiness",
-                                acceptedIndividualReview,
-                                boundary: retained
-                                    ? partial
-                                        ? "retained-execution-document-written"
-                                        : "execution-prepared-before-handoff"
-                                    : dispatched
-                                      ? "dispatched-before-review-settlement"
-                                      : "metadata",
-                            });
-                            assertEquals(interrupted.code, 86, interrupted.output + interrupted.errors);
-                            if (retained) {
-                                const started = await checkoutPlanDocuments.open(projectRoot).load("one");
-                                assert(started);
-                                assertEquals(started.attrs.status, "in_progress");
-                                if (!partial) {
-                                    assertEquals(started.attrs.retainedReviewExecution?.revision, started.revision);
-                                    assertEquals(
-                                        started.attrs.retainedReviewExecution?.controllerRevision,
-                                        started.controllerRevision,
-                                    );
-                                }
-                                if (!readinessOnly) await writeBookkeeping("2042");
-                                if (edited)
-                                    await fsWriteFile(
-                                        started.path,
-                                        started.markdown + "\nChanged after interruption.\n",
-                                    );
-                            }
-                        }
-                        const previousAttempt = dispatched
-                            ? (await read(identity, planId)).metadata.workflow?.attempt
-                            : undefined;
-                        const previousSegment = dispatched
-                            ? fileStore.getCurrentSessionSegment(runwieldSessionId)
-                            : undefined;
-                        if (dispatched) {
-                            assert(previousAttempt && previousSegment?.kind === "execution");
-                            assertEquals(
-                                fileStore.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
-                                undefined,
-                            );
-                            const transcript = await fsReadFile(previousSegment.transcriptPath, "utf8");
-                            assertEquals(transcript.split("Child dispatched implementation.").length - 1, 1);
-                        }
-                        const expectedLaunches = approvalAction === "run" && !edited && !dispatched ? 1 : 0;
-
-                        let launches = 0;
-                        setModelResponseFactory(() => {
-                            launches += 1;
-                            return fauxAssistantMessage(fauxText("Initial implementation turn."));
-                        });
-                        const resumed = await recoveredRuntime.resumeSession({
-                            cwd: projectRoot,
-                            sessionId: runwieldSessionId,
-                        });
-                        assert(resumed);
-                        const settled = Promise.withResolvers<void>();
-                        const unsubscribe = recoveredRuntime.subscribeSessionEvents(resumed.sessionId, (event) => {
-                            if (event.type === RuntimeEventTypes.SYSTEM_STATUS && event.level === "error") {
-                                settled.reject(new Error(event.message));
-                            }
-                            if (
-                                event.type === RuntimeEventTypes.BUSY_CHANGED &&
-                                !event.busy &&
-                                fileStore.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId ===
-                                    submission.operationId
-                            ) {
-                                settled.resolve();
-                            }
-                        });
-                        const deadline = setTimeout(
-                            () =>
-                                settled.reject(new Error("Reattached Session did not settle the accepted Plan review")),
-                            20_000,
-                        );
-                        try {
-                            recoveredRuntime.setInteractionAdapter(resumed.sessionId, {
-                                requestInteraction: () => ({ outcome: "canceled" }),
-                            });
-                            await settled.promise;
-                        } finally {
-                            clearTimeout(deadline);
-                            unsubscribe();
-                        }
-                        assertEquals(
-                            fileStore.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
-                            submission.operationId,
-                        );
-                        const settledPlan = await checkoutPlanDocuments.open(projectRoot).load("one");
-                        assertEquals(
-                            settledPlan?.attrs.status,
-                            approvalAction === "run" ? "in_progress" : "ready_for_work",
-                        );
-                        if (!retained)
-                            assertEquals(
-                                Boolean((await read(identity, planId)).metadata.workflow?.attempt),
-                                approvalAction === "run",
-                            );
-                        if (dispatched) {
-                            assertEquals(
-                                (await read(identity, planId)).metadata.workflow?.attempt?.attemptId,
-                                previousAttempt?.attemptId,
-                            );
-                            assertEquals(
-                                fileStore.getCurrentSessionSegment(runwieldSessionId)?.segmentId,
-                                previousSegment?.segmentId,
-                            );
-                        }
-                        if (retained) {
-                            const bookkeepingYear = readinessOnly && approvalAction === "later" ? "2041" : "2042";
-                            assertEquals(
-                                settledPlan?.attrs.collaborationSyncedAt,
-                                `${bookkeepingYear}-01-02T00:00:00.000Z`,
-                            );
-                            assertEquals(settledPlan?.attrs.updatedAt, `${bookkeepingYear}-01-01T00:00:00.000Z`);
-                        }
-                        if (edited) assertStringIncludes(settledPlan?.markdown || "", "Changed after interruption.");
-                        assertEquals(launches, expectedLaunches);
-                        await recoveredRuntime.closeAllSessionsWhenIdle();
-
-                        const resumedAgain = await secondRuntime.resumeSession({
-                            cwd: projectRoot,
-                            sessionId: runwieldSessionId,
-                        });
-                        assert(resumedAgain);
-                        secondRuntime.setInteractionAdapter(resumedAgain.sessionId, {
-                            requestInteraction: () => ({ outcome: "canceled" }),
-                        });
-                        await new Promise((resolve) => setTimeout(resolve, 30));
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load("one"))?.revision,
-                            settledPlan?.revision,
-                        );
-                        assertEquals(launches, expectedLaunches);
-                    } finally {
-                        await secondRuntime.closeAllSessionsWhenIdle();
-                        await recoveredRuntime.closeAllSessionsWhenIdle();
-                        await writerRuntime.closeAllSessionsWhenIdle();
-                        fileStore.close();
-                    }
-                };
-                if (retained) await withRetainedPlanFixture(projectRoot, run);
-                else await run();
-            },
-        );
-    });
-}
-
-for (const activationFails of [false, true]) {
-    test(
-        activationFails
-            ? "reattaching retries the accepted Epic after failed Slicer activation"
-            : "reattaching the original Epic review does not dispatch the Slicer handoff twice",
-        async () => {
-            await withRuntimeCommandFixture(
-                "runtime-slicer-approval-",
-                async ({ projectRoot, settingsPath, setModelResponseFactory }) => {
-                    const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
-                    const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
-                    const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
-                    const { savePlanReviewImages } = await import("@runwield/session-runtime/persistence");
-                    const { hasRecordedRequestDispatch } = await import("@runwield/session-runtime/request-attempts");
-                    const planId = crypto.randomUUID();
-                    const planName = "epic-a";
-                    await seedPlan(projectRoot, planName, "# Epic approved requirements", {
-                        planId,
-                        classification: "PROJECT",
-                        type: "epic",
-                        status: "draft",
-                    });
-                    await recordPlanEvent({
-                        cwd: projectRoot,
-                        planName,
-                        event: "review_approved",
-                        currentStatus: "draft",
-                    });
-
-                    const store = openFileSessionStore();
-                    const writer = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
-                    const reopened = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
-                    const final = createSessionRuntime({ sessionStore: store, ownerProcessKind: "test" });
-                    const feedback = "Review annotation: Keep the existing workflow boundary.";
-                    const settings = await fsReadFile(settingsPath, "utf8");
-                    let launches = 0;
-                    setModelResponseFactory((context) => {
-                        launches += 1;
-                        assertStringIncludes(JSON.stringify(context.messages), feedback);
-                        assertStringIncludes(JSON.stringify(context.messages), "Epic approved requirements");
-                        assertStringIncludes(JSON.stringify(context.messages), RUNTIME_TEST_PNG);
-                        return fauxAssistantMessage(fauxText("Which child Plan should own the migration?"));
-                    });
-
-                    try {
-                        const { sessionId } = await writer.createSession({ cwd: projectRoot });
-                        const managed = writer.getSessionSnapshot(sessionId)?.managed;
-                        assert(managed);
-                        const { runwieldSessionId, projectId } = managed;
-                        writer.setInteractionAdapter(sessionId, {
-                            async requestInteraction(request) {
-                                assertEquals(request.type, "plan_review");
-                                const version = request._meta?.displayedVersion;
-                                assert(version && request.id);
-                                const decision = { approved: true, approvalAction: "decompose", feedback } as const;
-                                const submission = createPlanReviewSubmission(version, decision);
-                                assert(submission);
-                                const segment = store.getCurrentSessionSegment(runwieldSessionId);
-                                assert(segment);
-                                const images = savePlanReviewImages(
-                                    [{ base64: RUNTIME_TEST_PNG, mimeType: "image/png", name: "boundary.png" }],
-                                    segment,
-                                );
-                                assert(images);
-                                assert(
-                                    writer.recordPlanReviewSubmission(
-                                        sessionId,
-                                        request.id,
-                                        submission,
-                                        "record",
-                                        images,
-                                    ),
-                                );
-                                const accepted = await checkoutPlanReview.accept(
-                                    projectRoot,
-                                    version,
-                                    decision,
-                                    submission,
-                                );
-                                assertEquals(accepted.approved, true, accepted.feedback);
-                                if (activationFails) {
-                                    await fsWriteFile(
-                                        settingsPath,
-                                        JSON.stringify({
-                                            defaultProvider: "missing-provider",
-                                            defaultModel: "missing",
-                                        }),
-                                    );
-                                    __resetSettingsForTests();
-                                }
-                                return {
-                                    outcome: "accepted",
-                                    _meta: { approved: true, committedPlanReview: submission },
-                                };
-                            },
-                        });
-
-                        const result = await writer.reviewSavedPlan(sessionId, planId);
-                        assert("ok" in result);
-                        assertEquals(result.ok, !activationFails, JSON.stringify(result));
-                        if (!result.ok) assertStringIncludes(result.error || "", "Unknown settings default model");
-                        const review = store.getLastPlanReview(runwieldSessionId, projectId);
-                        const submission = review?.submission;
-                        assert(review && submission);
-                        assertEquals(review.handledOperationId, activationFails ? undefined : submission.operationId);
-                        const ready = await checkoutPlanDocuments.open(projectRoot).load(planName);
-                        assertEquals(ready?.attrs.status, "ready_for_decomposition");
-                        assertEquals(launches, activationFails ? 0 : 1);
-                        await writer.closeAllSessionsWhenIdle();
-
-                        if (!activationFails) {
-                            // The transcript survived a crash before the Session acknowledged the review.
-                            const { planId, planName, planningAgentName, approvalImages } = review;
-                            const displayed = { planId, planName, planningAgentName };
-                            const proof = store.acquireSessionActivation({
-                                runwieldSessionId,
-                                projectId,
-                                ownerInstanceId: "crash-fixture",
-                                ownerProcessKind: "test",
-                                expectedGeneration:
-                                    store.inspectSessionActivation(runwieldSessionId).generation?.generation,
-                            });
-                            store.recordLastPlanReview(proof, displayed);
-                            store.recordLastPlanReview(proof, { ...displayed, submission, approvalImages });
-                            store.releaseUnchangedActivation(proof);
-                        }
-                        const attached = await reopened.resumeSession({
-                            cwd: projectRoot,
-                            sessionId: runwieldSessionId,
-                        });
-                        if (!activationFails) {
-                            assertEquals(reopened.getSessionSnapshot(attached.sessionId)?.activeAgent, "slicer");
-                            const replayedQuestion = attached.replayEvents
-                                .flatMap((event) =>
-                                    event.type === RuntimeEventTypes.ASSISTANT_TEXT_DELTA ? [event.delta] : [],
-                                )
-                                .join("");
-                            assertStringIncludes(replayedQuestion, "Which child Plan should own the migration?");
-                        }
-                        let activationFailed = false;
-                        reopened.subscribeSessionEvents(attached.sessionId, (event) => {
-                            if (
-                                event.type === RuntimeEventTypes.SYSTEM_STATUS &&
-                                event.message.includes("Slicer failed: Unknown settings default model")
-                            )
-                                activationFailed = true;
-                        });
-                        const wasHandled = () =>
-                            store.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId ===
-                            submission.operationId;
-                        reopened.setInteractionAdapter(attached.sessionId, {
-                            requestInteraction() {
-                                throw new Error("Slicer recovery must not require another review answer");
-                            },
-                        });
-                        for (let attempt = 0; attempt < 100; attempt += 1) {
-                            if (activationFails ? activationFailed : wasHandled()) break;
-                            await new Promise((resolve) => setTimeout(resolve, 20));
-                        }
-                        await reopened.closeAllSessionsWhenIdle();
-                        assertEquals(activationFailed, activationFails);
-                        assertEquals(
-                            store.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
-                            activationFails ? undefined : submission.operationId,
-                        );
-                        assertEquals(launches, activationFails ? 0 : 1);
-                        if (activationFails) {
-                            await fsWriteFile(settingsPath, settings);
-                            __resetSettingsForTests();
-                        }
-
-                        const attachedAgain = await final.resumeSession({
-                            cwd: projectRoot,
-                            sessionId: runwieldSessionId,
-                        });
-                        final.setInteractionAdapter(attachedAgain.sessionId, {
-                            requestInteraction() {
-                                throw new Error("Slicer recovery must not require another review answer");
-                            },
-                        });
-                        for (let attempt = 0; !wasHandled() && attempt < 100; attempt += 1)
-                            await new Promise((resolve) => setTimeout(resolve, 20));
-                        await final.closeAllSessionsWhenIdle();
-                        const segment = store.getCurrentSessionSegment(runwieldSessionId);
-                        assert(segment);
-                        const transcript = SessionManager.open(segment.transcriptPath);
-                        assert(hasRecordedRequestDispatch(transcript, submission.operationId));
-                        const question = transcript
-                            .getEntries()
-                            .filter(
-                                (entry) =>
-                                    entry.type === "message" &&
-                                    entry.message.role === "assistant" &&
-                                    JSON.stringify(entry.message.content).includes(
-                                        "Which child Plan should own the migration?",
-                                    ),
-                            );
-                        assertEquals(question.length, 1);
-                        assertEquals(launches, 1);
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load(planName))?.revision,
-                            ready?.revision,
-                        );
-                        assertEquals(
-                            store.getLastPlanReview(runwieldSessionId, projectId)?.handledOperationId,
-                            submission.operationId,
-                        );
-                    } finally {
-                        await final.closeAllSessionsWhenIdle();
-                        await reopened.closeAllSessionsWhenIdle();
-                        await writer.closeAllSessionsWhenIdle();
-                        store.close();
-                    }
-                },
-            );
-        },
-    );
-}
 
 test("managed image paste acquires dormant ownership and pending prompt images survive submission", async () => {
     await withRuntimeCommandFixture("runtime-real-image-", async ({ projectRoot, setModelResponseFactory }) => {

@@ -266,6 +266,19 @@ export class SessionRuntime implements SessionRuntimeContract {
         this.#ownPlanReviewRuntime(args[0]);
         return this.#workflows.executePlan(...args);
     }
+    /** Execute an approved Plan and validate the completed work. */
+    executeApprovedPlan(...args: Parameters<RuntimeWorkflows["executeApprovedPlan"]>) {
+        this.#ownPlanReviewRuntime(args[0]);
+        return this.#workflows.executeApprovedPlan(...args);
+    }
+    async leaveDraft(sessionId: string) {
+        const session = this.#host.getSession(sessionId);
+        if (session?.isTurnActive()) throw new Error("Wait for the current Agent turn to finish.");
+        await session?.leaveDraft();
+    }
+    getDraftWriter(sessionId: string, projectId: string, planId: string) {
+        return this.#host.getSession(sessionId)?.getPlanningWriter(projectId, planId);
+    }
     /** Run the planning agent with the supplied input. */
     runPlanningAgent(...args: [sessionId: string, options: RuntimePlanningOptions]) {
         this.#ownPlanReviewRuntime(args[0]);

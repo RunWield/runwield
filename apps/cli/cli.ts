@@ -5,7 +5,7 @@
  * Usage:
  *   wld "<user request>"
  *   wld router "<user request>"
- *   wld load-plan <plan-name-or-path>
+ *   wld load-plan <plan-name-or-id>
  *   wld plans
  *   wld sleep
  *   wld help
@@ -64,17 +64,6 @@ if (
         console.error("[RunWield] Remote entry failed:", error);
         exit(1);
     }
-}
-try {
-    const { configureShellPlanStore, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
-        await import("@runwield/resources/personal");
-    configureShellPlanStore(env[PERSONAL_PLAN_STORE_ROOT_ENV], env[PERSONAL_PLAN_STORE_OWNER_ENV]);
-} catch (error) {
-    console.error(
-        "[RunWield] Could not open personal Plan Store.",
-        error instanceof Error ? error.message : String(error),
-    );
-    exit(1);
 }
 const { cleanupAgentBrowserSessionSync, initializeAgentBrowserSession } =
     await import("@runwield/resources/agent-browser-session");
@@ -178,6 +167,10 @@ async function main(): Promise<void> {
         return;
     }
 
+    const { configureShellPlanStore, PERSONAL_PLAN_STORE_ROOT_ENV, PERSONAL_PLAN_STORE_OWNER_ENV } =
+        await import("@runwield/resources/personal");
+    configureShellPlanStore(env[PERSONAL_PLAN_STORE_ROOT_ENV], env[PERSONAL_PLAN_STORE_OWNER_ENV]);
+
     if (normalizedArgs[0] === "mcp") {
         const { runMcpCommand } = await import("./cmd/mcp/index.ts");
         await runMcpCommand(normalizedArgs.slice(1));
@@ -233,7 +226,7 @@ async function main(): Promise<void> {
         const { confirmProjectDirectory } = await import("../tui/directory-warning.ts");
         const { getCwd } = await import("@runwield/resources/home");
         if (!(await confirmProjectDirectory(getCwd(), allowSystemDirectory))) return;
-        const primaryRoot = projects.checkout.primaryRoot(getCwd());
+        const primaryRoot = projects.primaryRoot(getCwd());
         if (primaryRoot !== getCwd() && !(await confirmProjectDirectory(primaryRoot, allowSystemDirectory))) return;
     }
 
@@ -248,13 +241,6 @@ async function main(): Promise<void> {
         const { createGuidedReviewCliIo, runGuidedReviewCommand } = await import("./cmd/guided-review/index.ts");
         const code = await runGuidedReviewCommand(createGuidedReviewCliIo());
         if (code !== 0) exit(code);
-        return;
-    }
-
-    if (firstPositional === "plans") {
-        const { runPlansCommand } = await import("./cmd/plans/index.ts");
-        const [, ...commandArgs] = normalizedArgs;
-        await runPlansCommand(commandArgs);
         return;
     }
 
@@ -291,7 +277,6 @@ try {
     await main();
 } catch (err) {
     const { DirectoryStartupCanceled } = await import("../tui/directory-warning.ts");
-    const { ProjectRuntimeEntryRefusedError } = await import("@runwield/project-runtime/layout");
     if (err instanceof DirectoryStartupCanceled) exit(0);
     if (!isProtocolOnlyStartup(cliArgs)) {
         try {
@@ -303,8 +288,6 @@ try {
     }
     if (err instanceof Error && err.message.includes("Mnemoteca binary not found")) {
         console.error(err.message);
-    } else if (err instanceof ProjectRuntimeEntryRefusedError) {
-        console.error(`[RunWield] Could not prepare project storage. ${err.message}`);
     } else {
         console.error("[RunWield] Fatal error:", err instanceof Error ? (err.stack ?? err.message) : String(err));
     }

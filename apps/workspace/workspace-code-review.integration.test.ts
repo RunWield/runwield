@@ -15,7 +15,7 @@ import {
 import { assertEquals, assertFalse, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withLiveWorkspaceInteraction } from "./testing/live-interaction-fixture.ts";
 import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/projects";
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
     const result = await captureForegroundProcess("git", { cwd, args });
@@ -186,7 +186,11 @@ test("Workspace Code Review reload reads the execution patch and only that revis
                 }
 
                 await runGit(projectRoot, ["update-ref", "-d", "refs/heads/target"]);
-                await assertRejects(() => service.getLiveCodeReview(reference), Error, "refs/heads/target");
+                await assertRejects(
+                    () => service.getLiveCodeReview(reference),
+                    Error,
+                    "Review target is unavailable: target",
+                );
                 await runGit(projectRoot, ["update-ref", "refs/heads/target", "HEAD"]);
                 const accepted = await approve(currentRevision, "current");
                 assertEquals(accepted.status, 202);

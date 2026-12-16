@@ -1,6 +1,6 @@
 /** Bind review completion to Workflow’s findings ledger and metrics. */
 import { toolRegistry, type ReviewCompleteParams, type ReviewReport } from "@runwield/tools";
-import type { ReviewLedger } from "@runwield/plans/controller-state";
+import type { ReviewLedger } from "@runwield/workflow/state";
 import { unaccountedOpenItems } from "./review-ledger.ts";
 
 const reviewComplete = toolRegistry.get("review_complete");

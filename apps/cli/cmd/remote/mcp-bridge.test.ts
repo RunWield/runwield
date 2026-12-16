@@ -15,10 +15,20 @@ import { git } from "../../../../test-support/git-test-fixture.ts";
 import { startRemoteControlService } from "./control.ts";
 import { configureRemoteMcpConnection, LaptopMcpBridge, resolveMcpConfig } from "@runwield/session-runtime/mcp/host";
 
-const fixtureServer = fileURLToPath(new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url));
+const fixtureServer = fileURLToPath(
+    new URL("../../../../test-support/integration/pi-ai/mcp/fixture-server.ts", import.meta.url),
+);
 const identity = { buildId: "a".repeat(64), protocol: 1 };
 
-async function withBridge(run: (f: BridgeFixture) => Promise<void>, env: Record<string, string> = {}) {
+interface BridgeFixtureOptions {
+    healthPeriodMs?: number;
+}
+
+async function withBridge(
+    run: (f: BridgeFixture) => Promise<void>,
+    env: Record<string, string> = {},
+    options?: BridgeFixtureOptions,
+) {
     await withRuntimeCommandFixture("mcp-relay-", async (local) => {
         const log = join(local.homeDir, "mcp.log");
         const definition = {
@@ -35,7 +45,7 @@ async function withBridge(run: (f: BridgeFixture) => Promise<void>, env: Record<
             JSON.stringify({ mcpServers: { personal: definition } }),
             { mode: 0o600 },
         );
-        const service = startRemoteControlService(identity);
+        const service = startRemoteControlService(identity, undefined, undefined, undefined, undefined, options);
         const connection = { port: service.port, credential: service.credential };
         const clear = configureRemoteMcpConnection(connection);
         const request = (path: string, body = "{}", authorized = true) =>
@@ -593,5 +603,6 @@ test("health expiry revokes active calls and final close awaits every laptop PID
             await client.close();
         },
         { RUNWIELD_MCP_FIXTURE_DELAY_MS: "30000" },
+        { healthPeriodMs: 50 },
     );
 });

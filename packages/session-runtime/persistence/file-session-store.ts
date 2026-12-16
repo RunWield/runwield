@@ -1,6 +1,6 @@
 import { projectRemoteSessionRecords } from "@runwield/session-runtime/remote/host";
 import { Buffer } from "node:buffer";
-import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/session-files";
 import { CURRENT_SESSION_VERSION, migrateSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { FileEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";

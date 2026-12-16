@@ -1,7 +1,6 @@
 // @ts-nocheck: Owner-service result records have implicit types.
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -20,14 +19,14 @@ async function withOpenReview(run) {
             setModelResponseFactory(fixture.recordedModelResponse("Review feedback received."));
             const store = fixture.openStore();
             let app;
+            let operationId;
             try {
-                await seedPlan(projectRoot, "saved", "# Saved\n\n## Context\n\nReview this plan.", {
-                    planId: "saved-id",
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    affectedPaths: [],
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const plan = await plans.write({
+                    name: "saved",
+                    body: "# Saved\n\n## Context\n\nReview this plan.",
                 });
-                const plan = await ensurePlanIdentity(projectRoot, "saved");
                 const activation = store.inspectSessionActivation(fixture.session.runwieldSessionId);
                 const proof = store.acquireSessionActivation({
                     runwieldSessionId: fixture.session.runwieldSessionId,
@@ -38,7 +37,7 @@ async function withOpenReview(run) {
                     expectedCurrentSegmentId: activation.generation.currentSegmentId,
                 });
                 store.recordLastPlanReview(proof, {
-                    planId: plan.attrs.planId,
+                    planId: plan.id,
                     planName: "saved",
                     planningAgentName: "planner",
                 });
@@ -65,25 +64,26 @@ async function withOpenReview(run) {
                     }),
                 );
                 assertEquals(opened.status, 202, await opened.clone().text());
-                const { operationId } = await opened.json();
-                let review;
-                const openingDeadline = performance.now() + 15_000;
-                while (performance.now() < openingDeadline) {
-                    const live = await (
-                        await app.handler()(new Request(`${sessionBase}/live`, { headers: { cookie } }))
-                    ).json();
-                    review = live.operation?.liveInteraction?.request;
-                    if (review?.reviewUrl) break;
-                    if (live.operation?.status === "failed") throw new Error(live.operation.error);
-                    await new Promise((resolve) => setTimeout(resolve, 10));
-                }
-                assert(
-                    review?.reviewUrl,
-                    `Plan review did not open: ${JSON.stringify(app.sessionContinuation.getOperation(operationId))}`,
-                );
-                const answer = (requestId, response) =>
+                ({ operationId } = await opened.json());
+                const waitForReview = async (previousId) => {
+                    const openingDeadline = performance.now() + 15_000;
+                    while (performance.now() < openingDeadline) {
+                        const live = await (
+                            await app.handler()(new Request(`${sessionBase}/live`, { headers: { cookie } }))
+                        ).json();
+                        const review = live.operation?.liveInteraction?.request;
+                        if (review?.reviewUrl && review.id !== previousId) return review;
+                        if (live.operation?.status === "failed") throw new Error(live.operation.error);
+                        await new Promise((resolve) => setTimeout(resolve, 10));
+                    }
+                    throw new Error(
+                        `Plan review did not open: ${JSON.stringify(app.sessionContinuation.getOperation(operationId))}`,
+                    );
+                };
+                const review = await waitForReview();
+                const answer = (requestId, response, target = review) =>
                     app.handler()(
-                        new Request(`${base}/session-operations/${operationId}/interactions/${review.id}/answer`, {
+                        new Request(`${base}/session-operations/${operationId}/interactions/${target.id}/answer`, {
                             method: "POST",
                             headers,
                             body: JSON.stringify({
@@ -93,17 +93,17 @@ async function withOpenReview(run) {
                                     ? {
                                           ...response,
                                           _meta: {
-                                              documentRevision: review.planReview.documentRevision,
+                                              documentRevision: target.planReview.documentRevision,
                                               ...response._meta,
                                           },
                                       }
-                                    : { documentRevision: review.planReview.documentRevision, ...response },
+                                    : { documentRevision: target.planReview.documentRevision, ...response },
                             }),
                         }),
                     );
                 let failure;
                 try {
-                    await run({ fixture, review, operationId, app, answer });
+                    await run({ fixture, review, operationId, app, answer, plan, plans, project, waitForReview });
                 } catch (error) {
                     failure = error;
                 }
@@ -132,6 +132,9 @@ async function withOpenReview(run) {
                 assert(app.sessionContinuation.getOperation(operationId).status !== "running", "Review did not settle");
                 if (failure) throw failure;
             } finally {
+                if (operationId && app?.sessionContinuation.getOperation(operationId).status === "running") {
+                    await app.sessionContinuation.cancelOperation({ operationId });
+                }
                 await app?.close();
                 store.close();
                 await fixture.cleanup();
@@ -141,45 +144,24 @@ async function withOpenReview(run) {
 }
 
 test("Workspace rejects an approval if the reviewed Plan body changes while the review is open", async () => {
-    await withOpenReview(async ({ fixture, answer, app, operationId, review }) => {
-        const before = await checkoutPlanDocuments.open(fixture.projectRoot).load("saved");
-        await seedPlan(
-            fixture.projectRoot,
-            "saved",
+    await withOpenReview(async ({ fixture, answer, review, plan, plans, project, waitForReview }) => {
+        const before = await plans.get(plan.id);
+        await fsWriteFile(
+            join(project.path, "plans", before.name, "body.md"),
             "# Saved\n\n## Context\n\nNew content not reviewed.",
-            before.attrs,
-            {
-                expectedRevision: before.revision,
-            },
         );
         const response = await answer("stale-approval", {
             approved: true,
-            approvalAction: "later",
+            approvalAction: "save",
             executionAgent: "engineer",
             collaborationRecommendation: "autonomous",
         });
         assert(response.status >= 400, await response.clone().text());
-        assertStringIncludes(
-            (await checkoutPlanDocuments.open(fixture.projectRoot).load("saved")).body,
-            "New content not reviewed.",
-        );
+        assertStringIncludes((await plans.get(plan.id)).body, "New content not reviewed.");
         assertEquals(fixture.modelRequests.length, 0);
-        const latest = await app.sessionContinuation.getLivePlanReview({
-            projectId: fixture.project.projectId,
-            runwieldSessionId: fixture.session.runwieldSessionId,
-            operationId,
-            interactionId: review.id,
-            planId: before.attrs.planId,
-        });
-        const documentRevision = latest?.request.planReview?.documentRevision;
-        assert(documentRevision);
-        const refreshed = await answer("refreshed-approval", {
-            documentRevision,
-            approved: true,
-            approvalAction: "later",
-            executionAgent: "engineer",
-            collaborationRecommendation: "autonomous",
-        });
+        const latest = await waitForReview(review.id);
+        assertStringIncludes(latest.planReview.plan, "New content not reviewed.");
+        const refreshed = await answer("refreshed-approval", { approved: true, approvalAction: "save" }, latest);
         assertEquals(refreshed.status, 202, await refreshed.clone().text());
     });
 });
@@ -215,40 +197,39 @@ for (const includeApproved of [true, false]) {
     });
 }
 
-for (const approved of ["false", "true", 1, {}, [], null]) {
-    test(`Workspace rejects malformed Plan approval ${JSON.stringify(approved)} without consuming the review`, async () => {
-        await withOpenReview(async ({ fixture, answer, app, operationId, review }) => {
-            const before = await checkoutPlanDocuments.open(fixture.projectRoot).load("saved");
-            const response = await answer("malformed-approval", { approved, approvalAction: "run" });
-            const nested = await answer("malformed-nested-approval", {
+test("Workspace rejects malformed Plan approvals without consuming the review", async () => {
+    await withOpenReview(async ({ fixture, answer, app, operationId, review, plan, plans }) => {
+        for (const [index, approved] of ["false", "true", 1, {}, [], null].entries()) {
+            const before = await plans.get(plan.id);
+            const response = await answer(`malformed-approval-${index}`, { approved, approvalAction: "run" });
+            const nested = await answer(`malformed-nested-approval-${index}`, {
                 outcome: "accepted",
                 _meta: { approved, approvalAction: "run" },
             });
-            const after = await checkoutPlanDocuments.open(fixture.projectRoot).load("saved");
+            const after = await plans.get(plan.id);
             assertEquals(
                 response.status,
                 409,
                 JSON.stringify({
                     approved,
                     response: await response.clone().text(),
-                    beforeStatus: before.attrs.status,
-                    afterStatus: after.attrs.status,
+                    beforeStatus: before.state.status,
+                    afterStatus: after.state.status,
                     modelRequests: fixture.modelRequests.length,
                 }),
             );
             assertEquals(nested.status, 409, await nested.clone().text());
             assertStringIncludes(await response.text(), "approved must be a boolean");
-            assertEquals(after.revision, before.revision);
-            assertEquals(after.attrs, before.attrs);
+            assertEquals(after, before);
             assertEquals(fixture.modelRequests.length, 0);
             assertEquals(app.sessionContinuation.getOperation(operationId).liveInteraction.request.id, review.id);
-            const valid = await answer("valid-approval", {
-                approved: true,
-                approvalAction: "later",
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
-            });
-            assertEquals(valid.status, 202, await valid.clone().text());
+        }
+        const valid = await answer("valid-approval", {
+            approved: true,
+            approvalAction: "save",
+            executionAgent: "engineer",
+            collaborationRecommendation: "autonomous",
         });
+        assertEquals(valid.status, 202, await valid.clone().text());
     });
-}
+});

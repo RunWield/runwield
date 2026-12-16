@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remotePersonalResourcesActive } from "@runwield/resources/personal";
 import { requestRemoteMemory, type MemoryResult } from "../../remote/memory.ts";
-import { resolveMemoryCollection, type MemoryCollectionContext } from "@runwield/project-runtime/memory-collection";
+import { projects } from "@runwield/projects";
+interface MemoryCollectionContext {
+    cwd: string;
+    boundCollection?: string;
+}
 import {
     toolRegistry,
     type DeleteMemoryRequest,
@@ -87,7 +91,7 @@ export function createMemoryExecutor(host: MnemotecaToolHost): NativeMemory["exe
     }
 
     async function ensureProjectInitialized(signal?: AbortSignal): Promise<string> {
-        const name = await resolveMemoryCollection(host);
+        const name = host.boundCollection ?? (await projects.open(host.cwd)).id;
         let initialized = initializations.get(name);
         if (!initialized) {
             initialized = mnemoteca(["init", "--name", name], signal)

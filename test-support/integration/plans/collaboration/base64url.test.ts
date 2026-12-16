@@ -5,7 +5,7 @@ import {
     decodeUtf8Base64Url,
     encodeBase64Url,
     encodeUtf8Base64Url,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 
 test("base64url interoperates with UTF-8 wire values", () => {
     const encoded = encodeUtf8Base64Url("hello 🌎");

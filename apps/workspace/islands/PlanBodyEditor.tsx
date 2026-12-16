@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
 
 import { MarkdownView } from "../components/MarkdownView.tsx";
-import type { PlanBodyResource } from "@runwield/plans/checkout-plan-documents";
+import type { WorkspacePlanDocument as SavedDocument } from "../server/plan-adapter.ts";
 import type {
     MarkdownEditorHandle,
     WorkspacePlanDocumentMode,
@@ -16,7 +16,7 @@ export interface PlanBodyEditorCapabilities {
 }
 
 export interface PlanBodyEditorPlan
-    extends Pick<PlanBodyResource, "planId">, Partial<Pick<PlanBodyResource, "body" | "bodyHash" | "revision">> {
+    extends Pick<SavedDocument, "planId">, Partial<Pick<SavedDocument, "body" | "bodyHash" | "revision">> {
     documentUrl?: string;
     onSaved?: (response: SavePlanBodyResponse) => void;
     resolveLocalLink?: WorkspacePlanDocumentProps["resolveLocalLink"];
@@ -40,7 +40,7 @@ export interface PlanBodyDraft extends PlanBodyDraftBase {
     updatedAt?: string;
 }
 
-type SavedPlanBody = Partial<Pick<PlanBodyResource, "body" | "revision" | "bodyHash">>;
+type SavedPlanBody = Partial<Pick<SavedDocument, "body" | "revision" | "bodyHash">>;
 
 interface SavePlanBodyResponse extends SavedPlanBody {
     error?: string;

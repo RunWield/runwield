@@ -2,7 +2,12 @@
 
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "./owner-projects.ts";
-import { executePlanAction, type PlanActionRequest, type PlanActionResult } from "@runwield/workflow/plan-actions";
+import {
+    executePlanAction,
+    loadPlanActionEvidence,
+    type PlanActionRequest,
+    type PlanActionResult,
+} from "@runwield/workflow/plan-actions";
 
 export type OwnerPlanActionServiceRequest = {
     projectId: string;
@@ -37,6 +42,18 @@ function activationUnavailable(message: string): PlanActionResult {
 
 function receiptRecoveryRequired(message: string): PlanActionResult {
     return { kind: "recovery_required", message, entryIds: [] };
+}
+
+function planActionReceiptBody(result: PlanActionResult): JsonRecord {
+    if ("evidence" in result) {
+        return { result: { ...result, evidence: { ...result.evidence, worktree: { ...result.evidence.worktree } } } };
+    }
+    return { result: { ...result } };
+}
+
+async function refreshResult(root: string, planId: string, message: string): Promise<PlanActionResult> {
+    const observed = await loadPlanActionEvidence(root, planId);
+    return observed.kind === "success" ? { kind: "refresh_required", message, evidence: observed.evidence } : observed;
 }
 
 type StoredPlanActionReceipt = { resultHttpStatus?: number | null; resultBody?: JsonRecord | null };
@@ -95,22 +112,16 @@ export async function runOwnerPlanAction(
     store.updateOperationReceipt(receipt.operationId, { status: "running" });
     const state = store.inspectSessionActivation(request.runwieldSessionId);
     if ((state.generation?.generation ?? null) !== request.expectedGeneration) {
-        const result: PlanActionResult = {
-            kind: "refresh_required",
-            message: "Session generation changed. Refresh and retry.",
-            evidence: {
-                planId: request.action.planId,
-                planName: "",
-                revision: request.action.expectedRevision,
-                status: request.action.expectedStatus,
-                worktree: request.action.expectedWorktree,
-            },
-        };
+        const result = await refreshResult(
+            root,
+            request.action.planId,
+            "Session generation changed. Refresh and retry.",
+        );
         store.updateOperationReceipt(receipt.operationId, {
             status: "completed",
             resultGeneration: state.generation?.generation ?? null,
             resultHttpStatus: 409,
-            resultBody: { result },
+            resultBody: planActionReceiptBody(result),
         });
         return { status: 409, body: { result } };
     }
@@ -128,24 +139,14 @@ export async function runOwnerPlanAction(
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const result = message.includes("current segment")
-            ? {
-                  kind: "refresh_required" as const,
-                  message: "Session segment changed. Refresh and retry.",
-                  evidence: {
-                      planId: request.action.planId,
-                      planName: "",
-                      revision: request.action.expectedRevision,
-                      status: request.action.expectedStatus,
-                      worktree: request.action.expectedWorktree,
-                  },
-              }
+            ? await refreshResult(root, request.action.planId, "Session segment changed. Refresh and retry.")
             : activationUnavailable("Session activation is not available for this Plan action.");
         const status = httpStatusForResult(result);
         store.updateOperationReceipt(receipt.operationId, {
             status: "completed",
             resultGeneration: request.expectedGeneration,
             resultHttpStatus: status,
-            resultBody: { result },
+            resultBody: planActionReceiptBody(result),
         });
         return { status, body: { result } };
     }
@@ -156,7 +157,7 @@ export async function runOwnerPlanAction(
             status: "completed",
             resultGeneration: request.expectedGeneration,
             resultHttpStatus: status,
-            resultBody: { result },
+            resultBody: planActionReceiptBody(result),
         });
         store.releaseUnchangedActivation(proof);
         return { status, body: { result } };
@@ -167,7 +168,7 @@ export async function runOwnerPlanAction(
             status: "failed",
             resultGeneration: request.expectedGeneration,
             resultHttpStatus: 500,
-            resultBody: { result },
+            resultBody: planActionReceiptBody(result),
             errorCode: "plan_action_failed",
             errorMessage: message,
         });

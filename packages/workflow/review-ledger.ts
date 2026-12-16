@@ -15,7 +15,20 @@
 
 import type { ReviewFinding } from "@runwield/tools";
 
-import type { LedgerItem, ReviewLedger } from "@runwield/plans/controller-state";
+export interface LedgerItem {
+    id: string;
+    openedInRound: number;
+    resolvedInRound: number | null;
+    title: string;
+    requirement: string;
+    evidence: string;
+    status: "new" | "fix_claimed" | "fix_rejected" | "fix_confirmed";
+    rejectionReason: string;
+}
+export interface ReviewLedger {
+    items: LedgerItem[];
+    sequence: number;
+}
 
 export function createLedger(): ReviewLedger {
     return { items: [], sequence: 0 };

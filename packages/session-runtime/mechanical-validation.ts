@@ -59,6 +59,7 @@ async function askForValidationCommand(
 async function runLocalCI({
     hostedSession,
     cwd,
+    afterCommandSaved,
     settingsPolicy = "ordinary-project",
 }: LocalCIOptions): Promise<ValidationLocalCIResult> {
     if (!cwd) throw new Error("runLocalCI: cwd is required");
@@ -89,7 +90,10 @@ async function runLocalCI({
         if (result.kind === "command_missing") {
             const command = await askForValidationCommand(hostedSession, cwd, settingsPolicy);
             if (abortController.signal.aborted) return { kind: "canceled", output: "Validation canceled." };
-            if (command) result = await workflowValidationCommand.run(commandOptions);
+            if (command) {
+                await afterCommandSaved?.();
+                result = await workflowValidationCommand.run(commandOptions);
+            }
         }
         if (result.kind === "command_missing") {
             const output =

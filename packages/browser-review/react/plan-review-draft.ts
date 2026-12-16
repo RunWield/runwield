@@ -1,5 +1,4 @@
-import { parsePlanQuestions } from "@runwield/plans/questions";
-import type { PlanQuestionAnswer } from "@runwield/plans/lifecycle";
+import { parsePlanQuestions, type PlanQuestionAnswer } from "./plan-questions.ts";
 import type { PlanReviewPolicyFields } from "./plan-review-policy.ts";
 import type { Annotation, CodeAnnotation, ImageAttachment } from "@plannotator/ui/types.ts";
 
@@ -91,7 +90,11 @@ export function parsePlanReviewDraft(raw: string, basePlan: string): PlanReviewD
                 validIds.has(answer.id) &&
                 (typeof answer.value === "boolean" || typeof answer.value === "string"),
         );
-        return { ...draft, codeAnnotations: draft.codeAnnotations ?? [], questionAnswers };
+        return {
+            ...draft,
+            codeAnnotations: draft.codeAnnotations ?? [],
+            questionAnswers,
+        };
     } catch {
         return null;
     }

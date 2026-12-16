@@ -1,10 +1,10 @@
-import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { versions } from "node:process";
 import { mkdir as fsMkdir, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
-import { planArtifactReference } from "@runwield/plans/format";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { loadOwnerSessionArtifact } from "./server/astro-owner-data.ts";
 
@@ -14,7 +14,20 @@ for (const kind of ["plan", "prd", "adr", "work-record", "epic-artifact", "repor
         const store = fixture.openStore();
         const app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
         try {
-            await fsWriteFile(`${fixture.projectRoot}/artifact.md`, "# Saved Plan\n\nArtifact route regression.\n");
+            const body = "# Saved Plan\n\nArtifact route regression.\n";
+            const { plans, workRecords } = openPlanStore(await projects.open(fixture.projectRoot));
+            let path = "artifact.md";
+            if (kind === "plan") {
+                const plan = await plans.write({ name: "saved-plan", body });
+                path = `plans/${plan.id}`;
+                await fsMkdir(`${fixture.projectRoot}/docs/plans`, { recursive: true });
+                await fsWriteFile(`${fixture.projectRoot}/docs/plans/${plan.name}.md`, "# Stale checkout copy\n");
+            } else if (kind === "work-record") {
+                const record = await workRecords.write({ name: "saved-record", body });
+                path = `work-records/${record.id}`;
+            } else {
+                await fsWriteFile(`${fixture.projectRoot}/artifact.md`, body);
+            }
             const proof = store.acquireSessionActivation({
                 runwieldSessionId: fixture.session.runwieldSessionId,
                 projectId: fixture.project.projectId,
@@ -25,7 +38,7 @@ for (const kind of ["plan", "prd", "adr", "work-record", "epic-artifact", "repor
             });
             const artifact = store.registerSessionArtifact(proof, {
                 kind,
-                path: "artifact.md",
+                path,
                 title: "Saved Plan",
                 registeredBy: "Planner",
             });
@@ -41,10 +54,7 @@ for (const kind of ["plan", "prd", "adr", "work-record", "epic-artifact", "repor
             // Without an Astro build the route must report the build requirement, never a missing route.
             assertEquals([200, 503].includes(response.status), true);
             const built = await fsStat(
-                new URL(
-                    `../../dist/${versions.bun ? "workspace-bun" : "workspace"}/server/entry.mjs`,
-                    import.meta.url,
-                ),
+                new URL(`../../dist/${versions.bun ? "workspace-bun" : "workspace"}/server/entry.mjs`, import.meta.url),
             )
                 .then(() => true)
                 .catch(() => false);
@@ -70,34 +80,13 @@ for (const kind of ["plan", "prd", "adr", "work-record", "epic-artifact", "repor
                 ),
             );
             assertEquals(wrongSession.status, 404);
-            if (kind === "plan") {
-                const plan = await checkoutPlanStore.open(fixture.projectRoot)!.create({
-                    planName: "saved-plan",
-                    contextMarkdown: "# Plan in the owner store\n",
-                });
-                const path = planArtifactReference(plan.planId);
-                await fsMkdir(`${fixture.projectRoot}/docs/plans`, { recursive: true });
-                await fsWriteFile(`${fixture.projectRoot}/docs/plans/${plan.name}.md`, "# Stale checkout copy\n");
-                const registered = fixture.registerArtifact(path, "Saved Plan");
-                const resolved = await loadOwnerSessionArtifact(
-                    fixture.project.projectId,
-                    fixture.session.runwieldSessionId,
-                    registered.artifactId,
-                );
-                assertEquals(resolved.markdown, "# Plan in the owner store\n");
-                const planResponse = await app.handler()(
-                    new Request(`http://127.0.0.1:8787${sessionPath}/artifacts/${registered.artifactId}`, { headers }),
-                );
-                if (built) {
-                    const planHtml = await planResponse.text();
-                    const renderError = /<h2>Session artifact could not be opened<\/h2>\s*<p>([^<]*)<\/p>/.exec(
-                        planHtml,
-                    )?.[1];
-                    assertEquals(planResponse.status, 200, renderError);
-                    assertStringIncludes(planHtml, "Plan in the owner store");
-                    assertEquals(planHtml.includes("Stale checkout copy"), false);
-                } else assertEquals(planResponse.status, 503);
-            }
+            const resolved = await loadOwnerSessionArtifact(
+                fixture.project.projectId,
+                fixture.session.runwieldSessionId,
+                artifact.artifactId,
+            );
+            assertEquals(resolved.markdown, body);
+            assertEquals(html.includes("Stale checkout copy"), false);
         } finally {
             await app.close();
             store.close();

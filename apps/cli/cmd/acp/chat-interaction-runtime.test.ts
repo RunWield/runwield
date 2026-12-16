@@ -1,4 +1,5 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 
 import { test } from "node:test";
 import { assertEquals } from "../../../../test-support/assertions.ts";
@@ -21,13 +22,15 @@ for (const type of ["select", "text", "approval", "plan_review"] as const) {
             });
             try {
                 const { sessionId } = await runtime.createSession({ cwd: projectRoot });
-                const planId = crypto.randomUUID();
-                if (type === "plan_review")
-                    await seedPlan(projectRoot, "review-chat-boundary", "# Review", {
-                        planId,
-                        status: "draft",
-                        classification: "PLANNED_CHANGE",
-                    });
+                const planId =
+                    type === "plan_review"
+                        ? (
+                              await openPlanStore(await projects.open(projectRoot)).plans.write({
+                                  name: "review-chat-boundary",
+                                  body: "# Review",
+                              })
+                          ).id
+                        : crypto.randomUUID();
                 const opened = Promise.withResolvers<void>();
                 const controller = new AbortController();
                 runtime.setInteractionAdapter(sessionId, {

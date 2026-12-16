@@ -6,7 +6,7 @@
  * audit data only.
  */
 
-import type { ApprovedExecutionReceipt } from "@runwield/plans/checkout-plan-review";
+import type { PlanActionEvidence } from "./plan-actions.ts";
 import type { TriageOutcome } from "@runwield/tools";
 import { isRootOwnedSession, withWorkflowEventSource, workflowEventSource, type OwningSession } from "./event-owner.ts";
 import { isPlanExecutionWorkflow } from "./state.ts";
@@ -29,7 +29,7 @@ export interface PlanDecompositionApproval {
     planId: string;
     revision: string;
     review?: {
-        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference;
+        submission: import("@runwield/plan-lifecycle").ReviewAnswerReference;
         planningAgentName: string;
     };
 }
@@ -46,7 +46,7 @@ export interface PlanWrittenEventPayload {
         | "repair_required"
         | "no_call";
     planName?: string;
-    approval?: ApprovedExecutionReceipt;
+    approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
@@ -92,7 +92,7 @@ export type WorkflowToolEventPayloadByKind = {
     review_diff: ReviewDiffEventPayload;
     review_complete: ReviewCompleteEventPayload;
     qa_checklist_generated: QaChecklistGeneratedEventPayload;
-    work_record_completed: import("@runwield/plans/work-records").GeneratedWorkRecordSections;
+    work_record_completed: import("./work-record-recording.ts").GeneratedWorkRecordSections;
     manual_qa_completed: { checklistMarkdown: string };
 };
 
@@ -272,6 +272,7 @@ export function legacyWorkflowAttemptKey(workflow: ActiveExecutionWorkflow | nul
 
 /** Build an event key from the recorded execution context, or return an empty string if it has no identifier. */
 export function workflowAttemptKey(workflow: ActiveExecutionWorkflow | null): string {
+    if (workflow?.executionId) return `execution:${workflow.executionId}`;
     return (
         legacyWorkflowAttemptKey(workflow) || (workflow?.packageAttemptId ? `package:${workflow.packageAttemptId}` : "")
     );
@@ -283,6 +284,14 @@ export function compareWorkflowAttempts(
     active: ActiveExecutionWorkflow,
     recordedKey = legacyWorkflowAttemptKey(recorded),
 ): "match" | "mismatch" | "unidentified" {
+    const recordedExecutionId =
+        recorded.executionId ||
+        (recordedKey?.startsWith("execution:") ? recordedKey.slice("execution:".length) : undefined);
+    const activeExecutionId = active.executionId;
+    if (recordedExecutionId || activeExecutionId) {
+        if (!recordedExecutionId || !activeExecutionId) return "unidentified";
+        return recordedExecutionId === activeExecutionId ? "match" : "mismatch";
+    }
     if (recorded.inPlaceAttemptId || active.inPlaceAttemptId)
         return recorded.inPlaceAttemptId === active.inPlaceAttemptId ? "match" : "mismatch";
     if (recorded.packageAttemptId && active.packageAttemptId)
@@ -292,8 +301,8 @@ export function compareWorkflowAttempts(
             ? recordedKey
             : legacyWorkflowAttemptKey(recorded);
     const activeLegacyKey = legacyWorkflowAttemptKey(active);
-    if (recordedLegacyKey === activeLegacyKey) return "match";
-    return recordedLegacyKey && activeLegacyKey ? "mismatch" : "unidentified";
+    if (!recordedLegacyKey || !activeLegacyKey) return "unidentified";
+    return recordedLegacyKey === activeLegacyKey ? "match" : "mismatch";
 }
 
 function matchesOptions(event: WorkflowToolEvent, options: ClaimWorkflowToolEventOptions): boolean {
@@ -336,12 +345,6 @@ function isDurableAccepted(event: Partial<WorkflowEventJournalRecord>): event is
         "acceptedAtMs" in event &&
         typeof event.acceptedAtMs === "number"
     );
-}
-
-function sequenceHandoffKey(kind: WorkflowToolEventKind, payload: WorkflowToolEventPayload): string | undefined {
-    if (kind !== "plan_written") return;
-    const approval = (payload as PlanWrittenEventPayload).approval?.sequenceReview;
-    return approval && `plan_written:sequence:${approval.operationId}`;
 }
 
 function isDurableSettled(event: WorkflowEventJournalRecord): event is DurableSettledEvent {
@@ -459,23 +462,16 @@ function publishWorkflowToolEvent<K extends WorkflowToolEventKind>(
     const turnId = hostedSession.getActiveTurnId?.() || null;
     refreshDurableState(hostedSession);
     const state = stateFor(hostedSession);
-    // Plans retains Sequence delivery through the start. The active turn gets a live queue entry.
-    const handoffKey = sequenceHandoffKey(kind, payload);
-    const projectionId = handoffKey && `${handoffKey}:${turnId ?? toolCallId}`;
-    const reported = projectionId && state.events.find((event) => event.eventId === projectionId && !event.settled);
-
-    if (reported) return reported as WorkflowToolEvent<K>;
     const toolCallKey = workflowToolCallKey(turnId, toolCallId);
     if (
-        !handoffKey &&
-        (state.events.some((entry) => workflowToolCallKey(entry.turnId, entry.toolCallId) === toolCallKey) ||
-            readDurableToolCallKeys(hostedSession).has(toolCallKey))
+        state.events.some((entry) => workflowToolCallKey(entry.turnId, entry.toolCallId) === toolCallKey) ||
+        readDurableToolCallKeys(hostedSession).has(toolCallKey)
     ) {
         throw new Error(`Duplicate Workflow Tool Event tool call: ${toolCallId}`);
     }
     const event: WorkflowToolEvent<K> = {
         version: 1,
-        eventId: projectionId || (turnId ? `${kind}:${turnId}:${toolCallId}` : `${kind}:${toolCallId}`),
+        eventId: turnId ? `${kind}:${turnId}:${toolCallId}` : `${kind}:${toolCallId}`,
         toolCallId,
         kind,
         owner,
@@ -490,7 +486,7 @@ function publishWorkflowToolEvent<K extends WorkflowToolEventKind>(
         claimed: false,
         settled: false,
     };
-    if (owner === "root" && !handoffKey) {
+    if (owner === "root") {
         hostedSession.getWorkflowEventJournalWriter()?.append(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
             version: 1,
             state: "accepted",
@@ -608,8 +604,7 @@ function settleWorkflowToolEvent(
     if (!stored) throw new Error("The workflow event belongs to a different Session.");
     if (stored.settled) return;
     try {
-        const handoffKey = sequenceHandoffKey(stored.kind, stored.payload);
-        if (stored.owner === "root" && !(handoffKey && stored.eventId.startsWith(`${handoffKey}:`))) {
+        if (stored.owner === "root") {
             hostedSession.getWorkflowEventJournalWriter()?.append(WORKFLOW_TOOL_EVENT_CUSTOM_TYPE, {
                 version: 1,
                 state: "settled",

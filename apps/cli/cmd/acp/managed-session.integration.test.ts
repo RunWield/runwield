@@ -1,5 +1,4 @@
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
@@ -7,7 +6,10 @@ import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import {
+    makeManagedSessionFixture,
+    readTranscriptEvidence,
+} from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { startRunWieldAcpServer } from "./server.ts";
 
 const encoder = new TextEncoder();
@@ -245,30 +247,15 @@ test("ACP load queues a prompt while Workspace owns activation and sends it afte
 });
 
 test("ACP protocol load-plan reads the same admitted home Plan after a document revision", async () => {
-    const { create } = await import("../../../../test-support/integration/plans/testing/plan-package-fixture.ts");
-    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
     await withRuntimeCommandFixture("acp-home-plan-", async ({ projectRoot }) => {
-        const identity = await projects.checkout.admit(projectRoot);
-        assert(identity.kind === "existing");
-        await create(identity.identity, {
-            definition: { classification: "PLANNED_CHANGE", status: "draft", summary: "Canonical ACP Plan" },
-        });
-        const access = (await checkoutPlanAccess.select(projectRoot, "plan-one"))!;
-        const revision = await checkoutPlanAccess.withAccess(projectRoot, access, async () => {
-            const current = (await checkoutPlanDocuments.open(projectRoot).load("one"))!;
-            return await checkoutPlanUpdates.savePackageDocument(
-                "plan-one",
-                "context.md",
-                current.revision,
-                "# Canonical ACP Plan\n\n## Objective\n\nEdited shared home revision.\n",
-            );
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const initial = await plans.write({ name: "one", body: "Canonical ACP Plan" });
+        const revised = await plans.write({
+            id: initial.id,
+            body: "# Canonical ACP Plan\n\n## Objective\n\nEdited shared home revision.\n",
         });
         for (let connection = 0; connection < 2; connection++) {
-            const server = await checkoutPlanAccess.withAccess(
-                projectRoot,
-                (await checkoutPlanAccess.select(projectRoot, "plan-one"))!,
-                async () => await startTestServer(),
-            );
+            const server = startTestServer();
             try {
                 await sendMessage(server, {
                     jsonrpc: "2.0",
@@ -301,8 +288,8 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
                     return await readThroughResponse(server, id);
                 };
                 const loaded = await prompt("/load-plan one");
-                assert(JSON.stringify(loaded.messages).includes("Plan loaded: one"), JSON.stringify(loaded));
-                const details = await prompt("View plan details");
+                assert(JSON.stringify(loaded.messages).includes("Work on one"), JSON.stringify(loaded));
+                const details = await prompt("View Plan");
                 assert(
                     JSON.stringify(details.messages).includes("Edited shared home revision"),
                     JSON.stringify(details),
@@ -324,17 +311,7 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
                 const denied = await readThroughResponse(server, "denied-session");
                 assert(denied.response.error, JSON.stringify(denied));
                 assert(!JSON.stringify(denied).includes("Edited shared home revision"));
-                await prompt("Cancel");
-                await checkoutPlanAccess.withAccess(
-                    projectRoot,
-                    (await checkoutPlanAccess.select(projectRoot, "plan-one"))!,
-                    async () => {
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load("one"))!.revision,
-                            revision.revision,
-                        );
-                    },
-                );
+                assertEquals((await plans.get(initial.id)).body, revised.body);
             } finally {
                 await closeTestServer(server);
             }

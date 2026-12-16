@@ -18,20 +18,9 @@ interface PackageConfig {
     scripts: Record<string, string>;
 }
 
-const GOLDEN_TUI_DIRS = ["apps/tui/golden-scenarios", "apps/tui/testing"];
-
 async function readPackageConfig(): Promise<PackageConfig> {
     return JSON.parse(await fsReadFile(new URL("../package.json", import.meta.url), "utf8")) as PackageConfig;
 }
-
-test("the everyday test task leaves the Golden TUI portfolio to its own task", async () => {
-    const { scripts: tasks } = await readPackageConfig();
-
-    for (const dir of GOLDEN_TUI_DIRS) {
-        assertStringIncludes(tasks["test:suite"], `--exclude ${dir}`);
-        assertStringIncludes(tasks["test:golden-tui"], dir);
-    }
-});
 
 test("the test runner skips excluded paths it would otherwise discover", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "runwield-exclude-policy-"));
@@ -189,11 +178,10 @@ test("prepared dependencies preserve isolated execution and changed-source failu
     }
 });
 
-test("release and PR require all source and Golden shards without cancelling siblings", async () => {
-    for (const workflowName of ["release", "pr", "golden"]) {
+test("release and PR require all source shards without cancelling siblings", async () => {
+    for (const workflowName of ["release", "pr"]) {
         const workflow = await fsReadFile(new URL(`../.github/workflows/${workflowName}.yml`, import.meta.url), "utf8");
-        const jobs = workflowName === "golden" ? ["golden-shards"] : ["ci-shards", "golden-shards"];
-        for (const job of jobs) {
+        for (const job of ["ci-shards"]) {
             const start = workflow.indexOf(`    ${job}:\n`);
             const next = workflow.slice(start + 1).search(/\n {4}[a-z][a-z-]*:\n/);
             const body = workflow.slice(start, next < 0 ? undefined : start + 1 + next);
@@ -300,16 +288,16 @@ async function readGate(name: string): Promise<GateWorkflow> {
     return load(await fsReadFile(`.github/workflows/${name}.yml`, "utf8")) as GateWorkflow;
 }
 
-test("ordinary PRs keep only the Ubuntu source and Linux Golden portfolio", async () => {
+test("ordinary PRs keep only the Ubuntu source portfolio", async () => {
     const pr = await readGate("pr");
     assertEquals(pr.name, "pr-gate");
-    assertEquals(Object.keys(pr.jobs).sort(), ["ci", "ci-shards", "golden", "golden-shards"]);
-    for (const name of ["ci-shards", "golden-shards"]) {
+    assertEquals(Object.keys(pr.jobs).sort(), ["ci", "ci-shards"]);
+    for (const name of ["ci-shards"]) {
         assertEquals(pr.jobs[name]["runs-on"], "ubuntu-latest");
         assertEquals(pr.jobs[name].strategy?.matrix.shard, [1, 2, 3, 4]);
         assertEquals(pr.jobs[name].strategy?.["fail-fast"], false);
     }
-    for (const name of ["ci", "golden"]) {
+    for (const name of ["ci"]) {
         assertEquals(pr.jobs[name].if, "always()");
         assertEquals(pr.jobs[name].needs, `${name}-shards`);
         assertEquals(pr.jobs[name].steps?.[0].run, `test '\${{ needs.${name}-shards.result }}' = 'success'`);
@@ -467,7 +455,6 @@ test("publication requires every product and source gate including actual packag
     const release = workflow.jobs.release;
     const gates = [
         "ci",
-        "golden",
         "release-check",
         "assets",
         "homebrew-check",
@@ -479,7 +466,6 @@ test("publication requires every product and source gate including actual packag
         "metadata",
         "docs-artifact",
         "ci",
-        "golden",
         "release-check",
         "assets",
         "native-package-check",

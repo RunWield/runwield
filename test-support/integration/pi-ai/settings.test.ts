@@ -1,5 +1,5 @@
 import { getCodeReviewMode, getGuidedReviewMode } from "@runwield/workflow/review-settings";
-import { projectRetention } from "@runwield/plans/retention";
+import { configuredRetention } from "../../../apps/cli/cmd/plans/prune.ts";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { test } from "node:test";
 import {
@@ -20,8 +20,6 @@ import { getCwd, getHomeDir } from "@runwield/resources/home";
 import { assertEquals, assertRejects } from "../../assertions.ts";
 import { join } from "node:path";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
-import { getDefaultPlanServerUrl } from "@runwield/plans/collaboration-settings";
-import { setDefaultPlanServerUrl } from "@runwield/plans/collaboration-settings";
 import {
     getCustomSetting,
     getExactProjectCustomSetting,
@@ -257,57 +255,24 @@ settingsTest("migratePiSettingsOnce leaves existing RunWield settings untouched"
     }
 });
 
-settingsTest("Plan and Work Record retention read project settings only", async () => {
-    const originalHome = getHomeDir();
-    const originalCwd = getCwd();
-    const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-home-"));
-    const tempProject = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-project-"));
+settingsTest("Plan retention uses the Project override and falls back to global settings", async () => {
+    const home = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-home-"));
+    const root = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-project-"));
+    const previous = process.env.HOME;
     try {
-        process.env["HOME"] = tempHome;
-        process.chdir(tempProject);
+        process.env.HOME = home;
         __resetSettingsForTests();
-
-        await setCustomSetting("plans", { archiveRetentionDays: 0, archiveKeepLast: 0 }, "global", tempProject);
-        await setCustomSetting("workRecords", { retentionDays: 0, retentionKeepLast: 0 }, "global", tempProject);
-        assertEquals((await projectRetention.previewPlans(tempProject)).policy, { retentionDays: 14, keepLast: 10 });
-        assertEquals((await projectRetention.previewRecords(tempProject)).policy, { retentionDays: 90, keepLast: 100 });
-
-        await setCustomSetting("plans", { archiveRetentionDays: 7, archiveKeepLast: 5 }, "project", tempProject);
-        await setCustomSetting("workRecords", { retentionDays: 20, retentionKeepLast: 8 }, "project", tempProject);
-        assertEquals((await projectRetention.previewPlans(tempProject)).policy, { retentionDays: 7, keepLast: 5 });
-        assertEquals((await projectRetention.previewRecords(tempProject)).policy, { retentionDays: 20, keepLast: 8 });
+        assertEquals(await configuredRetention(root), 30);
+        await setCustomSetting("plans", { archiveRetentionDays: 14 }, "global", root);
+        assertEquals(await configuredRetention(root), 14);
+        await setCustomSetting("plans", { archiveRetentionDays: 7 }, "project", root);
+        assertEquals(await configuredRetention(root), 7);
     } finally {
-        process.chdir(originalCwd);
-        if (originalHome === undefined) delete process.env["HOME"];
-        else process.env["HOME"] = originalHome;
+        if (previous === undefined) delete process.env.HOME;
+        else process.env.HOME = previous;
         __resetSettingsForTests();
-        await removeTempDir(tempHome);
-        await removeTempDir(tempProject);
-    }
-});
-
-settingsTest("Plan retention names invalid keys", async () => {
-    const originalHome = getHomeDir();
-    const originalCwd = getCwd();
-    const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-bad-home-"));
-    const tempProject = await fsMkdtemp(join(tmpdir(), "runwield-plan-retention-bad-project-"));
-    try {
-        process.env["HOME"] = tempHome;
-        process.chdir(tempProject);
-        __resetSettingsForTests();
-
-        await setCustomSetting("plans", { archiveRetentionDays: -1, archiveKeepLast: 10 }, "project", tempProject);
-        await assertRejects(() => projectRetention.previewPlans(tempProject), Error, "plans.archiveRetentionDays");
-
-        await setCustomSetting("plans", { archiveRetentionDays: 14, archiveKeepLast: "many" }, "project", tempProject);
-        await assertRejects(() => projectRetention.previewPlans(tempProject), Error, "plans.archiveKeepLast");
-    } finally {
-        process.chdir(originalCwd);
-        if (originalHome === undefined) delete process.env["HOME"];
-        else process.env["HOME"] = originalHome;
-        __resetSettingsForTests();
-        await removeTempDir(tempHome);
-        await removeTempDir(tempProject);
+        await removeTempDir(home);
+        await removeTempDir(root);
     }
 });
 
@@ -556,54 +521,25 @@ settingsTest("getCodeReviewMode defaults ask and preserves explicit review choic
     }
 });
 
-settingsTest("Plan Server URL setting uses global value and project override precedence", async () => {
-    const originalHome = getHomeDir();
-    const originalCwd = getCwd();
-    const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-plan-server-home-"));
-    const tempProject = await fsMkdtemp(join(tmpdir(), "runwield-plan-server-project-"));
+settingsTest("Plan Server URL setting follows the Project override", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "runwield-plan-server-project-"));
+    const home = await fsMkdtemp(join(tmpdir(), "runwield-plan-server-home-"));
+    const previous = process.env.HOME;
     try {
-        process.env["HOME"] = tempHome;
-        process.chdir(tempProject);
+        process.env.HOME = home;
         __resetSettingsForTests();
-
-        await setDefaultPlanServerUrl("https://global.example.test/", "global");
-        assertEquals(getDefaultPlanServerUrl(), "https://global.example.test");
-        await setDefaultPlanServerUrl("https://project.example.test/base/", "project");
-        assertEquals(getDefaultPlanServerUrl(), "https://project.example.test/base");
+        await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "https://global.example.test", "global", root);
+        await setCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "https://project.example.test/base", "project", root);
+        assertEquals(getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "global", root), "https://global.example.test");
+        assertEquals(
+            getCustomSetting(PLAN_SERVER_URL_SETTING_KEY, "project", root),
+            "https://project.example.test/base",
+        );
     } finally {
+        if (previous === undefined) delete process.env.HOME;
+        else process.env.HOME = previous;
         __resetSettingsForTests();
-        process.chdir(originalCwd);
-        if (originalHome === undefined) delete process.env["HOME"];
-        else process.env["HOME"] = originalHome;
-        await removeTempDir(tempHome);
-        await removeTempDir(tempProject);
-    }
-});
-
-settingsTest("Plan Server URL setting rejects full share URLs and secret fragments", async () => {
-    await assertRejects(() =>
-        setDefaultPlanServerUrl("https://plans.example.test/p/space-1#key=secret&cap=secret", "project"),
-    );
-});
-
-settingsTest("Plan Server URL setting stores only the normalized server URL", async () => {
-    const originalHome = getHomeDir();
-    const originalCwd = getCwd();
-    const tempHome = await fsMkdtemp(join(tmpdir(), "runwield-plan-server-clean-home-"));
-    const tempProject = await fsMkdtemp(join(tmpdir(), "runwield-plan-server-clean-project-"));
-    try {
-        process.env["HOME"] = tempHome;
-        process.chdir(tempProject);
-        __resetSettingsForTests();
-        await setDefaultPlanServerUrl("https://plans.example.test/root/", "project");
-        const settings = await fsReadFile(join(tempProject, ".wld", "settings.json"), "utf8");
-        assertEquals(JSON.parse(settings)[PLAN_SERVER_URL_SETTING_KEY], "https://plans.example.test/root");
-    } finally {
-        __resetSettingsForTests();
-        process.chdir(originalCwd);
-        if (originalHome === undefined) delete process.env["HOME"];
-        else process.env["HOME"] = originalHome;
-        await removeTempDir(tempHome);
-        await removeTempDir(tempProject);
+        await removeTempDir(home);
+        await removeTempDir(root);
     }
 });

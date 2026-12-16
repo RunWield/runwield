@@ -1,6 +1,6 @@
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
+import { projects } from "@runwield/projects";
 import { tmpdir } from "node:os";
 import { ok as assert, match as assertMatch } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
@@ -17,9 +17,7 @@ import {
 } from "./index.ts";
 
 async function admit(root: string): Promise<string> {
-    const result = await projects.checkout.admit(root);
-    if (result.kind !== "existing") throw new ProjectIdentityEntryRequired(result);
-    return result.identity.projectId;
+    return (await projects.open(root)).id;
 }
 
 interface ExportInvocation {

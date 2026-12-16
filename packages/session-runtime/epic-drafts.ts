@@ -1,0 +1,143 @@
+import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
+import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
+import { projectGit, projects } from "@runwield/projects";
+import { planTriage } from "@runwield/workflow/state";
+import { toolRegistry } from "@runwield/tools";
+import type { Static } from "typebox";
+
+const _parameters = toolRegistry.get("slicer_finalize_decomposition").definition.parameters;
+type Draft = NonNullable<Static<typeof _parameters>["children"]>[number];
+
+export interface EpicIdentity {
+    projectId: string;
+    planId: string;
+    planName: string;
+    revision?: string;
+}
+
+export async function observeEpic(cwd: string, name: string) {
+    const project = projects.inspect(cwd);
+    if (!project) throw new Error("The Epic Project is unavailable.");
+    const { plans } = openPlanStore(project);
+    const epic = await plans.get(name);
+    if (epic.type !== "epic" || epic.archived || approvalHash(epic.body) !== epic.state.approvedHash)
+        throw new Error("Choose an active, approved Epic.");
+    const entries = (await plans.list()).filter((entry) => entry.parentId === epic.id);
+    const children = await Promise.all(entries.map((entry) => plans.get(entry.id)));
+    const identity: EpicIdentity = {
+        projectId: project.id,
+        planId: epic.id,
+        planName: epic.name,
+        revision: planRevision(epic),
+    };
+    return { identity, plans, epic, children };
+}
+
+export async function identifyEpic(cwd: string, name: string) {
+    return (await observeEpic(cwd, name)).identity;
+}
+
+/** Resolve titles before writing anything. Dependencies in the store always use stable IDs. */
+function orderedDrafts(drafts: Draft[], children: Plan[]) {
+    const byName = new Map(drafts.map((d) => [d.title, d]));
+    if (byName.size !== drafts.length) throw new Error("Child titles must be unique.");
+    const saved = new Set(children.flatMap((child) => [child.name, child.id]));
+    const ordered: Draft[] = [];
+    const visiting = new Set<string>();
+    function visit(draft: Draft) {
+        if (ordered.includes(draft)) return;
+        if (visiting.has(draft.title)) throw new Error("Child dependencies form a cycle.");
+        if (!draft.title.trim() || !draft.content.trim() || !Number.isSafeInteger(draft.order) || draft.order < 1)
+            throw new Error("Each child needs a title, Markdown, and a positive integer position.");
+        visiting.add(draft.title);
+        for (const name of draft.dependencies) {
+            const dependency = byName.get(name);
+            if (dependency) visit(dependency);
+            else if (!saved.has(name)) throw new Error(`Missing child dependency: ${name}`);
+        }
+        ordered.push(draft);
+        visiting.delete(draft.title);
+    }
+    for (const draft of drafts) visit(draft);
+    return ordered;
+}
+
+export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], expected: EpicIdentity) {
+    const { identity, epic, plans, children } = await observeEpic(cwd, name);
+    if (identity.projectId !== expected.projectId || identity.planId !== expected.planId)
+        throw new Error("The Epic identity changed. Reopen the Epic.");
+    const alreadyReady = epic.state.status === "ready_for_work" || epic.state.status === "in_progress";
+    const writeResults: Array<{ name: string; action: string }> = [];
+    const childNames = children.map((child) => child.name);
+    if (alreadyReady) return { alreadyReady, status: epic.state.status, childNames, writeResults };
+    if (
+        epic.state.status !== "ready_for_decomposition" ||
+        (expected.revision && identity.revision !== expected.revision)
+    )
+        throw new Error("The Epic changed. Reopen it before continuing.");
+    if (!children.length && !drafts.length) throw new Error("Provide at least one child Plan.");
+    const writer = await plans.lock(epic.id, "Slicer");
+    try {
+        const current = await plans.checkWriter(writer);
+        if (planRevision(current) !== identity.revision) throw new Error("The Epic changed. Reopen it.");
+        const ordered = orderedDrafts(drafts, children);
+        const project = await projects.open(cwd);
+        const base = (await isGitCheckout(project.root))
+            ? (planTriage(epic).targetBranch ?? (await executionGit(project.root, "symbolic-ref", "--short", "HEAD")))
+            : undefined;
+        const tree = base ? await projectGit.prepareWorktree(project, epic.id, base) : undefined;
+        const ids = new Map<string, string>();
+        for (const child of children) {
+            ids.set(child.name, child.id);
+            ids.set(child.id, child.id);
+        }
+        for (const draft of ordered) {
+            const saved = children.find((child) => child.name === draft.title);
+            if (saved && saved.state.status !== "draft") throw new Error("Only child drafts can be changed by Slicer.");
+            const dependencies = draft.dependencies.map((dep) => ids.get(dep)!);
+            const settings: Plan["initialSettings"] = {
+                order: draft.order,
+                summary: draft.summary,
+                affectedPaths: draft.affectedPaths.join("\n"),
+                executionAgent: draft.executionAgent,
+                collaborationRecommendation: draft.collaborationRecommendation,
+            };
+            const branch = draft.targetBranch === undefined ? tree?.branch : draft.targetBranch;
+            if (branch) settings.targetBranch = branch;
+            if (draft.tickets) settings.tickets = draft.tickets.map((ticket) => ticket.url).join("\n");
+            if (draft.workKind) settings.workKind = draft.workKind;
+            if (draft.devServerCommand) settings.devServerCommand = draft.devServerCommand;
+            if (draft.devServerUrl) settings.devServerUrl = draft.devServerUrl;
+            if (draft.devServerHmr !== undefined) settings.devServerHmr = draft.devServerHmr;
+            const child = await plans.write(
+                saved
+                    ? { id: saved.id, expectedBody: saved.body, body: draft.content, dependencies }
+                    : {
+                          parentId: epic.id,
+                          name: draft.title,
+                          body: draft.content,
+                          initialSettings: settings,
+                          dependencies,
+                      },
+            );
+            ids.set(draft.title, child.id);
+            if (!saved) childNames.push(child.name);
+            writeResults.push({ name: child.name, action: saved ? "updated" : "created" });
+        }
+        const ready = await plans.advance(writer, { type: "set_status", status: "ready_for_work" }, identity.revision);
+        if (tree && base) {
+            const baseCommit = await executionGit(tree.path, "rev-parse", "HEAD");
+            const baselineTree = await executionGit(tree.path, "rev-parse", "HEAD^{tree}");
+            const started = await plans.start(writer, planRevision(ready), {
+                mode: "worktree",
+                baseCommit,
+                baseBranch: base,
+                baselineTree,
+            });
+            return { alreadyReady, status: started.state.status, childNames, writeResults };
+        }
+        return { alreadyReady, status: ready.state.status, childNames, writeResults };
+    } finally {
+        await plans.unlock(writer);
+    }
+}

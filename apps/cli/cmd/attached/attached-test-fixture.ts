@@ -1,4 +1,3 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { rm as fsRm, readFile as fsReadFile } from "node:fs/promises";
@@ -132,8 +131,26 @@ export async function reachPlanning(projectRoot: string, triageOperationId = "op
     return { result, planning };
 }
 
+export async function preparePlanning(
+    root: string,
+    planning: PendingPlanning,
+    evidence = EVIDENCE,
+    existingPlan?: { planId: string; planName: string },
+) {
+    const result = await runOperation("start_planning", root, {
+        workflowId: planning.workflowId,
+        expectedRevision: planning.expectedRevision,
+        operationId: `start-${planning.actionId}`,
+        evidence,
+        payload: { actionId: planning.actionId, ...(existingPlan && { existingPlan }) },
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    return { ...planning, expectedRevision: result.workflow.revision };
+}
+
 export interface PlanWrittenInputOptions extends PendingPlanning {
     planName?: string;
+    contextMarkdown?: string;
     operationId?: string;
     executionAgent?: string;
     collaborationRecommendation?: string;
@@ -144,6 +161,7 @@ export function planWrittenInput(options: PlanWrittenInputOptions): AttachedJson
         actionId: options.actionId,
         planName: options.planName ?? "dark-mode-toggle",
     };
+    if (options.contextMarkdown !== undefined) payload.contextMarkdown = options.contextMarkdown;
     if (options.executionAgent !== undefined) payload.executionAgent = options.executionAgent;
     if (options.collaborationRecommendation !== undefined) {
         payload.collaborationRecommendation = options.collaborationRecommendation;
@@ -227,14 +245,29 @@ export async function spawnAttachedCli(
 }
 
 /** Submit one FEATURE Plan through the real coordinator and return its pending review. */
-export async function submitReview(projectRoot: string) {
+export async function submitReview(projectRoot: string, executionAgent: "engineer" | "frontend-engineer" = "engineer") {
     const { planning } = await reachPlanning(projectRoot);
-    await seedPlan(projectRoot, "dark-mode-toggle", "# Toggle\n\nAdd a toggle.\n", {
-        classification: "PLANNED_CHANGE",
-        executionAgent: "engineer",
-        collaborationRecommendation: "pair",
+    const started = await runOperation("start_planning", projectRoot, {
+        operationId: "op-start-planning",
+        workflowId: planning.workflowId,
+        expectedRevision: planning.expectedRevision,
+        evidence: EVIDENCE,
+        payload: { actionId: planning.actionId },
     });
-    const submitted = await runOperation("plan_written", projectRoot, planWrittenInput(planning));
+    if (!started.ok) throw new Error(JSON.stringify(started));
+    const submitted = await runOperation("plan_written", projectRoot, {
+        operationId: "op-plan-written",
+        workflowId: planning.workflowId,
+        expectedRevision: started.workflow.revision,
+        evidence: EVIDENCE,
+        payload: {
+            actionId: planning.actionId,
+            planName: "dark-mode-toggle",
+            contextMarkdown: "# Toggle\n\nAdd a toggle.",
+            executionAgent,
+            collaborationRecommendation: "pair",
+        },
+    });
     if (!submitted.ok) throw new Error(JSON.stringify(submitted));
     return submitted.workflow;
 }

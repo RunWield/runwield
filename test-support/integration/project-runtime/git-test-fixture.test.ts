@@ -1,4 +1,5 @@
-import { seedPlan, inspectPlanFixtureController, seedPlanController } from "../plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,24 +40,19 @@ test("Git fixture templates stay unchanged by automatic object maintenance", asy
     });
 });
 
-test("Git fixture checkouts isolate home-owned controller state seeded by the template", async () => {
+test("two checkouts of a Git fixture keep independent Plan edits", async () => {
     const fixture = defineGitFixture(async (repo) => {
-        await seedPlan(repo, "demo", "# Seeded Plan\n", { planId: "seeded", status: "reviewed" });
-        await git(repo, ["add", "."]);
-        await git(repo, ["commit", "-m", "Seeded Plan"]);
+        await git(repo, ["commit", "--allow-empty", "-m", "Seeded Project"]);
     });
-    const first = await fixture.checkout();
-    const second = await fixture.checkout();
+    const [first, second] = await Promise.all([fixture.checkout(), fixture.checkout()]);
     try {
-        await seedPlanController(first, { planId: "seeded", planName: "demo" }, { validationCiAttempts: 2 });
-        await seedPlanController(second, { planId: "seeded", planName: "demo" }, {});
-        assertEquals(
-            (await inspectPlanFixtureController(second, { planId: "seeded", planName: "demo" }))?.state
-                .validationCiAttempts,
-            undefined,
-        );
+        const a = openPlanStore(await projects.open(first));
+        const b = openPlanStore(await projects.open(second));
+        const plan = await a.plans.write({ name: "demo", body: "first" });
+        assertEquals(await b.plans.list(), []);
+        await b.plans.write({ name: "demo", body: "second" });
+        assertEquals((await a.plans.get(plan.id)).body, "first");
     } finally {
-        await rm(first, { recursive: true, force: true });
-        await rm(second, { recursive: true, force: true });
+        await Promise.all([first, second].map((root) => rm(root, { recursive: true, force: true })));
     }
 });

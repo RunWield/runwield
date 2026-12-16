@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { readFile as fsReadFile, readdir, rename, stat as fsStat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -209,7 +210,7 @@ for (const gistOutput of ["", "not a URL", "https://example.com/not-a-gist"]) {
 }
 
 test("share does not restore a missing Session Manifest before export", async () => {
-    await withRuntimeCommandFixture("share-read-only-", async ({ projectRoot, homeDir, setModelResponse }) => {
+    await withRuntimeCommandFixture("share-read-only-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("Recorded reply.");
         const runtime = createSessionRuntime();
         const created = await runtime.createSession({ cwd: projectRoot });
@@ -221,7 +222,7 @@ test("share does not restore a missing Session Manifest before export", async ()
                 initialRequest: "Save this Session.",
                 agentName: "operator",
             });
-            const root = join(homeDir, ".wld", "sessions");
+            const root = join((await projects.open(projectRoot)).path, "sessions");
             const manifests = (await readdir(root, { recursive: true })).filter((path) =>
                 path.endsWith("/manifest.json"),
             );

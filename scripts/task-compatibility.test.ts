@@ -54,8 +54,6 @@ const LEGACY_TASKS = [
     "package:winget",
     "compile:watch",
     "prototype",
-    "test:golden-tui",
-    "test:golden-tui:extensive",
 ];
 
 interface PackageConfig {
@@ -113,15 +111,7 @@ test("original compound task names preserve argument boundaries and prerequisite
             args: ["a directory/test.ts", "--filter", "literal [name]"],
             last: {
                 path: "scripts/run-tests.ts",
-                args: [
-                    "--exclude",
-                    "apps/tui/golden-scenarios",
-                    "--exclude",
-                    "apps/tui/testing",
-                    "a directory/test.ts",
-                    "--filter",
-                    "literal [name]",
-                ],
+                args: ["a directory/test.ts", "--filter", "literal [name]"],
             },
         },
         {

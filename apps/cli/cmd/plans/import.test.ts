@@ -1,143 +1,173 @@
-import { commitPlanImportCopyPreference } from "@runwield/plans/plan-import";
-import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { test } from "node:test";
-import { equal, deepEqual, rejects } from "node:assert/strict";
-import fs from "node:fs/promises";
-import { join } from "node:path";
-import { withPlanCommandFixture } from "./plans-command-test-fixture.ts";
-import { runPlansCommand } from "./index.ts";
-import { importedPlanCopyChoice } from "@runwield/plans/plan-import";
+import { test, expect } from "bun:test";
+import { mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { approvalHash } from "@runwield/plan-store";
+import { planCommandFixture } from "./plans-command-test-fixture.ts";
 
-import { getExactProjectCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { projects } from "@runwield/projects";
-
-test("public Plan import preserves sources and retries without duplicate packages or implicit copy consent", async () => {
-    await withPlanCommandFixture("public-plan-import-", async ({ projectRoot }) => {
-        const folder = join(projectRoot, "docs/plans");
-        const source = join(folder, "proposal.md");
-        await fs.mkdir(folder, { recursive: true });
-        await fs.writeFile(source, "# Proposal\n");
-        deepEqual(await checkoutPlanDocuments.open(projectRoot).list(), []);
-        await runPlansCommand(["import", source]);
-        const first = await checkoutPlanDocuments.open(projectRoot).list();
-        equal(first.length, 1);
-        await runPlansCommand(["import", folder]);
-        const second = await checkoutPlanDocuments.open(projectRoot).list();
-        equal(second.length, 1);
-        equal(second[0].attrs.planId, first[0].attrs.planId);
-        equal(await fs.readFile(source, "utf8"), "# Proposal\n");
-        deepEqual(workflowExecutionPreferences.read(projectRoot).publication, {
-            plans: false,
-            workRecords: true,
-            autoGenerateRecords: true,
-        });
-        equal(getExactProjectCustomSetting("plans", projectRoot), undefined);
+test("a single Markdown file becomes an independent draft in the current Project", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    const downloads = await mkdtemp(join(dirname(root), "downloads-"));
+    const folder = join(downloads, "archived");
+    await mkdir(folder);
+    const path = join(folder, "My Plan.md");
+    const body = "# My Plan\r\n\r\n1. Build it.  \r\n2. Test it.\r\n";
+    await writeFile(path, body);
+    await writeFile(join(folder, "unrelated.md"), "# Another file");
+    const output = await run("import", path);
+    expect(output).not.toContain("old wld");
+    const saved = await plans.get("My Plan");
+    expect(saved).toMatchObject({
+        body,
+        archived: false,
+        type: "change",
+        state: { status: "draft", approvedHash: null },
     });
+    expect(output).toContain(`wld load-plan ${saved.id}`);
+    expect(saved.parentId).toBeUndefined();
+    expect(await readFile(path, "utf8")).toBe(body);
+    await plans.write({ id: saved.id, body: "Saved revision" });
+    expect(await run("import", path)).toContain(`wld load-plan ${saved.id}`);
+    await unlink(path);
+    expect(await run("read", saved.id, "--stdout")).toBe("Saved revision");
+
+    await writeFile(join(root, "copied.md"), "# Copied");
+    await writeFile(join(root, "ignore.md"), "# Ignore");
+    await run("import", "./copied.md");
+    expect((await plans.list()).map(({ name }) => name).sort()).toEqual(["My Plan", "copied"]);
+    expect(await plans.list(true)).toHaveLength(0);
 });
 
-for (const answer of ["", "yes", "no", null] as const) {
-    test(`folder import records only an actual delivery-copy answer ${JSON.stringify(answer)}`, async () => {
-        await withPlanCommandFixture("plan-import-consent-", async ({ projectRoot }) => {
-            const { setExactProjectCustomSetting } = await import("@runwield/pi-ai/settings");
-            const process = (await import("node:process")).default;
-            const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-            const originalPrompt = globalThis.prompt;
-            let prompts = 0;
-            Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
-            globalThis.prompt = () => {
-                prompts++;
-                return answer;
-            };
-            try {
-                setExactProjectCustomSetting("plans", { anotherPreference: "preserved" }, projectRoot);
-                setExactProjectCustomSetting("workRecords", { deliveryCopies: false }, projectRoot);
-                const folder = join(projectRoot, "docs/plans");
-                await fs.mkdir(folder, { recursive: true });
-                await fs.writeFile(join(folder, "choice.md"), "# Choice\n");
-                await runPlansCommand(["import", folder]);
-                equal(prompts, 1);
-                const expected = answer === null ? undefined : answer !== "no";
-                const saved = getExactProjectCustomSetting("plans", projectRoot);
-                deepEqual(
-                    saved,
-                    expected === undefined
-                        ? { anotherPreference: "preserved" }
-                        : {
-                              anotherPreference: "preserved",
-                              deliveryCopies: expected,
-                              importDeliveryCopiesAnswer: expected,
-                          },
-                );
-                deepEqual(workflowExecutionPreferences.read(projectRoot).publication, {
-                    plans: expected ?? false,
-                    workRecords: false,
-                    autoGenerateRecords: true,
-                });
-                await runPlansCommand(["import", folder]);
-                equal(prompts, answer === null ? 2 : 1);
-                equal((await checkoutPlanDocuments.open(projectRoot).list()).length, 1);
-            } finally {
-                globalThis.prompt = originalPrompt;
-                if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
-                else Reflect.deleteProperty(process.stdin, "isTTY");
-            }
-        });
-    });
-}
+test("an archived Project file prints a read command and an external archived folder stays archived", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    await mkdir(join(root, "archived"));
+    await writeFile(join(root, "archived", "past.md"), "# Past");
+    const output = await run("import", "./archived/past.md");
+    const [past] = await plans.list(true);
+    expect(output).toContain(`wld plans read ${past.id}`);
+    expect(await run("read", past.id, "--stdout")).toBe("# Past");
 
-test("explicit import assigns an idless legacy draft without changing its source", async () => {
-    await withPlanCommandFixture("idless-legacy-plan-import-", async ({ projectRoot }) => {
-        const folder = join(projectRoot, "docs/plans");
-        const source = join(folder, "idless.md");
-        const markdown = "---\nclassification: PLANNED_CHANGE\nstatus: draft\n---\n# Idless draft\n";
-        await fs.mkdir(folder, { recursive: true });
-        await fs.writeFile(source, markdown);
-        await runPlansCommand(["import", source]);
-        const plans = await checkoutPlanDocuments.open(projectRoot).list();
-        equal(plans.length, 1);
-        equal(plans[0].name, "idless");
-        equal(typeof plans[0].attrs.planId, "string");
-        equal(await fs.readFile(source, "utf8"), markdown);
-        await runPlansCommand(["import", source]);
-        equal((await checkoutPlanDocuments.open(projectRoot).list())[0].attrs.planId, plans[0].attrs.planId);
-    });
+    const downloads = await mkdtemp(join(dirname(root), "downloads-"));
+    const folder = join(downloads, "archived", "release");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "old.md"), "# Old");
+    await run("import", folder);
+    expect((await plans.list(true)).map(({ name }) => name).sort()).toEqual(["old", "past"]);
 });
 
-test("folder import repairs an interrupted copy-choice receipt without asking again", async () => {
-    await withPlanCommandFixture("recover-plan-import-choice-", async ({ projectRoot }) => {
-        const folder = join(projectRoot, "docs/plans");
-        await fs.mkdir(folder, { recursive: true });
-        await fs.writeFile(join(folder, "resume.md"), "# Resume\n");
-        await runPlansCommand(["import", join(folder, "resume.md")]);
-        const checkout = projects.checkout.inspect(projectRoot);
-        if (checkout.kind !== "existing") throw new Error("Expected an admitted checkout.");
-        const owner = projects.home.find(checkout.identity.projectId, checkout.identity.repositoryId);
-        if (!owner) throw new Error("Expected a personal Project store.");
-        const receipt = join(projects.home.storeLocation(owner), "internal/plan-packages/import-copy-choice.json");
-        setExactProjectCustomSetting("plans", { archiveKeepLast: 4 }, projectRoot);
-        // Reopen the real persisted state after the settings commit and before the Plan receipt.
-        equal(commitPlanImportCopyPreference(projectRoot, true), true);
-        await rejects(fs.stat(receipt), { code: "ENOENT" });
-        const settings = join(projectRoot, ".wld", "settings.json");
-        deepEqual(JSON.parse(await fs.readFile(settings, "utf8")).plans, {
-            archiveKeepLast: 4,
-            deliveryCopies: true,
-            importDeliveryCopiesAnswer: true,
-        });
-        // A later active preference remains distinct from the original one-time choice.
-        await workflowExecutionPreferences.update(projectRoot, "project", {
-            key: "planDeliveryCopies",
-            enabled: false,
-        });
-        equal(commitPlanImportCopyPreference(projectRoot, false), true);
-        equal(await importedPlanCopyChoice(projectRoot, folder), false);
-        await runPlansCommand(["import", folder]);
-        deepEqual(JSON.parse(await fs.readFile(receipt, "utf8")), { version: 1, deliveryCopies: true });
-        deepEqual(JSON.parse(await fs.readFile(settings, "utf8")).plans, {
-            archiveKeepLast: 4,
-            deliveryCopies: false,
-            importDeliveryCopiesAnswer: true,
-        });
+test("folder import assigns IDs once and includes archived Markdown only on request", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    const docs = join(root, "docs");
+    await mkdir(join(docs, "archived"), { recursive: true });
+    const source = join(docs, "first.md");
+    const body = "# First\n\nKeep this file intact.\n";
+    await writeFile(source, body);
+    await writeFile(join(docs, "archived", "past.md"), "Past");
+    await writeFile(join(docs, "read.txt"), "Not Markdown");
+    await run("import", docs);
+    const first = await plans.get("first");
+    expect(first.body).toBe(body);
+    expect(await plans.list(true)).toHaveLength(0);
+    await plans.write({ id: first.id, body: "Saved revision" });
+    await run("import", docs, "--include-archived");
+    expect(await readFile(source, "utf8")).toBe(body);
+    expect((await plans.get(first.id)).body).toBe("Saved revision");
+    expect(await plans.list()).toHaveLength(1);
+    expect((await plans.list(true)).map((p) => p.name)).toEqual(["past"]);
+});
+
+test("default import preserves active and archived Epic families from docs/plans", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    const docs = join(root, "docs", "plans");
+    const epicBody =
+        "---\r\nplanId: legacy-release\r\nclassification: PROJECT\r\nstatus: completed\r\n---\r\n\r\n# Release\r\n";
+    const childBody = "---\nplanId: legacy-first\nstatus: approved\n---\n\n# First change\n\nKeep trailing spaces.  \n";
+    const epicSource = join(docs, "release.md");
+    const childSource = join(docs, "release", "01-first.md");
+    const archivedEpicBody = epicBody.replace("# Release", "# Past release");
+    const archivedEpicSource = join(docs, "archived", "past.md");
+    const archivedChildSource = join(docs, "archived", "past", "01-first.md");
+    await mkdir(join(docs, "release"), { recursive: true });
+    await mkdir(join(docs, "archived", "past"), { recursive: true });
+    await writeFile(epicSource, epicBody);
+    await writeFile(childSource, childBody);
+    await writeFile(join(docs, "release", "manual-qa.md"), "# QA checklist");
+    await writeFile(archivedEpicSource, archivedEpicBody);
+    await writeFile(archivedChildSource, childBody);
+
+    await run("import");
+    const epic = await plans.get("release");
+    const child = await plans.get("01-first");
+    expect(epic).toMatchObject({ type: "epic", body: epicBody, archived: false });
+    expect(child).toMatchObject({
+        type: "change",
+        body: childBody,
+        parentId: epic.id,
+        archived: false,
     });
+    expect(epic.state.status).toBe("draft");
+    expect(child.state.status).toBe("draft");
+    expect(epic.id).not.toBe("legacy-release");
+    expect(child.id).not.toBe("legacy-first");
+    expect(await plans.list()).toHaveLength(2);
+    expect(await plans.list(true)).toHaveLength(0);
+
+    await plans.write({ id: child.id, body: "Saved revision" });
+    const approved = await plans.approve(child.id, approvalHash("Saved revision"));
+    await run("import", "--include-archived");
+    expect(await plans.get(child.id)).toEqual(approved);
+    expect(await plans.list()).toHaveLength(2);
+    const archived = await plans.list(true);
+    expect(archived).toHaveLength(2);
+    const past = await plans.get("past");
+    const pastChild = archived.find(({ parentId }) => parentId === past.id);
+    expect(past).toMatchObject({
+        type: "epic",
+        body: archivedEpicBody,
+        archived: true,
+        state: { status: "draft", approvedHash: null },
+    });
+    if (!pastChild) throw new Error("Expected an archived child Plan");
+    expect(pastChild.id).not.toBe(child.id);
+    expect(await plans.get(pastChild.id)).toMatchObject({
+        name: "01-first",
+        type: "change",
+        body: childBody,
+        archived: true,
+        state: { status: "draft", approvedHash: null },
+    });
+    expect(await readFile(epicSource, "utf8")).toBe(epicBody);
+    expect(await readFile(childSource, "utf8")).toBe(childBody);
+});
+
+test("repeat folder import respects a saved Epic’s location and earlier single-file imports", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    const docs = join(root, "docs", "plans");
+    const folder = join(docs, "release");
+    await mkdir(folder, { recursive: true });
+    const first = join(folder, "first.md");
+    await writeFile(first, "# First");
+    await run("import", first);
+    const saved = await plans.get("first");
+    await writeFile(join(docs, "release.md"), "---\nclassification: PROJECT\n---\n# Epic");
+    expect(await run("import")).toContain("previously imported separately");
+    expect(await plans.get(saved.id)).toEqual(saved);
+    const epic = await plans.get("release");
+    await plans.archive(epic.id);
+    await writeFile(join(folder, "later.md"), "# Later");
+    await run("import");
+    expect(await plans.get("later")).toMatchObject({ parentId: epic.id, archived: true });
+    await plans.restore(epic.id);
+    expect(await plans.get("later")).toMatchObject({ parentId: epic.id, archived: false });
+});
+
+test("an Epic named archived cannot claim the repository archive", async () => {
+    const { root, plans, run } = await planCommandFixture();
+    const docs = join(root, "docs", "plans");
+    await mkdir(join(docs, "archived"), { recursive: true });
+    await writeFile(join(docs, "archived.md"), "---\nclassification: PROJECT\n---\n# Epic");
+    await writeFile(join(docs, "archived", "past.md"), "# Older Plan");
+    await run("import", "--include-archived");
+    const past = await plans.get("past");
+    expect(past.archived).toBe(true);
+    expect(past.parentId).toBeUndefined();
 });

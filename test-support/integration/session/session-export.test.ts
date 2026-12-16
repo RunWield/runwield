@@ -1,3 +1,4 @@
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { deepStrictEqual as equal, ok as assert, rejects } from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -207,8 +208,8 @@ test("exports every committed segment, raw entry, Manifest fact, and timeline pa
     });
 });
 
-async function snapshotSessionFiles(home: string) {
-    const root = join(home, ".wld", "sessions");
+async function snapshotSessionFiles(cwd: string) {
+    const root = join((await projects.open(cwd)).path, "sessions");
     const paths = (await readdir(root, { recursive: true })).sort();
     const files = await Promise.all(
         paths.map(async (path) => {
@@ -233,13 +234,13 @@ for (const target of ["sealed", "current"] as const) {
                         : original.replace("implemented", "tampered!!!");
                 equal(tampered.length, original.length);
                 await writeFile(path, tampered);
-                const before = await snapshotSessionFiles(home);
+                const before = await snapshotSessionFiles(cwd);
                 const catalogBefore = fixture.store.getSessionById(fixture.session.runwieldSessionId);
                 await rejects(
                     fixture.runtime.readSessionExport(fixture.sessionId),
                     /Committed transcript projection is unavailable/,
                 );
-                equal(await snapshotSessionFiles(home), before);
+                equal(await snapshotSessionFiles(cwd), before);
                 equal(fixture.store.getSessionById(fixture.session.runwieldSessionId), catalogBefore);
             } finally {
                 await closeFixture(fixture);
@@ -358,10 +359,10 @@ for (const tampered of [false, true]) {
                     const path = fixture.session.transcriptPath;
                     await writeFile(path, (await readFile(path, "utf8")).replace("planned", "changed"));
                 }
-                const before = await snapshotSessionFiles(home);
+                const before = await snapshotSessionFiles(cwd);
                 if (tampered) await rejects(fixture.runtime.readSessionExport(fixture.sessionId));
                 else equal((await fixture.runtime.readSessionExport(fixture.sessionId)).document.segments.length, 2);
-                equal(await snapshotSessionFiles(home), before);
+                equal(await snapshotSessionFiles(cwd), before);
                 equal(
                     fixture.store.readSessionManifest(fixture.session.runwieldSessionId, fixture.session.projectId)
                         ?.activation.state,
@@ -383,9 +384,9 @@ test("export refuses another Session's primary manifest in the requested bundle"
                 fixture.session.projectId,
             );
             assert(saved);
-            const primary = (await snapshotSessionFiles(home)).find((file) => file.path.endsWith("/manifest.json"));
+            const primary = (await snapshotSessionFiles(cwd)).find((file) => file.path.endsWith("/manifest.json"));
             assert(primary);
-            const path = join(home, ".wld", "sessions", primary.path);
+            const path = join((await projects.open(cwd)).path, "sessions", primary.path);
             await writeFile(path, JSON.stringify({ ...saved, runwieldSessionId: crypto.randomUUID() }));
             equal(
                 fixture.store.readSessionManifest(fixture.session.runwieldSessionId, fixture.session.projectId),
@@ -401,16 +402,16 @@ test("export refuses another Session's primary manifest in the requested bundle"
 test("export does not restore a missing primary Manifest from its recovery descriptors", async () => {
     await withExportHome(async (home, cwd) => {
         const fixture = await createExportFixture(home, cwd);
-        const root = join(home, ".wld", "sessions");
-        const files = await snapshotSessionFiles(home);
+        const root = join((await projects.open(cwd)).path, "sessions");
+        const files = await snapshotSessionFiles(cwd);
         const manifest = files.find((file) => file.path.endsWith("/manifest.json"));
         assert(manifest);
         const path = join(root, manifest.path);
         await rename(path, `${path}.removed`);
         try {
-            const before = await snapshotSessionFiles(home);
+            const before = await snapshotSessionFiles(cwd);
             await rejects(fixture.runtime.readSessionExport(fixture.sessionId));
-            equal(await snapshotSessionFiles(home), before);
+            equal(await snapshotSessionFiles(cwd), before);
         } finally {
             await rename(`${path}.removed`, path);
             await closeFixture(fixture);

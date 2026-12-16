@@ -14,7 +14,7 @@ import {
     normalizeRevisionMetadata,
     normalizeSharedSpaceLifecyclePayload,
     normalizeSharedSpaceMetadata,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 
 test("protocol helpers normalize shared space metadata", () => {
     assertEquals(

@@ -1,11 +1,12 @@
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan, seedPlanController } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+// @ts-nocheck: Owner-service result records have implicit types.
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
+import { submitPlanForReview } from "@runwield/browser-review/plan-review";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { fileURLToPath } from "node:url";
-// @ts-nocheck: Owner-service result records have implicit types.
 import { collectProcessOutput } from "../../test-support/subprocess-output.ts";
 import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -33,21 +34,29 @@ async function withRemoteReview(changePlan, expectDecision) {
     await withRuntimeCommandFixture("workspace-cross-review-", async ({ homeDir, projectRoot }) => {
         const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
         const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        const imagePath = join(homeDir, "workspace-approval.png");
+        const imagePath = join(projectRoot, "workspace-approval.png");
         await writeFile(imagePath, Buffer.from(png, "base64"));
-        const plan = await seedPlan(projectRoot, "saved", "# Saved\n\n## Context\n\nThe original review body.\n", {
-            planId: "saved-id",
-            classification: "PLANNED_CHANGE",
-            status: "draft",
-            affectedPaths: [],
-            executionAgent: "engineer",
-            collaborationRecommendation: "autonomous",
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({
+            name: "saved",
+            body: "# Saved\n\n## Context\n\nThe original review body.\n",
+            initialSettings: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
         });
+        const readPlan = () => plans.get(plan.id);
         const serviceStore = fixture.openStore();
         const service = new WorkspaceSessionContinuationService({ store: serviceStore });
         const storeUrl = new URL("../../packages/owner-coordination/index.ts", import.meta.url).href;
         const runtimeUrl = import.meta.resolve("@runwield/session-runtime/services");
+        const directReviewUrl = import.meta.resolve("@runwield/session-runtime/saved-plan-review");
+        const reviewInteractionUrl = import.meta.resolve("@runwield/session-runtime/plan-review");
+        const planStoreUrl = import.meta.resolve("@runwield/plan-store");
+        const projectsUrl = import.meta.resolve("@runwield/projects");
         const code = `
+            import { reviewLoadedPlanDirectly } from ${JSON.stringify(directReviewUrl)};
+            import { requestSessionPlanReview } from ${JSON.stringify(reviewInteractionUrl)};
+            import { openPlanStore } from ${JSON.stringify(planStoreUrl)};
+            import { projects } from ${JSON.stringify(projectsUrl)};
             import { openOwnerCoordinationStore } from ${JSON.stringify(storeUrl)};
             import { createInteractiveSessionRuntime as createSessionRuntime } from ${JSON.stringify(runtimeUrl)};
             const store = openOwnerCoordinationStore({ dbPath: ${JSON.stringify(fixture.dbPath)} });
@@ -61,10 +70,22 @@ async function withRemoteReview(changePlan, expectDecision) {
                 }),
             });
             try {
-                const answer = await runtime.requestInteraction(adopted.sessionId, {
-                    type: "plan_review", prompt: "Review saved Plan",
-                    _meta: { planId: "saved-id", planName: "saved", planPath: ${JSON.stringify(plan)},
-                        planningAgentName: "planner", triageMeta: { planId: "saved-id", classification: "PLANNED_CHANGE" } },
+                const root = ${JSON.stringify(projectRoot)};
+                const { plans } = openPlanStore(await projects.open(root));
+                let answer;
+                await reviewLoadedPlanDirectly({
+                    projectRoot: root,
+                    plan: await plans.get(${JSON.stringify(plan.id)}),
+                    agentName: "planner",
+                    uiAPI: { appendSystemMessage() {}, promptSelect: async () => null },
+                    session: {
+                        managedRunwieldSessionId: session.runwieldSessionId,
+                        switchAgent: async () => {},
+                        reviewPlan: async (request) => {
+                            answer = await requestSessionPlanReview(runtime, adopted.sessionId, root, request);
+                            return answer;
+                        },
+                    },
                 });
                 console.log(JSON.stringify(answer));
             } finally {
@@ -87,25 +108,33 @@ async function withRemoteReview(changePlan, expectDecision) {
         const outputPromise = collectProcessOutput(child);
         let finished = false;
         try {
-            let operation;
-            for (let index = 0; index < 400; index++) {
-                operation = (await service.liveSession(fixture.project.projectId, fixture.session.runwieldSessionId))
-                    .operation;
-                if (operation?.liveInteraction?.request?.reviewUrl) break;
-                await new Promise((resolve) => setTimeout(resolve, 25));
-            }
-            assert(operation?.liveInteraction?.request?.reviewUrl, "The live TUI review must appear in Workspace");
-            assertEquals(operation.remote, true);
-            const reference = {
-                projectId: fixture.project.projectId,
-                runwieldSessionId: fixture.session.runwieldSessionId,
-                operationId: operation.operationId,
-                interactionId: operation.liveInteraction.interactionId,
+            const waitForReview = async (previousInteraction) => {
+                for (let index = 0; index < 400; index++) {
+                    const { operation } = await service.liveSession(
+                        fixture.project.projectId,
+                        fixture.session.runwieldSessionId,
+                    );
+                    if (
+                        operation?.liveInteraction?.request?.reviewUrl &&
+                        operation.liveInteraction.interactionId !== previousInteraction
+                    ) {
+                        assertEquals(operation.remote, true);
+                        return {
+                            projectId: fixture.project.projectId,
+                            runwieldSessionId: fixture.session.runwieldSessionId,
+                            operationId: operation.operationId,
+                            interactionId: operation.liveInteraction.interactionId,
+                        };
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                }
+                throw new Error("The live TUI review must appear in Workspace");
             };
-            const readReview = () => service.getLivePlanReview({ ...reference, planId: "saved-id" });
+            let reference = await waitForReview();
+            const readReview = () => service.getLivePlanReview({ ...reference, planId: plan.id });
             const original = (await readReview())?.request.planReview;
             assert(original?.documentRevision);
-            await changePlan(projectRoot);
+            await changePlan(project, plan);
             const answer = (documentRevision = original.documentRevision, requestId = "review-decision") =>
                 service.answerInteraction({
                     ...reference,
@@ -114,26 +143,26 @@ async function withRemoteReview(changePlan, expectDecision) {
                         outcome: "accepted",
                         _meta: {
                             approved: true,
-                            approvalAction: "later",
-                            executionAgent: "engineer",
-                            collaborationRecommendation: "autonomous",
+                            approvalAction: "save",
                             documentRevision,
                             globalAttachments: [{ name: "Workspace image", path: imagePath }],
                         },
                     },
                 });
-            await expectDecision(answer, projectRoot, readReview);
+            const refreshReview = async () => {
+                reference = await waitForReview(reference.interactionId);
+                return (await readReview())?.request.planReview;
+            };
+            await expectDecision(answer, readPlan, refreshReview);
             const output = await outputPromise;
             finished = true;
             assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
             const response = JSON.parse(new TextDecoder().decode(output.stdout).trim());
-            assertEquals(response.outcome, "accepted");
+            assertEquals(response.approved, true);
+            assertEquals((await readPlan()).state.status, "approved");
             const saved = serviceStore.getLastPlanReview(fixture.session.runwieldSessionId, fixture.project.projectId);
-            assert(saved?.submission);
-            assertEquals(response._meta?.committedPlanReview, saved.submission);
-            assertEquals(saved.submission.planId, "saved-id");
-            assertEquals(saved.approvalImages?.attachments[0]?.name, "Workspace image");
-            assertEquals(response._meta?.images, [{ name: "Workspace image", mimeType: "image/png", base64: png }]);
+            assertEquals(saved?.planId, plan.id);
+            assertEquals(response.images, [{ name: "Workspace image", mimeType: "image/png", base64: png }]);
         } finally {
             if (!finished) {
                 stopChild(child);
@@ -149,141 +178,106 @@ async function withRemoteReview(changePlan, expectDecision) {
 async function unchanged() {}
 
 test("Workspace approves the original Plan from a live TUI review", async () => {
-    await withRemoteReview(unchanged, async (answer, root) => {
+    await withRemoteReview(unchanged, async (answer) => {
         assertEquals((await answer()).status, "accepted");
-        assertEquals((await checkoutPlanDocuments.open(root).load("saved"))?.attrs.status, "approved");
     });
 });
 
 test("Workspace rejects a stale tab and approves its refreshed Plan for a live TUI review", async () => {
     await withRemoteReview(
-        async (root) => {
-            const current = await checkoutPlanDocuments.open(root).load("saved");
-            await seedPlan(root, "saved", "# Saved\n\n## Context\n\nChanged after review opened.\n", current.attrs, {
-                expectedRevision: current.revision,
-            });
+        async (project, plan) => {
+            await writeFile(
+                join(project.path, "plans", plan.name, "body.md"),
+                "# Saved\n\n## Context\n\nChanged after review opened.\n",
+            );
         },
-        async (answer, root, readReview) => {
-            let error;
-            try {
-                await answer();
-            } catch (cause) {
-                error = cause;
-            }
-            assert(error, "The changed Plan must not be approved");
-            assertEquals((await checkoutPlanDocuments.open(root).load("saved"))?.attrs.status, "draft");
-            const refreshed = (await readReview())?.request.planReview;
+        async (answer, readPlan, refreshReview) => {
+            assertEquals((await answer()).status, "review_changed");
+            assertEquals((await readPlan()).state.status, "draft");
+            const refreshed = await refreshReview();
             assert(refreshed?.documentRevision);
             assertStringIncludes(refreshed.plan, "Changed after review opened.");
             assertEquals((await answer(refreshed.documentRevision, "refreshed-review")).status, "accepted");
-            assertEquals((await checkoutPlanDocuments.open(root).load("saved"))?.attrs.status, "approved");
-            assertStringIncludes(
-                (await checkoutPlanDocuments.open(root).load("saved")).body,
-                "Changed after review opened.",
-            );
+            assertStringIncludes((await readPlan()).body, "Changed after review opened.");
         },
     );
 });
 
-test("ordinary Core browser review rejects a concurrent package edit and reloads the admitted input", async () => {
-    const { packageFixture, create, read } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
-    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { submitPlanForReview } = await import("@runwield/browser-review/plan-review");
-    const { equal } = await import("node:assert/strict");
-    const f = await packageFixture();
-    const abort = new AbortController();
-    let completion;
-    try {
-        const parent = await create(f.identity, {
-            planId: "plan-parent",
+test("Core browser review rejects stale Sequence and child revisions", async () => {
+    await withRuntimeCommandFixture("workspace-sequence-cross-review-", async ({ projectRoot }) => {
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const sequence = await plans.write({
             name: "parent",
-            definition: { classification: "PROJECT", status: "draft" },
+            type: "sequence",
+            body: "# Sequence\n\n[Repository context](README.md).\n",
         });
-        const plan = await create(f.identity, {
-            parentPlanId: parent.metadata.planId,
-            definition: {
-                classification: "PLANNED_CHANGE",
-                status: "draft",
-                executionAgent: "engineer",
-                collaborationRecommendation: "pair",
-            },
+        const child = await plans.write({
+            name: "one",
+            parentId: sequence.id,
+            body: "# Implement the first step\n\n## Verification\n\nRun the checks.\n",
         });
-        let opened;
-        const ready = new Promise((resolve) => {
-            opened = resolve;
+        await writeFile(join(projectRoot, "README.md"), "Sequence repository context\n");
+        const read = async () => reviewRequest(await capturePlanReview(plans, sequence.id), "planner", projectRoot);
+        const request = await read();
+        const abort = new AbortController();
+        const ready = Promise.withResolvers();
+        const completion = submitPlanForReview({
+            ...request,
+            cwd: projectRoot,
+            browser: { open: () => Promise.resolve(false) },
+            onSurfaceReady: ready.resolve,
+            refreshPlanReview: read,
+            signal: abort.signal,
         });
-        completion = checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, "plan-one"))!, () =>
-            submitPlanForReview({
-                cwd: f.root,
-                planName: "one",
-                planPath: join(plan.path, "context.md"),
-                signal: abort.signal,
-                browser: { open: () => Promise.resolve(false) },
-                onSurfaceReady: opened,
-            }),
-        );
-        const surface = await ready;
-        const original = await readReviewPagePayload(surface.url);
-        const updateController = async (
-            planId: string,
-            planName: string,
-            updates: Parameters<typeof seedPlanController>[2],
-        ) =>
-            checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, planId))!, () =>
-                seedPlanController(f.root, { planName }, updates),
-            );
-        await updateController("plan-one", "one", { updatedAt: "2026-11-01T00:00:00.000Z" });
-        await updateController("plan-parent", "parent", { updatedAt: "2026-11-01T00:00:00.000Z" });
-        equal((await readReviewPagePayload(surface.url)).documentRevision, original.documentRevision);
-        const fileUrl = new URL(surface.url);
-        fileUrl.pathname = "/api/file-content";
-        fileUrl.searchParams.set("path", "../../README.md");
-        fileUrl.searchParams.set("base", "docs/plans");
-        const repositoryReadme = await fetch(fileUrl);
-        equal(repositoryReadme.status, 200);
-        assert((await repositoryReadme.json()).contents.includes("package fixture"));
-        fileUrl.searchParams.set("path", "../../../outside.md");
-        equal((await fetch(fileUrl)).status, 403);
-        const first = await checkoutPlanAccess.withAccess(
-            f.root,
-            (await checkoutPlanAccess.select(f.root, "plan-one"))!,
-            async () => (await checkoutPlanDocuments.open(f.root).load("one"))!,
-        );
-        await checkoutPlanAccess.withAccess(f.root, (await checkoutPlanAccess.select(f.root, "plan-one"))!, () =>
-            checkoutPlanUpdates.savePackageDocument(
-                "plan-one",
-                "validation.md",
-                first.revision,
-                "# Changed validation\n",
-            ),
-        );
-        const url = new URL(surface.url);
-        url.pathname = "/api/review/decision";
-        const decide = (revision) =>
-            fetch(url, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ approved: true, approvalAction: "later", documentRevision: revision }),
-            });
-        equal((await decide(original.documentRevision)).status, 409);
-        equal((await read(f.identity)).metadata.definition.status, "draft");
-        const current = await readReviewPagePayload(surface.url);
-        assert(current.documentRevision !== original.documentRevision);
-        assertStringIncludes(current.linkedFiles?.["validation.md"] || "", "Changed validation");
-        await updateController("plan-parent", "parent", { failureReason: "The parent needs a new review." });
-        equal((await decide(current.documentRevision)).status, 409);
-        const refreshed = await readReviewPagePayload(surface.url);
-        assert(refreshed.documentRevision !== current.documentRevision);
-        await updateController("plan-one", "one", { updatedAt: "2026-11-02T00:00:00.000Z" });
-        equal((await readReviewPagePayload(surface.url)).documentRevision, refreshed.documentRevision);
-        equal((await decide(original.documentRevision)).status, 409);
-        equal((await decide(current.documentRevision)).status, 409);
-        equal((await decide(refreshed.documentRevision)).status, 200);
-        const result = await completion;
-        assert(result.approved, JSON.stringify(result));
-    } finally {
-        abort.abort();
-        await completion;
-        await f.cleanup();
-    }
+        try {
+            const surface = await Promise.race([
+                ready.promise,
+                completion.then(() => {
+                    throw new Error("Review closed");
+                }),
+            ]);
+            const original = await readReviewPagePayload(surface.url);
+            const fileUrl = new URL(surface.url);
+            fileUrl.pathname = "/api/file-content";
+            fileUrl.searchParams.set("path", "README.md");
+            const repositoryReadme = await fetch(fileUrl);
+            assertEquals(repositoryReadme.status, 200);
+            assertStringIncludes((await repositoryReadme.json()).contents, "Sequence repository context");
+            fileUrl.searchParams.set("path", "../outside.md");
+            assertEquals((await fetch(fileUrl)).status, 403);
+
+            await plans.write({ id: child.id, body: "# Changed verification", expectedBody: child.body });
+            const url = new URL(surface.url);
+            url.pathname = "/api/review/decision";
+            const decide = (revision) =>
+                fetch(url, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                        approved: true,
+                        approvalAction: "save",
+                        documentRevision: revision,
+                        documents: [{ planId: sequence.id }, { planId: child.id }],
+                    }),
+                });
+            assertEquals((await decide(original.documentRevision)).status, 409);
+            assertEquals((await plans.get(child.id)).state.status, "draft");
+            const current = await readReviewPagePayload(surface.url);
+            assert(current.documentRevision !== original.documentRevision);
+            assertStringIncludes(JSON.stringify(current.sequenceDocuments), "Changed verification");
+
+            await plans.write({ id: sequence.id, body: "# Sequence revised", expectedBody: sequence.body });
+            assertEquals((await decide(current.documentRevision)).status, 409);
+            const refreshed = await readReviewPagePayload(surface.url);
+            assert(refreshed.documentRevision !== current.documentRevision);
+            assertEquals((await decide(original.documentRevision)).status, 409);
+            assertEquals((await decide(current.documentRevision)).status, 409);
+            assertEquals((await decide(refreshed.documentRevision)).status, 200);
+            assert((await completion).approved);
+        } finally {
+            abort.abort();
+            await completion;
+        }
+    });
 });

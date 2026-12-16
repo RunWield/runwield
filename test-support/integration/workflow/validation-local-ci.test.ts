@@ -19,7 +19,7 @@ import { HostedSession } from "@runwield/session-runtime/host";
 import { setCustomSetting, setExactProjectCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { defineGitFixture, git } from "../../git-test-fixture.ts";
 import { sessionMechanicalValidation } from "@runwield/session-runtime/mechanical-validation";
-import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { projects } from "@runwield/projects";
 import { createSessionRuntimeEvent } from "@runwield/session-runtime/events";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -54,8 +54,13 @@ async function waitForProcessDeath(pid: number, timeoutMs = 5000): Promise<boole
     return !processAlive(pid);
 }
 
+async function projectLogDirectory(cwd: string) {
+    return join((await projects.open(cwd)).path, "validation-logs");
+}
+
 async function makeCiProject(command: string): Promise<{ cwd: string; hostedSession: HostedSession }> {
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-local-ci-"));
+    await projects.open(cwd);
     await setCustomSetting("verification_command", command, "project", cwd);
     return { cwd, hostedSession: new HostedSession({ id: "local-ci-test", cwd }) };
 }
@@ -116,6 +121,7 @@ test("runLocalCI exact-project mode reloads the settings file before each run", 
 
 test("runLocalCI exact-project mode uses the linked worktree command and cwd", async () => {
     const primaryRoot = await linkedWorktreeCiRepo.checkout({ prefix: "runwield-local-ci-primary-" });
+    await projects.open(primaryRoot);
     const worktreePath = `${primaryRoot}-ci-worktree`;
     const primaryMarker = join(primaryRoot, "primary-marker.txt");
     const worktreeMarker = join(worktreePath, "worktree-marker.txt");
@@ -148,8 +154,7 @@ test("runLocalCI exact-project mode uses the linked worktree command and cwd", a
         assertEquals(result.kind, "completed");
         if (result.kind !== "completed") throw new Error("CI should complete.");
         const logPath = validationLogPath(result.output);
-        assertEquals(logPath.startsWith(resolveProjectRuntimeLayout(worktreePath).selected.validationLogsDir), true);
-        assertEquals(logPath.startsWith(resolveProjectRuntimeLayout(primaryRoot).selected.validationLogsDir), false);
+        assertEquals(logPath.startsWith(await projectLogDirectory(primaryRoot)), true);
         assertEquals((await fsStat(logPath)).isFile(), true);
         assertEquals(await fsReadFile(worktreeMarker, "utf8"), "worktree");
         assertEquals(await fsRealpath((await fsReadFile(cwdMarker, "utf8")).trim()), await fsRealpath(worktreePath));
@@ -162,6 +167,7 @@ test("runLocalCI exact-project mode uses the linked worktree command and cwd", a
 
 test("runLocalCI inherits an uncommitted project command and preserves checkout-local settings and repairs", async () => {
     const primaryRoot = await linkedWorktreeCiRepo.checkout({ prefix: "runwield-local-ci-inherit-" });
+    await projects.open(primaryRoot);
     const worktreePath = `${primaryRoot}-ci-worktree`;
     const inheritedCommand = IS_WINDOWS ? "echo inherited & exit /b 1" : "printf inherited; exit 1";
     try {
@@ -180,7 +186,7 @@ test("runLocalCI inherits an uncommitted project command and preserves checkout-
         if (first.kind !== "completed") throw new Error("Inherited command must run without user input.");
         assertEquals(first.exitCode, 1);
         assertStringIncludes(first.output, "inherited");
-        assertEquals(getExactProjectCustomSetting("verification_command", worktreePath), inheritedCommand);
+        assertEquals(getExactProjectCustomSetting("verification_command", worktreePath), undefined);
         assertEquals(getExactProjectCustomSetting("codereview", worktreePath), "none");
 
         setExactProjectCustomSetting("verification_command", "printf repaired", worktreePath);
@@ -300,7 +306,7 @@ test("runLocalCI preserves cancellation while saving a newly answered command", 
 
 async function existingValidationLogs(cwd: string): Promise<string[]> {
     try {
-        return await fsReaddir(resolveProjectRuntimeLayout(cwd).selected.validationLogsDir);
+        return await fsReaddir(await projectLogDirectory(cwd));
     } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
         throw error;
@@ -340,7 +346,7 @@ test("runLocalCI saves the first error and all output while delivering only a sh
         assertStringIncludes(tail, "LAST-LINE");
         assertEquals(result.output.includes("FIRST-ERROR"), false);
         const path = validationLogPath(result.output);
-        assertEquals(path.startsWith(resolveProjectRuntimeLayout(cwd).selected.validationLogsDir), true);
+        assertEquals(path.startsWith(await projectLogDirectory(cwd)), true);
         const full = await fsReadFile(path, "utf8");
         const expected =
             "FIRST-ERROR\n" + Array.from({ length: 2000 }, (_, i) => `line-${i + 1}\n`).join("") + "LAST-LINE\n";
@@ -394,9 +400,9 @@ test("runLocalCI bounds a 40 KB line without a newline", async () => {
 test("runLocalCI preserves the command result when the full log cannot be saved", async () => {
     const { cwd, hostedSession } = await makeCiProject("printf real-failure; exit 9");
     try {
-        const layout = resolveProjectRuntimeLayout(cwd).selected;
-        await fsMkdir(layout.internalRoot, { recursive: true });
-        await fsWriteFile(layout.validationLogsDir, "blocked");
+        const logDirectory = await projectLogDirectory(cwd);
+        await fsMkdir(join(logDirectory, ".."), { recursive: true });
+        await fsWriteFile(logDirectory, "blocked");
         const result = await sessionMechanicalValidation.run({ hostedSession, cwd });
         if (result.kind !== "completed") throw new Error("Log failure must not replace the command result.");
         assertEquals(result.exitCode, 9);

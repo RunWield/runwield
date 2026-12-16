@@ -40,6 +40,7 @@ test("the public registry owns the complete inventory and the bundled extension 
             "multi_file_edit",
             "pair_checkpoint",
             "plan_written",
+            "write_plan",
             "qa_checklist_generated",
             "record_plan_deviation",
             "review_complete",

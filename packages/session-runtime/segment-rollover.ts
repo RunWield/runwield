@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import type { SegmentHandoffPayload } from "@runwield/workflow/segment-handoff";
 import { appendExecutionWorkflowSnapshot, type ExecutionWorkflowSnapshot } from "./execution-workflow-snapshot.ts";
 import type { ManagedSessionMetadata, MinimalSessionManagerLike, SessionManagerExtensions } from "./hosted-session.ts";
@@ -148,7 +149,7 @@ async function rollSessionTranscriptSegment(options: RolloverOptions): Promise<S
             proof = writer.changeSessionActivationPhase(proof, "hydrated");
         }
         proof = writer.changeSessionActivationPhase(proof, "checkpointing");
-        const successorSessionDir = active?.successorSessionDir;
+        const successorSessionDir = active?.successorSessionDir ?? dirname(predecessor.transcriptPath);
         const successorManager = await createRootSessionManager("new", transcriptCwd, successorSessionDir);
         const successorPiSessionId = successorManager.getSessionId();
         const successorTranscriptPath = await resolveCreatedRootSessionPath(
@@ -157,7 +158,7 @@ async function rollSessionTranscriptSegment(options: RolloverOptions): Promise<S
             successorSessionDir,
         );
         const successorSegmentId = crypto.randomUUID();
-        if (successorSessionDir) {
+        if (active?.successorSessionDir) {
             recordNormalizedWorkflowContext(successorManager, managed.workflowContext);
             successorManager.appendCustomEntry(REMOTE_SESSION_IDENTITY_ENTRY, {
                 projectId: managed.projectId,
@@ -190,7 +191,7 @@ async function rollSessionTranscriptSegment(options: RolloverOptions): Promise<S
             transcriptCwd,
         });
         const generation = (proof.expectedGeneration ?? -1) + 1;
-        const committed = writer.commitSegmentRolloverAndPublish(proof, {
+        const committed = await writer.commitLocalSegmentRollover(proof, {
             retainActivation: active?.retainActivation,
             predecessorSegmentId: predecessor.segmentId,
             predecessorEvidence,

@@ -3,14 +3,8 @@ import process from "node:process";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { hostname } from "node:os";
 import { test } from "node:test";
-import {
-    stat as fsStat,
-    writeFile as fsWriteFile,
-    rename as fsRename,
-    realpath as fsRealpath,
-    rm as fsRm,
-} from "node:fs/promises";
-import { throws as assertThrows, ok as assert } from "node:assert/strict";
+import { stat as fsStat, writeFile as fsWriteFile, rename as fsRename, rm as fsRm } from "node:fs/promises";
+import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { toolRegistry } from "@runwield/tools";
@@ -51,9 +45,7 @@ for (const workKind of toolRegistry.get("triage_report").workKinds) {
             assert(action.kind === "plan", JSON.stringify(action));
             assertEquals(action.role, "planner");
             assertEquals(action.contractVersion, "runwield.attached.planner/1");
-            // The test sandbox keeps runtime state outside the repository, so only the
-            // managed .gitignore block is a repository change here.
-            assertEquals(action.projectSetup, [".gitignore"]);
+            assertEquals(action.projectSetup, []);
             assertEquals(submitted.workflow.triageOutcome?.workKind, workKind);
             assertEquals(submitted.workflow.closure, null);
         });
@@ -222,19 +214,15 @@ test("concurrent triage_report calls in one process accept exactly one outcome",
     });
 });
 
-test("activate and Triage write nothing to an uninitialized repository", async () => {
+test("activation records the Project ID and Triage adds no repository files", async () => {
     await withProject(async (projectRoot) => {
         const triage = await activated(projectRoot);
+        assert((await fsStat(join(projectRoot, ".wld", "project.json"))).isFile());
+        const before = await git(projectRoot, ["status", "--porcelain", "--ignored", "--untracked-files=all"]);
+        assertEquals(before, "?? .wld/project.json");
         await run("triage_report", projectRoot, triageReportInput(triage));
         await run("status", projectRoot, { workflowId: triage.workflowId });
-        assertEquals(await git(projectRoot, ["status", "--porcelain", "--ignored"]), "");
-        assertEquals(
-            await fsStat(join(projectRoot, ".wld")).then(
-                () => true,
-                () => false,
-            ),
-            false,
-        );
+        assertEquals(await git(projectRoot, ["status", "--porcelain", "--ignored", "--untracked-files=all"]), before);
     });
 });
 
@@ -269,7 +257,7 @@ test("a lock from a dead process and a leftover temporary file do not block the 
     });
 });
 
-test("status reports a moved project folder instead of matching the record elsewhere", async () => {
+test("status restores the workflow after moving the same Project folder", async () => {
     await withProject(async (projectRoot) => {
         const triage = await activated(projectRoot);
         const movedRoot = join(dirname(projectRoot), `${projectRoot.split("/").at(-1)}-moved`);
@@ -277,10 +265,10 @@ test("status reports a moved project folder instead of matching the record elsew
         try {
             const status = await run("status", movedRoot, { workflowId: triage.workflowId });
             assert(status.ok, JSON.stringify(status));
-            assertEquals(status.workflow.recovery?.case, "project_moved");
-            assertEquals(status.workflow.recovery?.currentProjectRoot, await fsRealpath(movedRoot));
+            assertEquals(status.workflow.recovery, null);
             const submitted = await run("triage_report", movedRoot, triageReportInput(triage));
-            assertEquals(rejectionCode(submitted), "project_moved");
+            assert(submitted.ok, JSON.stringify(submitted));
+            assertEquals(submitted.workflow.state, "awaiting_planning");
         } finally {
             await fsRename(movedRoot, projectRoot);
         }
@@ -309,7 +297,6 @@ test("without a home directory every operation rejects and leaves the repository
             delete process.env["HOME"];
             delete process.env["WLD_TEST_SANDBOX_HOME"];
             try {
-                assertThrows(() => locateAttachedWorkflows(projectRoot), /home_unavailable.*HOME/);
                 const status = await readStatus({ projectRoot });
                 assert(!status.ok);
                 assertEquals(status.rejection.code, "home_unavailable");

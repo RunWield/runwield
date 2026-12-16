@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
@@ -6,11 +7,8 @@ import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 
-import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import type { LocalFileSessionStore } from "../persistence.ts";
 import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
 import { releasedSessionProjectRoot } from "./cataloged-checkout.ts";
@@ -30,11 +28,7 @@ export async function readPublishedSessionProjectRoot(
     if (!manifest || segment.segmentId !== manifest.generation?.currentSegmentId) return;
     // Dormant synchronization only needs a release check if its checkout went away.
     // A foreign writer can migrate the committed prefix while its activation is held.
-    if (
-        !captured &&
-        (manifest.activation.state !== "idle" || (await executionWorktreePathExists(session.getActiveExecutionCwd())))
-    )
-        return;
+    if (!captured && (manifest.activation.state !== "idle" || existsSync(session.getActiveExecutionCwd()))) return;
     return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment, captured);
 }
 
@@ -48,10 +42,6 @@ export function rebindPublishedSessionProjectRoot(session: HostedSession, projec
 export type RuntimeRootSessionManager = import("@earendil-works/pi-coding-agent").SessionManager & {
     dispose?(): void;
 };
-
-export async function enterGitProjectRuntime(cwd: string) {
-    if (await isGitRepository(cwd)) await prepareWorktreeRegistry(cwd);
-}
 
 export function isRuntimeRootSessionManager(
     manager:
@@ -341,7 +331,7 @@ export function buildSemanticRepairCiState(
  * @returns {Array<import("@runwield/workflow/state").WorkflowProgressFact>}
  */
 export function workflowProgressFactsFromActiveMeta(
-    activeWorkflowMeta: Partial<import("@runwield/plans").PlanFrontMatter> & SemanticWorkflowMeta,
+    activeWorkflowMeta: import("@runwield/workflow/state").TriageMeta & SemanticWorkflowMeta,
 ): import("@runwield/workflow/state").WorkflowProgressFact[] {
     const facts: import("@runwield/workflow/state").WorkflowProgressFact[] = [];
     const checkpoint = activeWorkflowMeta.validationCheckpoint;

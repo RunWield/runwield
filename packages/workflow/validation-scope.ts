@@ -7,10 +7,29 @@
  * rather than when review behavior does.
  */
 
-import { isPlannedChangeClassification } from "@runwield/plans/format";
-import { extractDiffPaths, isPlanDocumentPath } from "@runwield/project-runtime/git-snapshot";
-export { candidateIdentity, extractDiffPaths } from "@runwield/project-runtime/git-snapshot";
+import { createHash } from "node:crypto";
 import type { TriageMeta } from "./state.ts";
+
+function diffPaths(header: string) {
+    const match = /^diff --git "?a\/(.*?)"? "?b\/(.*?)"?$/m.exec(header);
+    return match ? [match[1], match[2]] : [];
+}
+export function extractDiffPaths(diff: string) {
+    return diff.split("\n").flatMap(diffPaths);
+}
+function isPlanDocumentPath(path: string) {
+    return /^docs\/plans\/.+\.md$/.test(path) || path.startsWith(".wld/internal/") || path === ".wld/project.json";
+}
+export function candidateIdentity(diff: string, _planName?: string) {
+    const contents = diff
+        .split(/(?=^diff --git )/m)
+        .filter((section) => {
+            const paths = diffPaths(section);
+            return !paths.length || !paths.every(isPlanDocumentPath);
+        })
+        .join("");
+    return createHash("sha256").update(contents).digest("hex");
+}
 
 /**
  * Whether a diff contains work outside the Plan document itself.
@@ -19,11 +38,11 @@ import type { TriageMeta } from "./state.ts";
  * deliberate: treating an unreadable diff as "no work" would let a Plan claim
  * completion with changes RunWield could not account for.
  */
-export function hasImplementationDiff(diffText: string, planName: string): boolean {
+export function hasImplementationDiff(diffText: string, _planName: string): boolean {
     if (!diffText.trim()) return false;
     const diffPaths = extractDiffPaths(diffText);
     if (diffPaths.length === 0) return true;
-    return diffPaths.some((path) => !isPlanDocumentPath(path, planName));
+    return diffPaths.some((path) => !isPlanDocumentPath(path));
 }
 
 /**
@@ -35,7 +54,7 @@ export function hasImplementationDiff(diffText: string, planName: string): boole
  * the evidence check reads by.
  */
 export function shouldRunWorkflowValidation(triageMeta: TriageMeta | undefined): boolean {
-    return isPlannedChangeClassification(triageMeta?.classification) || triageMeta?.classification === "PROJECT";
+    return triageMeta?.classification === "PLANNED_CHANGE" || triageMeta?.classification === "PROJECT";
 }
 
 /**
@@ -51,7 +70,7 @@ export const requiresImplementationDiff = shouldRunWorkflowValidation;
 /** A validated child Plan hands control back to its parent Epic. */
 export function shouldContinueParentEpicAfterValidation(triageMeta: TriageMeta | undefined): boolean {
     return (
-        isPlannedChangeClassification(triageMeta?.classification) &&
+        triageMeta?.classification === "PLANNED_CHANGE" &&
         typeof triageMeta?.parentPlan === "string" &&
         triageMeta.parentPlan.trim().length > 0
     );

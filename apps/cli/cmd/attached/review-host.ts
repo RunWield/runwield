@@ -1,6 +1,3 @@
-import { planReviewDocumentRevision } from "@runwield/plans/retained-plan-review";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-
 /** Process-local browser hosting; the coordinator owns every durable review decision. */
 import { type BrowserPort, SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import type { ReviewSurface } from "@runwield/browser-review/review-launcher";
@@ -159,10 +156,6 @@ export async function ensureReviewHosted(
     reply?: AttachedChatReply,
     hostId: AttachedHostId = "claude-code",
 ): Promise<HostedAttachedReview | null> {
-    if (workflow.plan && !checkoutPlanAccess.capture())
-        return await checkoutPlanAccess.withWorkflow(projectRoot, workflow.plan.planName, () =>
-            ensureReviewHostedInScope(projectRoot, workflow, browser, reply, hostId),
-        );
     return await ensureReviewHostedInScope(projectRoot, workflow, browser, reply, hostId);
 }
 
@@ -230,7 +223,9 @@ async function ensureReviewHostedInScope(
             plan: basis.displayedMarkdown,
             planPath: basis.planPath,
             sequenceDocuments: basis.sequenceDocuments,
-            documentRevision: planReviewDocumentRevision(basis.displayedVersion),
+            previousPlan: basis.previousPlan,
+            changed: basis.changed,
+            documentRevision: basis.displayedVersion.documentRevision,
             agentLabel: host.agentLabel,
             surfaceId: workflow.workflowId,
             browser,
@@ -248,10 +243,12 @@ async function ensureReviewHostedInScope(
                 return {
                     plan: displayed.displayedMarkdown,
                     planPath: displayed.planPath,
-                    planRevision: displayed.displayedVersion.revision,
-                    documentRevision: planReviewDocumentRevision(displayed.displayedVersion)!,
+                    planRevision: displayed.review.planRevision,
+                    documentRevision: displayed.displayedVersion.documentRevision,
                     frontmatter: displayed.attrs,
                     sequenceDocuments: displayed.sequenceDocuments,
+                    previousPlan: displayed.previousPlan,
+                    changed: displayed.changed,
                     onDecision: onDecision(displayed),
                 };
             },
@@ -314,10 +311,10 @@ async function ensureCodeReviewHosted(
             reviewConversation: conversation,
             rawPatch: String(meta?.diffText || ""),
             gitRef: String(meta?.targetBranch || ""),
-            agentCwd: String(meta?.executionCwd || ""),
+            agentCwd: meta?.executionCwd ?? workflow.execution?.executionCwd ?? projectRoot,
             targetBranch: String(meta?.targetBranch || ""),
             planName: workflow.plan?.planName,
-            planTitle: String(meta?.planTitle || ""),
+            planTitle: meta?.planTitle ?? meta?.planName ?? workflow.plan?.planName ?? "",
             planContent: String(meta?.planContent || ""),
             agentLabel: host.agentLabel,
             agentTurnOwner: "host",

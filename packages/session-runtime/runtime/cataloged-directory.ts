@@ -84,7 +84,7 @@ async function checkedLiveCommandDirectory(
         projectId: manifest.projectId,
         transcriptPath: transcriptPath ?? segment?.transcriptPath ?? "",
     });
-    if (!projects.checkout.matchesProject(cwd, projectRoot, manifest.projectId))
+    if (projects.inspect(cwd)?.id !== manifest.projectId || projects.inspect(projectRoot)?.id !== manifest.projectId)
         throw new Error("The Session checkout no longer belongs to this Project.");
     return cwd;
 }

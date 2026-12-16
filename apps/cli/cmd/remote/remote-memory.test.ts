@@ -1,10 +1,10 @@
 import { writeProjectIdentitySshFixture } from "./testing/project-identity-test-fixture.ts";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
+import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
-import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
+import { USE_PROJECT_MEMORY } from "./memory-service.ts";
 import { startRemoteControlService } from "./control.ts";
 import process from "node:process";
 import { test } from "node:test";
@@ -229,20 +229,10 @@ test("default remote Memory stays unavailable until the laptop independently ver
                 Error,
                 "409",
             );
-            assertEquals(projects.checkout.inspect(root).kind, "fresh");
+            assertEquals(projects.inspect(root), undefined);
             const verificationRequests = async () => (await readFile(trace, "utf8")).trim().split("\n");
             const beforeAdmission = (await verificationRequests()).length;
-            const projectId = await projects.launch.withContext(
-                {
-                    executionAccountHome: remoteHome,
-                    personalOwner: { kind: "managed-remote", identity: getHomeDir() },
-                },
-                async () => {
-                    const result = await projects.checkout.admit(root);
-                    if (result.kind !== "existing") throw new ProjectIdentityEntryRequired(result);
-                    return result.identity.projectId;
-                },
-            );
+            const { id: projectId } = await projects.open(root);
             await requestRemoteMemory({ action: "store", content: "Verified remote Project memory" });
             const requests = await verificationRequests();
             assertEquals(requests.length > beforeAdmission, true);

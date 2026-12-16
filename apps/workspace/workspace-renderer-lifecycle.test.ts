@@ -1,4 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
@@ -7,7 +8,6 @@ import { test } from "node:test";
 import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
-import { savePlanBodyById } from "@runwield/plans/checkout-plan-editing";
 
 import { createRendererFixture } from "../../scripts/workspace-memory-fixture.ts";
 import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
@@ -44,14 +44,16 @@ test("fixture follows unprefixed Session and protected Plan navigation", async (
         const ownerPlan = fixture.routes.find(
             (route) => route.path.includes("/projects/") && route.path.endsWith("/plans"),
         )!;
+        const localPlans = fixture.routes.filter(({ path }) => path.startsWith("/fixture/local/plans/"));
+        const ids = localPlans.map(({ path }) => path.split("/").at(-1));
         const ownerSession = fixture.routes.find(
             (route) => route.path.includes("/sessions/") && !route.path.endsWith("/sessions"),
         )!;
         for (const [path, referer, marker] of [
-            [ownerPlan.path.replace("/fixture/owner", "") + "/fixture-id-0", ownerPlan.path, "Memory plan body 0"],
+            [ownerPlan.path.replace("/fixture/owner", "") + `/${ids[0]}`, ownerPlan.path, "Memory plan body 0"],
             [ownerSession.path.replace("/fixture/owner", ""), ownerPlan.path, "Project Session"],
             [ownerSession.path.replace("/fixture/owner", "").replace(/\/[^/]+$/, "/new"), ownerSession.path, "New"],
-            ["/plans/fixture-id-1", "/fixture/local/plans/fixture-id-0", "Memory plan body 1"],
+            [`/plans/${ids[1]}`, localPlans[0].path, "Memory plan body 1"],
             ["/review/code", "/fixture/review/code", "Memory code review marker"],
             ["/session-question", "/fixture/question/session-question", "Memory question marker"],
         ]) {
@@ -97,9 +99,9 @@ test("shared renderer serves concurrent pages with independent current Plan, rev
     const root = await fsMkdtemp(join(tmpdir(), "renderer-lifecycle-"));
     const fixture = await createRendererFixture(root, "http://127.0.0.1");
     try {
+        const localPlans = fixture.routes.filter(({ path }) => path.startsWith("/fixture/local/plans/"));
         const routes = [
-            ["/fixture/local/plans/fixture-id-0", "Memory plan body 0"],
-            ["/fixture/local/plans/fixture-id-1", "Memory plan body 1"],
+            ...localPlans.map(({ path, marker }) => [path, marker]),
             ["/fixture/review/plan", "Memory plan review marker"],
             ["/fixture/review/code", "Memory code review marker"],
             ["/fixture/question/session-question", "Memory question marker"],
@@ -119,19 +121,18 @@ test("shared renderer serves concurrent pages with independent current Plan, rev
                 assertStringIncludes(body, marker);
             }
         }
-        const project = join(root, "project-a");
-        const plan = await checkoutPlanDocuments.open(project).bodyById("fixture-id-0");
-        await savePlanBodyById(
-            project,
-            "fixture-id-0",
-            "# Fixture Plan 0\n\n## Context\n\nUpdated Plan body",
-            plan.bodyHash,
-            { expectedRevision: plan.revision },
-        );
-        const current = await fixture.request("/fixture/local/plans/fixture-id-0");
+        const project = await projects.open(join(root, "project-a"));
+        const { plans } = openPlanStore(project);
+        const plan = await plans.get("fixture-0");
+        await plans.write({
+            id: plan.id,
+            body: "# Fixture Plan 0\n\n## Context\n\nUpdated Plan body",
+            expectedBody: plan.body,
+        });
+        const current = await fixture.request(localPlans[0].path);
         assertEquals(current.status, 200);
         assertStringIncludes(await current.text(), "Updated Plan body");
-        const other = await fixture.request("/fixture/local/plans/fixture-id-1");
+        const other = await fixture.request(localPlans[1].path);
         assertEquals(other.status, 200);
         assertStringIncludes(await other.text(), "Memory plan body 1");
     } finally {

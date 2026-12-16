@@ -145,6 +145,23 @@ test("live validation replaces the pre-resume paused checkpoint", () => {
     assertEquals(presentation.action?.kind, "open_session");
 });
 
+test("a verified Plan status does not complete paused validation", () => {
+    const presentation = buildWorkflowPresentation({
+        planName: "Unconfirmed delivery",
+        status: "verified",
+        progressFacts: [{ kind: "publication", phase: "publication_verified" }],
+        liveValidationProgress: {
+            kind: "workflow",
+            outcome: "paused",
+            stage: "merge",
+            checks: { ci: "passed", semanticReview: "passed", humanReview: "passed", merge: "pending" },
+        },
+    });
+    assertEquals(presentation.currentStage?.id, "delivery");
+    assertEquals(presentation.currentStage?.state, "paused");
+    assertEquals(presentation.stages.find((stage) => stage.id === "completion")?.state, "upcoming");
+});
+
 test("saved approval offers Review Plan while validation keeps Resume and live work keeps its action", () => {
     for (const status of ["approved", "ready_for_work"]) {
         const input = { planName: "Saved", status, sessionState: "idle", canResume: true };

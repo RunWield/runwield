@@ -173,11 +173,6 @@ same previous name, in which case we report the conflict instead of guessing (St
 headers.
 `;
 
-const INITIAL_PLAN_FIXTURE = DENSE_PLAN_FIXTURE.replace(
-    'summary: "Fixture test plan for exercising every Plan Review UI interaction"',
-    'summary: "Initial fixture plan before review feedback"',
-);
-
 const SECOND_PLAN_FIXTURE = PLAN_FIXTURE.replace(
     'summary: "Fixture test plan for exercising every Plan Review UI interaction"',
     'summary: "Second fixture Plan revision after the first review round"',
@@ -880,11 +875,6 @@ export function ReviewDevSurface({ surface, presentation = "standalone", variant
                             ? DENSE_PLAN_FIXTURE
                             : PLAN_FIXTURE,
                   previousPlan: SECOND_PLAN_FIXTURE,
-                  planVersions: [
-                      { plan: INITIAL_PLAN_FIXTURE, timestamp: "2026-07-13T14:00:00.000Z" },
-                      { plan: SECOND_PLAN_FIXTURE, timestamp: "2026-07-13T15:00:00.000Z" },
-                      { plan: PLAN_FIXTURE, timestamp: "2026-07-13T16:00:00.000Z" },
-                  ],
                   linkedFiles: DEV_LINKED_FILES,
                   token: `dev-plan-review-${planVariant}`,
                   mode: "dev",

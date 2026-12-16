@@ -1,4 +1,4 @@
-import { checkoutPlanStore } from "@runwield/plans/checkout-plan-store";
+import { openPlanStore } from "@runwield/plan-store";
 import { test } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,11 +8,7 @@ import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { readSessionArtifact } from "@runwield/session-runtime/read-session-artifact";
-import { create, documents } from "../plans/testing/plan-package-fixture.ts";
-import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { renamePlan } from "@runwield/plans/checkout-plan-rename";
 import { projects } from "@runwield/projects";
-import { plans } from "@runwield/plans";
 
 for (const outcome of ["registered", "feedback", "rejected"] as const) {
     test(`artifact_written ${outcome} uses the real managed turn and durable artifact store`, async () => {
@@ -100,19 +96,11 @@ for (const outcome of ["registered", "feedback", "rejected"] as const) {
 
 test("artifact_written saves Plan and Epic references that survive rename, name reuse, and archive", async () => {
     await withRuntimeCommandFixture("artifact-written-owned-", async ({ projectRoot, setModelResponseFactories }) => {
-        const admitted = await projects.checkout.admit(projectRoot);
-        if (admitted.kind !== "existing") throw new Error("Project admission failed.");
-        const definition = { classification: "PROJECT", status: "draft" } as const;
-        await create(admitted.identity, {
-            planId: "release%20notes",
-            name: "release",
-            definition,
-            documents: {
-                ...documents,
-                "context.md": "# Original Plan\n",
-                "integration-report.md": "# Original report\n",
-            },
-        });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const original = await plans.write({ name: "release", body: "# Original Plan\n", type: "epic" });
+        const writer = await plans.lock(original.id, "QA setup");
+        await plans.saveManualQa(writer, "# Original QA\n");
+        await plans.unlock(writer);
         const runtime = createSessionRuntime();
         const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "ideator" });
         const paths: string[] = [];
@@ -120,12 +108,11 @@ test("artifact_written saves Plan and Epic references that survive rename, name 
             if (event.type === "tool_end" && event.toolName === "artifact_written") paths.push(event.output);
         });
         setModelResponseFactories([
-            () =>
-                fauxAssistantMessage(fauxToolCall("artifact_written", { path: "docs/plans/release.md", kind: "plan" })),
+            () => fauxAssistantMessage(fauxToolCall("artifact_written", { path: "plans/release", kind: "plan" })),
             () =>
                 fauxAssistantMessage(
                     fauxToolCall("artifact_written", {
-                        path: "docs/plans/release/integration-report.md",
+                        path: `qa/${original.id}`,
                         kind: "epic-artifact",
                     }),
                 ),
@@ -138,51 +125,24 @@ test("artifact_written saves Plan and Epic references that survive rename, name 
                 true,
             );
             durableId = runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId || "";
-            assertStringIncludes(paths[0], "Registered plan artifact: docs/plans/release.md");
-            assertStringIncludes(
-                paths[1],
-                "Registered epic-artifact artifact: docs/plans/release/integration-report.md",
-            );
+            assertStringIncludes(paths[0], "Registered plan artifact: plans/release.md");
+            assertStringIncludes(paths[1], "Registered epic-artifact artifact: qa/release.md");
         } finally {
             await runtime.closeAllSessionsWhenIdle();
         }
 
-        const store = checkoutPlanStore.open(projectRoot)!;
-        const original = await store.read(plans.identity.parse("release%20notes")!);
-        await renamePlan(projectRoot, original.planId, "original-release", original.revision);
-        await create(admitted.identity, {
-            planId: "release notes",
-            name: "release",
-            definition,
-            documents: {
-                ...documents,
-                "context.md": "# Replacement Plan\n",
-                "integration-report.md": "# Replacement report\n",
-            },
-        });
+        await plans.rename(original.id, "original-release");
+        await plans.write({ name: "release", body: "# Replacement Plan", type: "epic" });
         const reopened = openFileSessionStore();
         try {
             const [plan, epic] = reopened.listSessionArtifacts(durableId);
-            assertEquals(plan.path, "plans/release%2520notes/context.md");
-            assertEquals(epic.path, "plans/release%2520notes/integration-report.md");
-            assertEquals((await readSessionArtifact(projectRoot, plan)).markdown, "# Original Plan\n");
-            assertEquals((await readSessionArtifact(projectRoot, epic)).markdown, "# Original report\n");
-            assertEquals(
-                (
-                    await readSessionArtifact(projectRoot, {
-                        ...epic,
-                        path: "plans/release%20notes/integration-report.md",
-                    })
-                ).markdown,
-                "# Replacement report\n",
-            );
-            const renamed = await store.read(original.planId);
-            await checkoutPlanLifecycle.open(projectRoot)!.archive(renamed.planId, {
-                expectedRevision: renamed.revision,
-                force: true,
-            });
-            assertEquals((await readSessionArtifact(projectRoot, plan)).markdown, "# Original Plan\n");
-            assertEquals((await readSessionArtifact(projectRoot, epic)).markdown, "# Original report\n");
+            assertEquals(plan.path, `plans/${original.id}`);
+            assertEquals(epic.path, `qa/${original.id}`);
+            for (const read of [false, true]) {
+                if (read) await plans.archive(original.id);
+                assertEquals((await readSessionArtifact(projectRoot, plan)).markdown, "# Original Plan\n");
+                assertEquals((await readSessionArtifact(projectRoot, epic)).markdown, "# Original QA\n");
+            }
         } finally {
             reopened.close();
         }

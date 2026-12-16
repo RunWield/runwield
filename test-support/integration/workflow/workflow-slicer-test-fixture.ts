@@ -1,9 +1,9 @@
-import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ToolParameters } from "@runwield/tools";
 import { defineCommittedGitFixture } from "../../git-test-fixture.ts";
 import { HostedSession } from "@runwield/session-runtime/host";
-import type { PlanStatus } from "@runwield/plans/lifecycle";
+import type { PlanStatus } from "@runwield/plan-lifecycle";
 
 interface SlicerSessionFixture {
     hostedSession: HostedSession;
@@ -39,15 +39,19 @@ export function createSessionFixture(projectRoot: string, rootAgent = "architect
 }
 
 export async function saveEpic(projectRoot: string, status: PlanStatus = "approved"): Promise<string> {
-    return await seedPlan(projectRoot, "epic-a", "# Epic A", {
-        classification: "PROJECT",
-        complexity: "HIGH",
-        summary: "Epic A",
-        affectedPaths: ["src/epic.ts"],
-        status,
-        targetBranch: "feature-base",
-        planId: `epic-${crypto.randomUUID()}`,
-    });
+    return await makeValidationProjectRoot(
+        "epic-a",
+        {
+            classification: "PROJECT",
+            complexity: "HIGH",
+            summary: "Epic A",
+            affectedPaths: ["src/epic.ts"],
+            status,
+            targetBranch: "feature-base",
+        },
+        "# Epic A",
+        projectRoot,
+    );
 }
 
 export async function executeFinalizeTool(

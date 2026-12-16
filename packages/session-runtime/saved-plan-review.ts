@@ -11,13 +11,7 @@ export interface LoadedPlanReviewResult {
 }
 
 /** Present a selected saved Plan and follow the review decision. */
-export async function reviewLoadedPlanDirectly({
-    projectRoot,
-    plan,
-    agentName,
-    uiAPI,
-    session,
-}: LoadedPlanReviewOptions): Promise<LoadedPlanReviewResult> {
-    const { keepPlanAgentActive } = await openDirectReview({ projectRoot, plan, agentName, uiAPI, session });
+export async function reviewLoadedPlanDirectly(options: LoadedPlanReviewOptions): Promise<LoadedPlanReviewResult> {
+    const { keepPlanAgentActive } = await openDirectReview(options);
     return { keepPlanAgentActive };
 }

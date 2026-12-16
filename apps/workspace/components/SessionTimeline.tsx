@@ -2,7 +2,7 @@ import type { ToolResult } from "@runwield/pi-ai/turn";
 import type { ComponentProps, ToggleEvent } from "react";
 import type { RuntimeMessageImage } from "@runwield/session-runtime/events";
 import type { DeliveryReport, DeliveryReportArtifact } from "@runwield/workflow/delivery-report";
-import type { PlanDeviation } from "@runwield/plans/format";
+
 import type { CurrentPairCheckpoint, PairCheckpointReport } from "@runwield/session-runtime/pair-checkpoints";
 import type { RuntimeInteractionOption, RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { RuntimeUsage, RuntimeValidationProgress } from "@runwield/session-runtime/events";
@@ -110,8 +110,15 @@ interface WorkflowAdvisory {
     detail?: string;
 }
 
-interface PlanDeviationDetails extends Partial<PlanDeviation> {
-    entry?: Partial<PlanDeviation>;
+interface SavedPlanDeviation {
+    supersededRequirement?: string;
+    replacementRequirement?: string;
+    reason?: string;
+    approvedAt?: string;
+}
+
+interface PlanDeviationDetails extends SavedPlanDeviation {
+    entry?: SavedPlanDeviation;
 }
 
 type PairCheckpointDetails = Partial<PairCheckpointReport & Pick<CurrentPairCheckpoint["report"], "checkpointNumber">>;
@@ -641,7 +648,7 @@ export function mergeSessionTimelineItems(committed: TimelineItem[], transient: 
 }
 
 export function formatPlanDeviationMarkdown(content: string, details: PlanDeviationDetails = {}) {
-    const entry = asRecord<PlanDeviation>(details.entry);
+    const entry = asRecord<SavedPlanDeviation>(details.entry);
     const superseded = text(entry.supersededRequirement || details.supersededRequirement);
     const replacement = text(entry.replacementRequirement || details.replacementRequirement);
     const reason = text(entry.reason || details.reason);

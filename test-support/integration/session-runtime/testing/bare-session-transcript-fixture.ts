@@ -1,5 +1,5 @@
-import { projects } from "@runwield/projects";
-import { mkdir as fsMkdir, realpath as fsRealpath, writeFile as fsWriteFile } from "node:fs/promises";
+import { sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
+import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** Write a minimal Pi transcript in the Session store's project directory. */
@@ -9,7 +9,7 @@ export async function writeBareSessionTranscript(
     piSessionId: string,
     timestamp: string,
 ): Promise<string> {
-    const sessionDir = join(sessionBaseDir, projects.directory.sessionKey(await fsRealpath(projectRoot)));
+    const sessionDir = sessionDirForRoot(sessionBaseDir, projectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const transcriptPath = join(sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`);
     await fsWriteFile(

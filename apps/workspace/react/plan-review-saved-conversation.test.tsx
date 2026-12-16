@@ -107,7 +107,10 @@ test("Plan Review can chat and approve on the same page after the artifact advan
             assertEquals(submitted.at(-1).approvalAction, "run");
             assertEquals(submitted.at(-1).reviewRevision, 1);
             assertStringIncludes(container.textContent, "Approved & Run");
-            assertStringIncludes(container.textContent, "Claude starts implementation in a RunWield worktree.");
+            assertStringIncludes(
+                container.textContent,
+                "RunWield will return to the Session and start execution handoff.",
+            );
             assertEquals(container.textContent.includes("Approve & Ready"), false);
         },
         plan,
@@ -124,9 +127,9 @@ test("Attached Plan approval for later saves the Plan without claiming execution
                     .find((element) => element.textContent.includes("Approve for Later"))
                     .click(),
             );
-            assertEquals(submitted.at(-1).approvalAction, "later");
+            assertEquals(submitted.at(-1).approvalAction, "save");
             assertStringIncludes(container.textContent, "Approved for later");
-            assertStringIncludes(container.textContent, "The Plan is Ready For Work. /runwield:implement starts it.");
+            assertStringIncludes(container.textContent, "This Plan is approved and saved for later execution.");
             assertEquals(container.textContent.includes("Approve & Ready"), false);
         },
         plan,

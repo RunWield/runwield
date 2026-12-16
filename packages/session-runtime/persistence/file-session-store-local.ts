@@ -1,4 +1,3 @@
-import { projects } from "@runwield/projects";
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
 import { createInitialSessionManifest } from "./file-session-catalog-manifest.ts";
 import { requireLocalSessionWriter } from "./local-writer.ts";
@@ -54,7 +53,7 @@ export { FILE_SESSION_STORE_VERSION } from "./file-session-storage.ts";
  */
 export function openLocalFileSessionStore(options: OpenFileSessionStoreOptions = {}): NativeSessionFileStore {
     requireLocalSessionWriter();
-    const baseDir = projects.launch.accountStoragePath(options.baseDir || getRunWieldSessionsBaseDir());
+    const baseDir = resolve(options.baseDir || getRunWieldSessionsBaseDir());
     const storagePath = (path: string) => sessionStoragePath(path, baseDir);
     ensurePrivateDir(baseDir);
     const locks = new Map<string, HeldFileLock>();

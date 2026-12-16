@@ -1,43 +1,39 @@
-import { withLocalProjectAction } from "@runwield/plans/local-plan-owner";
-import { test } from "node:test";
-import { strictEqual, ok } from "node:assert";
-import { join } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
-import { packageFixture, create } from "../../test-support/integration/plans/testing/plan-package-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { createReviewWorkspaceApp } from "@runwield/browser-review/server/review-server";
+import { test } from "node:test";
+import { equal, match } from "node:assert/strict";
+import { join } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
-test("Sequence link requests bind the displayed child and refuse unrelated Plan IDs", async () => {
-    const fixture = await packageFixture();
+test("Sequence review permits file links from displayed Plans and refuses unrelated Plan IDs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sequence-links-"));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const sequence = await plans.write({ name: "release", body: "# Release", type: "sequence" });
+    const child = await plans.write({ name: "child", body: "Read [source](../notes.md).", parentId: sequence.id });
+    const unrelated = await plans.write({ name: "private", body: "# Private" });
+    await mkdir(join(root, "docs", "nested"), { recursive: true });
+    await writeFile(join(root, "docs", "notes.md"), "# Release notes");
+    const app = createReviewWorkspaceApp({
+        cwd: root,
+        token: "review-token",
+        reviewType: "plan",
+        reviewPayload: { planId: sequence.id, sequenceDocuments: [{ planId: child.id }] },
+    });
     try {
-        await create(fixture.identity, {
-            documents: { "context.md": "# Canonical parent", "validation.md": "# Checks" },
-        });
-        await create(fixture.identity, { planId: "child-id", name: "nested/child" });
-        await create(fixture.identity, { planId: "private-id", name: "private" });
-        await mkdir(join(fixture.root, "docs/plans"), { recursive: true });
-        await writeFile(join(fixture.root, "docs/plans/one.md"), "# Stale checkout parent");
-        const app = await withLocalProjectAction(fixture.root, () =>
-            Promise.resolve(
-                createReviewWorkspaceApp({
-                    cwd: fixture.root,
-                    token: "review-token",
-                    reviewType: "plan",
-                    reviewPayload: { planId: "plan-one", sequenceDocuments: [{ planId: "child-id" }] },
-                }),
-            ),
-        );
         const request = (planId: string) =>
             new Request(
-                `http://localhost/api/file-content?token=review-token&planId=${planId}&path=../one.md&base=docs/plans/nested`,
+                `http://localhost/api/file-content?token=review-token&planId=${planId}&path=../notes.md&base=docs/nested`,
             );
-        const response = await app.handler()(request("child-id"));
-        strictEqual(response.status, 200);
-        const body = await response.text();
-        ok(body.includes("Canonical parent"));
-        ok(!body.includes("Stale checkout"));
-        strictEqual((await app.handler()(request("private-id"))).status, 403);
-        await app.cleanup();
+        const response = await app.handler()(request(child.id));
+        equal(response.status, 200);
+        match(await response.text(), /Release notes/);
+        equal((await app.handler()(request(unrelated.id))).status, 403);
     } finally {
-        await fixture.cleanup();
+        await app.cleanup();
+        await rm(root, { recursive: true, force: true });
+        await rm(project.path, { recursive: true, force: true });
     }
 });

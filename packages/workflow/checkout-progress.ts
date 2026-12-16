@@ -1,19 +1,10 @@
-import {
-    resolveCheckoutWorkflowReference,
-    type CheckoutWorkflowReference,
-} from "@runwield/plans/checkout-workflow-reference";
 import { readWorkflowProgress, type ReadWorkflowProgressOptions, type WorkflowProgress } from "./progress.ts";
-import { WorkflowProjectBinding } from "./workflow-project.ts";
+import type { WorkflowLocation } from "./workflow-source.ts";
 
-/** Read and match a recorded attempt within the checkout's current Plan authority. */
-export async function readCheckoutWorkflowProgress(
-    reference: CheckoutWorkflowReference,
+/** Read the saved Plan and match its current execution attempt. */
+export function readCheckoutWorkflowProgress(
+    reference: WorkflowLocation,
     options?: ReadWorkflowProgressOptions,
 ): Promise<WorkflowProgress | undefined> {
-    const { identity, projectId, planId } = await resolveCheckoutWorkflowReference(reference);
-    if (projectId && planId) {
-        const project = new WorkflowProjectBinding(projectId, identity ? { admitted: identity } : {});
-        return await project.readProgress(planId, options);
-    }
-    return await readWorkflowProgress({ cwd: reference.cwd, planName: reference.planName, planId }, options);
+    return readWorkflowProgress(reference, options);
 }

@@ -94,7 +94,7 @@ export interface PromptSessionOptions extends UserPromptOptions {
     initialTutorialContext?: import("../tutorial-context-session.ts").TutorialContext;
     planName?: string;
     planContent?: string;
-    triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
+    triageMeta?: import("@runwield/workflow/state").TriageMeta;
 }
 
 export interface PromptSessionResult {

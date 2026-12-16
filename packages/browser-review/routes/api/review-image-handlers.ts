@@ -32,7 +32,9 @@ export async function reviewImageUploadApi(request: Request): Promise<Response> 
         const file = formData.get("file");
         if (!(file instanceof File)) return new Response("No image provided.", { status: 400 });
         if (file.size > MAX_REVIEW_IMAGE_BYTES) {
-            return new Response("Image exceeds the 20 MB upload limit.", { status: 413 });
+            return new Response("Image exceeds the 20 MB upload limit.", {
+                status: 413,
+            });
         }
 
         const extension = normalizedImageExtension(file.name);
@@ -116,7 +118,10 @@ export async function reviewImageApi(request: Request, options: ReviewImageOptio
         });
     } catch (error) {
         if (error instanceof Error && ["EACCES", "EPERM"].includes(Reflect.get(error, "code"))) {
-            return new Response("Image path is outside this review workspace.", { status: 403, headers });
+            return new Response("Image path is outside this review workspace.", {
+                status: 403,
+                headers,
+            });
         }
         if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") {
             return new Response("Image not found.", { status: 404, headers });
@@ -154,4 +159,30 @@ function normalizedImageExtension(path: string): string {
 function isPathInside(path: string, root: string): boolean {
     const rel = relative(resolve(root), resolve(path));
     return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
+}
+
+interface FeedbackImageReference {
+    path: string;
+    name: string;
+}
+
+export async function loadReviewFeedbackImages(cwd: string, images: readonly FeedbackImageReference[]) {
+    const loaded: { base64: string; mimeType: string; name: string }[] = [];
+    for (const [path, image] of new Map(images.map((image) => [image.path, image]))) {
+        const url = new URL("http://localhost/api/image");
+        url.searchParams.set("path", path);
+        const response = await reviewImageApi(new Request(url), { cwd });
+        if (!response.ok) continue;
+        const mimeType = response.headers.get("content-type");
+        if (!mimeType?.startsWith("image/")) continue;
+        if (Number(response.headers.get("content-length")) > MAX_REVIEW_IMAGE_BYTES) continue;
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length > MAX_REVIEW_IMAGE_BYTES) continue;
+        loaded.push({
+            base64: bytes.toString("base64"),
+            mimeType,
+            name: image.name,
+        });
+    }
+    return loaded;
 }

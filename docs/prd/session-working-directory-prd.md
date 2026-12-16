@@ -64,6 +64,10 @@ but inspection and movement are not limited to that Agent.
 change, the Agent receives the current folder, checkout root, branch, and whether the checkout is primary or a
 linked worktree. Existing clean/dirty information remains available. Non-Git locations are not described as worktrees.
 
+**Requirement: Identify the work associated with a checkout.** In a managed worktree, the Agent can
+identify the associated Plan or Epic. For a child Plan, the Agent can also identify the parent Epic and
+its planning worktree when available. RunWield identifies missing or uncertain information explicitly.
+
 **Requirement: One tool supports inspection and movement.** Its inspection operation reports the current location,
 checkout identity, and whether a Session move is currently allowed. Inspection remains available during
 execution, Plan review, AI review, code review, repair, and publication.
@@ -72,6 +76,8 @@ execution, Plan review, AI review, code review, repair, and publication.
 
 - Given a user starting a Session in a linked worktree, the Agent recognizes the linked worktree on its first turn
   without having to inspect it.
+- A user opens a child worktree. Planner can identify the child and parent Epic and tell the user
+  where to inspect the combined changes. If the Epic worktree is unavailable, Planner says so.
 - Given a user whose Plan is being repaired, when the Agent requests checkout information, inspection succeeds and
   reports that movement is unavailable during repair.
 

@@ -1,9 +1,8 @@
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { planTriage } from "@runwield/workflow/state";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
@@ -18,13 +17,13 @@ for (const source of ["new", "saved"] as const)
             await withRuntimeCommandFixture(
                 "workspace-plan-conversation-",
                 async ({ homeDir, projectRoot, setModelResponseFactories }) => {
-                    await seedPlan(projectRoot, "target", "# Target\n\n## Context\n\nKeep the reviewed scope.\n", {
-                        classification: "PLANNED_CHANGE",
-                        status: "ready_for_work",
-                        affectedPaths: [],
-                        executionAgent: "engineer",
-                        collaborationRecommendation: "autonomous",
+                    const { plans } = openPlanStore(await projects.open(projectRoot));
+                    const draft = await plans.write({
+                        name: "target",
+                        body: "# Target\n\n## Context\n\nKeep the reviewed scope.\n",
+                        initialSettings: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
                     });
+                    const plan = await plans.approve(draft.id, approvalHash(draft.body));
                     setModelResponseFactories([
                         ...(source === "new"
                             ? [() => fauxAssistantMessage(fauxToolCall("plan_written", { planName: "target" }))]
@@ -40,15 +39,13 @@ for (const source of ["new", "saved"] as const)
                     const service = new WorkspaceSessionContinuationService({ store });
                     try {
                         const project = store.projects.register({ root: projectRoot, displayName: "Conversation" });
-                        const plan = await ensurePlanIdentity(projectRoot, "target");
-                        assert(plan);
                         const created =
                             source === "saved"
                                 ? await service.startSavedPlanReview({
                                       projectId: project.projectId,
                                       requestId: "saved-review",
                                       planName: "target",
-                                      triageMeta: plan.attrs,
+                                      triageMeta: planTriage(plan),
                                   })
                                 : await service.createSession({
                                       projectId: project.projectId,
@@ -60,7 +57,7 @@ for (const source of ["new", "saved"] as const)
                             await new Promise((resolve) => setTimeout(resolve, 10));
                         const first = service.getOperation(created.operationId);
                         assert(first.liveInteraction);
-                        const before = await checkoutPlanDocuments.open(projectRoot).load("target");
+                        const before = await plans.get(plan.id);
                         assert(before);
                         const eventStartIndex = first.events.length;
                         const request = {
@@ -88,11 +85,8 @@ for (const source of ["new", "saved"] as const)
                                 ? "Agent error: The model service could not complete this request."
                                 : "The scope is unchanged",
                         );
-                        assertEquals(await readFile(before.path, "utf8"), before.markdown);
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
-                            "ready_for_work",
-                        );
+                        assertEquals((await plans.get(plan.id)).body, before.body);
+                        assertEquals((await plans.get(plan.id)).state.status, "approved");
                         await service.answerInteraction(request); // A repeated send must not close the new round.
                         assertEquals(
                             service.getOperation(created.operationId).liveInteraction?.interactionId,
@@ -107,10 +101,7 @@ for (const source of ["new", "saved"] as const)
                         for (let i = 0; i < 500 && service.getOperation(created.operationId).status === "running"; i++)
                             await new Promise((resolve) => setTimeout(resolve, 10));
                         assertEquals(service.getOperation(created.operationId).status, "completed");
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(projectRoot).load("target"))?.attrs.status,
-                            "ready_for_work",
-                        );
+                        assertEquals((await plans.get(plan.id)).state.status, "approved");
                     } finally {
                         await service.close();
                         store.close();
