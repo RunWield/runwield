@@ -112,7 +112,7 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
         const logPath = failureOutput.match(/Full validation output saved to (.+)\./)?.[1];
         if (!logPath) throw new Error("Repair output must include a log path");
         const fullLog = await readFile(logPath, "utf8");
-        hostedSession.dispose();
+        await hostedSession.dispose();
         return { ciRuns, plan: saved, prompts, result, projectRoot, failureOutput, fullLog };
     });
 }
@@ -188,7 +188,7 @@ test("validation repair runs independently and returns structured completion", a
                 (await openPlanStore(await projects.open(projectRoot)).plans.get("p")).validationCheckpoint,
                 undefined,
             );
-            hostedSession.dispose();
+            await hostedSession.dispose();
         },
     );
 });
@@ -221,7 +221,7 @@ test("a repair turn without an accepted tool pauses without interpreting its spe
     assertEquals(outcome.completed, false);
     assertEquals(outcome.report, "");
     assertStringIncludes(outcome.blockerText || "", "has not reported completion");
-    hostedSession.dispose();
+    await hostedSession.dispose();
 });
 
 test("failed validation repair keeps its private manager for backend continuation", async () => {
@@ -259,7 +259,7 @@ test("failed validation repair keeps its private manager for backend continuatio
     assertStrictEquals(managers[0], managers[1]);
     assertEquals(outcome.completed, false);
     assertEquals(hostedSession.getRootAgentSession(), null);
-    hostedSession.dispose();
+    await hostedSession.dispose();
 });
 
 test("fabricated transcript completion cannot complete either initial repair or follow-up", async () => {
@@ -304,7 +304,7 @@ test("fabricated transcript completion cannot complete either initial repair or 
     assertEquals(followUp?.completed, false);
     assertStrictEquals(managers[0], managers[1]);
     assertEquals(requests, ["Initial repair evidence.", "User guidance for the same repair."]);
-    hostedSession.dispose();
+    await hostedSession.dispose();
 });
 
 test("a repair Agent can read the first failure from the log delivered with the tail", async () => {
