@@ -2,6 +2,7 @@ import { workflowMetrics, type SlashCommandInvocation } from "@runwield/workflow
 import { restoreSteering } from "./images.ts";
 import type { CancelSessionResult } from "../contract.ts";
 import { SessionTurnInProgressError } from "../turn-in-progress.ts";
+import { RunawayLoopGuardStoppedError } from "../native-request-guards.ts";
 import { agentRegistry } from "@runwield/agents";
 import { agentTurnControl } from "../agent-turn-control.ts";
 import { formatBackgroundTaskCompletion } from "../background-tasks.ts";
@@ -461,6 +462,13 @@ export class RuntimeTurns {
         } catch (error) {
             commandOutcome = "failed";
             commandErrorReason = "failed";
+            if (error instanceof RunawayLoopGuardStoppedError) {
+                return {
+                    ...buildResult({ ok: false, turns: 0, error: error.message }),
+                    restoreDraft: false,
+                    historyText: submittedRequest.trim() || undefined,
+                };
+            }
             throw error;
         } finally {
             if (invocationId && hostedSession.activeCommandInvocationId === invocationId) {
@@ -938,6 +946,7 @@ export class RuntimeTurns {
                 turnId,
                 message: error instanceof Error ? error.message : String(error || "Unknown runtime error"),
                 error: error instanceof Error ? error : String(error || "Unknown runtime error"),
+                ...(error instanceof RunawayLoopGuardStoppedError ? { messageAlreadyReported: true } : {}),
             });
             throw error;
         } finally {
