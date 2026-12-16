@@ -3,17 +3,18 @@ import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
-import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile } from "node:fs/promises";
+import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../assertions.ts";
-import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { HostedSession, type ManagedSessionMetadata } from "@runwield/session-runtime/host";
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 
-test("outcomes use only the committed Plan association in their observation time scope", async () => {
+test("outcomes use only the saved Plan association in their observation time scope", async () => {
     await withWorkflowMetricsFixture(async (metrics) => {
         const store = openFileSessionStore();
         const hosted = new HostedSession({ id: "two-plan-session", cwd: metrics.projectRoot });
@@ -43,15 +44,10 @@ test("outcomes use only the committed Plan association in their observation time
             });
             const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
             assert(segment);
-            let proof = store.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "owner",
-                ownerProcessKind: "test",
-            });
             for (const [planName, second] of [
                 ["alpha", "10"],
                 ["beta", "20"],
+                ["gamma", "30"],
             ]) {
                 const data = {
                     planId: `plan-${planName}`,
@@ -72,37 +68,14 @@ test("outcomes use only the committed Plan association in their observation time
                     }) + "\n",
                     { flag: "a" },
                 );
-                store.stagePlanAssociation(proof, data);
+                store.recordPlanAssociation(segment, data);
             }
-            proof = store.changeSessionActivationPhase(proof, "hydrated");
-            proof = store.changeSessionActivationPhase(proof, "checkpointing");
-            const bytes = await fsReadFile(transcriptPath);
-            store.publishGenerationAndRelease(proof, {
-                generation: 0,
-                byteLength: bytes.byteLength,
-                terminalEntryId: "association-beta",
-                digestHex: createHash("sha256").update(bytes).digest("hex"),
-            });
-            const pendingProof = store.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "owner",
-                ownerProcessKind: "test",
-            });
-            store.stagePlanAssociation(pendingProof, {
-                planId: "plan-pending",
-                planName: "pending",
-                purpose: "execution",
-                segmentId: segment.segmentId,
-                segmentKind: segment.kind,
-                recordedAt: "2026-01-01T00:00:30.000Z",
-            });
             const metadata: ManagedSessionMetadata = {
                 runwieldSessionId: session.runwieldSessionId,
                 projectId: project.projectId,
                 piSessionId: "two-plan-session",
                 transcriptPath,
-                generation: 0,
+                currentSegmentId: "",
                 name: null,
                 activeAgent: null,
                 workflowContext: null,
@@ -124,8 +97,9 @@ test("outcomes use only the committed Plan association in their observation time
                 { second: "25", planName: "beta", expected: "plan-beta" },
                 { second: "25", planName: "alpha", expected: undefined },
                 { second: "25", planName: undefined, expected: undefined },
-                { second: "35", planName: "pending", expected: undefined },
-                { second: "35", planName: "beta", expected: "plan-beta" },
+                { second: "25", planName: "gamma", expected: undefined },
+                { second: "35", planName: "gamma", expected: "plan-gamma" },
+                { second: "35", planName: "beta", expected: undefined },
             ];
             const fallbackCases = [
                 { second: "15", planName: "beta", expected: draft.id },
@@ -213,6 +187,21 @@ test("outcomes use only the committed Plan association in their observation time
             assertEquals(rows[cases.length].segmentId, undefined);
             assertEquals(rows[5].planId, undefined); // General discussion is not an undelivered Plan.
 
+            hosted.setActiveExecutionWorkflow({
+                planName: "beta",
+                triageMeta: { planId: "plan-attempt" },
+                executionAgent: "engineer",
+                worktreeId: attemptId,
+            });
+            const currentAssociation = {
+                planId: "plan-beta",
+                planName: "beta",
+                purpose: "execution" as const,
+                segmentId: segment.segmentId,
+                segmentKind: segment.kind,
+                recordedAt: new Date().toISOString(),
+            };
+            store.recordPlanAssociation(segment, currentAssociation);
             const recoveryStartedAt = Date.now();
             await workflowMetrics.outcomes.capture(metrics.projectRoot, {
                 category: "recovery",
@@ -280,31 +269,37 @@ test("outcomes use only the committed Plan association in their observation time
                 }
             }
             assertEquals((await metrics.readMetrics()).length, rows.length + 2);
-            store.close();
-            const reopened = openFileSessionStore();
+            const runtime = createInteractiveSessionRuntime({ sessionStore: store });
             try {
-                reopened.sealSessionTranscriptSegment({
-                    runwieldSessionId: session.runwieldSessionId,
-                    segmentId: segment.segmentId,
-                    now: () => "2026-01-01T00:00:40.000Z",
-                    evidence: {
-                        byteLength: bytes.byteLength,
-                        terminalEntryId: "association-beta",
-                        digestHex: createHash("sha256").update(bytes).digest("hex"),
-                    },
+                const opened = runtime.adoptManagedSession({ session });
+                const rolled = await runtime.rollManagedSessionSegment(opened.sessionId, {
+                    kind: "semantic_repair",
+                    continuation: { mode: "repair" },
+                });
+                const successor = store.getCurrentSessionSegment(session.runwieldSessionId);
+                assert(successor?.segmentId === rolled.successorSegmentId);
+                store.recordPlanAssociation(successor, {
+                    planId: "plan-successor",
+                    planName: "gamma",
+                    purpose: "execution",
+                    segmentId: successor.segmentId,
+                    segmentKind: successor.kind,
+                    recordedAt: "2026-01-01T00:00:40.000Z",
                 });
                 await workflowMetrics.outcomes.capture(metrics.projectRoot, {
                     category: "validation",
                     event: "validation_attempt",
-                    operationId: "after-seal",
+                    operationId: "after-rollover",
                     outcome: "incomplete",
-                    planName: "beta",
+                    planName: "gamma",
                     session: hosted,
                     ts: "2026-01-01T00:00:41.000Z",
                 });
-                assertEquals((await metrics.readMetrics()).at(-1)?.planId, undefined);
+                const row = (await metrics.readMetrics()).at(-1);
+                assertEquals(row?.segmentId, segment.segmentId);
+                assertEquals(row?.planId, "plan-gamma");
             } finally {
-                reopened.close();
+                await runtime.closeAllSessionsWhenIdle();
             }
         } finally {
             hosted.dispose();

@@ -38,7 +38,6 @@ test("an idle managed Session receives a completed shell task without another us
         try {
             const created = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(created.sessionId, { agentName: "engineer" });
-            const initialGeneration = runtime.getSessionSnapshot(created.sessionId)?.managed?.generation ?? 0;
             runtime.subscribeSessionEvents(created.sessionId, (event) => {
                 if (event.type === RuntimeEventTypes.TOOL_END && event.toolName === "background_task") {
                     const details = event.details;
@@ -69,7 +68,6 @@ test("an idle managed Session receives a completed shell task without another us
             const snapshot = runtime.getSessionSnapshot(created.sessionId);
             assertEquals(snapshot?.busy, false);
             assertEquals(snapshot?.activeAgent, "engineer");
-            assertEquals(snapshot?.managed?.generation, initialGeneration + 2);
             const session = store.getSessionById(snapshot?.managed?.runwieldSessionId || "");
             assert(session);
             const transcript = await fsReadFile(session.transcriptPath, "utf8");

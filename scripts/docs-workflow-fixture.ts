@@ -15,7 +15,8 @@ import {
     writeFile as fsWriteFile,
 } from "node:fs/promises";
 import process from "node:process";
-import { ok as assert } from "node:assert/strict";
+import assert from "node:assert/strict";
+import { assertEquals, assertStringIncludes } from "../test-support/assertions.ts";
 import { fileURLToPath } from "node:url";
 import { defineGitFixture, git } from "../test-support/git-test-fixture.ts";
 import { PUBLIC_DOCS } from "./public-docs.ts";
@@ -229,4 +230,33 @@ export async function publishedAssets(f: DocsFixture, recorded = f.sha, legacy =
 export async function docsStep(name: string): Promise<string> {
     const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/docs.yml"), "utf8");
     return stepRun(jobBlock(workflow, "deploy"), name);
+}
+
+/** Exercise a release-triggered docs rebuild scenario ("correction" or "legacy"). */
+export async function verifyDocumentationRebuild(scenario: "correction" | "legacy"): Promise<void> {
+    const f = await docsFixture();
+    try {
+        await publishedAssets(f, f.releaseSha, scenario === "legacy");
+        for (const name of [
+            "Verify documentation source and qualified release",
+            "Select qualified documentation bytes",
+        ]) {
+            const result = await runShell(await docsStep(name), f.env, f.source);
+            assert(result.success, decoder.decode(result.stderr));
+        }
+        assertEquals(await fsReadFile(f.env.GITHUB_OUTPUT, "utf8"), "rebuild=true\n");
+        const built = await runShell(await docsStep("Build and check documentation corrections"), f.env, f.root);
+        assert(built.success, decoder.decode(built.stdout) + decoder.decode(built.stderr));
+        const html = await fsReadFile(join(f.source, "dist/docs/quickstart/index.html"), "utf8");
+        assertStringIncludes(html, "CORRECTED-MANUAL");
+        assertEquals(html.includes("QUALIFIED-ARCHIVE-BYTES"), false);
+        assertEquals(JSON.parse(await fsReadFile(join(f.source, "dist/docs/release.json"), "utf8")).sourceRef, f.sha);
+        if (scenario === "correction")
+            assertEquals(
+                await fsReadFile(join(f.root, "previous-docs-asset/index.html"), "utf8"),
+                "QUALIFIED-ARCHIVE-BYTES\n",
+            );
+    } finally {
+        await fsRm(f.root, { recursive: true, force: true });
+    }
 }

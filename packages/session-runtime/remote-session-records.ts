@@ -1,40 +1,40 @@
-/** Laptop-only, read-only project projection. No native path or activation proof crosses the bridge. */
+/** Laptop-only, read-only project projection. No laptop path crosses the bridge. */
 import { isProjectId } from "@runwield/projects";
-import { readCommittedRemoteLineage } from "./persistence/committed-remote-lineage.ts";
+import { readSavedRemoteTranscripts } from "./persistence/saved-remote-transcripts.ts";
 import { findRelatedRemoteSessionProject, readSessionProjectManifests } from "./persistence/laptop-session-files.ts";
-import type { LocalFileSessionStore } from "./persistence/file-session-store-types.ts";
+import type {
+    LastPlanReviewReference,
+    LocalFileSessionStore,
+    SessionTranscriptReference,
+} from "./persistence/file-session-store-types.ts";
 import { reasonForCandidate } from "./plan-session-lookup.ts";
 import { summarizeResumableTranscript, buildProjectedSessionInfo } from "./session-transcript-projection.ts";
 import type { RemotePlanSessionQuery, RemoteSessionRecords } from "./remote/protocol.ts";
 
 export function projectRemoteSessionRecords(
     store: LocalFileSessionStore,
-    sessionId: string,
-    projectId: string,
+    transcript: SessionTranscriptReference,
+    lastPlanReview: LastPlanReviewReference | null,
     query?: RemotePlanSessionQuery,
 ): RemoteSessionRecords {
-    const segment = store.getCurrentSessionSegment(sessionId);
-    const project = segment && findRelatedRemoteSessionProject(store.path, projectId, segment.transcriptPath);
+    const { runwieldSessionId, projectId, transcriptPath } = transcript;
+    const project = findRelatedRemoteSessionProject(store.path, projectId, transcriptPath);
     if (!project?.remote) throw new Error("Remote Session project is unavailable");
     const boundProjectId = project.remote.binding?.projectId;
     const planSessions: RemoteSessionRecords["planSessions"] = [];
     for (const manifest of query ? readSessionProjectManifests(project) : []) {
         if (query?.sessionId && manifest.runwieldSessionId !== query.sessionId) continue;
-        const associations = store
-            .listSessionPlanAssociations(manifest.runwieldSessionId, projectId)
-            .filter(
-                (association) =>
-                    Number.isInteger(association.committedGeneration) && association.planId === query?.planId,
-            );
+        if (manifest.projectId !== project.projectId) continue;
+        const associations = (manifest.planAssociations || []).filter(
+            (association) => association.planId === query?.planId,
+        );
         if (!associations.length) continue;
-        const activation = store.inspectSessionActivation(manifest.runwieldSessionId);
-        const currentSegment = store.getCurrentSessionSegment(manifest.runwieldSessionId);
+        const currentSegment = manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
         const currentSegmentKind = currentSegment?.kind || "session";
-        const activationState = activation.activation?.state || "unknown";
         let displayName = manifest.displayName?.trim() || null;
         let verified = false;
         try {
-            const { entries } = readCommittedRemoteLineage(manifest);
+            const { entries } = readSavedRemoteTranscripts(manifest);
             const info = buildProjectedSessionInfo(entries, {
                 sessionId: manifest.runwieldSessionId,
                 cwd: manifest.transcriptCwd,
@@ -48,7 +48,7 @@ export function projectRemoteSessionRecords(
         for (const planId of new Set(associations.map((association) => association.planId))) {
             const matching = associations.filter((association) => association.planId === planId);
             const latestPurpose = matching.at(-1)!.purpose;
-            const reason = reasonForCandidate(activationState, currentSegmentKind, latestPurpose);
+            const reason = reasonForCandidate(currentSegmentKind, latestPurpose);
             planSessions.push({
                 runwieldSessionId: manifest.runwieldSessionId,
                 displayName,
@@ -58,8 +58,6 @@ export function projectRemoteSessionRecords(
                 associations: matching,
                 latestPurpose,
                 currentSegmentKind,
-                activationState,
-                activeSurface: activation.activation?.ownerProcessKind || null,
                 safePlanningResume: reason === null,
                 reason,
                 verified,
@@ -68,8 +66,8 @@ export function projectRemoteSessionRecords(
     }
     return {
         ...(isProjectId(boundProjectId) ? { projectId: boundProjectId } : {}),
-        lastPlanReview: store.getLastPlanReview(sessionId, projectId),
-        planAssociations: store.listSessionPlanAssociations(sessionId, projectId),
+        lastPlanReview,
+        planAssociations: store.listSessionPlanAssociations(runwieldSessionId, projectId),
         planSessions,
     };
 }

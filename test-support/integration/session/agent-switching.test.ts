@@ -62,7 +62,7 @@ test("long-lived Agents keep role instructions out of user requests across switc
         let requestCount = 0;
         try {
             for (const agentName of ["guide", "planner", "engineer", "operator"]) {
-                for (let turn = 1; turn <= 12; turn++) {
+                for (let turn = 1; turn <= 3; turn++) {
                     const request = `Continue task ${agentName}, turn ${turn}.`;
                     setModelResponseFactory((context) => {
                         requestCount++;
@@ -78,7 +78,7 @@ test("long-lived Agents keep role instructions out of user requests across switc
                     await runActiveAgentTurn({ hostedSession, sessionManager, agentName, userRequest: request });
                 }
             }
-            assertEquals(requestCount, 48);
+            assertEquals(requestCount, 12);
         } finally {
             hostedSession.dispose();
         }

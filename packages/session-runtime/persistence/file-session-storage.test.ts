@@ -1,4 +1,5 @@
-import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
+import { linkSavedSessionPlans } from "./session-plan-registry.ts";
+import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import {
     cpSync,
     existsSync,
@@ -23,7 +24,7 @@ import {
 import { openRegistry, projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
-import { createHash } from "node:crypto";
+
 import { openLocalFileSessionStore } from "./file-session-store-local.ts";
 import { getRunWieldSessionDir, openPersistedRootSession, resolvePersistedRootSession } from "./local-root-session.ts";
 import { sessionImageAttachments } from "../image-attachments.ts";
@@ -74,7 +75,7 @@ test("passive Session evidence prefers the primary manifest and selects the newe
     }
 });
 
-test("a copied Project keeps its local Session, image, Plan link and writer lock", async () => {
+test("a copied Project keeps its local Session, image and Plan link", async () => {
     await withProcessGlobalTestLock(async () => {
         const previousHome = getHomeDir();
         const temp = mkdtempSync(join(tmpdir(), "copied-session-project-"));
@@ -96,7 +97,6 @@ test("a copied Project keeps its local Session, image, Plan link and writer lock
                 JSON.stringify({ type: "session", id: "first", version: 3, timestamp, cwd: identity.root }) + "\n",
             );
             const image = { base64: "aW1hZ2U=", mimeType: "image/png" };
-            const digestHex = createHash("sha256").update(bytes).digest("hex");
             let sessionId: string;
             let imageRef: string;
             try {
@@ -121,20 +121,13 @@ test("a copied Project keeps its local Session, image, Plan link and writer lock
                 });
                 sessionId = session.runwieldSessionId;
                 const segment = store.getCurrentSessionSegment(sessionId)!;
-                let proof = store.acquireSessionActivation({
-                    runwieldSessionId: sessionId,
-                    projectId: project.projectId,
-                    ownerInstanceId: "first-writer",
-                    ownerProcessKind: "test",
-                    expectedCurrentSegmentId: segment.segmentId,
-                });
-                store.registerSessionArtifact(proof, {
+                store.registerSessionArtifact(segment, {
                     kind: "report",
                     path: savedImage.path,
                     title: "Image",
                     registeredBy: "test",
                 });
-                store.stagePlanAssociation(proof, {
+                store.recordPlanAssociation(segment, {
                     planId: "plan-1",
                     planName: "draft",
                     purpose: "planning",
@@ -142,16 +135,10 @@ test("a copied Project keeps its local Session, image, Plan link and writer lock
                     segmentKind: "planning",
                     recordedAt: timestamp,
                 });
-                equal(await openRegistry(identity).get("plan-1"), undefined);
-                proof = store.changeSessionActivationPhase(proof, "hydrated");
-                proof = store.changeSessionActivationPhase(proof, "checkpointing");
-                await store.publishLocalSessionGeneration(proof, {
-                    generation: 0,
-                    byteLength: bytes.byteLength,
-                    digestHex,
-                    terminalEntryId: null,
-                    currentSegmentId: segment.segmentId,
-                });
+                await linkSavedSessionPlans(
+                    store.readSessionManifest(sessionId, project.projectId)!,
+                    manifestPath(sessionDir, sessionId),
+                );
                 deepEqual(await openRegistry(identity).get("plan-1"), { sessions: [sessionId] });
                 ok(readFileSync(manifestPath(sessionDir, sessionId), "utf8").includes(`"./${fileName}"`));
             } finally {
@@ -166,7 +153,6 @@ test("a copied Project keeps its local Session, image, Plan link and writer lock
             const moved = projects.openSync(newCheckout);
             equal(moved.id, identity.id);
             const movedStore = openLocalFileSessionStore();
-            const contender = openLocalFileSessionStore();
             let freshSessionId: string;
             try {
                 const { sessions } = await movedStore.listProjectSessions(moved.id, { catalog: false });
@@ -190,17 +176,6 @@ test("a copied Project keeps its local Session, image, Plan link and writer lock
                 );
                 deepEqual(await openRegistry(moved).get("plan-1"), { sessions: [sessionId] });
 
-                const options = {
-                    runwieldSessionId: sessionId,
-                    projectId: moved.id,
-                    ownerInstanceId: "moved-writer",
-                    ownerProcessKind: "test" as const,
-                    expectedGeneration: 0,
-                    expectedCurrentSegmentId: movedStore.getCurrentSessionSegment(sessionId)!.segmentId,
-                };
-                const proof = movedStore.acquireSessionActivation(options);
-                throws(() => contender.acquireSessionActivation(options), /another RunWield surface/);
-                movedStore.releaseUnchangedActivation(proof);
                 const freshTranscript = join(movedDir, "2026-01-02T00-00-00-000Z_second.jsonl");
                 writeFileSync(
                     freshTranscript,
@@ -221,7 +196,6 @@ test("a copied Project keeps its local Session, image, Plan link and writer lock
                 freshSessionId = fresh.runwieldSessionId;
             } finally {
                 movedStore.close();
-                contender.close();
             }
 
             cpSync(moved.path, join(thirdHome, ".wld", "projects", moved.id), { recursive: true });
@@ -259,89 +233,4 @@ test("POSIX relative Session paths round-trip with filename punctuation", { skip
     equal(relativePath, "./attachments/report:final\\draft.md");
     equal(resolveSessionRelativePath(relativePath, sessionDir), file);
     throws(() => resolveSessionRelativePath("./../outside", sessionDir), /Invalid relative Session path/);
-});
-
-test("recovery publishes pending Plan links after an interrupted checkpoint", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "session-publication-recovery-"));
-    const project = projects.openSync(directory);
-    const store = openLocalFileSessionStore();
-    const registry = openRegistry(project);
-    const registryFile = join(project.path, "registry.json");
-    const timestamp = "2026-01-01T00:00:00.000Z";
-    try {
-        store.ensureRuntimeProject({ root: directory });
-        const file = join(getRunWieldSessionDir(directory), "2026-01-01T00-00-00-000Z_recover.jsonl");
-        const header = JSON.stringify({ type: "session", id: "recover", version: 3, cwd: project.root, timestamp });
-        writeFileSync(file, `${header}\n`);
-        const session = await store.ensureSessionCatalogRecord({
-            projectId: project.id,
-            piSessionId: "recover",
-            transcriptPath: file,
-            transcriptCwd: project.root,
-        });
-        const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
-        ok(segment);
-        const owner = {
-            projectId: project.id,
-            runwieldSessionId: session.runwieldSessionId,
-            expectedGeneration: null,
-            expectedCurrentSegmentId: segment.segmentId,
-            ownerInstanceId: "writer",
-            ownerProcessKind: "test" as const,
-        };
-        let proof = store.acquireSessionActivation(owner);
-        const association = {
-            planId: "recovered-plan",
-            planName: "draft",
-            purpose: "planning" as const,
-            segmentId: segment.segmentId,
-            segmentKind: "planning",
-            recordedAt: timestamp,
-        };
-        store.stagePlanAssociation(proof, association);
-        equal(await registry.get(association.planId), undefined);
-        store.releaseUnchangedActivation(proof);
-        equal(await registry.get(association.planId), undefined);
-        equal(store.listSessionPlanAssociations(session.runwieldSessionId).length, 0);
-
-        proof = store.acquireSessionActivation(owner);
-        store.stagePlanAssociation(proof, association);
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        const bytes = Buffer.from(
-            `${header}\n{"type":"custom","id":"entry","parentId":null,"customType":"test","timestamp":"${timestamp}"}\n`,
-        );
-        writeFileSync(file, bytes);
-        const evidence = {
-            byteLength: bytes.byteLength,
-            digestHex: createHash("sha256").update(bytes).digest("hex"),
-            terminalEntryId: "entry",
-            currentSegmentId: segment.segmentId,
-        };
-        writeFileSync(registryFile, "broken json");
-        await rejects(store.publishLocalSessionGeneration(proof, { ...evidence, generation: 0 }), SyntaxError);
-        rmSync(registryFile);
-
-        const state = store.inspectSessionActivation(session.runwieldSessionId);
-        equal(state.generation, null);
-        equal(state.activation?.state, "reconcile_required");
-        const recovered = await store.recoverLocalSessionControl({
-            ...owner,
-            expectedFence: proof.fence,
-            transcriptEvidence: evidence,
-        });
-        equal(recovered.generation?.generation, 0);
-        deepEqual(await registry.get(association.planId), { sessions: [session.runwieldSessionId] });
-
-        await registry.remove(association.planId);
-        proof = store.acquireSessionActivation({ ...owner, expectedGeneration: 0 });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        await store.publishLocalSessionGeneration(proof, { ...evidence, generation: 1 });
-        equal(await registry.get(association.planId), undefined);
-    } finally {
-        store.close();
-        rmSync(project.path, { recursive: true, force: true });
-        rmSync(directory, { recursive: true, force: true });
-    }
 });

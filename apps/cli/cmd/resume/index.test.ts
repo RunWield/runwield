@@ -160,70 +160,7 @@ test("runResumeCommand loads, replaces, and replays a real persisted session", a
     });
 });
 
-test("runResumeCommand falls back to read-only when another terminal claims a listed conversation", async () => {
-    await withRuntimeCommandFixture("runwield-resume-command-", async ({ homeDir, projectRoot }) => {
-        const seeded = seedPersistedSession(projectRoot);
-        const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
-        const runtime = createSessionRuntime({
-            sessionStore: store,
-            ownerInstanceId: "resuming-tui",
-            ownerProcessKind: "tui",
-        });
-        let replacementId = "";
-        try {
-            const cataloged = await runtime.resumeSession({
-                cwd: projectRoot,
-                sessionId: seeded.id,
-                sessionPath: seeded.path,
-            });
-            const managed = runtime.getSessionSnapshot(cataloged.sessionId)?.managed;
-            if (!managed) throw new Error("Fixture Session was not cataloged");
-            await runtime.closeSession(cataloged.sessionId);
-
-            const current = await runtime.createSession({ cwd: projectRoot });
-            const ui = makeUi([seeded.path]);
-            const selectListedSession = ui.uiAPI.promptSelect;
-            let claimed = false;
-            ui.uiAPI.promptSelect = (title, options, hooks) => {
-                if (!claimed) {
-                    claimed = true;
-                    const state = store.inspectSessionActivation(managed.runwieldSessionId);
-                    store.acquireSessionActivation({
-                        runwieldSessionId: managed.runwieldSessionId,
-                        projectId: managed.projectId,
-                        ownerInstanceId: "older-tui",
-                        ownerProcessKind: "tui",
-                        expectedGeneration: state.generation?.generation ?? null,
-                        expectedCurrentSegmentId: managed.currentSegmentId,
-                        phase: "turning",
-                    });
-                }
-                return selectListedSession(title, options, hooks);
-            };
-            await runResumeCommand([], {
-                uiAPI: ui.uiAPI,
-                editor: ui.editor,
-                sessionId: current.sessionId,
-                sessionRuntime: runtime,
-                replaceRuntimeSession: (sessionId) => (replacementId = sessionId),
-            });
-
-            assertEquals(runtime.getSessionSnapshot(replacementId)?.managed?.syncState?.status, "active_elsewhere");
-            assertEquals(ui.messages, [
-                "Conversation restored in read-only mode because it is still running in another terminal. Continue there, or wait for its current turn to finish; this screen will become available automatically.",
-            ]);
-            assertEquals(
-                runtime.getUserTurnSubmissionBlockMessage(replacementId),
-                "This conversation is still running in another terminal. Continue there, or wait for its current turn to finish before sending here.",
-            );
-        } finally {
-            runtime.closeAllSessions();
-            store.close();
-        }
-    });
-});
-
-test("runResumeCommand recovers an interrupted checkpoint and replays the committed conversation", async () => {
+test("runResumeCommand replays saved conversation despite a later failed request", async () => {
     await withRuntimeCommandFixture("runwield-resume-command-", async ({ homeDir, projectRoot }) => {
         const seeded = seedPersistedSession(projectRoot, "conversation restored after interruption");
         const store = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
@@ -239,15 +176,6 @@ test("runResumeCommand recovers an interrupted checkpoint and replays the commit
             if (!managed) throw new Error("Fixture Session was not cataloged");
             await runtime.closeSession(firstLoad.sessionId);
 
-            const state = store.inspectSessionActivation(managed.runwieldSessionId);
-            const proof = store.acquireSessionActivation({
-                runwieldSessionId: managed.runwieldSessionId,
-                projectId: managed.projectId,
-                ownerInstanceId: "interrupted-resume-fixture",
-                ownerProcessKind: "test",
-                expectedGeneration: state.generation?.generation ?? null,
-                expectedCurrentSegmentId: managed.currentSegmentId,
-            });
             await fsWriteFile(
                 seeded.path,
                 `${JSON.stringify({
@@ -258,7 +186,6 @@ test("runResumeCommand recovers an interrupted checkpoint and replays the commit
                 })}\n`,
                 { flag: "a" },
             );
-            store.markSessionUncertain(proof, { reason: "interrupted after a failed request" });
 
             const current = await runtime.createSession({ cwd: projectRoot });
             const ui = makeUi([seeded.path]);
@@ -278,9 +205,6 @@ test("runResumeCommand recovers an interrupted checkpoint and replays the commit
 
             assert(replayed.some((text) => text.includes("conversation restored after interruption")));
             assert(replayed.some((text) => text.includes("fixture response")));
-            const recovered = store.inspectSessionActivation(managed.runwieldSessionId);
-            assertEquals(recovered.activation?.state, "idle");
-            assertEquals(recovered.generation?.generation, (state.generation?.generation ?? 0) + 1);
         } finally {
             unsubscribe();
             runtime.closeAllSessions();

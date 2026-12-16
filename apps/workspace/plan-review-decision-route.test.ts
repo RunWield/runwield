@@ -27,21 +27,13 @@ async function withOpenReview(run) {
                     name: "saved",
                     body: "# Saved\n\n## Context\n\nReview this plan.",
                 });
-                const activation = store.inspectSessionActivation(fixture.session.runwieldSessionId);
-                const proof = store.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    ownerInstanceId: "review-setup",
-                    ownerProcessKind: "test",
-                    expectedGeneration: activation.generation.generation,
-                    expectedCurrentSegmentId: activation.generation.currentSegmentId,
-                });
-                store.recordLastPlanReview(proof, {
+                const segment = store.getCurrentSessionSegment(fixture.session.runwieldSessionId);
+                assert(segment);
+                store.recordLastPlanReview(segment, {
                     planId: plan.id,
                     planName: "saved",
                     planningAgentName: "planner",
                 });
-                store.releaseUnchangedActivation(proof);
                 const pairing = store.createPairingRequest({
                     codeFactory: () => "REV123",
                     proofFactory: () => "review-proof",
@@ -68,12 +60,10 @@ async function withOpenReview(run) {
                 const waitForReview = async (previousId) => {
                     const openingDeadline = performance.now() + 15_000;
                     while (performance.now() < openingDeadline) {
-                        const live = await (
-                            await app.handler()(new Request(`${sessionBase}/live`, { headers: { cookie } }))
-                        ).json();
-                        const review = live.operation?.liveInteraction?.request;
+                        const operation = app.sessionContinuation.getOperation(operationId);
+                        const review = operation.liveInteraction?.request;
                         if (review?.reviewUrl && review.id !== previousId) return review;
-                        if (live.operation?.status === "failed") throw new Error(live.operation.error);
+                        if (operation.status === "failed") throw new Error(operation.error);
                         await new Promise((resolve) => setTimeout(resolve, 10));
                     }
                     throw new Error(
@@ -133,7 +123,10 @@ async function withOpenReview(run) {
                 if (failure) throw failure;
             } finally {
                 if (operationId && app?.sessionContinuation.getOperation(operationId).status === "running") {
-                    await app.sessionContinuation.cancelOperation({ operationId });
+                    await app.sessionContinuation.cancelOperation({
+                        operationId,
+                        selection: app.sessionContinuation.getOperation(operationId).selection,
+                    });
                 }
                 await app?.close();
                 store.close();

@@ -1,11 +1,8 @@
-import { captureTranscriptEvidence, type TranscriptCaptureOptions } from "./persistence/transcript-evidence.ts";
-export { captureTranscriptEvidence } from "./persistence/transcript-evidence.ts";
 /*
  * @module session-runtime/session-transcript-projection
- * Non-mutating committed-prefix Session Transcript reader and semantic projector.
+ * Non-mutating Session transcript projector.
  */
 
-import { resolve } from "node:path";
 import { readActiveAgentMarker } from "./session-agent-selection.ts";
 import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
 import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
@@ -15,7 +12,6 @@ import { RuntimeEventTypes } from "./events.ts";
 import { describeRuntimeTool } from "./tool-event-title.ts";
 import { normalizeToolResult, formatProviderError, type ToolResult } from "@runwield/pi-ai/turn";
 import { formatTaskCompletedMarkdown, readManualQaChecklistMessage } from "./workflow-messages.ts";
-import { isPathInside, readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     namedInvocationCompactText,
     namedInvocationDisplayText,
@@ -29,7 +25,6 @@ import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 
 import type { TranscriptRecord } from "./transcript-records.ts";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
-import type { TranscriptEvidence } from "@runwield/session-runtime/persistence";
 import type {
     RuntimeAssistantTextDeltaEvent,
     RuntimeAssistantThinkingDeltaEvent,
@@ -42,11 +37,8 @@ import type {
     RuntimeUsageEvent,
     RuntimeUserMessageEvent,
     SessionRuntimeEvent,
-    WorkflowContext,
 } from "./events.ts";
 import type { ContextProjectionCategory, SessionContextProjection } from "./session-context-report.ts";
-import type { TutorialContextCandidate } from "./tutorial-context-session.ts";
-import type { PlanAssociation } from "./plan-association.ts";
 
 type NamedInvocationEntry = Parameters<typeof namedInvocationDisplayText>[0];
 
@@ -171,13 +163,6 @@ type ProjectedEventWithAbsentFields<
 /** A display event derived from a transcript entry and addressable by a stable cursor. */
 export type ProjectedRuntimeEvent = ProjectedEventWithAbsentFields<ProjectedEventVariant>;
 
-type CommittedEvidence = Pick<TranscriptEvidence, "byteLength" | "terminalEntryId" | "digestHex"> &
-    Required<Pick<TranscriptEvidence, "generation">>;
-
-interface ExpiredControlOptions extends Omit<TranscriptCaptureOptions, "byteLength"> {
-    committedGeneration: CommittedEvidence;
-}
-
 /** Message count and first user message, when available, for the resume picker. */
 export interface ResumableTranscriptSummary {
     messageCount: number;
@@ -196,27 +181,6 @@ interface ProjectedCursorEvent {
 
 interface CursorSelectionOptions<Event extends ProjectedCursorEvent> extends CursorOptions {
     events: Event[];
-}
-
-interface CommittedTranscriptOptions extends CursorOptions, CommittedEvidence {
-    cwd: string;
-    sessionDir: string;
-    sessionPath: string;
-    runtimeSessionId?: string;
-}
-
-interface TranscriptAuthoritySnapshot {
-    activeAgent?: string | null;
-    workflowContext?: WorkflowContext | null;
-    tutorialContext?: TutorialContextCandidate | null;
-    model?: string | null;
-    provider?: string | null;
-    thinkingLevel?: string | null;
-    planAssociations?: PlanAssociation[];
-}
-
-interface TranscriptAuthorityProjection {
-    snapshot?: TranscriptAuthoritySnapshot | null;
 }
 
 interface BackendFact {
@@ -774,33 +738,6 @@ export function summarizeResumableTranscript(entries: readonly TranscriptRecord[
     return { messageCount: messages.length, firstMessage };
 }
 
-/** Verify the committed prefix after control expires and report evidence for the complete transcript. */
-export async function validateExpiredControlTranscriptEvidence(options: ExpiredControlOptions) {
-    const committed = options.committedGeneration;
-    const committedEvidence = await captureTranscriptEvidence({
-        transcriptPath: options.transcriptPath,
-        transcriptCwd: options.transcriptCwd,
-        byteLength: committed.byteLength,
-    });
-    if (committedEvidence.digestHex !== committed.digestHex) {
-        throw new Error("Committed transcript digest does not match published evidence");
-    }
-    if (committedEvidence.terminalEntryId !== committed.terminalEntryId) {
-        throw new Error("Committed transcript terminal entry does not match published evidence");
-    }
-    const fullEvidence = await captureTranscriptEvidence({
-        transcriptPath: options.transcriptPath,
-        transcriptCwd: options.transcriptCwd,
-    });
-    if (fullEvidence.byteLength < committed.byteLength) throw new Error("Current transcript was truncated");
-    return {
-        generation: fullEvidence.byteLength === committed.byteLength ? committed.generation : committed.generation + 1,
-        byteLength: fullEvidence.byteLength,
-        terminalEntryId: fullEvidence.terminalEntryId,
-        digestHex: fullEvidence.digestHex,
-    };
-}
-
 /** Read a page after a verified timeline cursor. */
 export function selectProjectedEventsAfterCursor<Event extends ProjectedCursorEvent>(
     options: CursorSelectionOptions<Event>,
@@ -814,9 +751,7 @@ export function selectProjectedEventsAfterCursor<Event extends ProjectedCursorEv
         const expectedIndex = cursorEventOrdinal !== null && cursorEventOrdinal >= 0 ? cursorEventOrdinal : null;
         if (expectedIndex !== null) {
             if (events[expectedIndex]?.eventId !== options.cursorEventId) {
-                const error = new Error(
-                    "Timeline cursor is not a prefix-continuous ancestor of the requested generation",
-                );
+                const error = new Error("Timeline cursor does not match its position in saved history");
                 error.name = "ProjectionContinuityError";
                 throw error;
             }
@@ -824,7 +759,7 @@ export function selectProjectedEventsAfterCursor<Event extends ProjectedCursorEv
         } else {
             const cursorIndex = events.findIndex((event) => event.eventId === options.cursorEventId);
             if (cursorIndex === -1) {
-                const error = new Error("Timeline cursor is not present in the requested generation");
+                const error = new Error("Timeline cursor is not present in saved history");
                 error.name = "ProjectionContinuityError";
                 throw error;
             }
@@ -854,82 +789,16 @@ export function toProjectionFailure(error: Error | string): ProjectionFailure {
     const code =
         error instanceof Error && error.name === "ProjectionContinuityError"
             ? "cursor_missing"
-            : message.includes("digest")
-              ? "evidence_mismatch"
-              : message.includes("terminal")
-                ? "terminal_mismatch"
-                : message.includes("outside")
-                  ? "invalid_transcript_path"
-                  : message.includes("JSON")
-                    ? "malformed_committed_prefix"
-                    : "projection_failed";
+            : message.includes("outside")
+              ? "invalid_transcript_path"
+              : error instanceof SyntaxError || message.includes("JSONL")
+                ? "malformed_transcript"
+                : "projection_failed";
     return {
         ok: false,
         state: "degraded",
         code,
-        message:
-            message === "Committed generation references an ambiguous segment lineage"
-                ? message
-                : "Committed transcript projection is unavailable.",
-    };
-}
-
-/** Verify a committed transcript prefix and project its semantic events. */
-export async function projectCommittedTranscript(options: CommittedTranscriptOptions) {
-    const sessionPath = resolve(options.sessionPath);
-    if (!isPathInside(sessionPath, options.sessionDir)) {
-        throw new Error("Committed transcript path is outside session directory");
-    }
-    await readCatalogSafeRootSessionLocator({ cwd: options.cwd, sessionDir: options.sessionDir, sessionPath });
-    const evidence = await captureTranscriptEvidence({
-        transcriptPath: sessionPath,
-        transcriptCwd: options.cwd,
-        byteLength: options.byteLength,
-    });
-    if (evidence.digestHex !== options.digestHex) {
-        throw new Error("Committed transcript digest does not match published evidence");
-    }
-    if (evidence.terminalEntryId !== options.terminalEntryId) {
-        throw new Error("Committed transcript terminal entry does not match published evidence");
-    }
-    const allEvents = createReplayEvents(options.runtimeSessionId || "committed", evidence.entries, {
-        projectRoot: options.cwd,
-    });
-    const selected = selectProjectedEventsAfterCursor({
-        events: allEvents,
-        cursorEventId: options.cursorEventId,
-        cursorEventOrdinal: options.cursorEventOrdinal,
-        limit: options.limit,
-    });
-    return {
-        generation: options.generation,
-        events: selected.events,
-        nextCursor: selected.nextCursor,
-        nextCursorOrdinal: selected.nextCursorOrdinal,
-        complete: selected.complete,
-        snapshot: summarizeProjectedEntries(evidence.entries),
-    };
-}
-
-/**
- * Extract facts whose authority comes from the already-verified committed
- * transcript prefix. Callers may use these only in phases where committed JSONL
- * is the active source of truth, such as idle continuation gates or hydration.
- */
-/** Read the projected settings that a subsequent operation can use. */
-export function getCommittedTranscriptAuthorityFacts(projection: TranscriptAuthorityProjection | null | undefined) {
-    const snapshot = projection?.snapshot || {};
-    return {
-        activeAgent: typeof snapshot.activeAgent === "string" && snapshot.activeAgent ? snapshot.activeAgent : null,
-        workflowContext: snapshot.workflowContext || null,
-        tutorialContext: snapshot.tutorialContext || null,
-        model: typeof snapshot.model === "string" && snapshot.model ? snapshot.model : null,
-        provider: typeof snapshot.provider === "string" && snapshot.provider ? snapshot.provider : null,
-        thinkingLevel:
-            typeof snapshot.thinkingLevel === "string" && snapshot.thinkingLevel ? snapshot.thinkingLevel : null,
-        planAssociations: Array.isArray(snapshot.planAssociations)
-            ? snapshot.planAssociations.map((association) => ({ ...association }))
-            : [],
+        message: "Saved transcript projection is unavailable.",
     };
 }
 
@@ -1097,7 +966,7 @@ export function buildProjectedSessionInfo(entries: TranscriptRecord[], options: 
     const info = {
         name: summary.name || "",
         planAssociations: summary.planAssociations,
-        file: options.transcriptPath || "Committed transcript",
+        file: options.transcriptPath || "Saved transcript",
         persistedId: options.sessionId,
         compactionCount: 0,
         userMessages: 0,
@@ -1153,7 +1022,7 @@ export function buildProjectedSessionContextProjection(entries: TranscriptRecord
             ? [
                   {
                       id: "conversation_overhead",
-                      label: "Committed conversation",
+                      label: "Saved conversation",
                       tokens,
                       items: [],
                   },

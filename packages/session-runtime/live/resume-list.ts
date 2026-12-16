@@ -1,5 +1,6 @@
 import { listCatalogSafeRootSessionLocators } from "../persistence/host.ts";
-import { buildProjectedSessionInfo, captureTranscriptEvidence, summarizeResumableTranscript } from "../transcript.ts";
+import { buildProjectedSessionInfo, summarizeResumableTranscript } from "../transcript.ts";
+import { readTranscriptEntries } from "../persistence/read-transcript.ts";
 import type { LocalFileSessionStore as FileSessionStore } from "../persistence.ts";
 
 export const RECENT_SESSION_LIMIT = 30;
@@ -64,8 +65,6 @@ export async function listRecentResumableSessions(
                     (segment) => segment.transcriptPath === locator.sessionPath && segment.kind === "semantic_repair",
                 );
             if (isRepairSegment || seenSessions.has(session.runwieldSessionId)) return false;
-            if (sessionStore.inspectSessionActivation(session.runwieldSessionId).activation?.state === "active")
-                return false;
             seenSessions.add(session.runwieldSessionId);
             return true;
         })
@@ -75,16 +74,13 @@ export async function listRecentResumableSessions(
         RESUME_READ_CONCURRENCY,
         async (locator): Promise<ResumableSessionSummary | null> => {
             try {
-                const evidence = await captureTranscriptEvidence({
-                    transcriptPath: locator.sessionPath,
-                    transcriptCwd: locator.headerCwd,
-                });
-                const info = buildProjectedSessionInfo(evidence.entries, {
+                const entries = await readTranscriptEntries(locator.sessionPath);
+                const info = buildProjectedSessionInfo(entries, {
                     sessionId: locator.piSessionId,
                     cwd: locator.headerCwd,
                     transcriptPath: locator.sessionPath,
                 });
-                const summary = summarizeResumableTranscript(evidence.entries);
+                const summary = summarizeResumableTranscript(entries);
                 if (!info.name?.trim() && !summary.firstMessage?.trim()) return null;
                 return {
                     id: locator.piSessionId,

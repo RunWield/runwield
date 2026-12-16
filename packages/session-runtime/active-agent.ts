@@ -145,8 +145,9 @@ export async function switchActiveAgent(
     hostedSession.assertActive();
     const managedOperationCapability =
         options.managedOperationCapability || hostedSession.getManagedOperationCapability?.() || undefined;
-    const agentName = String(options?.agentName || "").trim();
-    if (!agentName) throw new Error("switchActiveAgent requires an agentName");
+    const requestedAgent = String(options?.agentName || "").trim();
+    if (!requestedAgent) throw new Error("switchActiveAgent requires an agentName");
+    const agentName = agentRegistry.normalizeName(requestedAgent);
     const customTools = options.usePairCheckpointTool
         ? [createPairCheckpointTool({ hostedSession })]
         : options.customTools;

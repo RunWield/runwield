@@ -22,6 +22,7 @@ export {
     type RemoteSessionRecords,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
+    type RemoteTranscriptSelection,
     type RemoteSessionSummary,
 } from "./remote/protocol.ts";
 export { RemoteSessionControl, type RemoteSessionControlConnection } from "./remote/control-client.ts";

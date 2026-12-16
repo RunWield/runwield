@@ -1,12 +1,11 @@
 import { test } from "node:test";
 import { assertEquals } from "../../../../test-support/assertions.ts";
-import { makeControlFixture } from "./testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "./testing/session-channel-fixture.ts";
 import { verificationClient } from "./testing/session-save-verification-fixture.ts";
 
 for (const mode of ["oversized", "allocation-fault"] as const) {
     test(`remote ${mode} refuses memory use and leaves the operation sticky`, async () => {
-        const f = await makeControlFixture();
-        await f.ready();
+        const f = await makeSaveChannelFixture();
         const child = verificationClient(f, f.baseUrl, { mode });
         try {
             assertEquals(await child.result(), {
@@ -14,12 +13,12 @@ for (const mode of ["oversized", "allocation-fault"] as const) {
                 allocationAttempted: mode === "allocation-fault",
                 readStopped: true,
                 writeStopped: true,
-                checkpointStopped: true,
+                inspectStopped: true,
             });
-            assertEquals(f.owner.inspect().contents, f.initial);
-            f.owner.markUncertain();
-            f.owner.recoverUncertain();
-            assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "idle");
+            assertEquals(f.read(), f.initial);
+            await f.initialChannel.close();
+            const fresh = await f.begin();
+            assertEquals((await fresh.send("hydrate", 0)).contents, f.initial);
         } finally {
             await child.close();
             await f.close();

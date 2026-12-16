@@ -64,12 +64,12 @@ protects the saved Project and its backups against deliberate changes.
 
 ### Keep Git operations with the checkout
 
-| Launch | Personal Plans and Work Records | Account running Git operations |
-| --- | --- | --- |
-| Local `wld` | Local account | Local account |
-| Manual SSH followed by `wld` | Remote account | Remote account |
-| SSH with an explicit laptop store mount | Laptop account | Remote account |
-| Laptop `wld remote <host>` | Laptop account | Remote account |
+| Launch                                  | Personal Plans and Work Records | Account running Git operations |
+| --------------------------------------- | ------------------------------- | ------------------------------ |
+| Local `wld`                             | Local account                   | Local account                  |
+| Manual SSH followed by `wld`            | Remote account                  | Remote account                 |
+| SSH with an explicit laptop store mount | Laptop account                  | Remote account                 |
+| Laptop `wld remote <host>`              | Laptop account                  | Remote account                 |
 
 The execution host owns the Git state needed to validate and publish changes. A laptop can own personal
 work without a local clone. Losing the connection leaves that ownership intact. Matching a Project does

@@ -198,14 +198,14 @@ Continue the same work in the terminal or browser, find what needs attention, an
 - Switch remote review revisions in the browser.
 - Start and continue Sessions in the browser, select a Project, choose an Agent/model/reasoning level, and attach
   images.
-- Move between terminal and browser using the same saved Session history.
-- Steer active work, queue follow-ups, answer questions, stop work, and continue from Workspace.
+- Move between terminal and browser using the same saved Session history. Reopen to read changes saved elsewhere.
+- Start another agent from saved history or connect to a selected running agent. Steer, answer questions, and stop
+  work on the selected agent.
 - Find attention items on the owner Dashboard: Needs You, Ready to Continue, In Progress, and Recently Finished.
 - Navigate linked Plans and Sessions, including planning conversations named from their history.
 - Search supported Project documents, Plans, Work Records, and Session entry points across registered Projects.
 - Receive live browser notifications for supported workflow events.
-- Archive Sessions without deleting transcripts, identity, Plan links, or workflow state; busy work stops and settles
-  first.
+- Archive Sessions without stopping running agents or changing transcripts, identity, Plan links, or workflow state.
 - Unarchive from the Archived Sessions tab in Project settings. Direct and Plan links remain readable while archived.
 - Use personal remote Workspace with device pairing and an owner connection to the machine running the work.
 - Share individual Plans for encrypted review; personal Sessions remain owner-controlled.
@@ -349,7 +349,10 @@ Run locally and adapt the harness to your Project.
   `cancel` cancels a menu. Text and interview answers keep their own rules.
 - Follow browser links for Plan, Code, and Artifact Review; Artifact Review feedback keeps its browser question page.
 - Receive completed background-task results over the live ACP Session without another prompt.
-- Treat ACP `session/delete` as reversible archive; Workspace can unarchive it. `session/list` remains unsupported.
+- Discover saved history and separate live operations through `session/list`. Attach to a selected operation through
+  load or resume while the original process remains alive. Several clients can attach without taking exclusive control.
+- Open independent contexts against the same saved Session ID. Archive with ACP `session/delete` without stopping
+  work; unarchive in Workspace.
 - Keep RunWield planning, browser review, execution, validation, and project memory when working from an external
   client.
 

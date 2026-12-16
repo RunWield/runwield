@@ -107,11 +107,10 @@ export interface ContextUsageSnapshot {
     percent: number | null;
 }
 
-/** Persisted Session identity and the generation observed by this runtime. */
+/** Persisted Session identity. */
 export interface ManagedSessionSnapshot {
     runwieldSessionId: string;
     projectId: string;
-    generation: number | null;
     dormant: boolean;
 }
 
@@ -173,6 +172,9 @@ export interface SessionRuntime {
 
     /** Install the adapter that presents requests from this Session, or pass null to detach it. */
     setInteractionAdapter(sessionId: string, adapter: RuntimeInteractionAdapter | null): SetInteractionAdapterResult;
+
+    /** Present pending and future requests. The returned function removes only this presenter. */
+    attachInteractionPresenter(sessionId: string, adapter: RuntimeInteractionAdapter): () => void;
 
     /** Answer a pending chat request. An explicit source receives subsequent attention notifications. */
     answerInteraction(

@@ -21,7 +21,7 @@ export type ReopenPlanReviewResult = {
     url?: string;
 };
 
-/** Start execution only after the review's managed operation releases its Session writer. */
+/** Start execution after the review operation settles in this agent. */
 export async function startReopenedPlanExecution(
     runtime: SessionRuntime,
     session: HostedSession,

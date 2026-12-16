@@ -1,3 +1,4 @@
+import { postSessionRequest, sessionChannel } from "./testing/session-channel-fixture.ts";
 import { test } from "node:test";
 import { readFile as fsReadFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -13,7 +14,7 @@ import {
 
 for (const kind of ["create", "begin"] as const) {
     for (const fault of ["held", "lost"] as const) {
-        test(`${fault} ${kind} admission reply stops work and releases the laptop writer with live heartbeats`, async () => {
+        test(`${fault} ${kind} admission reply stops work and closes the admitted channel with live heartbeats`, async () => {
             await withRemoteRuntimeFixture(async (f) => {
                 let modelRequests = 0;
                 f.setModelResponseFactory(() => {
@@ -22,10 +23,13 @@ for (const kind of ["create", "begin"] as const) {
                 });
                 const child = await f.start();
                 await child.read();
+                let seedId: string | undefined;
                 if (kind === "begin") {
                     await child.send({ kind: "turn", text: "Seed conversation." });
                     const seeded = await child.read();
                     assertEquals(seeded.ok, true, seeded.error);
+                    seedId = seeded.savedId;
+                    assert(seedId);
                 }
                 const requestsBeforeFault = modelRequests;
                 const held = latch();
@@ -58,7 +62,12 @@ for (const kind of ["create", "begin"] as const) {
                     }
                 })();
                 try {
-                    await child.send({ kind: "turn", text: "Never replay admission violet-926 or edit sentinel.txt." });
+                    if (seedId) await child.send({ kind: "load", sessionId: seedId });
+                    else
+                        await child.send({
+                            kind: "turn",
+                            text: "Never replay admission violet-926 or edit sentinel.txt.",
+                        });
                     const failed = await child.read();
                     assert(admittedSession);
                     assert(admittedOperation);
@@ -68,7 +77,10 @@ for (const kind of ["create", "begin"] as const) {
                         requestsBeforeFault,
                         "Admission failure must not start a model or tool",
                     );
-                    assertEquals(f.store.inspectSessionActivation(admittedSession).activation?.state, "uncertain");
+                    const stale = sessionChannel(f.control, admittedOperation);
+                    const rejected = await postSessionRequest(stale.connection, stale.request("hydrate", 0));
+                    assertEquals(rejected.status, 409);
+                    await rejected.text();
                     assertEquals(await fsReadFile(join(f.remoteProject, "sentinel.txt"), "utf8"), "remote initial\n");
                     assertEquals(await fsReadFile(join(f.projectRoot, "sentinel.txt"), "utf8"), "laptop initial\n");
                     assertEquals(
@@ -94,7 +106,7 @@ for (const kind of ["create", "begin"] as const) {
                         "Failed admission must not save or replay the request",
                     );
                     assertEquals(contents.split("Seed conversation.").length - 1, kind === "begin" ? 1 : 0);
-                    await f.control.checkpoint(next);
+                    await f.control.close(next);
                     assertEquals(modelRequests, requestsBeforeFault, "Recovery must not replay effects");
                     assertSmallControlBodies(f);
                     await assertRemoteStorageAbsent(f);

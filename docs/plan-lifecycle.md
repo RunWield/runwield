@@ -41,20 +41,20 @@ and displayed versions of all documents before it applies the first change.
 
 ## Statuses
 
-| Status | Meaning |
-| --- | --- |
-| `draft` | The user and planning Agent can revise the body. |
-| `approved` | The user accepted the current body. |
-| `ready_for_decomposition` | Slicer can split the approved Epic into child Plans. |
-| `ready_for_work` | Execution can start once every dependency is complete. |
-| `in_progress` | RunWield started an attempt. The metadata can include progress and the execution baseline. |
-| `implemented` | Implementation finished. Validation may still need work. |
-| `reviewed` | Review passed. Check publication separately. |
-| `verified` | RunWield confirmed validation and delivery, including in-place completion for a non-Git Project. |
-| `user_verified` | The user recorded a verification note. This counts as completion without claiming automated delivery. |
-| `on_hold` | Work paused. The Plan remembers the previous stage. |
-| `failed` | Execution stopped and needs recovery. |
-| `closed_without_verification` | The user ended work and recorded a reason. This does not satisfy dependencies. |
+| Status                        | Meaning                                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `draft`                       | The user and planning Agent can revise the body.                                                      |
+| `approved`                    | The user accepted the current body.                                                                   |
+| `ready_for_decomposition`     | Slicer can split the approved Epic into child Plans.                                                  |
+| `ready_for_work`              | Execution can start once every dependency is complete.                                                |
+| `in_progress`                 | RunWield started an attempt. The metadata can include progress and the execution baseline.            |
+| `implemented`                 | Implementation finished. Validation may still need work.                                              |
+| `reviewed`                    | Review passed. Check publication separately.                                                          |
+| `verified`                    | RunWield confirmed validation and delivery, including in-place completion for a non-Git Project.      |
+| `user_verified`               | The user recorded a verification note. This counts as completion without claiming automated delivery. |
+| `on_hold`                     | Work paused. The Plan remembers the previous stage.                                                   |
+| `failed`                      | Execution stopped and needs recovery.                                                                 |
+| `closed_without_verification` | The user ended work and recorded a reason. This does not satisfy dependencies.                        |
 
 A dependency refers to the other Plan's ID. Both verification outcomes satisfy a dependency and count toward
 parent progress. Passing validation alone leaves dependents blocked. A new Plan with the same name cannot

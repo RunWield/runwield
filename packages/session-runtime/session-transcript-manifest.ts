@@ -1,5 +1,4 @@
 import type { ContextUsageSnapshot } from "./contract.ts";
-import { stat as fsStat } from "node:fs/promises";
 /*
  * @module session-runtime/session-transcript-manifest
  * Aggregate non-mutating reader for segmented Session transcripts.
@@ -9,7 +8,6 @@ import { dirname, resolve } from "node:path";
 import { readCatalogSafeRootSessionLocator } from "@runwield/session-runtime/persistence/host";
 import {
     buildProjectedSessionInfo,
-    captureTranscriptEvidence,
     createReplayEvents,
     selectProjectedEventsAfterCursor,
     summarizeProjectedEntries,
@@ -19,33 +17,22 @@ import {
     type ProjectionFailure,
     type ResumableTranscriptSummary,
 } from "./session-transcript-projection.ts";
+import { readTranscriptEntries } from "./persistence/read-transcript.ts";
 import type { TranscriptEntry } from "./transcript-records.ts";
 
-type TranscriptSegment = {
-    segmentId: string;
-    runwieldSessionId: string;
-    projectId: string;
-    piSessionId: string;
-    transcriptPath: string;
-    transcriptCwd: string;
-    ordinal: number;
-    kind: string;
-    sealedAt: string | null;
-    sealedByteLength: number | null;
-    sealedDigestHex: string | null;
-    sealedTerminalEntryId: string | null;
-};
+import type { SessionTranscriptReference } from "./persistence/file-session-store-types.ts";
+
+type TranscriptSegment = SessionTranscriptReference & { ordinal: number; kind: string };
 
 export type { TranscriptEntry };
 
-/** A manifest segment whose transcript entries match the recorded evidence. */
-export type VerifiedTranscriptSegment = {
+/** A saved segment with parsed Pi entries. */
+export type SavedTranscriptSegment = {
     segmentId: string;
     ordinal: number;
     kind: "planning" | "execution" | "semantic_repair" | "session";
     label: string;
     piSessionId: string;
-    sealed: boolean;
     current: boolean;
     transcriptCwd: string;
     entries: TranscriptEntry[];
@@ -57,20 +44,11 @@ type SegmentReplayOptions = {
     cwd: string;
 };
 
-type CommittedGeneration = {
-    generation: number;
-    byteLength: number;
-    terminalEntryId: string | null;
-    digestHex: string;
-    currentSegmentId: string | null;
-};
-
 type ProjectAggregateTranscriptOptions = {
     runwieldSessionId: string;
     cwd: string;
-    sessionDir?: string;
     runtimeSessionId?: string;
-    generation: CommittedGeneration;
+    currentSegmentId: string;
     segments: TranscriptSegment[];
     cursorEventId?: string | null;
     cursorEventOrdinal?: number | null;
@@ -79,11 +57,10 @@ type ProjectAggregateTranscriptOptions = {
     beforeEventId?: string;
 };
 
-type VerifiedSegmentMetadata = {
+type SegmentMetadata = {
     ordinal: number;
     kind: string;
     label: string;
-    sealed: boolean;
     current: boolean;
 };
 
@@ -104,68 +81,29 @@ export type ProjectedSessionSnapshot = ReturnType<typeof summarizeProjectedEntri
 
 type AggregateProjectionResult = {
     ok: true;
-    generation: number;
     events: ProjectedRuntimeEvent[];
     nextCursor: string | null;
     nextCursorOrdinal: number | null;
     complete: boolean;
     snapshot: ProjectedSessionSnapshot;
-    segments: VerifiedSegmentMetadata[];
+    segments: SegmentMetadata[];
     cursorReset: boolean;
     previousCursor?: string | null;
 };
 
-function requireOrderedManifest(options: ProjectAggregateTranscriptOptions) {
-    const segments = [...options.segments].sort((left, right) => left.ordinal - right.ordinal);
-    if (segments.length === 0) throw new Error("Segment manifest is empty");
-    for (let index = 0; index < segments.length; index += 1) {
-        const segment = segments[index];
-        if (segment.runwieldSessionId !== options.runwieldSessionId) {
-            throw new Error("Segment manifest lineage is ambiguous");
-        }
-        if (segment.ordinal !== index) throw new Error("Segment manifest ordinal continuity is invalid");
-    }
-    const current = segments.find((segment) => segment.segmentId === options.generation.currentSegmentId);
-    if (!current) throw new Error("Committed generation current segment is absent from manifest");
-    for (const segment of segments) {
-        if (segment.ordinal < current.ordinal && !segment.sealedAt) throw new Error("Predecessor segment is unsealed");
-        if (segment.ordinal > current.ordinal) {
-            throw new Error("Committed generation references an ambiguous segment lineage");
-        }
-    }
-    return { segments: segments.slice(0, current.ordinal + 1), current };
-}
-
-async function verifyPath(segment: TranscriptSegment) {
+export async function readSavedTranscriptSegment(segment: SessionTranscriptReference) {
     const transcriptPath = resolve(segment.transcriptPath);
     await readCatalogSafeRootSessionLocator({
         cwd: segment.transcriptCwd,
         sessionDir: dirname(transcriptPath),
         sessionPath: transcriptPath,
     });
-    return transcriptPath;
-}
-
-export async function readVerifiedSealedTranscript(segment: TranscriptSegment) {
-    if (!segment.sealedAt) throw new Error("Predecessor segment is unsealed");
-    if (!Number.isInteger(segment.sealedByteLength) || !segment.sealedDigestHex) {
-        throw new Error("Sealed segment evidence is missing");
+    const entries = await readTranscriptEntries(transcriptPath);
+    const header = entries[0];
+    if (header?.type !== "session" || header.id !== segment.piSessionId || header.cwd !== segment.transcriptCwd) {
+        throw new Error(`Session transcript header does not match segment ${segment.segmentId}`);
     }
-    const transcriptPath = await verifyPath(segment);
-    const stat = await fsStat(transcriptPath);
-    if (stat.size !== segment.sealedByteLength) throw new Error("Sealed segment byte length does not match evidence");
-    const evidence = await captureTranscriptEvidence({
-        transcriptPath,
-        transcriptCwd: segment.transcriptCwd,
-        byteLength: segment.sealedByteLength,
-    });
-    if (evidence.digestHex !== segment.sealedDigestHex) {
-        throw new Error("Sealed segment digest does not match evidence");
-    }
-    if (evidence.terminalEntryId !== segment.sealedTerminalEntryId) {
-        throw new Error("Sealed segment terminal entry does not match evidence");
-    }
-    return evidence;
+    return entries;
 }
 
 function normalizeSegmentKind(kind: string) {
@@ -180,55 +118,42 @@ function segmentLabel(kind: string, ordinal: number) {
     return `Session segment ${ordinal + 1}`;
 }
 
-export async function readVerifiedCurrentTranscript(segment: TranscriptSegment, generation: CommittedGeneration) {
-    if (segment.segmentId !== generation.currentSegmentId) {
-        throw new Error("The transcript does not belong to the committed Session segment");
+/** Read all saved segments in catalog order, including writable predecessors. */
+export async function readSavedTranscriptSegments(
+    options: Pick<ProjectAggregateTranscriptOptions, "runwieldSessionId" | "currentSegmentId" | "segments">,
+): Promise<SavedTranscriptSegment[]> {
+    const segments = options.segments.toSorted(
+        (a, b) => a.ordinal - b.ordinal || a.segmentId.localeCompare(b.segmentId),
+    );
+    if (!segments.some(({ segmentId }) => segmentId === options.currentSegmentId)) {
+        throw new Error("Session manifest does not select a transcript segment");
     }
-    const transcriptPath = await verifyPath(segment);
-    const evidence = await captureTranscriptEvidence({
-        transcriptPath,
-        transcriptCwd: segment.transcriptCwd,
-        byteLength: generation.byteLength,
-    });
-    if (evidence.digestHex !== generation.digestHex) {
-        throw new Error("Committed transcript digest does not match published evidence");
-    }
-    if (evidence.terminalEntryId !== generation.terminalEntryId) {
-        throw new Error("Committed transcript terminal entry does not match published evidence");
-    }
-    return evidence;
-}
-
-/** Read each committed segment once. Reject invalid evidence before returning any history. */
-export async function readVerifiedTranscriptSegments(
-    options: ProjectAggregateTranscriptOptions,
-): Promise<VerifiedTranscriptSegment[]> {
-    const { segments, current } = requireOrderedManifest(options);
-    const verified: VerifiedTranscriptSegment[] = [];
+    const result: SavedTranscriptSegment[] = [];
+    const ids = new Set<string>();
     for (const segment of segments) {
-        const isCurrent = segment.segmentId === current.segmentId;
-        const evidence = isCurrent
-            ? await readVerifiedCurrentTranscript(segment, options.generation)
-            : await readVerifiedSealedTranscript(segment);
+        if (segment.runwieldSessionId !== options.runwieldSessionId || ids.has(segment.segmentId)) {
+            throw new Error("Invalid Session transcript segment identity");
+        }
+        ids.add(segment.segmentId);
+        const entries = await readSavedTranscriptSegment(segment);
         const kind = normalizeSegmentKind(segment.kind);
-        verified.push({
+        result.push({
             segmentId: segment.segmentId,
             ordinal: segment.ordinal,
             kind,
             label: segmentLabel(kind, segment.ordinal),
             piSessionId: segment.piSessionId,
-            sealed: !isCurrent,
-            current: isCurrent,
+            current: segment.segmentId === options.currentSegmentId,
             transcriptCwd: segment.transcriptCwd,
-            entries: evidence.entries,
+            entries,
         });
     }
-    return verified;
+    return result;
 }
 
 /** Project one pinned read, retaining Agent context across segment boundaries. */
 export function projectSegmentReplayEvents(
-    verified: VerifiedTranscriptSegment[],
+    verified: SavedTranscriptSegment[],
     options: SegmentReplayOptions,
 ): ProjectedRuntimeEvent[] {
     const agentProjectionState = { agentName: null, displayName: null, hasBaseline: false };
@@ -246,14 +171,13 @@ export async function projectAggregateTranscript(
     options: ProjectAggregateTranscriptOptions,
 ): Promise<AggregateProjectionResult | AggregateProjectionFailure> {
     try {
-        const verified = await readVerifiedTranscriptSegments(options);
+        const verified = await readSavedTranscriptSegments(options);
         const aggregateEntries = verified.flatMap((segment) => segment.entries);
         const replayEvents = projectSegmentReplayEvents(verified, options);
-        const segmentMetadata = verified.map(({ ordinal, kind, label, sealed, current }) => ({
+        const segmentMetadata = verified.map(({ ordinal, kind, label, current }) => ({
             ordinal,
             kind,
             label,
-            sealed,
             current,
         }));
         const info = buildProjectedSessionInfo(aggregateEntries, {
@@ -297,7 +221,7 @@ export async function projectAggregateTranscript(
             const start = Math.max(0, end - Math.max(1, Math.min(500, options.limit || 200)));
             return {
                 ok: true,
-                generation: options.generation.generation,
+
                 events: replayEvents.slice(start, end),
                 nextCursor: replayEvents[end - 1]?.eventId || null,
                 nextCursorOrdinal: end > 0 ? end - 1 : null,
@@ -310,7 +234,7 @@ export async function projectAggregateTranscript(
         }
         return {
             ok: true,
-            generation: options.generation.generation,
+
             events: selected.events,
             nextCursor: selected.nextCursor,
             nextCursorOrdinal: selected.nextCursorOrdinal,

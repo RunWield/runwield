@@ -12,7 +12,7 @@ import type { WorkflowPresentationAction } from "@runwield/workflow-presentation
 import type { WorkspacePlanMetadata } from "../server/plan-adapter.ts";
 import type { OwnerProjectView } from "../server/owner-projects.ts";
 import type { OwnerPlanProgress } from "../server/owner-plan-progress.ts";
-import type { WorkspaceSessionContinuationService } from "../server/session-continuation.ts";
+import type { WorkspaceSessionContinuationService, WorkspaceLiveSelection } from "../server/session-continuation.ts";
 import type { SessionListData } from "../components/SessionList.tsx";
 import type {
     TimelineAnswer,
@@ -45,7 +45,7 @@ import {
     RunWieldThinkingDots,
 } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { SessionList } from "../components/SessionList.tsx";
-import { deriveSessionAvailability } from "../components/SessionActivationStatus.tsx";
+import { RunWieldDialog } from "@runwield/design-system/components/react/RunWieldDialog";
 import {
     displayAgentName,
     mergeSessionTimelineItems,
@@ -69,14 +69,28 @@ import { WorkflowSidebar } from "../react/WorkflowSidebar.tsx";
 export const SESSION_PAGE_SIZE = 30;
 const TIMELINE_PAGE_LIMIT = 200;
 const POLL_INTERVAL_MS = 1500;
-const AVAILABILITY_REFRESH_INTERVAL_MS = 5000;
+const INDEPENDENT_START_ADVISORY =
+    "Another agent is running this Session. Your agent starts from saved history and does not receive the other agent’s live changes.";
+const PLAN_PROGRESS_REFRESH_INTERVAL_MS = 5000;
 
 export function sessionDraftKey(projectId: string, sessionId: string) {
     return `runwield:owner:project:${projectId}:session:${sessionId}:draft`;
 }
 
+let tabRequestId: string | undefined;
+
 export function sessionRequestKey(projectId: string, sessionId: string) {
-    return `runwield:owner:project:${projectId}:session:${sessionId}:request`;
+    // Only the tab that submitted a request can restore its selected operation.
+    const key = "runwield:owner:tab";
+    if (typeof sessionStorage === "undefined") return "";
+    try {
+        const tabId = sessionStorage.getItem(key) || crypto.randomUUID();
+        sessionStorage.setItem(key, tabId);
+        return `runwield:owner:project:${projectId}:session:${sessionId}:tab:${tabId}:request`;
+    } catch {
+        tabRequestId ??= crypto.randomUUID();
+        return `runwield:owner:project:${projectId}:session:${sessionId}:tab:${tabRequestId}:request`;
+    }
 }
 
 export function sessionAttachmentsKey(projectId: string, sessionId: string) {
@@ -102,11 +116,6 @@ export type SessionImageRequest = Pick<ImageAttachment, "mimeType" | "base64">;
 export interface SessionImageAttachmentDraft extends SessionImageRequest {
     id: string;
     name: string;
-}
-
-export interface WorkspaceQueuedMessage extends Pick<RuntimeQueuedMessage, "id" | "text"> {
-    images: SessionImageRequest[];
-    queuedAt: string;
 }
 
 interface OwnerResponseError {
@@ -147,23 +156,17 @@ interface SessionAgentDisplay {
 interface WorkspaceTimeline {
     events: TimelineEvent[];
     snapshot?: WorkspaceTimelineSnapshot;
-    generation?: number | null;
-    state?: string;
-    activeSurface?: string | null;
-    commandCatalogKey?: string;
-    bootstrapRequired?: boolean;
     complete?: boolean;
-    truncated?: boolean;
     nextCursor?: string | null;
     previousCursor?: string | null;
     cursorReset?: boolean;
-    currentSegmentId?: string | null;
     artifacts?: SessionArtifact[];
 }
 
 interface ContinuationResponse {
     operationId: string;
     status?: string;
+    overlap?: boolean;
 }
 
 interface LiveInteraction {
@@ -184,6 +187,8 @@ interface OperationSnapshot extends ContinuationResponse, OwnerResponseError {
     sessionInfo?: LiveSessionInfo | null;
     liveInteraction?: LiveInteraction | null;
     remote?: boolean;
+    selection?: WorkspaceLiveSelection;
+    streamUnavailable?: boolean;
     pendingConfiguration?: WorkspaceSessionChange | null;
     queuedMessages?: RuntimeQueuedMessage[];
     runwieldSessionId?: string | null;
@@ -199,6 +204,8 @@ interface ObservedOperation extends OperationAttempt {
     status: string;
     observed: number;
     remote?: boolean;
+    selection?: WorkspaceLiveSelection;
+    streamUnavailable?: boolean;
 }
 
 type OperationNotificationPayload = Pick<OperationSnapshot, "events" | "browserNotificationPolicy">;
@@ -220,10 +227,7 @@ interface NotificationLifecycle {
 }
 
 interface LiveSessionResponse {
-    commandCatalogKey?: string;
-    operation?: OperationSnapshot | null;
-    generation?: number | null;
-    state?: string;
+    targets: WorkspaceLiveSelection[];
 }
 
 interface PlanReviewResponse extends OwnerResponseError {
@@ -237,7 +241,6 @@ interface StoredSessionRequest extends WorkspaceSessionChange {
     requestId?: string;
     text?: string;
     images?: SessionImageRequest[];
-    expectedGeneration?: number | null;
     status?: string;
     createdAt?: string;
     operationId?: string;
@@ -280,7 +283,6 @@ export interface SessionComposerProps {
     onSubmit: () => void;
     onResizeStart?: () => void;
     onResize?: () => void;
-    onQueue?: () => void;
     onStop?: () => void;
     sendLabel?: string;
     steeringMessages?: RuntimeQueuedMessage[];
@@ -304,7 +306,6 @@ export interface SessionComposerProps {
     agentFallback?: ReactNode;
     modelFallback?: ReactNode;
     thinkingFallback?: ReactNode;
-    queuedMessages?: WorkspaceQueuedMessage[];
     commands?: SessionCommand[];
     onCommand?: (text: string) => boolean | Promise<boolean>;
     onCommandPickerOpen?: (name: string, alias?: string) => void;
@@ -348,7 +349,6 @@ async function ownerFetch<Payload = OwnerResponseError>(url: string, options: Re
 export async function requestWorkspacePlanReview(
     projectId: string,
     sessionId: string,
-    generation: number,
     isCurrent: () => boolean = () => true,
 ) {
     try {
@@ -360,7 +360,6 @@ export async function requestWorkspacePlanReview(
                 method: "POST",
                 body: JSON.stringify({
                     requestId: crypto.randomUUID(),
-                    expectedGeneration: generation,
                 }),
             },
         );
@@ -374,10 +373,9 @@ export async function requestWorkspacePlanReview(
         }
         // The review surface is published by the existing interaction, not by a second turn.
         while (isCurrent()) {
-            const live = await ownerFetch<LiveSessionResponse>(
-                `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/live`,
+            const current = await ownerFetch<OperationSnapshot>(
+                `/api/owner/session-operations/${encodeURIComponent(result.operationId)}?view=plan-review`,
             );
-            const current = live.operation;
             const reviewUrl =
                 current?.liveInteraction?.request?.type === "plan_review"
                     ? current.liveInteraction.request.reviewUrl
@@ -386,13 +384,8 @@ export async function requestWorkspacePlanReview(
                 workspaceNavigate(reviewUrl);
                 return;
             }
-            if (current?.operationId !== result.operationId || current.status !== "running") {
-                const settled = await ownerFetch<OperationSnapshot>(
-                    `/api/owner/session-operations/${encodeURIComponent(result.operationId)}`,
-                );
-                if (settled.status !== "running") {
-                    return settled.error || "Plan review finished without opening a review surface.";
-                }
+            if (current.status !== "running") {
+                return current.error || "Plan review finished without opening a review surface.";
             }
             await new Promise<void>((resolve) => setTimeout(resolve, 300));
         }
@@ -560,17 +553,6 @@ export function isAtLiveScrollEdge(input: LiveScrollEdgeInput) {
     return input.scrollHeight - input.scrollTop - input.clientHeight < threshold;
 }
 
-interface SessionAvailabilityRefreshInput {
-    mode: string;
-    state?: string;
-    localOperationActive?: boolean;
-    queuedMessageCount?: number;
-}
-
-export function shouldRefreshSessionAvailability(input: SessionAvailabilityRefreshInput) {
-    return input.mode === "detail" && input.localOperationActive !== true;
-}
-
 export type SessionModelState = { model?: string; provider?: string };
 
 export type SessionModelSnapshot = { activeModel?: SessionModelState | null; model?: string; provider?: string };
@@ -667,7 +649,6 @@ export function SessionComposer({
     onSubmit,
     onResizeStart = undefined,
     onResize = undefined,
-    onQueue = undefined,
     onStop = undefined,
     sendLabel = "Send",
     steeringMessages = [],
@@ -691,7 +672,6 @@ export function SessionComposer({
     agentFallback = null,
     modelFallback = null,
     thinkingFallback = null,
-    queuedMessages = [],
     commands = [],
     onCommand = undefined,
     onCommandPickerOpen = undefined,
@@ -700,6 +680,7 @@ export function SessionComposer({
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const composerRef = useRef<HTMLFormElement>(null);
+    const primaryButtonRef = useRef<HTMLButtonElement>(null);
     const composerAnimation = useRef<Animation>(null);
     const previousComposerHeight = useRef<number | null>(null);
     const focusInputOnExpand = useRef(false);
@@ -790,7 +771,10 @@ export function SessionComposer({
             ref={composerRef}
             data-expanded={expanded}
             onFocusCapture={(event) => {
-                if (!event.target.classList.contains("session-composer-summary")) setComposerExpanded(true);
+                const target = event.target as HTMLElement;
+                // Keep Stop in place between pointer down and click.
+                if (showStop && target === primaryButtonRef.current) return;
+                if (!target.classList.contains("session-composer-summary")) setComposerExpanded(true);
             }}
             onBlurCapture={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -837,20 +821,6 @@ export function SessionComposer({
                     ))}
                 </div>
             )}
-            {queuedMessages.length ? (
-                <ol className="session-composer-queue" hidden={!expanded} aria-label="Queued messages">
-                    {queuedMessages.map((item) => (
-                        <li key={item.id}>
-                            <span>{item.text || "Image message"}</span>
-                            {Array.isArray(item.images) && item.images.length ? (
-                                <small>
-                                    {item.images.length} image{item.images.length === 1 ? "" : "s"}
-                                </small>
-                            ) : null}
-                        </li>
-                    ))}
-                </ol>
-            ) : null}
             {steeringMessages.length ? (
                 <ul className="session-composer-queue" hidden={!expanded} aria-label="Pending steering messages">
                     {steeringMessages.map((item) => (
@@ -1035,29 +1005,8 @@ export function SessionComposer({
                         </option>
                     ))}
                 </select>
-                {onQueue ? (
-                    <button
-                        type="button"
-                        className="rw-toolbar-button session-composer-icon-button session-queue-button"
-                        hidden={!expanded}
-                        aria-label="Queue"
-                        title="Queue follow-up"
-                        disabled={!canSend || submitting}
-                        onClick={onQueue}
-                    >
-                        <svg
-                            className="rw-session-toolbar-icon"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth={2}
-                            aria-hidden="true"
-                        >
-                            <path strokeLinecap="round" d="M4 6h16M4 12h9M4 18h9m5-5v8m-4-4h8" />
-                        </svg>
-                    </button>
-                ) : null}
                 <button
+                    ref={primaryButtonRef}
                     type={showStop ? "button" : "submit"}
                     className="rw-toolbar-button session-composer-icon-button session-send-button"
                     disabled={!showStop && ((!canSend && !canReopenReview) || submitting)}
@@ -1104,7 +1053,12 @@ export function SessionSurface({
     const [listPage, setListPage] = useState(0);
     const [listError, setListError] = useState("");
     const [loadingList, setLoadingList] = useState(mode === "list");
-    const [timeline, setTimeline] = useState<WorkspaceTimeline | null>(null);
+    const [savedTimeline, setSavedTimeline] = useState<WorkspaceTimeline | null>(null);
+    const [liveSessionInfo, setLiveSessionInfo] = useState<LiveSessionInfo | null>(null);
+    const timeline = useMemo(
+        () => savedTimeline && mergeLiveSessionInfo(savedTimeline, liveSessionInfo),
+        [savedTimeline, liveSessionInfo],
+    );
     const [timelineItems, setTimelineItems] = useState<TimelineItem[]>([]);
     const [pendingUserMessages, setPendingUserMessages] = useState<TimelineItem[]>([]);
     const [transientItems, setTransientItems] = useState<TimelineItem[]>([]);
@@ -1153,7 +1107,14 @@ export function SessionSurface({
     const [loadedDraftKey, setLoadedDraftKey] = useState("");
     const operationNavigationRef = useRef(false);
     const [imageAttachments, setImageAttachments] = useState<SessionImageAttachmentDraft[]>([]);
-    const [queuedMessages, setQueuedMessages] = useState<WorkspaceQueuedMessage[]>([]);
+    const [advisoryRequestId, setAdvisoryRequestId] = useState<string | undefined>();
+    const [savedLaunch, setSavedLaunch] = useState<WorkspaceSessionChange>({});
+    const [connectOpen, setConnectOpen] = useState(false);
+    const [connectPending, setConnectPending] = useState(false);
+    const [connectError, setConnectError] = useState("");
+    const [liveTargets, setLiveTargets] = useState<WorkspaceLiveSelection[]>([]);
+    const [chosenTarget, setChosenTarget] = useState("");
+    const connectRequest = useRef(0);
     const [message, setMessage] = useState("");
     const [operation, setOperation] = useState<ObservedOperation | null>(null);
     const [steeringMessages, setSteeringMessages] = useState<RuntimeQueuedMessage[]>([]);
@@ -1201,8 +1162,8 @@ export function SessionSurface({
     const [attachingImages, setAttachingImages] = useState(false);
     const [loadingEarlier, setLoadingEarlier] = useState(false);
     const timelineLoadRef = useRef(0);
-    const timelineRef = useRef(timeline);
-    timelineRef.current = timeline;
+    const timelineRef = useRef(savedTimeline);
+    timelineRef.current = savedTimeline;
     const sessionIdentityRef = useRef(runwieldSessionId);
     sessionIdentityRef.current = runwieldSessionId;
     const [interruptedOperation, setInterruptedOperation] = useState(false);
@@ -1211,8 +1172,6 @@ export function SessionSurface({
     operationRef.current = operation;
     const notificationCursorRef = useRef<NotificationCursor | null>(null);
     const notificationOperationKeyRef = useRef<string | null>(null);
-    const queuedDispatchActiveRef = useRef(false);
-    const queuedSessionRef = useRef(runwieldSessionId);
     const timelineEndRef = useRef<HTMLDivElement>(null);
     const timelineScrollRef = useRef<HTMLDivElement>(null);
     const historyViewportRef = useRef<HistoryViewport | null>(null);
@@ -1491,25 +1450,9 @@ export function SessionSurface({
         setMessage("Opening Plan review…");
         const sessionId = runwieldSessionId;
         try {
-            // A live review can make the committed timeline unavailable while its
-            // writer is active. The live Session still exposes that generation.
-            const generation = Number.isInteger(timelineRef.current?.generation)
-                ? timelineRef.current!.generation
-                : (
-                      await ownerFetch<LiveSessionResponse>(
-                          `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(
-                              sessionId,
-                          )}/live`,
-                      )
-                  ).generation;
-            if (!Number.isInteger(generation)) {
-                setMessage("Wait for this Session to become available.");
-                return false;
-            }
             const message = await requestWorkspacePlanReview(
                 projectId,
                 sessionId,
-                generation!,
                 () => sessionIdentityRef.current === sessionId,
             );
             if (message && sessionIdentityRef.current === sessionId) setMessage(message);
@@ -1547,16 +1490,8 @@ export function SessionSurface({
             ? [...new Map(nextTimeline.events.map((event) => [event.eventId, event])).values()]
             : [];
         const merged = { ...nextTimeline, events };
-        const prior = timelineRef.current;
         timelineRef.current = merged;
-        setTimeline(merged);
-        if (
-            prior &&
-            (prior.generation !== merged.generation ||
-                prior.state !== merged.state ||
-                prior.commandCatalogKey !== merged.commandCatalogKey)
-        )
-            void loadSessionOptions(true);
+        setSavedTimeline(merged);
         if (typeof merged.snapshot?.name === "string") {
             document.dispatchEvent(
                 new CustomEvent("runwield:session-named", {
@@ -1571,12 +1506,6 @@ export function SessionSurface({
             );
             return messages.filter((item) => !committedUserText.has(item.text));
         });
-        if (nextTimeline.state !== "active" && !operationRef.current) {
-            setTransientItems([]);
-            setPendingConfiguration(null);
-            setSteeringMessages([]);
-            setLiveThinkingLevel("");
-        }
     }
 
     async function loadTimeline() {
@@ -1625,26 +1554,27 @@ export function SessionSurface({
     }
 
     useEffect(() => {
-        if (queuedSessionRef.current === runwieldSessionId) return;
-        queuedSessionRef.current = runwieldSessionId;
-        setQueuedMessages([]);
-    }, [runwieldSessionId]);
-
-    useEffect(() => {
         didPinInitialTimelineRef.current = false;
         followingLiveEdgeRef.current = true;
         setFollowingLiveEdge(true);
         setLatestActivityAvailable(false);
         if (mode === "list") loadList(listPage);
         if (mode === "detail") {
+            connectRequest.current++;
+            setConnectOpen(false);
+            setConnectPending(false);
+            setLiveTargets([]);
+            setAdvisoryRequestId(undefined);
+            setSavedLaunch({});
+            setLiveSessionInfo(null);
             timelineRef.current = null;
-            setTimeline(null);
+            setSavedTimeline(null);
             setLoadingDetail(true);
             loadTimeline();
             loadSessionOptions();
         }
         if (mode === "new") {
-            setTimeline(null);
+            setSavedTimeline(null);
             setTimelineItems([]);
             setPendingUserMessages([]);
             setTransientItems([]);
@@ -1687,6 +1617,10 @@ export function SessionSurface({
                 });
                 setMessage("Reconnected.");
             } else if (storedRequest.requestId && storedRequest.status === "network-error") {
+                if (mode === "detail") {
+                    const { agentName, model, provider, thinkingLevel } = storedRequest;
+                    setSavedLaunch({ agentName, model, provider, thinkingLevel });
+                }
                 setMessage("The connection was interrupted. Send again to retry your message.");
             }
             setLoadedDraftKey(draftKey);
@@ -1712,23 +1646,6 @@ export function SessionSurface({
             },
         );
     }, [attachmentsKey, imageAttachments, draftKey, loadedDraftKey]);
-
-    const availability = useMemo(
-        () =>
-            deriveSessionAvailability({
-                state: timeline?.state,
-                activeSurface: timeline?.activeSurface,
-                bootstrapRequired: timeline?.bootstrapRequired,
-                generation: timeline?.generation,
-                snapshot: timeline?.snapshot,
-                timelineComplete: timeline?.complete !== false,
-                truncated: timeline?.truncated,
-                localOperationActive: Boolean(
-                    operation && !["completed", "failed", "unknown"].includes(operation.status),
-                ),
-            }),
-        [listData, timeline, operation],
-    );
 
     useEffect(() => {
         if (!timeline || !runwieldSessionId) return;
@@ -1898,24 +1815,24 @@ export function SessionSurface({
     }
 
     async function configureSession(change: WorkspaceSessionChange) {
-        if (!Number.isInteger(timeline?.generation)) return false;
+        const current = operationRef.current;
+        if (!current) {
+            setSavedLaunch((prior) => ({ ...(change.agentName ? {} : prior), ...change }));
+            return true;
+        }
         setMessage("");
         try {
             const result = await ownerFetch<SessionConfigureResponse>(
-                `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(
-                    runwieldSessionId,
-                )}/configure`,
+                `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(runwieldSessionId)}/configure`,
                 {
                     method: "POST",
-                    body: JSON.stringify({ expectedGeneration: timeline!.generation, ...change }),
+                    body: JSON.stringify({ operationId: current.operationId, selection: current.selection, ...change }),
                 },
             );
             setPendingConfiguration(result.pendingConfiguration || null);
             if (change.agentName) setLiveThinkingLevel("");
-            if (change.thinkingLevel) setLiveThinkingLevel(String(change.thinkingLevel));
-            setMessage(result.status === "staged" ? "Applies after this response." : "Session settings updated.");
-            const currentOperation = operationRef.current;
-            if (result.status !== "staged" && !currentOperation?.operationId) await loadTimeline();
+            if (change.thinkingLevel) setLiveThinkingLevel(change.thinkingLevel);
+            setMessage(result.status === "staged" ? "Applies after this response." : "Thinking level updated.");
             return true;
         } catch (error) {
             setMessage(errorMessage(error));
@@ -1924,12 +1841,13 @@ export function SessionSurface({
     }
 
     async function cancelOperation() {
-        if (!operation?.operationId) return;
+        const current = operationRef.current;
+        if (!current) return;
         setMessage("");
         try {
-            await ownerFetch(`/api/owner/session-operations/${encodeURIComponent(operation.operationId)}/cancel`, {
+            await ownerFetch(`/api/owner/session-operations/${encodeURIComponent(current.operationId)}/cancel`, {
                 method: "POST",
-                body: JSON.stringify({}),
+                body: JSON.stringify({ selection: current.selection }),
             });
             setMessage("Stop requested.");
         } catch (error) {
@@ -1965,6 +1883,7 @@ export function SessionSurface({
             attempts: 0,
         });
         setMessage("");
+        if (payload.overlap) setAdvisoryRequestId(envelope.requestId);
     }
 
     async function postContinuation(envelope: StoredSessionRequest) {
@@ -1976,7 +1895,10 @@ export function SessionSurface({
                 method: "POST",
                 body: JSON.stringify({
                     requestId: envelope.requestId,
-                    expectedGeneration: envelope.expectedGeneration,
+                    agentName: envelope.agentName,
+                    model: envelope.model,
+                    provider: envelope.provider,
+                    thinkingLevel: envelope.thinkingLevel,
                     text: envelope.text,
                     images: Array.isArray(envelope.images) ? envelope.images : [],
                 }),
@@ -1984,104 +1906,153 @@ export function SessionSurface({
         );
     }
 
-    function queueContinuation(envelope: StoredSessionRequest) {
-        setQueuedMessages((current) => [
-            ...current,
-            {
-                id: String(envelope.requestId),
-                text: String(envelope.text || ""),
-                images: Array.isArray(envelope.images) ? envelope.images : [],
-                queuedAt: String(envelope.createdAt || new Date().toISOString()),
-            },
-        ]);
-        saveSessionDraft(requestKey, null);
-        setDraft("");
-        setImageAttachments([]);
-        setMessage("Message queued in this browser tab. It will send when this Session becomes available.");
+    function leaveSelectedOperation() {
+        const current = operationRef.current;
+        if (current && !["completed", "failed", "canceled", "unknown"].includes(current.status)) {
+            setLiveTargets((targets) =>
+                current.selection && !targets.some((target) => target.operationId === current.selection?.operationId)
+                    ? [...targets, current.selection]
+                    : targets,
+            );
+        }
+        operationRef.current = null;
+        setOperation(null);
+        setLiveSessionInfo(null);
+        setLiveValidationProgress(null);
+        setTransientItems([]);
+        setPendingUserMessages([]);
+        setPendingConfiguration(null);
+        setSteeringMessages([]);
+        setLiveThinkingLevel("");
+        setInterruptedOperation(false);
+        setMessage("");
+        void saveSessionDraft(requestKey, null);
     }
 
-    async function sendRequest(queueOnly = false) {
+    function startAnotherAgent() {
+        if (operationRef.current) leaveSelectedOperation();
+        const composer = document.querySelector(".session-surface-detail .session-composer");
+        const input = composer?.querySelector<HTMLTextAreaElement>("textarea");
+        if (input && !input.hidden) input.focus();
+        else composer?.querySelector<HTMLButtonElement>(".session-composer-summary")?.click();
+    }
+
+    const liveUrl = `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(runwieldSessionId)}/live`;
+
+    async function discoverRunningAgents() {
+        const request = ++connectRequest.current;
+        setConnectOpen(true);
+        setConnectPending(true);
+        setLiveTargets([]);
+        setConnectError("");
+        setChosenTarget("");
+        try {
+            const { targets } = await ownerFetch<LiveSessionResponse>(liveUrl);
+            if (request !== connectRequest.current || !surfaceCurrent.current) return;
+            setLiveTargets(targets);
+            if (targets.length === 1) setChosenTarget(targets[0].operationId);
+        } catch (error) {
+            if (request === connectRequest.current) setConnectError(errorMessage(error));
+        } finally {
+            if (request === connectRequest.current) setConnectPending(false);
+        }
+    }
+
+    async function connectRunningAgent() {
+        const selection = liveTargets.find((target) => target.operationId === chosenTarget);
+        if (!selection || connectPending) return;
+        const request = ++connectRequest.current;
+        setConnectPending(true);
+        setConnectError("");
+        try {
+            const payload = await ownerFetch<OperationSnapshot>(`${liveUrl}/attach`, {
+                method: "POST",
+                body: JSON.stringify(selection),
+            });
+            if (request !== connectRequest.current || !surfaceCurrent.current) return;
+            if (operationRef.current?.operationId !== payload.operationId) leaveSelectedOperation();
+            setOperationStreamFailed(false);
+            setConnectOpen(false);
+            await applyOperationSnapshot({ operationId: payload.operationId, attempts: 0 }, payload);
+        } catch (error) {
+            if (request === connectRequest.current) {
+                setLiveTargets((targets) => targets.filter((target) => target.operationId !== selection.operationId));
+                setChosenTarget("");
+                setConnectError(errorMessage(error));
+            }
+        } finally {
+            if (request === connectRequest.current) setConnectPending(false);
+        }
+    }
+
+    async function sendRequest() {
         const text = draft;
-        const canSubmit = availability.canContinue || ["active", "workspace-running"].includes(availability.key);
         if (
-            (!text.trim() && imageAttachments.length === 0) ||
-            !canSubmit ||
+            (!text.trim() && !imageAttachments.length) ||
             submitting ||
             attachingImages ||
             loadedDraftKey !== draftKey ||
             !timeline
-        ) {
+        )
             return;
-        }
-        if (!queueOnly) scrollToLiveEdge();
+        scrollToLiveEdge();
         setSubmitting(true);
         setMessage("");
-        const freshTimeline = timelineRef.current;
-        if (!freshTimeline) {
-            setSubmitting(false);
-            setMessage("Could not refresh the Session state before sending. Try again.");
-            return;
-        }
         const existing = asRecord<StoredSessionRequest>(readStored(requestKey));
-        const envelope =
-            existing.requestId && existing.status === "network-error"
-                ? existing
-                : {
-                      requestId: crypto.randomUUID(),
-                      expectedGeneration: freshTimeline.generation,
-                      text,
-                      images: imageAttachments.map(serializeSessionImageForRequest),
-                      status: "pending",
-                      createdAt: new Date().toISOString(),
-                  };
-        if (freshTimeline.state === "active" || operationRef.current) {
-            try {
-                if (!queueOnly && operationRef.current) {
-                    const result = await ownerFetch<SessionSteerResponse>(
-                        `/api/owner/projects/${encodeURIComponent(projectId)}/session-operations/${encodeURIComponent(
-                            operationRef.current.operationId,
-                        )}/steer`,
-                        {
-                            method: "POST",
-                            body: JSON.stringify({
-                                requestId: envelope.requestId,
-                                text: envelope.text,
-                                images: envelope.images,
-                            }),
-                        },
-                    );
-                    if (result.ok && result.queued) {
-                        setDraft("");
-                        setImageAttachments([]);
-                        setMessage("");
-                        return;
-                    }
-                }
-                queueContinuation(envelope);
-            } catch (error) {
-                setMessage(errorMessage(error));
-            } finally {
-                setSubmitting(false);
-            }
-            return;
-        }
-        await saveSessionDraft(requestKey, JSON.stringify(envelope));
+        const images = imageAttachments.map(serializeSessionImageForRequest);
+        const current = operationRef.current;
+        const retry =
+            !current &&
+            existing.status === "network-error" &&
+            existing.text === text &&
+            JSON.stringify(existing.images) === JSON.stringify(images) &&
+            existing.agentName === savedLaunch.agentName &&
+            existing.model === savedLaunch.model &&
+            existing.provider === savedLaunch.provider &&
+            existing.thinkingLevel === savedLaunch.thinkingLevel;
+        const envelope: StoredSessionRequest = retry
+            ? existing
+            : {
+                  ...savedLaunch,
+                  requestId: crypto.randomUUID(),
+                  text,
+                  images,
+                  status: "pending",
+                  createdAt: new Date().toISOString(),
+              };
         try {
-            const payload = await postContinuation(envelope);
+            if (current) {
+                const result = await ownerFetch<SessionSteerResponse>(
+                    `/api/owner/projects/${encodeURIComponent(projectId)}/session-operations/${encodeURIComponent(current.operationId)}/steer`,
+                    {
+                        method: "POST",
+                        body: JSON.stringify({
+                            requestId: envelope.requestId,
+                            text,
+                            images,
+                            selection: current.selection,
+                        }),
+                    },
+                );
+                if (!result.ok || !result.queued)
+                    throw new Error("The selected agent did not accept the message. Your draft is still available.");
+            } else {
+                setAdvisoryRequestId(liveTargets.length ? envelope.requestId : undefined);
+                await saveSessionDraft(requestKey, JSON.stringify(envelope));
+                const payload = await postContinuation(envelope);
+                acceptContinuation(envelope, payload);
+                setSavedLaunch({});
+            }
             setDraft("");
             setImageAttachments([]);
-            acceptContinuation(envelope, payload);
         } catch (error) {
-            const errorRecord = asRecord<OwnerRequestError>(error);
-            const status = Number(errorRecord.status || 0);
-            if (status === 409) {
-                await loadTimeline();
-                queueContinuation(envelope);
-                return;
+            if (!current) {
+                const status = asRecord<OwnerRequestError>(error).status;
+                await saveSessionDraft(
+                    requestKey,
+                    JSON.stringify({ ...envelope, status: status ? "rejected" : "network-error" }),
+                );
             }
-            const nextStatus = status === 503 ? "unavailable" : status === 422 ? "validation-error" : "network-error";
-            await saveSessionDraft(requestKey, JSON.stringify({ ...envelope, status: nextStatus }));
-            if (status === 503) await loadTimeline();
             setMessage(errorMessage(error));
         } finally {
             setSubmitting(false);
@@ -2089,12 +2060,7 @@ export function SessionSurface({
     }
 
     async function applyOperationSnapshot(current: OperationAttempt, payload: OperationSnapshot) {
-        const existingTimeline = timelineRef.current;
-        if (existingTimeline && payload.sessionInfo) {
-            const nextTimeline = mergeLiveSessionInfo(existingTimeline, payload.sessionInfo);
-            timelineRef.current = nextTimeline;
-            setTimeline(nextTimeline);
-        }
+        setLiveSessionInfo(payload.sessionInfo || null);
         const events = Array.isArray(payload.events) ? payload.events : [];
         const validationEvent = events.findLast((event) => event.validationProgress);
         setLiveValidationProgress(
@@ -2123,10 +2089,17 @@ export function SessionSurface({
         const next = {
             operationId: current.operationId,
             remote: payload.remote === true,
+            selection:
+                payload.selection ??
+                (operationRef.current?.operationId === current.operationId
+                    ? operationRef.current.selection
+                    : undefined),
+            streamUnavailable: payload.streamUnavailable,
             status: payload.status || "unknown",
             observed: events.length,
             attempts: current.attempts + 1,
         };
+        operationRef.current = next;
         setOperation(next);
         setPendingConfiguration(payload.pendingConfiguration || null);
         setSteeringMessages((payload.queuedMessages || []).filter((item) => item.delivery === "steer"));
@@ -2147,10 +2120,15 @@ export function SessionSurface({
             );
             return;
         }
-        if (!["completed", "failed", "unknown"].includes(next.status)) return;
+        if (!["completed", "canceled", "failed", "unknown"].includes(next.status)) return;
         if (next.status === "failed") {
             const failedRequest = asRecord<StoredSessionRequest>(readStored(requestKey));
-            if (typeof failedRequest.text === "string") {
+            if (
+                failedRequest.operationId === current.operationId &&
+                typeof failedRequest.text === "string" &&
+                !draft &&
+                !imageAttachments.length
+            ) {
                 setDraft(failedRequest.text);
                 const images = Array.isArray(failedRequest.images) ? failedRequest.images : [];
                 const attachments = images.map((image, index) => ({
@@ -2164,7 +2142,7 @@ export function SessionSurface({
             }
             await saveSessionDraft(requestKey, null);
         }
-        if (next.status === "completed") {
+        if (next.status === "completed" || next.status === "canceled") {
             await saveSessionDraft(requestKey, null);
             setMessage("");
         } else {
@@ -2175,7 +2153,13 @@ export function SessionSurface({
                     : payload.error || "The response failed. Your conversation is saved.",
             );
         }
+        if (next.selection)
+            setLiveTargets((targets) => targets.filter((target) => target.operationId !== next.selection?.operationId));
+        setLiveSessionInfo(null);
+        setPendingUserMessages([]);
         setPendingConfiguration(null);
+        setSteeringMessages([]);
+        setLiveThinkingLevel("");
         setOperationStreamFailed(false);
         setOperation(null);
         setTransientItems([]);
@@ -2204,16 +2188,16 @@ export function SessionSurface({
             );
             await applyOperationSnapshot(current, payload);
         };
-        if (typeof EventSource !== "undefined" && !operationStreamFailed && !operation.remote) {
+        if (typeof EventSource !== "undefined" && !operationStreamFailed && !operation.streamUnavailable) {
             const source = new EventSource(
                 `/api/owner/session-operations/${encodeURIComponent(operation.operationId)}/stream`,
             );
             source.onmessage = (event: MessageEvent<string>) => {
                 const current = operationRef.current;
-                if (!current || cancelled) return;
+                if (!current || cancelled || current.operationId !== operation.operationId) return;
                 try {
                     const payload: OperationSnapshot = JSON.parse(event.data);
-                    if (["completed", "failed", "unknown"].includes(payload.status)) {
+                    if (["completed", "canceled", "failed", "unknown"].includes(payload.status)) {
                         receivedTerminal = true;
                         source.close();
                     }
@@ -2237,7 +2221,7 @@ export function SessionSurface({
         const controller = new AbortController();
         const tick = async () => {
             const current = operationRef.current;
-            if (!current || cancelled || pending) return;
+            if (!current || cancelled || pending || current.operationId !== operation.operationId) return;
             pending = true;
             try {
                 const payload = await ownerFetch<OperationSnapshot>(
@@ -2264,126 +2248,13 @@ export function SessionSurface({
         };
     }, [
         operation?.operationId,
-        operation?.remote,
+        operation?.streamUnavailable,
         operationStreamFailed,
         requestKey,
         mode,
         projectId,
         notificationScopeKey,
     ]);
-
-    useEffect(() => {
-        if (
-            loadedDraftKey !== draftKey ||
-            !shouldRefreshSessionAvailability({
-                mode,
-                state: timeline?.state,
-                localOperationActive: Boolean(operation?.operationId),
-                queuedMessageCount: queuedMessages.length,
-            })
-        )
-            return undefined;
-        let cancelled = false;
-        let refreshing = false;
-        const refresh = async () => {
-            if (refreshing || cancelled) return;
-            refreshing = true;
-            try {
-                const live = await ownerFetch<LiveSessionResponse>(
-                    `/api/owner/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(
-                        runwieldSessionId,
-                    )}/live`,
-                );
-                if (cancelled) return;
-                if (
-                    live.generation !== timelineRef.current?.generation ||
-                    live.state !== timelineRef.current?.state ||
-                    live.commandCatalogKey !== timelineRef.current?.commandCatalogKey
-                ) {
-                    await loadTimeline();
-                }
-                if (live.operation && !operationRef.current && !cancelled) {
-                    document.dispatchEvent(new CustomEvent("runwield:session-updated"));
-                    const current = { operationId: live.operation.operationId, attempts: 0 };
-                    await applyOperationSnapshot(current, live.operation);
-                }
-            } catch (error) {
-                if (!cancelled) setMessage(errorMessage(error));
-            } finally {
-                refreshing = false;
-            }
-        };
-        const refreshWhenVisible = () => {
-            if (document.visibilityState === "visible") refresh();
-        };
-        globalThis.addEventListener("focus", refresh);
-        document.addEventListener("visibilitychange", refreshWhenVisible);
-        const id = setInterval(refresh, POLL_INTERVAL_MS);
-        void refresh();
-        return () => {
-            cancelled = true;
-            globalThis.removeEventListener("focus", refresh);
-            document.removeEventListener("visibilitychange", refreshWhenVisible);
-            clearInterval(id);
-        };
-    }, [
-        mode,
-        timeline?.state,
-        queuedMessages.length,
-        operation?.operationId,
-        projectId,
-        runwieldSessionId,
-        loadedDraftKey,
-        draftKey,
-    ]);
-
-    useEffect(() => {
-        if (mode !== "detail" || timeline?.state !== "idle" || operation?.operationId || queuedMessages.length === 0)
-            return undefined;
-        let cancelled = false;
-        const sendOldestQueuedMessage = async () => {
-            if (cancelled || queuedDispatchActiveRef.current) return;
-            const queued = queuedMessages[0];
-            if (!queued) return;
-            queuedDispatchActiveRef.current = true;
-            setSubmitting(true);
-            try {
-                const freshTimeline = await loadTimeline();
-                if (cancelled || !freshTimeline || freshTimeline.state !== "idle") return;
-                const envelope = {
-                    requestId: queued.id,
-                    expectedGeneration: freshTimeline.generation,
-                    text: queued.text,
-                    images: queued.images,
-                    status: "pending",
-                    createdAt: queued.queuedAt,
-                };
-                saveSessionDraft(requestKey, JSON.stringify(envelope));
-                try {
-                    const payload = await postContinuation(envelope);
-                    if (cancelled) return;
-                    setQueuedMessages((current) => current.filter((item) => item.id !== queued.id));
-                    acceptContinuation(envelope, payload);
-                } catch (error) {
-                    saveSessionDraft(requestKey, null);
-                    const status = Number(asRecord<OwnerRequestError>(error).status || 0);
-                    if (status === 409 || status === 503) await loadTimeline();
-                    if (!cancelled) {
-                        setMessage(`${errorMessage(error)} Message remains queued in this browser tab.`);
-                    }
-                }
-            } finally {
-                queuedDispatchActiveRef.current = false;
-                if (!cancelled) setSubmitting(false);
-            }
-        };
-        void sendOldestQueuedMessage();
-        const id = setInterval(sendOldestQueuedMessage, AVAILABILITY_REFRESH_INTERVAL_MS);
-        return () => {
-            cancelled = true;
-            clearInterval(id);
-        };
-    }, [mode, timeline?.state, queuedMessages, operation?.operationId, projectId, runwieldSessionId, requestKey]);
 
     useEffect(() => {
         if (mode !== "detail" || !timeline) {
@@ -2417,7 +2288,7 @@ export function SessionSurface({
             }
         };
         void refresh();
-        const id = setInterval(refresh, AVAILABILITY_REFRESH_INTERVAL_MS);
+        const id = setInterval(refresh, PLAN_PROGRESS_REFRESH_INTERVAL_MS);
         return () => {
             cancelled = true;
             clearInterval(id);
@@ -2514,6 +2385,10 @@ export function SessionSurface({
                         response,
                         requestId: crypto.randomUUID(),
                         runwieldSessionId: runwieldSessionId || undefined,
+                        selection:
+                            operationRef.current?.operationId === operationId
+                                ? operationRef.current.selection
+                                : undefined,
                     }),
                 },
             );
@@ -2785,13 +2660,16 @@ export function SessionSurface({
                 ? workflowProgress.degraded.message
                 : workflowProgressError,
         workflowSessionState:
-            typeof workflowProgress?.session?.state === "string" ? workflowProgress.session.state : "",
+            (operation?.status === "running" && liveValidationProgress?.outcome === "running") ||
+            ["running", "repairing", "delivering"].includes(workflowProgress?.overall?.state || "")
+                ? "active"
+                : undefined,
         workflowHasWorkingSession: Boolean(workflowProgress?.session?.runwieldSessionId || runwieldSessionId),
         workflowHasLiveQuestion: liveWorkflowInteraction?.kind === "interaction",
         workflowHasPlanReview: liveWorkflowInteraction?.kind === "plan-review",
         workflowHasCodeReview: liveWorkflowInteraction?.kind === "code-review",
-        workflowCanResume: Boolean(runwieldSessionId && availability.canContinue && workflowProgress?.canResume),
-        workflowCanRecover: Boolean(runwieldSessionId && availability.canContinue && workflowProgress?.canRecover),
+        workflowCanResume: Boolean(runwieldSessionId && workflowProgress?.canResume),
+        workflowCanRecover: Boolean(runwieldSessionId && workflowProgress?.canRecover),
     }).workflow;
     const planHomeFromSnapshot = timeline ? activePlanHomeUrl(projectId, runwieldSessionId, timeline.snapshot) : "";
     const planHomeUrl = planHomeFromSnapshot;
@@ -2804,7 +2682,7 @@ export function SessionSurface({
     async function runWorkflowAction(action: WorkspaceWorkflowAction) {
         if (!["run", "resume", "recover", "review_plan", "resume_from_hold", "retry_work_record"].includes(action.kind))
             return;
-        const currentTimeline = timelineRef.current;
+        const currentTimeline = timeline;
         const planId = action.planId || activePlanId(currentTimeline?.snapshot);
         if (!planId) {
             throw new Error("Plan workflow evidence is unavailable. Refresh the Session and try again.");
@@ -2817,7 +2695,6 @@ export function SessionSurface({
                 requestId: crypto.randomUUID(),
                 planId,
                 action: action.kind,
-                expectedGeneration: currentTimeline!.generation,
                 expectedRevision: workflowProgress?.expectedRevision,
             },
         );
@@ -2853,23 +2730,27 @@ export function SessionSurface({
     const activeThinking =
         typeof timeline?.snapshot?.thinkingLevel === "string" ? timeline.snapshot.thinkingLevel : "default";
     const hasActivePlan = Boolean(workflowContext.planId || workflowContext.planName || planHomeFromSnapshot);
-    const localOperationActive = Boolean(operation && !["completed", "failed", "unknown"].includes(operation.status));
-    const canConfigureSession = availability.canContinue || (localOperationActive && !operation?.remote);
-    const stagedAgent = pendingConfiguration?.agentName || timeline?.snapshot?.activeAgent || "";
-    const stagedAgentDefaults = pendingConfiguration?.agentName
-        ? agents.find((agent) => agent.name === pendingConfiguration.agentName)?.defaults
+    const localOperationActive = Boolean(
+        operation && !["completed", "canceled", "failed", "unknown"].includes(operation.status),
+    );
+    const canConfigureSession = !localOperationActive || !operation?.remote;
+    const launch = localOperationActive ? pendingConfiguration : savedLaunch;
+    const stagedAgent = launch?.agentName || timeline?.snapshot?.activeAgent || "";
+    const stagedAgentDefaults = launch?.agentName
+        ? agents.find((agent) => agent.name === launch.agentName)?.defaults
         : null;
-    const stagedModelKey = pendingConfiguration?.model
-        ? `${pendingConfiguration.provider || ""}\u001f${pendingConfiguration.model}`
+    const stagedModelKey = launch?.model
+        ? `${launch.provider || ""}\u001f${launch.model}`
         : stagedAgentDefaults?.model
           ? `${stagedAgentDefaults.provider}\u001f${stagedAgentDefaults.model}`
           : activeModelKey;
-    const displayedThinking = liveThinkingLevel || stagedAgentDefaults?.thinkingLevel || activeThinking;
-    const canSubmitSession = availability.canContinue || ["active", "workspace-running"].includes(availability.key);
+    const displayedThinking =
+        launch?.thinkingLevel || liveThinkingLevel || stagedAgentDefaults?.thinkingLevel || activeThinking;
+    const canSubmitSession = Boolean(timeline);
     const sessionSidebar = buildSessionSidebarProjection({
         sessionName: timeline?.snapshot?.name,
         ...timeline?.snapshot?.sessionStats,
-        queuedMessages: queuedMessages.length,
+        queuedMessages: steeringMessages.length,
         contextUsedTokens: timeline?.snapshot?.contextUsage?.tokens,
         contextWindowTokens: timeline?.snapshot?.contextUsage?.contextWindow,
         contextPercent: timeline?.snapshot?.contextUsage?.percent,
@@ -2989,11 +2870,10 @@ export function SessionSurface({
                                 <div className="session-inline-loader" aria-live="polite" aria-busy="true">
                                     <RunWieldThinkingDots label="Updating conversation" />
                                 </div>
-                            ) : message ? (
-                                <div className="session-surface-status" aria-live="polite">
-                                    {message}
-                                </div>
                             ) : null}
+                            <div className="session-surface-status" aria-live="polite">
+                                {message && <div>{message}</div>}
+                            </div>
                             {latestActivityAvailable ? (
                                 <div className="session-scroll-offer" role="status">
                                     <span>New activity is available.</span>
@@ -3022,6 +2902,72 @@ export function SessionSurface({
                             />
                             <div ref={timelineEndRef} aria-hidden="true" />
                         </div>
+                        <div className="session-surface-status session-start-advisory-region" aria-live="polite">
+                            {advisoryRequestId && (
+                                <div className="session-start-advisory" key={advisoryRequestId}>
+                                    {INDEPENDENT_START_ADVISORY}
+                                </div>
+                            )}
+                        </div>
+                        <div className="session-execution-actions">
+                            <RunWieldButton onClick={startAnotherAgent} disabled={submitting}>
+                                Start another agent
+                            </RunWieldButton>
+                            <RunWieldDialog
+                                trigger={
+                                    <RunWieldButton disabled={submitting}>Connect to running agent</RunWieldButton>
+                                }
+                                title="Connect to running agent"
+                                description="Choose which agent to follow and send messages to. Connecting does not stop any work."
+                                open={connectOpen}
+                                onOpenChange={(open) => (open ? void discoverRunningAgents() : setConnectOpen(false))}
+                                busy={connectPending}
+                                footer={
+                                    <>
+                                        <RunWieldButton onClick={() => setConnectOpen(false)} disabled={connectPending}>
+                                            Cancel
+                                        </RunWieldButton>
+                                        <RunWieldButton
+                                            variant="primary"
+                                            onClick={connectRunningAgent}
+                                            disabled={connectPending || !chosenTarget}
+                                        >
+                                            Connect
+                                        </RunWieldButton>
+                                    </>
+                                }
+                            >
+                                {connectPending ? <RunWieldThinkingDots label="Checking running agents" /> : null}
+                                {connectError ? (
+                                    <p role="alert">
+                                        {connectError}{" "}
+                                        <RunWieldButton onClick={discoverRunningAgents}>Try again</RunWieldButton>
+                                    </p>
+                                ) : null}
+                                {!connectPending && !connectError && liveTargets.length === 0 ? (
+                                    <p>No running agents found for this Session.</p>
+                                ) : null}
+                                {liveTargets.length ? (
+                                    <fieldset>
+                                        <legend>Running agents</legend>
+                                        {liveTargets.map((target) => (
+                                            <div key={target.operationId}>
+                                                <label>
+                                                    <input
+                                                        type="radio"
+                                                        name="running-agent"
+                                                        checked={chosenTarget === target.operationId}
+                                                        disabled={connectPending}
+                                                        onChange={() => setChosenTarget(target.operationId)}
+                                                    />
+                                                    {`Operation ${target.operationId.slice(0, 8)} · Execution ${target.runtimeSessionId.slice(0, 8)}`}
+                                                </label>
+                                            </div>
+                                        ))}
+                                    </fieldset>
+                                ) : null}
+                            </RunWieldDialog>
+                        </div>
                         <SessionComposer
                             id="session-request-text"
                             onResizeStart={captureHistoryViewport}
@@ -3038,11 +2984,8 @@ export function SessionSurface({
                             submitting={submitting}
                             onDraftChange={setDraft}
                             onSubmit={() => sendRequest()}
-                            onQueue={operation?.operationId ? () => sendRequest(true) : undefined}
-                            onStop={operation?.operationId ? cancelOperation : undefined}
-                            sendLabel={
-                                operation?.operationId ? "Steer" : timeline.state === "active" ? "Queue" : "Send"
-                            }
+                            onStop={localOperationActive ? cancelOperation : undefined}
+                            sendLabel={localOperationActive ? "Steer" : "Send"}
                             steeringMessages={steeringMessages}
                             onPaste={handleComposerPaste}
                             onFiles={handleComposerFiles}
@@ -3100,7 +3043,6 @@ export function SessionSurface({
                                     <option value={displayedThinking}>{displayedThinking}</option>
                                 )
                             }
-                            queuedMessages={queuedMessages}
                         />
                     </main>
                     <aside

@@ -43,6 +43,11 @@ export class RuntimeEvents {
         this.pendingReplayEvents.set(sessionId, events);
     }
 
+    appendPendingReplayEvents(sessionId: string, events: RuntimeEventDraft[]) {
+        const pending = this.pendingReplayEvents.get(sessionId);
+        if (pending) pending.push(...events.map((event) => createSessionRuntimeEvent(sessionId, event)));
+    }
+
     clearPendingReplayEvents(sessionId: string) {
         this.pendingReplayEvents.delete(sessionId);
     }
@@ -182,6 +187,8 @@ export class RuntimeEvents {
 
     attachRuntimeEventSink(hostedSession: import("../host.ts").HostedSession) {
         if (!hostedSession) throw new Error("SessionRuntime.attachRuntimeEventSink: session not found");
+        // An ACP turn can ask another question after its client has disconnected.
+        if (this.services.ownerProcessKind === "acp") hostedSession.keepInteractionsOnDetach = true;
         hostedSession.setEventSink({
             emit: (event) => {
                 this.emitSessionEvent(hostedSession.id, event);

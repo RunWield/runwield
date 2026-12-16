@@ -151,12 +151,7 @@ export const GET = async ({ request, params }: { request: Request; params: { seg
             return json(devOwnerTimeline(segments[3] || ""));
         }
         if (segments[2] === "sessions" && segments[4] === "live") {
-            const timeline = devOwnerTimeline(segments[3] || "");
-            return json({
-                state: timeline.state,
-                generation: timeline.generation,
-                operation: null,
-            });
+            return json({ targets: [] });
         }
     }
 
@@ -173,8 +168,7 @@ export const POST = async ({ request, params }: { request: Request; params: { se
         segments.length === 5 &&
         ["archive", "unarchive"].includes(segments[4])
     ) {
-        const body = await request.json().catch(() => ({}));
-        const result = devOwnerSetSessionArchive(segments[3], segments[4] === "archive", body.confirmed === true);
+        const result = devOwnerSetSessionArchive(segments[3], segments[4] === "archive");
         return json(result, result.status);
     }
     if (segments[0] === "usage" && (segments[1] === "settings" || segments[1] === "clear")) {
@@ -208,5 +202,5 @@ export const POST = async ({ request, params }: { request: Request; params: { se
         return json({ projects: [DEV_OWNER_PROJECT], diagnostics: [] });
     }
     if (segments[0] === "devices" && segments[2] === "revoke") return json({ device: DEV_OWNER_DEVICE });
-    return json({ status: "accepted", operationId: "dev-operation", runwieldSessionId: null, generation: null }, 202);
+    return json({ status: "accepted", operationId: "dev-operation", runwieldSessionId: null }, 202);
 };

@@ -88,7 +88,6 @@ async function makeFixture() {
             segmentId: "remote-segment",
             segmentKind: "planning",
             recordedAt: timestamp,
-            committedGeneration: 1,
         },
     ];
     writeManifest(manifest, manifestPath(remoteDir, "remote-session"));

@@ -25,11 +25,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Agy CLI Gemini Flash",
         headerTimestamp: "2026-08-29T15:30:00.000Z",
         lastCatalogedAt: "2026-08-29T15:30:00.000Z",
-        state: "idle",
-        generation: 1,
-        activeSurface: null,
-        recoveryCategory: "idle",
-        bootstrapRequired: false,
     },
     {
         runwieldSessionId: "choose-terraform-folder-name",
@@ -37,11 +32,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Choose Terraform folder name",
         headerTimestamp: "2026-08-29T15:00:00.000Z",
         lastCatalogedAt: "2026-08-29T15:00:00.000Z",
-        state: "idle",
-        generation: 3,
-        activeSurface: null,
-        recoveryCategory: "idle",
-        bootstrapRequired: false,
     },
     {
         runwieldSessionId: "monitor-app-tls",
@@ -49,11 +39,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Monitor app TLS",
         headerTimestamp: "2026-08-29T14:00:00.000Z",
         lastCatalogedAt: "2026-08-29T14:00:00.000Z",
-        state: "idle",
-        generation: 2,
-        activeSurface: null,
-        recoveryCategory: "idle",
-        bootstrapRequired: false,
     },
     {
         runwieldSessionId: "fix-plan-evidence",
@@ -61,11 +46,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Fix Plan evidence",
         headerTimestamp: "2026-08-29T13:00:00.000Z",
         lastCatalogedAt: "2026-08-29T13:00:00.000Z",
-        state: "idle",
-        generation: 5,
-        activeSurface: null,
-        recoveryCategory: "idle",
-        bootstrapRequired: false,
     },
     {
         runwieldSessionId: "migrate-runtime-credentials",
@@ -73,11 +53,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Migrate runtime credentials",
         headerTimestamp: "2026-08-29T12:00:00.000Z",
         lastCatalogedAt: "2026-08-29T12:00:00.000Z",
-        state: "active",
-        generation: 8,
-        activeSurface: "workspace",
-        recoveryCategory: "wait_for_owner",
-        bootstrapRequired: false,
     },
     {
         runwieldSessionId: "refresh-pr9-file-split",
@@ -85,11 +60,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Refresh PR9 file split",
         headerTimestamp: "2026-08-29T11:00:00.000Z",
         lastCatalogedAt: "2026-08-29T11:00:00.000Z",
-        state: "idle",
-        generation: 1,
-        activeSurface: null,
-        recoveryCategory: "idle",
-        bootstrapRequired: false,
     },
     {
         runwieldSessionId: "review-sidebar-prototype",
@@ -97,11 +67,6 @@ export const DEV_OWNER_SESSIONS = [
         displayName: "Review sidebar prototype",
         headerTimestamp: "2026-08-29T10:00:00.000Z",
         lastCatalogedAt: "2026-08-29T10:00:00.000Z",
-        state: "idle",
-        generation: 1,
-        activeSurface: null,
-        recoveryCategory: "idle",
-        bootstrapRequired: false,
     },
 ];
 
@@ -119,12 +84,9 @@ export function devOwnerProjects() {
 
 const devArchivedSessions = new Map<string, string>();
 
-export function devOwnerSetSessionArchive(sessionId: string, archived: boolean, confirmed: boolean) {
+export function devOwnerSetSessionArchive(sessionId: string, archived: boolean) {
     const session = DEV_OWNER_SESSIONS.find((row) => row.runwieldSessionId === sessionId);
     if (!session) return { error: "Session not found.", status: 404 };
-    if (archived && session.state === "active" && !confirmed) {
-        return { error: "Confirm stopping current work before archive.", status: 409 };
-    }
     if (archived) devArchivedSessions.set(sessionId, devArchivedSessions.get(sessionId) || new Date().toISOString());
     else devArchivedSessions.delete(sessionId);
     return { runwieldSessionId: sessionId, archivedAt: devArchivedSessions.get(sessionId) || null, status: 200 };
@@ -803,13 +765,10 @@ export function devOwnerPlanProgress(): OwnerPlanProgress {
         session: {
             runwieldSessionId: "choose-terraform-folder-name",
             displayName: "Choose Terraform folder name",
-            state: "active",
-            activeSurface: "workspace",
-            activeAgent: "Reviewer",
             projectionState: "ok",
             segments: [
-                { ordinal: 0, kind: "planning", label: "Planning", sealed: true, current: false },
-                { ordinal: 1, kind: "execution", label: "Execution and validation", sealed: false, current: true },
+                { ordinal: 0, kind: "planning", label: "Planning", current: false },
+                { ordinal: 1, kind: "execution", label: "Execution and validation", current: true },
             ],
             progressUrl: `/projects/dev-project/plans/${DEV_OWNER_WORKFLOW_PLAN.planId}/progress?session=choose-terraform-folder-name`,
         },
@@ -839,9 +798,6 @@ export function devOwnerTimeline(runwieldSessionId: string) {
     };
     return {
         ok: true,
-        state: session.state,
-        activeSurface: session.activeSurface,
-        generation: session.generation,
         complete: true,
         events,
         snapshot:

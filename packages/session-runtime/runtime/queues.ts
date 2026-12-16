@@ -9,24 +9,18 @@ import type { RuntimeServices } from "./base.ts";
 import type { RuntimeEvents } from "./events.ts";
 import { restoreSteering, type RuntimeImages } from "./images.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
-import type { RuntimeManagedSync } from "./managed-sync.ts";
-import type { RuntimeTurns } from "./turns.ts";
 
 type RuntimeEventsDependency = Pick<RuntimeEvents, "emitSessionEvent">;
 type RuntimeImagesDependency = Pick<RuntimeImages, "prepareSteeringInputForAgentSession">;
 type RuntimeManagedOperationsDependency = Pick<
     RuntimeManagedOperations,
-    "currentCapability" | "hasOperation" | "rejectManagedPublicMutation" | "runManagedStandaloneMutation"
+    "currentCapability" | "rejectManagedPublicMutation" | "runManagedStandaloneMutation"
 >;
-type RuntimeManagedSyncDependency = Pick<RuntimeManagedSync, "synchronizeManagedSession">;
-type RuntimeTurnsDependency = Pick<RuntimeTurns, "promptUserTurn">;
 
 export class RuntimeQueues {
     private events!: RuntimeEventsDependency;
     private images!: RuntimeImagesDependency;
     private managedOperations!: RuntimeManagedOperationsDependency;
-    private sync!: RuntimeManagedSyncDependency;
-    private turns!: RuntimeTurnsDependency;
 
     constructor(private readonly services: RuntimeServices) {}
 
@@ -34,21 +28,16 @@ export class RuntimeQueues {
         events: RuntimeEventsDependency,
         images: RuntimeImagesDependency,
         managedOperations: RuntimeManagedOperationsDependency,
-        sync: RuntimeManagedSyncDependency,
-        turns: RuntimeTurnsDependency,
     ) {
         this.events = events;
         this.images = images;
         this.managedOperations = managedOperations;
-        this.sync = sync;
-        this.turns = turns;
     }
     private queuedMessages = new Map<string, RuntimeQueuedMessageState[]>();
     private queueSourceSubscriptions = new Map<string, Map<RuntimeAgentSession, QueueSourceSubscription>>();
     private transitionEventUnsubscribers = new Map<string, () => void>();
     private steeringDeliveryTails = new Map<string, Promise<void>>();
     private nextSteeringSubmissionOrder = 0;
-    private queuedMessageDrainTasks = new Map<string, Promise<void>>();
 
     cleanupSession(sessionId: string) {
         this.removeAllQueueSourceSubscriptions(sessionId);
@@ -56,7 +45,6 @@ export class RuntimeQueues {
         this.transitionEventUnsubscribers.delete(sessionId);
         this.queuedMessages.delete(sessionId);
         this.steeringDeliveryTails.delete(sessionId);
-        this.queuedMessageDrainTasks.delete(sessionId);
     }
 
     getQueuedMessages(sessionId: string) {
@@ -66,52 +54,6 @@ export class RuntimeQueues {
     getActiveSteeringTarget(hostedSession: import("../host.ts").HostedSession) {
         const candidate = hostedSession.getActiveSteeringTargetSession?.();
         return isRuntimeAgentSession(candidate) ? candidate : null;
-    }
-
-    scheduleQueuedMessageDrain(sessionId: string) {
-        if (this.queuedMessageDrainTasks.has(sessionId)) return;
-        const task = this.drainQueuedMessages(sessionId).finally(() => {
-            if (this.queuedMessageDrainTasks.get(sessionId) === task) {
-                this.queuedMessageDrainTasks.delete(sessionId);
-            }
-        });
-        this.queuedMessageDrainTasks.set(sessionId, task);
-    }
-
-    async drainQueuedMessages(sessionId: string) {
-        while (this.services.sessionHost.getSession(sessionId)) {
-            const hostedSession = this.services.sessionHost.getSession(sessionId);
-            const managed = hostedSession?.getManagedMetadata?.() || null;
-            if (!hostedSession || !managed || !this.services.sessionStore) return;
-            const queued = (this.queuedMessages.get(sessionId) || []).filter(
-                (message) => message.delivery === "next_turn",
-            );
-            if (queued.length === 0) return;
-            const state = this.services.sessionStore.inspectSessionActivation(managed.runwieldSessionId);
-            if (state.activation?.state !== "idle" || this.managedOperations.hasOperation(sessionId)) {
-                await new Promise((resolve) => setTimeout(resolve, 300));
-                continue;
-            }
-            await this.sync.synchronizeManagedSession(sessionId, { emitEvents: false });
-            const claimed = this.takeNextTurnMessage(sessionId).message;
-            if (!claimed) {
-                await new Promise((resolve) => setTimeout(resolve, 100));
-                continue;
-            }
-            try {
-                await this.turns.promptUserTurn(sessionId, {
-                    inputSurface: hostedSession.notificationSurface || claimed.inputSurface,
-                    initialRequest: claimed.text,
-                    initialImages: claimed.images,
-                });
-            } catch {
-                this.queueNextTurnMessage(sessionId, claimed.text, claimed.images, {
-                    deliverWhenAvailable: true,
-                    inputSurface: claimed.inputSurface,
-                });
-                await new Promise((resolve) => setTimeout(resolve, 300));
-            }
-        }
     }
 
     ensureQueueSourceSubscription(
@@ -247,7 +189,9 @@ export class RuntimeQueues {
         text: string,
         images: import("../events.ts").ImageAttachment[] = [],
         inputSurface: import("../events.ts").NotificationSurface = this.services.ownerProcessKind,
+        assertTarget?: () => void,
     ): Promise<import("./types.ts").SteerSessionResult> {
+        assertTarget?.();
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) return { ok: false, queued: false, error: "not_found" };
         if (
@@ -291,6 +235,7 @@ export class RuntimeQueues {
 
         try {
             await previousDelivery.catch(() => undefined);
+            assertTarget?.();
             if (!(this.queuedMessages.get(sessionId) || []).includes(message)) {
                 return { ok: true, queued: false, reason: "dequeued" };
             }
@@ -323,6 +268,7 @@ export class RuntimeQueues {
                     images,
                     expectedTarget,
                 );
+                assertTarget?.();
                 if (!preparedInput.ok) throw new Error(preparedInput.message);
                 if (!(this.queuedMessages.get(sessionId) || []).includes(message)) {
                     return { ok: true, queued: false, reason: "dequeued" };
@@ -338,6 +284,13 @@ export class RuntimeQueues {
                 delete message.preparing;
                 this.ensureQueueSourceSubscription(hostedSession, expectedTarget);
                 const sourceSession = await agentTurnControl.steer(expectedTarget, preparedInput);
+                try {
+                    assertTarget?.();
+                } catch (error) {
+                    // A backend input hook can finish after the turn. Drop late input before this execution starts another turn.
+                    agentTurnControl.clearOutgoingQueue(sourceSession);
+                    throw error;
+                }
                 if (!sourceSession) {
                     this.transitionQueuedMessage(hostedSession, message, "dequeued", "not_streaming");
                     this.removeQueueSourceSubscription(hostedSession.id, expectedTarget);
@@ -369,7 +322,6 @@ export class RuntimeQueues {
         text: string,
         images: import("../events.ts").ImageAttachment[] = [],
         options: {
-            deliverWhenAvailable?: boolean;
             inputSurface?: import("../events.ts").NotificationSurface;
         } = {},
     ): import("./types.ts").SteerSessionResult {
@@ -385,7 +337,6 @@ export class RuntimeQueues {
         };
         const publicMessage = this.trackQueuedMessage(hostedSession, message);
         hostedSession.notificationSurface = message.inputSurface || this.services.ownerProcessKind;
-        if (options.deliverWhenAvailable) this.scheduleQueuedMessageDrain(sessionId);
         return { ok: true, queued: true, message: publicMessage };
     }
 

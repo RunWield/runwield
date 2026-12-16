@@ -20,8 +20,6 @@ export interface RemoteSessionRequest {
         | "plan-review-attachment-read"
         | "plan-review-image-part"
         | "plan-review-append"
-        | "checkpoint"
-        | "uncertain"
         | "artifact"
         | "plan-association"
         | "plan-review"
@@ -29,7 +27,7 @@ export interface RemoteSessionRequest {
         | "records"
         | "plan-sessions"
         | "rollover";
-    /** Exact JSONL bytes, attachment JSON, or an attachment ref; never a path or a writer proof. */
+    /** Exact JSONL bytes, attachment JSON, or an attachment ref; never a laptop transcript path. */
     contents: string;
 }
 export interface RemotePlanReviewAttachmentQuery {
@@ -52,11 +50,19 @@ export interface RemotePlanReviewAppend {
     digest: string;
 }
 
+export interface RemoteTranscriptSelection {
+    projectId: string;
+    segmentId: string;
+    piSessionId: string;
+}
+
 export interface RemoteSessionResponse {
     operation: string;
     sequence: number;
     contents: string;
-    evidence: TranscriptEvidence;
+    /** The snapshot returned by this read or the bytes accepted by this write. */
+    evidence: TranscriptEvidence | null;
+    selection?: RemoteTranscriptSelection;
 }
 export interface RemoteSessionConnection {
     baseUrl: string;
@@ -82,8 +88,6 @@ export function validateSessionRequest(input: RemoteSessionRequest): void {
             "plan-review-attachment-read",
             "plan-review-image-part",
             "plan-review-append",
-            "checkpoint",
-            "uncertain",
             "artifact",
             "plan-association",
             "plan-review",

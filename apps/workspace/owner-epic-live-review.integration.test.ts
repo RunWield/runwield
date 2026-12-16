@@ -59,7 +59,8 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             };
             const sessionBase = `${origin}/api/owner/projects/${project.projectId}/sessions/${managed.runwieldSessionId}`;
             const post = (url, body) => app(new Request(url, { method: "POST", headers, body: JSON.stringify(body) }));
-            const live = () => app(new Request(`${sessionBase}/live`, { headers: { cookie } }));
+            const live = (id: string) =>
+                app(new Request(`${origin}/api/owner/session-operations/${id}`, { headers: { cookie } }));
             const readReviewPageRevision = async (review, text: string) => {
                 const reference = JSON.stringify(review.request.planReview);
                 for (const privateField of ["reviewedSource", "displayedVersion", "packageInput"]) {
@@ -79,7 +80,6 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                 return revision;
             };
 
-            const generation = store.inspectSessionActivation(managed.runwieldSessionId).generation?.generation;
             let modelTurns = 0;
             const reviseArchitecture = async () => {
                 modelTurns++;
@@ -124,24 +124,19 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                     return fauxAssistantMessage(fauxText("Reviewed the Epic evidence."));
                 },
             ]);
-            // Start the route while observing its live review. The route waits for the review URL.
-            const opening = post(`${sessionBase}/plan-workflow`, {
+            const opened = await post(`${sessionBase}/plan-workflow`, {
                 action: "review_plan",
                 planId: plan.id,
                 requestId: crypto.randomUUID(),
-                expectedGeneration: generation,
             });
-            let firstLiveResponse;
-            for (let i = 0; i < 500; i++) {
-                firstLiveResponse = await live();
-                const projected = await firstLiveResponse.clone().json();
-                if (projected.operation?.liveInteraction?.request.type === "plan_review") break;
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-            assertExists(firstLiveResponse);
+            assertEquals(opened.status, 202, await opened.clone().text());
+            const opening = await opened.json();
+            operationId = opening.operationId;
+            assertExists(operationId);
+            const firstLiveResponse = await live(operationId);
             assertEquals(firstLiveResponse.status, 200);
             const firstLive = await firstLiveResponse.json();
-            const firstReview = firstLive.operation?.liveInteraction;
+            const firstReview = firstLive.liveInteraction;
             assertExists(firstReview);
             assertEquals(firstReview.request.type, "plan_review");
             assertEquals(firstReview.request.planReview.classification, "PROJECT");
@@ -149,7 +144,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assertEquals(firstReview.request.planReview.agentLabel, "Architect");
             assertEquals(store.getLastPlanReview(managed.runwieldSessionId, project.projectId)?.planId, plan.id);
             const firstRevision = await readReviewPageRevision(firstReview, "First architecture proposal.");
-            operationId = firstLive.operation.operationId;
+            assertEquals(opening.reviewUrl, firstReview.request.reviewUrl);
             assertStringIncludes(firstReview.request.reviewUrl, `operation=${operationId}`);
             assertStringIncludes(firstReview.request.reviewUrl, `interaction=${firstReview.interactionId}`);
             const originalRevision = firstReview.request.planReview.expectedRevision;
@@ -173,17 +168,17 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assertEquals(answer.status, 202, await answer.text());
             let secondLive;
             for (let i = 0; i < 500; i++) {
-                const response = await live();
+                const response = await live(operationId);
                 assertEquals(response.status, 200);
                 secondLive = await response.json();
                 if (
-                    secondLive.operation?.liveInteraction?.interactionId !== firstReview.interactionId &&
-                    secondLive.operation?.liveInteraction?.request.type === "plan_review"
+                    secondLive.liveInteraction?.interactionId !== firstReview.interactionId &&
+                    secondLive.liveInteraction?.request.type === "plan_review"
                 )
                     break;
                 await new Promise((resolve) => setTimeout(resolve, 20));
             }
-            const secondReview = secondLive?.operation?.liveInteraction;
+            const secondReview = secondLive?.liveInteraction;
             assertExists(secondReview, JSON.stringify(secondLive));
             assertEquals(modelTurns, 1);
             assertEquals(secondReview.request.type, "plan_review");
@@ -211,17 +206,17 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assertEquals(secondAnswer.status, 202, await secondAnswer.text());
             let thirdLive;
             for (let i = 0; i < 500; i++) {
-                const response = await live();
+                const response = await live(operationId);
                 assertEquals(response.status, 200);
                 thirdLive = await response.json();
                 if (
-                    thirdLive.operation?.liveInteraction?.interactionId !== secondReview.interactionId &&
-                    thirdLive.operation?.liveInteraction?.request.type === "plan_review"
+                    thirdLive.liveInteraction?.interactionId !== secondReview.interactionId &&
+                    thirdLive.liveInteraction?.request.type === "plan_review"
                 )
                     break;
                 await new Promise((resolve) => setTimeout(resolve, 20));
             }
-            const thirdReview = thirdLive?.operation?.liveInteraction;
+            const thirdReview = thirdLive?.liveInteraction;
             assertExists(thirdReview, JSON.stringify(thirdLive));
             assertEquals(modelTurns, 2);
             assertEquals(thirdReview.request.type, "plan_review");
@@ -234,9 +229,6 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             const revised = await plans.get(plan.id);
             assertExists(revised);
             assertStringIncludes(revised.body, "Revised architecture proposal round 2.\n\nKeep this browser edit.");
-            const opened = await opening;
-            assertEquals(opened.status, 202);
-            assertEquals((await opened.json()).reviewUrl, firstReview.request.reviewUrl);
             const approval = await post(
                 `${origin}/api/owner/projects/${project.projectId}/session-operations/${operationId}/interactions/${thirdReview.interactionId}/answer`,
                 {
@@ -274,7 +266,8 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
         } finally {
             if (operationId) {
                 const operation = ownerApp?.sessionContinuation.getOperation(operationId);
-                if (operation?.liveInteraction) await ownerApp.sessionContinuation.cancelOperation({ operationId });
+                if (operation?.liveInteraction)
+                    await ownerApp.sessionContinuation.cancelOperation({ operationId, selection: operation.selection });
             }
             await ownerApp?.close();
             await runtime.closeAllSessionsWhenIdle();

@@ -3,10 +3,9 @@ import { notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { assertEquals, assertInstanceOf } from "../../test-support/assertions.ts";
 import { Container, Editor, Spacer, TuiMainScreen, type Component } from "@earendil-works/pi-tui";
 import { createUiApi, type VisibleToolBlock } from "./api.ts";
-import type { ManagedSyncStatus, ToolExecutionBlockApi } from "./api.ts";
+import type { ToolExecutionBlockApi } from "./api.ts";
 import {
     KeyboardHelpBlock,
-    ManagedSyncStatusBlock,
     PromptSelectBlock,
     PromptTextBlock,
     SpinnerBlock,
@@ -21,13 +20,6 @@ import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 import { getEditorTheme, initRunWieldTheme } from "@runwield/terminal-theme";
 
 initRunWieldTheme();
-
-type ManagedSyncOwner = Pick<ManagedSyncStatus, "owningSurfaceKind">;
-
-interface LegacyManagedSyncState extends ManagedSyncOwner {
-    status: "behind";
-    owningSurfaceLabel: string;
-}
 
 function makeContainer() {
     return new Container();
@@ -223,81 +215,14 @@ test("createUiApi bounds completed children in a long contiguous tool group", ()
     assertEquals(group.children[0].headerText, "$ echo 5");
 });
 
-test("createUiApi does not flash a managed sync block for benign syncing", () => {
-    const { tui, messageList, renders } = makeTuiHarness();
-    const inputAccessory = makeContainer();
-    const ui = createUiApi(null, tui, messageList, new SpinnerBlock(), inputAccessory);
-
-    ui.setManagedSyncStatus({
-        status: "syncing",
-        localGeneration: 0,
-        latestGeneration: 1,
-    });
-    ui.setManagedSyncStatus({
-        status: "current",
-        localGeneration: 1,
-        latestGeneration: 1,
-    });
-
-    assertEquals(inputAccessory.children, []);
-    assertEquals(renders(), 0);
-
-    ui.setManagedSyncStatus({
-        status: "blocked",
-        localGeneration: 0,
-        latestGeneration: 1,
-        message: "Needs recovery",
-    });
-
-    assertEquals(
-        inputAccessory.children.some((child) => child instanceof ManagedSyncStatusBlock),
-        true,
-    );
-});
-
-test("createUiApi does not repaint for repeated visible managed sync state", () => {
-    const { tui, messageList, renders } = makeTuiHarness();
-    const inputAccessory = makeContainer();
-    const ui = createUiApi(null, tui, messageList, new SpinnerBlock(), inputAccessory);
-
-    ui.setManagedSyncStatus({
-        status: "active_elsewhere",
-        localGeneration: 1,
-        latestGeneration: 2,
-        owningSurfaceKind: "workspace",
-    });
-    assertEquals(renders(), 1);
-
-    ui.setManagedSyncStatus({
-        status: "active_elsewhere",
-        localGeneration: 1,
-        latestGeneration: 2,
-        owningSurfaceKind: "workspace",
-    });
-
-    assertEquals(renders(), 1);
-});
-
 test("createUiApi clearMessages removes input accessory resources", () => {
     const { tui, messageList } = makeTuiHarness();
     const inputAccessory = makeContainer();
     const ui = createUiApi(null, tui, messageList, new SpinnerBlock(), inputAccessory);
 
     ui.showKeyboardHelp({ title: "Keyboard shortcuts", items: [{ key: "?", description: "show help" }] });
-    // Preserve the original fixture, whose status and label fall outside the typed runtime event contract.
-    const legacyState: LegacyManagedSyncState = {
-        status: "behind",
-        owningSurfaceKind: "workspace",
-        owningSurfaceLabel: "Workspace",
-    };
-    const state: ManagedSyncOwner = legacyState;
-    ui.setManagedSyncStatus(state as ManagedSyncStatus);
     assertEquals(
         inputAccessory.children.some((child) => child instanceof KeyboardHelpBlock),
-        true,
-    );
-    assertEquals(
-        inputAccessory.children.some((child) => child instanceof ManagedSyncStatusBlock),
         true,
     );
 
@@ -740,14 +665,8 @@ test("createUiApi dispose clears prompts, timers, focus, and validation containe
         checks: { ci: "running", semanticReview: "pending", humanReview: "pending", merge: "pending" },
     });
     ui.showKeyboardHelp?.({ title: "Keyboard shortcuts", items: [{ key: "?", description: "show help" }] });
-    ui.setManagedSyncStatus?.({
-        status: "degraded",
-        localGeneration: 1,
-        latestGeneration: 2,
-        owningSurfaceKind: "workspace",
-    });
     ui.startToolExecution?.("tool-1", "bash", "bash");
-    assertEquals(inputAccessoryContainer.children.length, 4);
+    assertEquals(inputAccessoryContainer.children.length, 2);
     ui.dispose?.();
 
     assertEquals(await prompt, null);

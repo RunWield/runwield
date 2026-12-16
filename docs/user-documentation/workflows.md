@@ -237,11 +237,11 @@ wld wr prune --dry-run
 
 Remove `--dry-run` to confirm interactively. Pass `--yes` to confirm without a prompt.
 
-| Setting | Default | What stays |
-| --- | ---: | --- |
-| `plans.archiveRetentionDays` | 30 | Families archived within the retention period |
-| `workRecords.retentionKeepLast` | 100 | Newest Work Records |
-| `workRecords.retentionDays` | 90 | Recently archived Work Records |
+| Setting                         | Default | What stays                                    |
+| ------------------------------- | ------: | --------------------------------------------- |
+| `plans.archiveRetentionDays`    |      30 | Families archived within the retention period |
+| `workRecords.retentionKeepLast` |     100 | Newest Work Records                           |
+| `workRecords.retentionDays`     |      90 | Recently archived Work Records                |
 
 Plan pruning skips unpublished work and dependencies still needed by active Plans. Retained archived Plans
 protect the Work Records linked to them.

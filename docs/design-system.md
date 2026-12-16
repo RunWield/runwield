@@ -381,7 +381,7 @@ control hierarchy: clear heading, native form fields, primary submit, secondary 
 `--rw-*` token intent.
 
 Open conversations at the latest messages and offer **Load earlier messages** above the timeline. Loading old history
-must not disable Send. Keep Session generations, locks, and request-delivery details out of the ordinary screen.
+must not disable Send. Keep storage and request-delivery details out of the ordinary screen.
 
 Completed contiguous technical entries can collapse into one chronological **Activity** group after the next Agent
 message starts. Expansion must show the original tool names, thinking text, output, and errors. Running or trailing
@@ -390,10 +390,11 @@ technical entries stay visible as normal timeline rows.
 Session scrolling follows new live content only while the reader is near the live edge. If the reader scrolls away, keep
 the viewport stable and show a **Latest activity** action that returns to the live edge.
 
-Messages submitted while another surface owns Session Control remain editable and sendable. Show the sending surface's
-small in-memory queue directly above the composer input—not in transcript history—and remove each item when its turn is
-accepted after Session Control becomes idle. Workspace keeps this array only in the current browser tab. The TUI uses
-the same placement immediately above its editor.
+Keep the saved-history composer sendable while another agent works on the same Session. When the screen already knows
+an agent is busy, announce the advisory in the composer's polite status region. Do not require confirmation or queue
+independent input behind that agent. Use **Start another agent** to return to independent input and
+**Connect to running agent** to choose a live target. While attached, show pending steering messages for that target
+above the composer until the agent consumes them or they are cleared. Keep pending input out of transcript history.
 
 Session and review workbenches constrain the outer shell to `100dvh` with no document scrolling. Only the transcript,
 sidebar, and review panes scroll. Do not retain a `100vh` minimum on their shell or navigation pane: mobile browser

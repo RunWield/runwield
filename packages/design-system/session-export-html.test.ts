@@ -89,7 +89,6 @@ function fixture(): SessionExport {
                     segmentId: "first",
                     segmentKind: "planning",
                     recordedAt: base.timestamp,
-                    committedGeneration: 0,
                 },
             ],
             segments: [
@@ -98,7 +97,6 @@ function fixture(): SessionExport {
                     kind: "planning",
                     label: "Planning segment 1",
                     piSessionId: "first",
-                    sealed: true,
                     current: false,
                     entries: [],
                 },
@@ -107,7 +105,6 @@ function fixture(): SessionExport {
                     kind: "execution",
                     label: "Execution segment 2",
                     piSessionId: "second",
-                    sealed: false,
                     current: true,
                     entries: [],
                 },

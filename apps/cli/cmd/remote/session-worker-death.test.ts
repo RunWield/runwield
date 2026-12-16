@@ -6,13 +6,13 @@ import { ok } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeControlFixture, within } from "./testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "./testing/session-channel-fixture.ts";
+import { within } from "./testing/session-save-test-fixture.ts";
 import process from "node:process";
 
 test("Worker startup death faults at the total deadline without a main-thread callback", async () => {
     const timeoutMs = 500;
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const runtimeRoot = join(f.root, "damaged-runtime");
     const packageRoot = join(runtimeRoot, "packages/session-runtime");
     try {
@@ -36,7 +36,7 @@ test("Worker startup death faults at the total deadline without a main-thread ca
             let sticky = false;
             try { bridge.request("hydrate"); } catch (error) { failure = error; }
             const elapsed = performance.now() - started;
-            try { bridge.request("checkpoint"); } catch (error) { sticky = error === failure; }
+            try { bridge.request("inspect"); } catch (error) { sticky = error === failure; }
             bridge.close();
             console.log(JSON.stringify({ message: failure?.message, sticky, elapsed }));`;
         const entry = join(runtimeRoot, "client.ts");
@@ -46,8 +46,8 @@ test("Worker startup death faults at the total deadline without a main-thread ca
                 args: runtimeSourceArgs(["run", "-A", "--no-check", entry]),
                 stdinText: JSON.stringify({
                     baseUrl: f.baseUrl,
-                    credential: f.control.credential,
-                    operation: f.owner.operation,
+                    credential: f.service.credential,
+                    operation: f.initialChannel.operation,
                     timeoutMs,
                 }),
                 env: { HOME: f.home, MNEMOTECA_DB_PATH: join(f.home, "memory.sqlite3") },
@@ -64,8 +64,7 @@ test("Worker startup death faults at the total deadline without a main-thread ca
         // Allow scheduling delays without accepting a two-second wait.
         ok(result.elapsed <= timeoutMs + 750, `Save deadline fired late after ${result.elapsed} ms`);
         assertEquals(await readFile(join(packageRoot, "remote/worker-started"), "utf8"), "started");
-        assertEquals(f.owner.inspect().contents, f.initial);
-        assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).generation, null);
+        assertEquals(f.read(), f.initial);
     } finally {
         await f.close();
     }

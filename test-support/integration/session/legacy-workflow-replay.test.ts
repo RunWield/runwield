@@ -69,10 +69,6 @@ for (const scenario of [
             const handle = fixture.openRuntime("tui", "legacy-reader");
             try {
                 const before = await readTranscriptEvidence(fixture.transcriptPath);
-                const synced = await handle.runtime.synchronizeManagedSession(handle.adoptedSessionId, {
-                    replayFromStart: true,
-                });
-                assertEquals(synced.ok, true);
                 // TUI startup refreshes project context through a metadata-only activation.
                 await handle.runtime.setProjectStateContext(handle.adoptedSessionId, "");
                 const snapshot = handle.runtime.getSessionSnapshot(handle.adoptedSessionId);

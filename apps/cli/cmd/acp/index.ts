@@ -24,7 +24,9 @@ export async function runAcpCommand(_argv: string[] = []): Promise<void> {
             { diagnostic: writeDiagnostic },
         );
         abort = () => connection.close();
+        connection.signal.addEventListener("abort", () => process.stdout.destroy(), { once: true });
         for (const signal of signals) process.on(signal, abort);
+        void connection.detached.then(() => writeDiagnostic("Client disconnected; waiting for active work to settle"));
         await connection.closed;
     } catch (err) {
         writeDiagnostic(`fatal server error: ${err instanceof Error ? err.message : String(err)}`);
@@ -32,7 +34,6 @@ export async function runAcpCommand(_argv: string[] = []): Promise<void> {
     } finally {
         if (abort) {
             for (const signal of signals) process.off(signal, abort);
-            abort();
         }
     }
 }

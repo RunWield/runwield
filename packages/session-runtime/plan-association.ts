@@ -15,7 +15,6 @@ interface PersistedPlanAssociation {
     recordedAt?: JsonValue;
     reviewOperationId?: JsonValue;
     reviewAttemptId?: JsonValue;
-    committedGeneration?: JsonValue;
 }
 
 type PlanAssociationData = PersistedPlanAssociation | JsonValue | undefined;
@@ -43,7 +42,7 @@ export interface PlanAssociation {
     reviewAttemptId?: string;
 }
 
-/** Keep committed associations while overlaying live evidence, without growing on every update. */
+/** Keep saved associations while overlaying live evidence, without growing on every update. */
 export function mergePlanAssociations(
     committed: PlanAssociation[] = [],
     live: PlanAssociation[] = [],
@@ -51,9 +50,7 @@ export function mergePlanAssociations(
     return [...new Map([...committed, ...live].map((entry) => [JSON.stringify(entry), entry])).values()];
 }
 
-export interface ManifestPlanAssociation extends PlanAssociation {
-    committedGeneration: number | null;
-}
+export type ManifestPlanAssociation = PlanAssociation;
 
 const PURPOSES = new Set<AssociationPurpose>(["planning", "review", "execution", "recovery"]);
 
@@ -134,7 +131,6 @@ export function findExecutionPlanAssociationIndex(
 
 interface AssociationSegment {
     segmentId: string;
-    sealedAt: string | null;
 }
 
 export interface AssociationTimeScope {
@@ -143,7 +139,7 @@ export interface AssociationTimeScope {
     planName?: string;
 }
 
-/** An association lasts until the next association in its segment, or segment seal.
+/** An association lasts until the next association in its segment.
  * Unassigned discussion never inherits every Plan previously touched by a Session.
  */
 export function planAssociationAtTime(
@@ -155,14 +151,8 @@ export function planAssociationAtTime(
     const time = Date.parse(scope.ts);
     const segment = segments.find((item) => item.segmentId === scope.segmentId);
     if (!segment || !Number.isFinite(time)) return undefined;
-    if (segment.sealedAt && time >= Date.parse(segment.sealedAt)) return undefined;
     const eligible = associations
-        .filter(
-            (item) =>
-                item.committedGeneration !== null &&
-                item.segmentId === scope.segmentId &&
-                Date.parse(item.recordedAt) <= time,
-        )
+        .filter((item) => item.segmentId === scope.segmentId && Date.parse(item.recordedAt) <= time)
         .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt));
     const latest = eligible[0];
     // Simultaneous ambiguous associations do not authorize spreading one observation.
@@ -173,15 +163,4 @@ export function planAssociationAtTime(
     return latest;
 }
 
-export function normalizeManifestPlanAssociation(value: PlanAssociationData): ManifestPlanAssociation | null {
-    const association = normalizePlanAssociation(value);
-    if (!association || !value || typeof value !== "object" || Array.isArray(value)) return null;
-    const committedGeneration = value.committedGeneration;
-    return {
-        ...association,
-        committedGeneration:
-            typeof committedGeneration === "number" && Number.isInteger(committedGeneration)
-                ? committedGeneration
-                : null,
-    };
-}
+export { normalizePlanAssociation as normalizeManifestPlanAssociation };

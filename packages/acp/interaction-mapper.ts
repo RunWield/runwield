@@ -10,6 +10,7 @@ import type {
     ElicitationAcceptAction,
     ElicitationSchema,
     SessionNotification,
+    SendRequestOptions,
 } from "@agentclientprotocol/sdk/unstable";
 import type {
     RuntimeInteractionAdapter,
@@ -18,6 +19,7 @@ import type {
     RuntimeInteractionSurface,
 } from "@runwield/session-runtime/interactions";
 import {
+    InteractionPresenterUnavailableError,
     isApprovalAcceptedValue,
     RuntimeInteractionOutcomes,
     RuntimeInteractionTypes,
@@ -28,7 +30,11 @@ export interface AcpElicitationResponse extends ElicitationAcceptAction {
 }
 
 export interface AcpInteractionClient {
-    request?(method: string, params: CreateElicitationRequest): Promise<AcpElicitationResponse | null | undefined>;
+    request?(
+        method: string,
+        params: CreateElicitationRequest,
+        options?: SendRequestOptions,
+    ): Promise<AcpElicitationResponse | null | undefined>;
     notify?(method: string, params: SessionNotification): void | Promise<void>;
 }
 
@@ -71,11 +77,12 @@ export interface AcpReviewServices {
     ): Promise<RuntimeInteractionResponse>;
 }
 
-interface AcpInteractionAdapterOptions {
+export interface AcpInteractionAdapterOptions {
     context: AcpInteractionContext;
     acpSessionId: string;
     clientCapabilities?: Pick<ClientCapabilities, "elicitation"> | null;
     review?: AcpReviewServices;
+    onReviewSurfaceReady?: (url: string) => void;
     presentChatQuestion?: (
         interaction: RuntimeInteractionRequest,
         signal?: AbortSignal,
@@ -96,10 +103,14 @@ function requestClient(
     context: AcpInteractionContext,
     method: string,
     params: CreateElicitationRequest,
+    signal?: AbortSignal,
 ): Promise<AcpElicitationResponse | null | undefined> {
-    if (typeof context.request === "function") return context.request(method, params);
-    if (context.client && typeof context.client.request === "function") return context.client.request(method, params);
-    return Promise.resolve({ action: "cancel" });
+    const options = { cancellationSignal: signal, stopWaitingOnCancel: true };
+    if (typeof context.request === "function") return context.request(method, params, options);
+    if (context.client && typeof context.client.request === "function") {
+        return context.client.request(method, params, options);
+    }
+    throw new InteractionPresenterUnavailableError();
 }
 
 function notifyClient(context: AcpInteractionContext, method: string, params: SessionNotification) {
@@ -107,7 +118,15 @@ function notifyClient(context: AcpInteractionContext, method: string, params: Se
     if (context.client && typeof context.client.notify === "function") {
         return Promise.resolve(context.client.notify(method, params));
     }
-    return Promise.resolve();
+    return Promise.reject(new InteractionPresenterUnavailableError());
+}
+
+async function deliver<Result>(send: () => Result | Promise<Result>): Promise<Result> {
+    try {
+        return await send();
+    } catch (error) {
+        throw new InteractionPresenterUnavailableError(error instanceof Error ? error : undefined);
+    }
 }
 
 async function requestBrowserQuestion(
@@ -121,9 +140,9 @@ async function requestBrowserQuestion(
     const answerQuestion = async (request: Request) => {
         const requestOrigin = request.headers.get("origin");
         if (!requestOrigin || requestOrigin !== origin) return new Response("Wrong origin", { status: 403 });
-        if (used) return new Response("This question is already answered.", { status: 409 });
+        if (used || options.signal?.aborted) return new Response("This question is no longer open.", { status: 409 });
         const form = await request.formData();
-        if (used) return new Response("This question is already answered.", { status: 409 });
+        if (used || options.signal?.aborted) return new Response("This question is no longer open.", { status: 409 });
         if (form.get("cancel")) {
             used = true;
             answered.resolve({
@@ -190,21 +209,26 @@ async function requestBrowserQuestion(
     if (options.signal?.aborted) abort();
     else options.signal?.addEventListener("abort", abort, { once: true });
     try {
-        await notifyClient(options.context, methods.client.session.update, {
-            sessionId: options.acpSessionId,
-            update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: `Open this RunWield question to continue: ${questionUrl}` },
-                _meta: {
-                    runwield: {
-                        interactionId: options.interaction.id,
-                        interactionType: options.interaction.type,
-                        questionUrl,
+        const delivery = deliver(() =>
+            notifyClient(options.context, methods.client.session.update, {
+                sessionId: options.acpSessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: {
+                        type: "text",
+                        text: `Open this RunWield question to continue: ${questionUrl}`,
+                    },
+                    _meta: {
+                        runwield: {
+                            interactionId: options.interaction.id,
+                            interactionType: options.interaction.type,
+                            questionUrl,
+                        },
                     },
                 },
-            },
-        });
-        return await answered.promise;
+            }),
+        );
+        return await Promise.race([delivery.then(() => answered.promise), answered.promise]);
     } finally {
         options.signal?.removeEventListener("abort", abort);
         await question.shutdown({ drain: used && !options.signal?.aborted });
@@ -256,9 +280,11 @@ export function createAcpInteractionAdapter({
     acpSessionId,
     clientCapabilities,
     review,
+    onReviewSurfaceReady,
     presentChatQuestion,
 }: AcpInteractionAdapterOptions): RuntimeInteractionAdapter {
     return {
+        detachable: true,
         supportsInteraction(type) {
             return (
                 type === RuntimeInteractionTypes.SELECT ||
@@ -280,19 +306,6 @@ export function createAcpInteractionAdapter({
                 };
             }
 
-            const notifySurfaceReady = async (surface: string | RuntimeInteractionSurface) => {
-                const reviewUrl = typeof surface === "string" ? surface : surface.url;
-                await notifyClient(context, methods.client.session.update, {
-                    sessionId: acpSessionId,
-                    update: {
-                        sessionUpdate: "agent_message_chunk",
-                        content: { type: "text", text: `Open this RunWield review to continue: ${reviewUrl}` },
-                        _meta: {
-                            runwield: { interactionId: interaction.id, interactionType: interaction.type, reviewUrl },
-                        },
-                    },
-                });
-            };
             if (
                 interaction.type === RuntimeInteractionTypes.PLAN_REVIEW ||
                 interaction.type === RuntimeInteractionTypes.CODE_REVIEW ||
@@ -301,24 +314,58 @@ export function createAcpInteractionAdapter({
                 if (!review) {
                     return { outcome: RuntimeInteractionOutcomes.UNSUPPORTED, message: "Local review is unavailable." };
                 }
-                return await review.requestLocalReviewInteraction(interaction, signal, {
-                    onSurfaceReady: notifySurfaceReady,
-                    requestArtifactDecision: async () => {
-                        const decision: RuntimeInteractionRequest = {
-                            ...interaction,
-                            type: RuntimeInteractionTypes.TEXT,
-                            prompt: interaction.prompt,
-                            allowEmpty: true,
-                            placeholder: interaction.placeholder || "Feedback (leave empty to accept)",
-                        };
-                        return await requestBrowserQuestion(review, {
-                            context,
-                            acpSessionId,
-                            interaction: decision,
-                            signal,
-                        });
-                    },
-                });
+                const deliveryFailure = Promise.withResolvers<never>();
+                const controller = new AbortController();
+                const reviewSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+                const notifySurfaceReady = (surface: string | RuntimeInteractionSurface) => {
+                    if (reviewSignal.aborted) return;
+                    const reviewUrl = typeof surface === "string" ? surface : surface.url;
+                    onReviewSurfaceReady?.(reviewUrl);
+                    // Plan and code review servers do not await the URL callback.
+                    void deliver(() =>
+                        notifyClient(context, methods.client.session.update, {
+                            sessionId: acpSessionId,
+                            update: {
+                                sessionUpdate: "agent_message_chunk",
+                                content: {
+                                    type: "text",
+                                    text: `Open this RunWield review to continue: ${reviewUrl}`,
+                                },
+                                _meta: {
+                                    runwield: {
+                                        interactionId: interaction.id,
+                                        interactionType: interaction.type,
+                                        reviewUrl,
+                                    },
+                                },
+                            },
+                        }),
+                    ).catch((error) => {
+                        deliveryFailure.reject(error);
+                        controller.abort();
+                    });
+                };
+                return await Promise.race([
+                    deliveryFailure.promise,
+                    review.requestLocalReviewInteraction(interaction, reviewSignal, {
+                        onSurfaceReady: notifySurfaceReady,
+                        requestArtifactDecision: async () => {
+                            const decision: RuntimeInteractionRequest = {
+                                ...interaction,
+                                type: RuntimeInteractionTypes.TEXT,
+                                prompt: interaction.prompt,
+                                allowEmpty: true,
+                                placeholder: interaction.placeholder || "Feedback (leave empty to accept)",
+                            };
+                            return await requestBrowserQuestion(review, {
+                                context,
+                                acpSessionId,
+                                interaction: decision,
+                                signal: reviewSignal,
+                            });
+                        },
+                    }),
+                ]);
             }
             if (
                 interaction.type !== RuntimeInteractionTypes.SELECT &&
@@ -338,22 +385,31 @@ export function createAcpInteractionAdapter({
                           message: "Chat questions are unavailable.",
                       };
             }
-            const response = await requestClient(context, methods.client.elicitation.create, {
-                mode: "form",
-                sessionId: acpSessionId,
-                message: interaction.prompt,
-                requestedSchema: buildSchema(interaction),
-                _meta: { runwield: { interactionId: interaction.id, interactionType: interaction.type } },
-            });
+            const response = await deliver(() =>
+                requestClient(
+                    context,
+                    methods.client.elicitation.create,
+                    {
+                        mode: "form",
+                        sessionId: acpSessionId,
+                        message: interaction.prompt,
+                        requestedSchema: buildSchema(interaction),
+                        _meta: {
+                            runwield: {
+                                interactionId: interaction.id,
+                                interactionType: interaction.type,
+                            },
+                        },
+                    },
+                    signal,
+                ),
+            );
             const action = response?.action;
             if (action === "cancel" || action === "decline") {
                 return { outcome: RuntimeInteractionOutcomes.CANCELED, message: `ACP elicitation ${action}.` };
             }
             if (action !== "accept") {
-                return {
-                    outcome: RuntimeInteractionOutcomes.UNSUPPORTED,
-                    message: "ACP elicitation returned no answer.",
-                };
+                throw new InteractionPresenterUnavailableError();
             }
             const value = response?.content?.answer;
             if (interaction.type === RuntimeInteractionTypes.TEXT) {

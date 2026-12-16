@@ -35,7 +35,12 @@ import {
     deviceCookieHeaders,
     getCookie,
 } from "../server/owner-auth.ts";
-import { loadRegisteredProjectBoard, loadRegisteredWorkspaceDetail, saveWorkspacePlanBody, StaleWorkspacePlanBodyError } from "../server/plan-adapter.ts";
+import {
+    loadRegisteredProjectBoard,
+    loadRegisteredWorkspaceDetail,
+    saveWorkspacePlanBody,
+    StaleWorkspacePlanBodyError,
+} from "../server/plan-adapter.ts";
 import { runOwnerPlanAction } from "../server/owner-plan-actions.ts";
 import { loadOwnerPlanProgress } from "../server/owner-plan-progress.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "../server/owner-dashboard.ts";
@@ -137,7 +142,7 @@ interface ProjectActionBody {
 interface PlanActionBody {
     requestId?: string;
     runwieldSessionId?: string;
-    expectedGeneration?: number;
+    expectedGeneration?: number | null;
     action?: Omit<PlanActionRequest, "planId">;
 }
 
@@ -612,9 +617,7 @@ export async function associatedPlanSession(store: OwnerCoordinationStore, proje
             pageSize: 100,
         });
         for (const session of batch.sessions) {
-            const associations = store
-                .listSessionPlanAssociations(session.runwieldSessionId, projectId)
-                .filter((entry) => entry.committedGeneration !== null);
+            const associations = store.listSessionPlanAssociations(session.runwieldSessionId, projectId);
             const association = associations.findLast((entry) => entry.planId === planId);
             if (!association) continue;
             const current = associations.at(-1)?.planId === planId;
@@ -643,7 +646,6 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
             planId: ctx.params.planId,
             runwieldSessionId: runwieldSessionId || null,
         });
-        if (runwieldSessionId) await ctx.state.sessionContinuation.liveSession(ctx.params.projectId, runwieldSessionId);
         let live: LivePlanInteraction | null = null;
         let effectiveSessionId = runwieldSessionId;
         for (const [operationId, operation] of ctx.state.sessionContinuation.operations?.entries?.() || []) {
@@ -677,11 +679,9 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
         const sessionHref = effectiveSessionId
             ? `/projects/${encodeURIComponent(ctx.params.projectId)}/sessions/${encodeURIComponent(effectiveSessionId)}`
             : "";
-        const inspected = effectiveSessionId ? ctx.state.store.inspectSessionActivation?.(effectiveSessionId) : null;
         const continuable = Boolean(
-            (effectiveSessionId
-                ? inspected?.activation?.state === "idle"
-                : ["approved", "ready_for_work", "on_hold"].includes(progress.plan.status)) &&
+            !live &&
+            (effectiveSessionId || ["approved", "ready_for_work", "on_hold"].includes(progress.plan.status)) &&
             progress.overall?.state !== "completed" &&
             !progress.degraded &&
             [
@@ -724,12 +724,9 @@ export async function ownerProjectPlanProgressApi(ctx: OwnerRouteContext<OwnerSe
                       ctx.params.planId,
                   )}/workflow`,
             expectedRevision: evidence?.kind === "success" ? evidence.evidence.revision : null,
-            recoveryUrl: "",
             canRecover,
             canResume: continuable,
             canRun: false,
-            expectedGeneration: inspected?.generation?.generation ?? null,
-            expectedCurrentSegmentId: inspected?.generation?.currentSegmentId ?? null,
         });
     } catch (error) {
         return ownerErrorJson(error, 404);
@@ -746,19 +743,20 @@ export async function ownerProjectPlanActionApi(ctx: OwnerRouteContext<OwnerDevi
             throw new Error("Plan action stable Session ID is required.");
         }
         const action = { ...(body.action || {}), planId: ctx.params.planId };
-        const hash = await requestHash({
-            projectId: ctx.params.projectId,
-            runwieldSessionId: body.runwieldSessionId,
-            expectedGeneration: body.expectedGeneration,
-            action,
-        });
+        const { projectId } = ctx.params;
+        const { runwieldSessionId, expectedGeneration } = body;
+        const hash = await requestHash({ projectId, runwieldSessionId, action });
+        const legacyRequestHash =
+            expectedGeneration === undefined
+                ? undefined
+                : await requestHash({ projectId, runwieldSessionId, expectedGeneration, action });
         const result = await runOwnerPlanAction(ctx.state.store, {
             projectId: ctx.params.projectId,
             runwieldSessionId: body.runwieldSessionId,
             deviceId: ctx.state.ownerDevice?.deviceId || null,
             requestId: body.requestId,
             requestHash: hash,
-            expectedGeneration: Number(body.expectedGeneration),
+            legacyRequestHash,
             // Pass the empty fallback through the existing action service.
             action: action as PlanActionRequest,
         });

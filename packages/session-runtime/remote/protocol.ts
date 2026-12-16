@@ -24,6 +24,7 @@ export {
     type RemoteSessionConnection,
     type RemoteSessionRequest,
     type RemoteSessionResponse,
+    type RemoteTranscriptSelection,
 } from "./save-protocol.ts";
 export { REMOTE_SESSION_IDENTITY_ENTRY } from "../persistence/segment-lineage.ts";
 export interface RemoteRolloverReceipt {
@@ -66,14 +67,12 @@ export interface RemoteSessionBeginRequest {
     kind: "begin";
     sessionId: string;
     admissionId: string;
-    expectedGeneration?: number | null;
 }
 export type RemoteSessionAdmissionRequest = RemoteSessionCreateRequest | RemoteSessionBeginRequest;
 export type RemoteSessionControlRequest =
     | RemoteSessionAdmissionRequest
-    | { kind: "checkpoint"; operation: string }
-    | { kind: "markUncertain"; operation: string }
-    | { kind: "markUncertain"; admissionId: string }
+    | { kind: "close"; operation: string }
+    | { kind: "close"; admissionId: string }
     | { kind: "list"; sessionId?: string }
     | { kind: "export"; sessionId: string };
 
@@ -83,14 +82,11 @@ export interface RemoteSessionSummary {
     firstMessage: string;
     messageCount: number;
     modified: string;
-    generation?: number;
-    active?: true;
     contents?: string;
 }
 
 export interface RemoteSessionControlResponse {
     operation?: string;
-    refreshRequired?: true;
     sessions?: RemoteSessionSummary[];
     exported?: SessionExport;
 }
@@ -112,20 +108,10 @@ export function validateSessionControlRequest(input: RemoteSessionControlRequest
         )
             return;
     } else if (input.kind === "begin") {
-        if (
-            validId(input.sessionId) &&
-            validId(input.admissionId) &&
-            (keys === "admissionId,kind,sessionId" ||
-                (keys === "admissionId,expectedGeneration,kind,sessionId" &&
-                    (input.expectedGeneration === null ||
-                        (typeof input.expectedGeneration === "number" &&
-                            Number.isSafeInteger(input.expectedGeneration) &&
-                            input.expectedGeneration >= 0))))
-        )
-            return;
-    } else if (input.kind === "checkpoint" || input.kind === "markUncertain") {
+        if (keys === "admissionId,kind,sessionId" && validId(input.sessionId) && validId(input.admissionId)) return;
+    } else if (input.kind === "close") {
         if (keys === "kind,operation" && "operation" in input && validId(input.operation)) return;
-        if (input.kind === "markUncertain" && keys === "admissionId,kind" && "admissionId" in input) return;
+        if (keys === "admissionId,kind" && "admissionId" in input) return;
     } else if (input.kind === "export") {
         if (keys === "kind,sessionId" && validId(input.sessionId)) return;
     } else if (input.kind === "list") {

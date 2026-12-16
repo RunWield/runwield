@@ -1,3 +1,4 @@
+import type { LastPlanReviewReference } from "./persistence/file-session-store-types.ts";
 /** Per-conversation runtime state owned by a Session Host entry. */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -24,7 +25,6 @@ import type {
     HostedRuntimeEventObservation,
     ImageAttachment,
     NotificationSurface,
-    RuntimeManagedSyncStateEvent,
     RuntimeQueuedMessage,
     WorkflowContext,
 } from "./events.ts";
@@ -39,7 +39,6 @@ import type { PlanningPlanWriter } from "./runtime/workflow-options.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { RuntimeExecutePlanOptions } from "./runtime/workflow-options.ts";
-import type { ProjectedSessionSnapshot } from "./session-transcript-manifest.ts";
 import type { SessionTranscriptReader, SessionTranscriptWriter } from "./transcript-records.ts";
 
 import { setCurrentValidationProgress } from "./validation-progress.ts";
@@ -165,25 +164,15 @@ export interface HostedSessionOptions {
     managed?: ManagedSessionMetadata | null;
 }
 
-type ManagedSessionSyncState = Pick<
-    RuntimeManagedSyncStateEvent,
-    "type" | "status" | "localGeneration" | "latestGeneration" | "owningSurfaceKind" | "message"
->;
-
-/** Persisted RunWield identity and the current transcript segment and sync state. */
+/** Persisted RunWield identity and the selected transcript segment. */
 export interface ManagedSessionMetadata {
     runwieldSessionId: string;
     projectId: string;
     piSessionId: string;
     transcriptPath: string;
     currentSegmentId?: string;
-    generation: number | null;
-    acknowledgedGeneration?: number | null;
-    acknowledgedEventId?: string | null;
-    acknowledgedEventOrdinal?: number | null;
     remoteRecords?: RemoteSessionRecords;
-    committedSummary?: ProjectedSessionSnapshot;
-    syncState?: ManagedSessionSyncState | null;
+    planAssociations?: PlanAssociation[];
     name: string | null;
     activeAgent: string | null;
     model?: string | null;
@@ -290,6 +279,7 @@ export class HostedSession implements HostedInteractionSession {
     readonly #planningWriter = new AsyncLocalStorage<PlanningPlanWriter>();
     #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
+    keepInteractionsOnDetach = false;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
     #operationStop = new AbortController();
     declare liveCodeReviewUrl: string;
@@ -320,6 +310,7 @@ export class HostedSession implements HostedInteractionSession {
     declare metricsHumanInputPending: boolean;
     declare managed: ManagedSessionMetadata | null;
     declare managedOperationCapability: ManagedOperationCapability | null;
+    lastSavedPlanReview: LastPlanReviewReference | null = null;
     declare pendingManagedTurnIntent: PendingManagedTurnIntent;
     declare mcpIntegration: McpIntegration | null;
     declare mcpRequestServers: McpRequestServer[];
@@ -507,7 +498,7 @@ export class HostedSession implements HostedInteractionSession {
         return this.activeOnMessage;
     }
 
-    /** Bind or clear the current managed writer capability. */
+    /** Bind or clear the current operation. */
     setManagedOperationCapability(capability: ManagedOperationCapability | null) {
         this.assertActive();
         this.managedOperationCapability = capability;
@@ -547,21 +538,12 @@ export class HostedSession implements HostedInteractionSession {
         if (draft?.project.id === projectId && draft.writer.id === planId) return draft.writer;
     }
 
-    #assertManagedWritableCapability(capability: ManagedOperationCapability | null) {
-        if (!this.managed) return;
-        if (!capability || capability !== this.managedOperationCapability) {
-            throw new Error("managed_operation_required");
-        }
-        capability.assertLive();
-    }
-
-    /** Attach the root transcript and reconcile its workflow and tutorial context. */
     setRootSessionManager(
         sessionManager: MinimalSessionManagerLike | null,
-        capability: ManagedOperationCapability | null = null,
+        _operation: ManagedOperationCapability | null = null,
     ) {
         this.assertActive();
-        if (sessionManager) this.#assertManagedWritableCapability(capability);
+
         const previous = this.workflowContext;
         this.rootSessionManager = sessionManager;
         if (!sessionManager) return;
@@ -613,7 +595,7 @@ export class HostedSession implements HostedInteractionSession {
         return { append: manager.appendCustomEntry.bind(manager) };
     }
 
-    /** Replace or clear the managed transcript and synchronization metadata. */
+    /** Replace or clear metadata for the selected saved transcript. */
     setManagedMetadata(metadata: ManagedSessionMetadata | null) {
         this.assertActive();
         this.managed = metadata ? { ...metadata } : null;
@@ -639,14 +621,15 @@ export class HostedSession implements HostedInteractionSession {
         return { ...attribution, planId };
     }
 
-    /** Replace the writer's transcript segment and restore context from its successor. */
+    /** Replace the selected transcript segment and restore context from its successor. */
     replaceManagedTranscriptSegment(segment: ManagedTranscriptSegment) {
         this.assertActive();
         if (!this.managed) throw new Error("Session metadata is unavailable");
-        this.#assertManagedWritableCapability(this.managedOperationCapability);
+
+        disposeIfPresent(this.#detachRootAgent());
+        this.activeOnMessage = null;
         disposeIfPresent(this.rootSessionManager);
         this.rootSessionManager = segment.sessionManager;
-        recordExecutionWorkflowSnapshot(this);
         this.managed = {
             ...this.managed,
             piSessionId: segment.piSessionId,
@@ -675,30 +658,6 @@ export class HostedSession implements HostedInteractionSession {
         const intent = { ...this.pendingManagedTurnIntent };
         this.pendingManagedTurnIntent = {};
         return intent;
-    }
-
-    /** Dispose attached Agents and detach the transcript writer while retaining the session identity. */
-    dehydrateManagedSession() {
-        this.assertActive();
-        disposeIfPresent(this.#detachRootAgent());
-        for (const session of this.subAgentSessions) disposeIfPresent(session);
-        disposeIfPresent(this.rootSessionManager);
-        this.activeOnMessage = null;
-        this.rootSessionManager = null;
-        this.interactionAdapter?.cancelAll?.();
-        this.activeInteractions.clear();
-        this.liveCodeReviewUrl = "";
-        this.rootAgentName = null;
-        this.agentInfoStack = [];
-        this.userModelOverrideId = "";
-        this.userModelOverrideProvider = "";
-        this.userModelOverride = false;
-        this.activeThinkingLevel = "off";
-        this.subAgentSessions.clear();
-        // Background read leases outlive this root operation and release on child settlement.
-        this.activeTurnId = null;
-        this.steeringTargetStack = [];
-        this.managedOperationCapability = null;
     }
 
     /** Replace the runtime's producer event callback or emitter. */
@@ -740,7 +699,17 @@ export class HostedSession implements HostedInteractionSession {
     /** Install or clear the adapter that presents interaction requests. */
     setInteractionAdapter(adapter: RuntimeInteractionAdapter | null) {
         this.assertActive();
+        if (adapter === this.interactionAdapter) return;
         this.interactionAdapter = adapter;
+        if (adapter?.detachable) this.keepInteractionsOnDetach = true;
+        for (const interaction of this.activeInteractions.values()) interaction.present?.(adapter);
+    }
+
+    /** Carry the interaction policy to a replacement Session. Connection-bound presenters attach separately. */
+    inheritInteractionAdapter(previous: HostedSession) {
+        this.keepInteractionsOnDetach ||= previous.keepInteractionsOnDetach;
+        const adapter = previous.getInteractionAdapter();
+        if (!adapter?.detachable) this.setInteractionAdapter(adapter);
     }
 
     /** Read the adapter for presenting interaction requests. */
@@ -853,18 +822,18 @@ export class HostedSession implements HostedInteractionSession {
     }
 
     /**
-     * Bind the root Agent after it is built. Managed roots require the active writer.
+     * Bind the root Agent after it is built. The binding is local to this execution.
      * Reassigning the same backend with no new registration preserves its installed state.
      * Replacing or clearing the binding detaches the old observers and steering target.
-     * Session closure and managed dehydration dispose the installed backend.
+     * Session closure disposes the installed backend.
      */
     setRootAgentSession(
         session: DisposableLike | null,
-        capability: ManagedOperationCapability | null = null,
+        _operation: ManagedOperationCapability | null = null,
         registration?: RootAgentRegistration,
     ) {
         this.assertActive();
-        if (session) this.#assertManagedWritableCapability(capability);
+
         this.#replaceRootAgent(session, registration);
     }
 
@@ -894,9 +863,9 @@ export class HostedSession implements HostedInteractionSession {
     }
 
     /** Record the configured name of the root Agent. */
-    setRootAgentName(agentName: string | null, capability: ManagedOperationCapability | null = null) {
+    setRootAgentName(agentName: string | null, _operation: ManagedOperationCapability | null = null) {
         this.assertActive();
-        if (agentName) this.#assertManagedWritableCapability(capability);
+
         this.rootAgentName = agentName;
     }
 
@@ -953,9 +922,9 @@ export class HostedSession implements HostedInteractionSession {
     }
 
     /** Register a delegated Agent so the host owns its lifetime. */
-    addSubAgentSession(session: DisposableLike, capability: ManagedOperationCapability | null = null) {
+    addSubAgentSession(session: DisposableLike, _operation: ManagedOperationCapability | null = null) {
         this.assertActive();
-        this.#assertManagedWritableCapability(capability);
+
         this.subAgentSessions.add(session);
     }
 
@@ -1226,8 +1195,6 @@ export class HostedSession implements HostedInteractionSession {
     /** Apply an eligible tutorial update and record it through the active writer. */
     updateTutorialContext(update: TutorialContextUpdate, committedPlanAssociations: ManifestPlanAssociation[] = []) {
         if (this.disposed) throw new Error("tutorial_context_not_writable");
-        const capability = this.getManagedOperationCapability?.() || null;
-        this.#assertManagedWritableCapability(capability);
         if (!this.managed || !this.rootSessionManager?.appendCustomEntry) {
             throw new Error("tutorial_context_not_writable");
         }
@@ -1235,8 +1202,7 @@ export class HostedSession implements HostedInteractionSession {
         if (!nextContext) throw new Error("tutorial_context_invalid");
         if (nextContext.planId && nextContext.planId !== this.tutorialContext?.planId) {
             const hasCommittedAssociation = committedPlanAssociations.some(
-                (association) =>
-                    association.planId === nextContext.planId && Number.isInteger(association.committedGeneration),
+                (association) => association.planId === nextContext.planId,
             );
             if (!hasCommittedAssociation) throw new Error("tutorial_context_plan_association_required");
         }
@@ -1315,7 +1281,7 @@ export class HostedSession implements HostedInteractionSession {
     recordPlanAssociation(details: PlanAssociationInput) {
         if (this.disposed) throw new Error("plan_association_not_writable");
         const capability = this.getManagedOperationCapability?.() || null;
-        this.#assertManagedWritableCapability(capability);
+
         const managed = this.getManagedMetadata?.();
         const rawEntry = {
             planId: details?.planId,
@@ -1385,7 +1351,7 @@ export class HostedSession implements HostedInteractionSession {
                 throw new Error("setActiveExecutionWorkflow: pairPauseReason must be stop or canceled");
             }
         }
-        if (this.rootSessionManager) this.#assertManagedWritableCapability(this.managedOperationCapability);
+
         if (workflow) this.pendingTaskCompletion = null;
         this.activeExecutionWorkflow = workflow;
         recordExecutionWorkflowSnapshot(this);
@@ -1433,7 +1399,7 @@ export class HostedSession implements HostedInteractionSession {
     /** Clear execution state and record the cleared workflow in the transcript. */
     clearActiveExecutionWorkflow() {
         this.assertActive();
-        if (this.rootSessionManager) this.#assertManagedWritableCapability(this.managedOperationCapability);
+
         clearPairCheckpoint(this, "workflow_cleared");
         this.liveCodeReviewUrl = "";
         this.activeExecutionWorkflow = null;
@@ -1502,9 +1468,8 @@ export class HostedSession implements HostedInteractionSession {
         this.rootSessionManager = null;
         this.#eventSink = null;
         this.#eventObservers.clear();
-        this.interactionAdapter?.cancelAll?.();
+        this.cancelActiveInteractions();
         this.interactionAdapter = null;
-        this.activeInteractions.clear();
         this.toolExecutionIds.clear();
         this.rootAgentName = null;
         this.subAgentSessions.clear();

@@ -206,21 +206,17 @@ test("Prompt Template invocation sends active Segment history plus the exact exp
                     initialImages: [],
                 });
                 assertEquals(predecessor.ok, true);
-                const managedBeforeRoll = runtime.getSessionSnapshot(sessionId)?.managed;
-                if (!managedBeforeRoll) throw new Error("expected managed Session metadata");
                 await runtime.rollManagedSessionSegment(sessionId, {
                     kind: "semantic_repair",
                     continuation: { agentName: "engineer" },
-                    expectedGeneration: managedBeforeRoll.generation,
                 });
                 await runtime.switchAgent(sessionId, { agentName: "engineer" });
                 const managedAfterRoll = runtime.getSessionSnapshot(sessionId)?.managed;
                 if (!managedAfterRoll) throw new Error("expected managed Session metadata after rollover");
                 const segments = store.listSessionTranscriptSegments(managedAfterRoll.runwieldSessionId);
                 assertEquals(segments.length, 2);
-                assertEquals(typeof segments[0].sealedAt, "string");
+                assertEquals(segments[1].lineageParentSegmentId, segments[0].segmentId);
                 assertEquals(segments[1].segmentId, managedAfterRoll.currentSegmentId);
-                assertEquals(segments[1].sealedAt, null);
 
                 const active = await runtime.promptUserTurn(sessionId, {
                     initialRequest: "Remember active fact ACTIVE-SEGMENT-ALPHA.",
@@ -344,21 +340,17 @@ test("Prompt Template invocation sends active Segment history plus the exact exp
                     initialImages: [],
                 });
                 assertEquals(predecessor.ok, true);
-                const managedBeforeRoll = runtime.getSessionSnapshot(sessionId)?.managed;
-                if (!managedBeforeRoll) throw new Error("expected managed Session metadata");
                 await runtime.rollManagedSessionSegment(sessionId, {
                     kind: "semantic_repair",
                     continuation: { agentName: "engineer" },
-                    expectedGeneration: managedBeforeRoll.generation,
                 });
                 await runtime.switchAgent(sessionId, { agentName: "engineer" });
                 const managedAfterRoll = runtime.getSessionSnapshot(sessionId)?.managed;
                 if (!managedAfterRoll) throw new Error("expected managed Session metadata after rollover");
                 const segments = store.listSessionTranscriptSegments(managedAfterRoll.runwieldSessionId);
                 assertEquals(segments.length, 2);
-                assertEquals(typeof segments[0].sealedAt, "string");
+                assertEquals(segments[1].lineageParentSegmentId, segments[0].segmentId);
                 assertEquals(segments[1].segmentId, managedAfterRoll.currentSegmentId);
-                assertEquals(segments[1].sealedAt, null);
 
                 const active = await runtime.promptUserTurn(sessionId, {
                     initialRequest: "Remember active Claude fact ACTIVE-CLI-SEGMENT-ALPHA.",

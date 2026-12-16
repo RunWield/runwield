@@ -96,16 +96,11 @@ test("managed execution rollover writes one fresh successor and rejects stale Pl
                 const rolled = await runtimeHandle.runtime.rollManagedSessionSegment(runtimeHandle.adoptedSessionId, {
                     kind: "execution",
                     continuation,
-                    expectedGeneration:
-                        runtimeHandle.runtime.getSessionSnapshot(runtimeHandle.adoptedSessionId)?.managed?.generation ??
-                        null,
                 });
                 const after = runtimeHandle.store.listSessionTranscriptSegments(fixture.session.runwieldSessionId);
                 assertEquals(after.length, 2);
                 assertEquals(after[0].segmentId, before[0].segmentId);
                 assertEquals(after[1].segmentId, rolled.successorSegmentId);
-                assertEquals(after[1].sealedAt, null);
-                assertEquals(typeof after[0].sealedAt, "string");
                 const successorText = await fsReadFile(rolled.transcriptPath, "utf8");
                 assertEquals(successorText.includes("Committed hello."), false);
 
@@ -132,11 +127,6 @@ test("managed execution rollover writes one fresh successor and rejects stale Pl
                 assertEquals(lineage?.parentSegmentId, before[0].segmentId);
                 const disposeManager = Reflect.get(sessionManager, "dispose");
                 if (typeof disposeManager === "function") await disposeManager.call(sessionManager);
-
-                assertEquals(
-                    runtimeHandle.store.inspectSessionActivation(fixture.session.runwieldSessionId).activation?.state,
-                    "idle",
-                );
             } finally {
                 if (handle) await handle.close();
                 await fixture.cleanup();
@@ -186,7 +176,6 @@ test("a saved execution handoff dispatches one seed in its successor after resta
                 const rolled = await handle.runtime.rollManagedSessionSegment(handle.adoptedSessionId, {
                     kind: "execution",
                     continuation,
-                    expectedGeneration: 0,
                 });
                 handle = await fixture.restartRuntime(handle, "handoff-reopened");
                 const seen: string[] = [];

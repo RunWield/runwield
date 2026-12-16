@@ -72,7 +72,6 @@ for (const columns of [60, 140]) {
                     isModelSetupRecoveryCommand: () => false,
                     shouldBlockForModelSetup: () => false,
                     isInitCommandAvailable: () => false,
-                    managedSyncController: { pause: () => Promise.resolve(), resume() {} },
                     replaceRuntimeSession: (id) => {
                         adapter.dispose();
                         runtime.closeSession(activeId);

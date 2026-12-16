@@ -10,7 +10,7 @@ import { extractInvocationCommand } from "../native-commands/named-invocation.ts
 import { hostedCommandDirectory } from "./cataloged-directory.ts";
 import { withNamedInvocationDisplayMessage } from "../named-invocation-record.ts";
 import { RuntimeEventTypes } from "../events.ts";
-import { sessionTranscriptRollover, type SegmentRolloverRequest } from "../segment-rollover.ts";
+import { rollSessionTranscriptSegment, type SegmentRolloverRequest } from "../segment-rollover.ts";
 import {
     promptTemplateWorkflowConflict,
     resolvePromptTemplateSettings,
@@ -40,7 +40,6 @@ import type { RuntimeManagedOperations } from "./managed-operations.ts";
 import type { RuntimeQueues } from "./queues.ts";
 import type { RuntimeImages } from "./images.ts";
 import type { RuntimeAgentSettings } from "./agent-settings.ts";
-import type { RuntimeManagedSync } from "./managed-sync.ts";
 import type { RuntimeWorkflows } from "./workflows.ts";
 import { registerBackgroundSteeringOwner } from "./background-steering.ts";
 
@@ -65,7 +64,6 @@ type RuntimeAgentSettingsDependency = Pick<
     RuntimeAgentSettings,
     "alignActiveExecutionWorkflowOwner" | "activateSessionAgent" | "setSessionThinkingLevel"
 >;
-type RuntimeManagedSyncDependency = Pick<RuntimeManagedSync, "synchronizeManagedSession">;
 type RuntimeWorkflowsDependency = Pick<
     RuntimeWorkflows,
     "continueEpicAfterValidation" | "runSemanticRepairSegmentHandoff" | "executeApprovedPlan"
@@ -78,7 +76,6 @@ export class RuntimeTurns {
     private queues!: RuntimeQueuesDependency;
     private images!: RuntimeImagesDependency;
     private settings!: RuntimeAgentSettingsDependency;
-    private sync!: RuntimeManagedSyncDependency;
     private workflows!: RuntimeWorkflowsDependency;
 
     constructor(private readonly services: RuntimeServices) {}
@@ -90,7 +87,6 @@ export class RuntimeTurns {
         queues: RuntimeQueuesDependency,
         images: RuntimeImagesDependency,
         settings: RuntimeAgentSettingsDependency,
-        sync: RuntimeManagedSyncDependency,
         workflows: RuntimeWorkflowsDependency,
     ) {
         this.events = events;
@@ -99,7 +95,6 @@ export class RuntimeTurns {
         this.queues = queues;
         this.images = images;
         this.settings = settings;
-        this.sync = sync;
         this.workflows = workflows;
     }
     private turnSettlements = new Map<string, Promise<void>>();
@@ -137,7 +132,7 @@ export class RuntimeTurns {
         await this.clearBackgroundSteering(session);
     }
 
-    /** Register once on the owning HostedSession; it remains registered after root dehydrate. */
+    /** Register Background Task delivery on the HostedSession. */
     registerBackgroundDelivery(sessionId: string): void {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) return;
@@ -240,26 +235,32 @@ export class RuntimeTurns {
             const managed = session.getManagedMetadata();
             if (!managed) return;
             try {
-                await this.sync.synchronizeManagedSession(sessionId, { emitEvents: false });
-                const current = session.getManagedMetadata() || managed;
-                const expectedGeneration = current.acknowledgedGeneration ?? current.generation ?? null;
                 if (!tasks.pendingCompletions().some((pending) => pending.task_id === id)) continue;
                 this.resultAcquisitions.add(sessionId);
                 const outcome = await this.promptManagedSession(sessionId, {
                     initialRequest: formatBackgroundTaskCompletion(result),
                     initialImages: [],
                     generatedTaskId: id,
-                    expectedGeneration,
                     onGeneratedTurnAccepted: () => tasks.acknowledge(id),
                 });
                 if (!outcome.ok) await new Promise((resolve) => setTimeout(resolve, 300));
             } catch {
-                // An active competing writer or transient activation failure is retried locally.
+                // Retry a failed delivery to this execution.
                 await new Promise((resolve) => setTimeout(resolve, 300));
             } finally {
                 this.resultAcquisitions.delete(sessionId);
             }
         }
+    }
+
+    hasBackgroundWork(sessionId: string): boolean {
+        const tasks = this.services.sessionHost.getSession(sessionId)?.backgroundTasks;
+        return Boolean(tasks?.activeCount || this.resultDrains.has(sessionId));
+    }
+
+    async awaitBackgroundSettlement(sessionId: string): Promise<void> {
+        await this.services.sessionHost.getSession(sessionId)?.backgroundTasks.awaitSettlement();
+        await this.resultDrains.get(sessionId);
     }
 
     async awaitSettlement(sessionId: string) {
@@ -279,12 +280,8 @@ export class RuntimeTurns {
         if (!hostedSession) throw new Error("SessionRuntime.promptUserTurn: session not found");
         let managed = hostedSession.getManagedMetadata?.() || null;
         const isDeferredFirstTurn = !managed && this.lifecycle.hasPendingProject(sessionId);
-        if (managed && !this.managedOperations.hasOperation(sessionId)) {
-            await this.sync.synchronizeManagedSession(sessionId);
-            managed = hostedSession.getManagedMetadata() || managed;
-        }
         const commandCwd = extractInvocationCommand(options.initialRequest)
-            ? await hostedCommandDirectory(this.services, hostedSession, true)
+            ? await hostedCommandDirectory(this.services, hostedSession)
             : hostedSession.getActiveExecutionCwd();
         const namedInvocation = await resolveNamedInvocation({
             cwd: commandCwd,
@@ -395,8 +392,6 @@ export class RuntimeTurns {
             ...(result.ok && submittedRequest.trim() ? { historyText: submittedRequest.trim() } : {}),
         });
 
-        const expectedGenerationSource = managed.acknowledgedGeneration ?? managed.generation;
-        const expectedGeneration = Number.isSafeInteger(expectedGenerationSource) ? expectedGenerationSource : null;
         let commandTracker: SlashCommandInvocation | null = null;
         if (!parentCommandTracker && (namedInvocation.kind === "prompt_template" || namedInvocation.kind === "skill")) {
             const rawSurface = options.inputSurface || this.services.ownerProcessKind || "cli";
@@ -418,7 +413,6 @@ export class RuntimeTurns {
         try {
             const result = await this.promptManagedSession(sessionId, {
                 ...requestOptions,
-                expectedGeneration,
                 ...(namedInvocation.kind !== "ordinary"
                     ? {
                           modelRequest: namedInvocation.expandedRequest,
@@ -437,7 +431,7 @@ export class RuntimeTurns {
                     deferPersistenceUntilFirstMessage: true,
                 });
                 const next = this.services.sessionHost.requireSession(created.sessionId);
-                next.setInteractionAdapter(hostedSession.getInteractionAdapter());
+                next.inheritInteractionAdapter(hostedSession);
                 next.notificationSurface = hostedSession.notificationSurface;
                 next.localInputSurface = hostedSession.localInputSurface;
                 next.setMcpRequestServers(hostedSession.getMcpRequestServers());
@@ -483,10 +477,7 @@ export class RuntimeTurns {
         }
     }
 
-    async promptManagedSession(
-        sessionId: string,
-        options: PromptSessionOptions & { expectedGeneration: number | null },
-    ): Promise<PromptSessionResult> {
+    async promptManagedSession(sessionId: string, options: PromptSessionOptions): Promise<PromptSessionResult> {
         const hostedSession = this.services.sessionHost.getSession(sessionId);
         if (!hostedSession) throw new Error("SessionRuntime.promptManagedSession: session not found");
         const managed = hostedSession.getManagedMetadata?.();
@@ -507,10 +498,6 @@ export class RuntimeTurns {
             {
                 name: "prompt",
                 options: operationOptions,
-                pinRemoteGeneration: Boolean(
-                    operationOptions.namedInvocationPayload ||
-                    extractInvocationCommand(operationOptions.initialRequest),
-                ),
                 emitPromptEvents:
                     operationOptions.promptTemplate || operationOptions.emitInitialEvents === false ? false : undefined,
                 activateAgent: operationOptions.promptTemplate ? false : undefined,
@@ -626,7 +613,7 @@ export class RuntimeTurns {
         delete result._executionToStart;
         if (result.ok && executionToStart) {
             planningSignal?.throwIfAborted();
-            // Planning must relinquish its writer before execution can seal and roll the segment.
+            // Start execution after the planning turn has settled in this agent.
             const executionResult = await this.workflows.executeApprovedPlan(sessionId, executionToStart);
             if (executionResult.error) {
                 result.ok = false;
@@ -676,17 +663,8 @@ export class RuntimeTurns {
             return await this.services.remotePersistence.rollover(hostedSession, options);
         }
         if (!this.services.sessionStore) throw new Error("Session storage is unavailable");
-        return await sessionTranscriptRollover.rollManaged({
-            hostedSession,
-            ownerCoordinationStore: this.services.sessionStore,
-            ownerInstanceId: this.services.ownerInstanceId,
-            ownerProcessKind: this.services.ownerProcessKind,
-            kind: options.kind,
-            transcriptCwd: options.transcriptCwd,
-            continuation: options.continuation,
-            expectedGeneration: options.expectedGeneration,
-            lineageGroupKey: options.lineageGroupKey,
-        });
+        if (this.managedOperations.hasOperation(sessionId)) throw new Error("This execution is still running");
+        return await rollSessionTranscriptSegment({ ...options, hostedSession, store: this.services.sessionStore });
     }
 
     cancelSession(sessionId: string, intent: "cancel" | "stop" = "cancel"): CancelSessionResult {
@@ -815,9 +793,7 @@ export class RuntimeTurns {
         const managed = hostedSession.getManagedMetadata?.() || null;
         if (!managed) throw new Error("SessionRuntime.promptSession: segmented Session metadata is unavailable");
         if (!capability || capability !== hostedSession.getManagedOperationCapability?.()) {
-            const expectedGenerationSource = managed.acknowledgedGeneration ?? managed.generation;
-            const expectedGeneration = Number.isSafeInteger(expectedGenerationSource) ? expectedGenerationSource : 0;
-            return await this.promptManagedSession(sessionId, { ...options, expectedGeneration });
+            return await this.promptManagedSession(sessionId, options);
         }
         if (
             options.generatedTaskId &&

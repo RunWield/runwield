@@ -19,7 +19,8 @@ In an existing Linux SSH shell, `WLD_PERSONAL_STORE_ROOT` selects the actual mou
 identifies the laptop account by its absolute home path. The mount selects Plan and Work Record files, while the
 shell retains its execution home and its own Session, model, and Memory configuration.
 
-The personal trial supports **one machine writing the store at a time**. In a Mac-to-Linux SSHFS test, a second writer on the other machine could take the same native file lock. The launcher seals the directory underneath the mount. An active store refuses operations if the mounted directory changes identity. Reconnect opens the same project and Plan IDs. Simultaneous editing requires storage with verified cross-host locking.
+The mounted Plan and Work Record store trial supports **one machine writing that store at a time**. This constraint
+does not apply to the separate Session save bridge. In a Mac-to-Linux SSHFS test, a second writer on the other machine could take the same native file lock. The launcher seals the directory underneath the mount. An active store refuses operations if the mounted directory changes identity. Reconnect opens the same project and Plan IDs. Simultaneous editing requires storage with verified cross-host locking.
 
 ## Context and Constraints
 
@@ -29,8 +30,8 @@ memories, and saved Session history remain laptop-owned. Work is connected-only,
 
 Pi uses synchronous transcript operations. The owner selected a synchronous laptop-owned save bridge after the
 [remote Session-save proof](../work-records/2026-10-06-validated-laptop-owned-remote-save-proof.md). The owner accepted
-per-entry network latency and a finite blocking wait on save failure. A personal-resource mount alone cannot enforce the
-native Session Writer Lock or prove a laptop commit.
+per-entry network latency and a finite blocking wait on save failure. The personal-resource mount does not supply the save bridge's
+authenticated request and acknowledgement.
 
 Remote hosts are Linux x86-64 and ARM64. The first release uses Pi-backed models; Claude CLI and Antigravity CLI are
 excluded. Personal resource trees are accessed directly through a laptop mount; custom dependencies are best effort.
@@ -56,25 +57,20 @@ Split execution from personal authority:
 - Session persistence does not use the personal mount. An in-memory remote Pi manager sends each entry through a
   synchronous save bridge. The laptop writes and synchronizes the evidence before it acknowledges the save. Metadata,
   compaction, and attachments use the same ownership boundary. No second saved remote transcript is created.
-- Coarse Session-control operations create or begin a managed operation, checkpoint it, mark it uncertain, and list
-  target-scoped history. Create/begin requests carry a client-generated admission nonce. If their reply is lost,
-  cancellation names that admission, including before acquisition completes; it does not replay admission or user work.
-  This lets the laptop release an acquired writer even when the remote caller never received its operation ID. Session,
-  operation, and admission identifiers cross this control boundary; native activation proofs, lock handles, and laptop
-  storage locators stay on the laptop.
-- The laptop's native Session Writer Lock is the authority. Each managed operation acquires fresh ownership. Checkpoint
-  publishes a generation and releases ownership; idle terminals hold no writer. A save failure stops dependent work,
-  records uncertainty, and releases ownership. Each operation hydrates fresh laptop evidence rather than treating an
-  idle remote snapshot as authoritative. Saved Agent, model, and thinking settings therefore survive concurrent
-  connections; explicit selections for the new operation apply after hydration. Recovery uses durable laptop evidence,
-  never automatic effect replay.
+- Each remote execution uses an independent, authenticated save channel bound to a selected transcript. Another
+  execution's save or rollover does not invalidate that target. The channel uses request-local receipts so an
+  identical retry does not append twice. The laptop's acknowledgement describes the accepted write, not the state of
+  the entire shared file. No channel depends on a writer lock or generation publication.
+- Explicit open or resume hydrates the manager from saved laptop evidence. The execution keeps its own selected
+  transcript and settings across turns. A save failure stops dependent work; a fresh open reads saved files without
+  automatically repeating uncertain external effects.
 - Host identity consists of the effective hostname, user, port, and verified host key. Exact matches reuse history.
   A partly matching host requires a saved user confirmation before it uses the canonical saved identity for Sessions
   and Memory. Resolving that choice once at connection startup keeps downstream identity checks exact. Neither an SSH
   alias nor a host key alone authorizes history reuse. Certificate configurations without a stable reported key use a
   `null` fingerprint; two missing fingerprints do not prove a shared key. The canonical remote primary root identifies
   the project; execution cwd and temporary mount roots remain separate facts.
-- Laptop-only history views read published transcript evidence without SSH, repair writes, or a writer lock. A connected
+- Laptop-only history views read saved transcript evidence without SSH or repair writes. A connected
   remote TUI can continue the same saved Session through target-scoped control operations.
 - Clipboard images use a connection-scoped authenticated byte bridge from the laptop. Ctrl+V reads the current laptop
   clipboard, not a server clipboard or a cached startup image. The save bridge persists attachment bytes on the laptop
@@ -105,9 +101,8 @@ Split execution from personal authority:
   remote subprocess behavior. Direct server CLI review, remote ACP clients, and hosted Workspace registration are
   outside this connection's scope.
 
-This extends [ADR-014](014-file-authoritative-session-bundles.md). It preserves Pi entry formats, file-authoritative
-history, native locks, operation-scoped ownership, and recovery without automatic effect replay. Ordinary local Sessions
-keep their formats, identifiers, directories, and behavior.
+This extends [ADR-014](014-file-authoritative-session-bundles.md). Pi transcript formats, saved IDs, and storage paths
+remain usable. Independent save channels use the same file-backed history and do not replay uncertain effects.
 
 The personal mount exposes the whole laptop `~/.wld`, including files that hold credentials. Standard SFTP is not a
 directory sandbox: the trusted remote client can request other files allowed by the laptop account. Normal setup does
@@ -122,9 +117,8 @@ needed because the one remote review host supplies the complete origin. This cho
 support; its qualification is deferred.
 
 **Guarded mounted Session files:** Evaluated with stock SFTP/SSHFS and a restricted SFTP prototype. The owner set this
-approach aside after the save-bridge proof. A mount still needs operation-scoped writer ownership, local settlement, and
-recovery. The bridge keeps those decisions with the existing laptop store instead of coupling them to writable channel
-and mount lifetimes.
+approach aside after the save-bridge proof. The bridge gives the laptop store explicit request scoping and
+acknowledgements without using the mounted filesystem for transcript writes.
 
 **Custom restricted SFTP server:** The prototype proved lock lifetime and stale-handle rejection, but was not a complete
 server. Standard SFTP remains the personal-resource transport; a new SFTP implementation is not required for Session
@@ -134,8 +128,7 @@ saves.
 history. Direct mounted personal files avoid a second authoritative profile; they do not restrict trusted-server access.
 
 **Local Agent with forwarded project tools:** Not selected because the product runs the terminal and Agent remotely.
-**Remote-authoritative history with exit-time sync** violates local save semantics. **Timeout lock takeover** violates
-single-writer guarantees.
+**Remote-authoritative history with exit-time sync** violates save-before-progress semantics.
 
 ## Implications
 
@@ -154,7 +147,7 @@ single-writer guarantees.
 - A custom Skill can lack a CLI or contain machine-specific paths. Read its mounted resources directly and expose real
   failures without weakening core verification.
 - The architecture depends on OpenSSH and Pi behavior, but not a forked Pi persistence format or a RunWield-owned SFTP
-  server. A future transport change must preserve bundle format, identity, ownership, and save-before-progress
+  server. A future transport change must preserve the transcript format, identity, laptop storage, and save-before-progress
   semantics.
 
 [Core Remote connection](../prd/runwield-core-prd.md#remote-connection) owns connection and review placement.

@@ -625,11 +625,6 @@ async function createChatViewInternal(options: ChatViewOptions): Promise<ChatVie
         });
         return { consume: true };
     });
-    const baseSetManagedSyncStatus = uiAPI.setManagedSyncStatus?.bind(uiAPI);
-    uiAPI.setManagedSyncStatus = (state) => {
-        baseSetManagedSyncStatus?.(state);
-        editor.disableSubmit = state.status === "blocked" || state.status === "degraded";
-    };
     installUiApiOverrides({
         uiAPI,
         tui,

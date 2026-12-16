@@ -194,7 +194,7 @@ export async function presentTutorialEvent({
         followsExecution && activeAssociatedPlanId ? activeAssociatedPlanId : context.planId || activeAssociatedPlanId;
     if ((!context.planId || followsExecution) && planId !== context.planId) {
         const associated = await runtime.updateTutorialContext(sessionId, { planId });
-        // A live Plan review can precede the transcript generation that commits
+        // A live Plan review can appear before the transcript records
         // its association. Present guidance now; bind only after that evidence commits.
         if (!associated.ok && associated.error !== "tutorial_context_plan_association_required") return;
         snapshot = runtime.getSessionSnapshot(sessionId);

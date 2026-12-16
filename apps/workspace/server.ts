@@ -5,7 +5,6 @@ import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
 import type { WorkspaceApiState } from "./routes/api/handlers.ts";
 import type { OwnerRouteContext, OwnerSessionState, OwnerStoreState, ProjectParams } from "./routes/owner-api.ts";
 
-
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 import { env } from "node:process";
@@ -65,11 +64,10 @@ import {
     ownerProjectCommandMetricsApi,
     ownerProjectSessionsApi,
     ownerSessionArchiveApi,
-    ownerSessionBootstrapApi,
+    ownerSessionAttachApi,
     ownerSessionConfigureApi,
     ownerSessionContinuationStartApi,
     ownerSessionCreateApi,
-    ownerSessionForceRecoverApi,
     ownerSessionInteractionAnswerApi,
     ownerSessionLiveApi,
     ownerSessionOperationCancelApi,
@@ -342,12 +340,11 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/unarchive", ownerSessionUnarchiveApi);
     app.get("/api/owner/projects/:projectId/sessions/:runwieldSessionId/timeline", ownerSessionTimelineApi);
     app.get("/api/owner/projects/:projectId/sessions/:runwieldSessionId/live", ownerSessionLiveApi);
-    app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/bootstrap", ownerSessionBootstrapApi);
+    app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/live/attach", ownerSessionAttachApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/continue", ownerSessionContinuationStartApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/plan-review", ownerSessionPlanReviewApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/plan-workflow", ownerSessionPlanWorkflowApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/configure", ownerSessionConfigureApi);
-    app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/force-recovery", ownerSessionForceRecoverApi);
     app.post(
         "/api/owner/projects/:projectId/session-operations/:operationId/interactions/:interactionId/answer",
         ownerSessionInteractionAnswerApi,
@@ -713,6 +710,7 @@ export function startWorkspaceServer(options: StartWorkspaceServerOptions) {
     );
     if (options.mode !== "owner") return server;
     const owner = app as ReturnType<typeof createOwnerWorkspaceApp>;
+    owner.sessionContinuation.recoverPendingWorkspacePlanReviews();
     const finished = server.finished.finally(() => owner.close());
     return new Proxy(server, {
         get(target, property) {

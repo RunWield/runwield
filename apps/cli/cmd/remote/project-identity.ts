@@ -69,9 +69,10 @@ export async function resolveRemoteProjectIdentity(
     )
         throw new Error("Remote Project identity does not match this launch.");
     signal.throwIfAborted();
-    const matches = !execution.projectId && execution.gitUri
-        ? projects.list().filter(({ gitUri }) => gitUri === execution.gitUri)
-        : [];
+    const matches =
+        !execution.projectId && execution.gitUri
+            ? projects.list().filter(({ gitUri }) => gitUri === execution.gitUri)
+            : [];
     const projectId = execution.projectId ?? (matches.length === 1 ? matches[0].id : undefined);
     return projectId ? { ...execution, projectId } : null;
 }

@@ -1,6 +1,8 @@
 import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
+import { setImmediate as nextEventLoop } from "node:timers/promises";
+import { install as installClock } from "@sinonjs/fake-timers";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -169,8 +171,26 @@ test("default EOF retries wait 2, 4, and 8 seconds and stop after four requests"
             if (event.type === "auto_retry_start") schedules.push(event.delayMs);
             if (event.type === "auto_retry_end") endings.push(event);
         });
+        const clock = installClock({
+            toFake: ["setTimeout", "clearTimeout", "Date"],
+            shouldClearNativeTimers: true,
+        });
         try {
-            await session.prompt("Exhaust provider retries");
+            let settled = false;
+            const promptPromise = session.prompt("Exhaust provider retries").finally(() => {
+                settled = true;
+            });
+            for (let step = 0; step < 50 && !settled; step++) {
+                let waits = 0;
+                while (!settled && clock.countTimers() === 0 && waits < 1000) {
+                    await nextEventLoop();
+                    waits++;
+                }
+                if (!settled && clock.countTimers() > 0) {
+                    await clock.nextAsync();
+                }
+            }
+            await promptPromise;
             assertEquals(starts.length, 4);
             assertEquals(schedules, [2000, 4000, 8000]);
             assertEquals(
@@ -181,6 +201,7 @@ test("default EOF retries wait 2, 4, and 8 seconds and stop after four requests"
                 assertEquals(starts[index] - starts[index - 1] >= schedules[index - 1], true);
             }
         } finally {
+            clock.uninstall();
             unsubscribe();
             session.dispose();
         }

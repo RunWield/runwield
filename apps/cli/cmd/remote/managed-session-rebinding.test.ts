@@ -56,7 +56,7 @@ test("a remote Git URI restores the laptop Project and saves the Session inside 
 for (const retainIdentity of [true, false])
     test(
         retainIdentity
-            ? "managed Guide Sessions retain verified identity and writer exclusion across a repository rename"
+            ? "managed Guide Sessions retain verified identity and allow independent saves across a repository rename"
             : "a remote rename cannot inherit a Session after its Project identity is replaced",
         async () => {
             await withProcessGlobalTestLock(async () => {
@@ -163,8 +163,8 @@ for (const retainIdentity of [true, false])
                     const project = listProjectsFromDisk(baseDir)[0];
                     equal(project.projectId, admitted.id);
                     equal(listManifests(project.sessionDirectory, true)[0].manifest.projectId, admitted.id);
-                    await first.client.checkpoint(operation);
-                    equal(await projects.byId(admitted.id), undefined);
+                    await first.client.close(operation);
+                    equal(projects.byIdSync(admitted.id), undefined);
                     equal((await first.client.list())[0].id, sessionId);
                     await first.service.close();
                     root = `${root}-renamed`;
@@ -192,11 +192,11 @@ for (const retainIdentity of [true, false])
                     const records = await next.save(resumed, 1, "records");
                     equal(JSON.parse(records.contents).projectId, admitted.id);
                     const contender = await connect();
-                    await rejects(contender.client.begin(sessionId), /refused begin/);
-                    await next.client.checkpoint(resumed);
                     const acquired = await contender.client.begin(sessionId);
-                    await contender.save(acquired, 0, "hydrate");
-                    await contender.client.checkpoint(acquired);
+                    equal((await contender.save(acquired, 0, "hydrate")).contents, contents);
+                    await next.client.close(resumed);
+                    equal(JSON.parse((await contender.save(acquired, 1, "records")).contents).projectId, admitted.id);
+                    await contender.client.close(acquired);
                     host.hostKeyFingerprint = "SHA256:another-host";
                     const wrongHost = await connect();
                     equal((await wrongHost.client.list()).length, 0);

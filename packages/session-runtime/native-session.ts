@@ -787,12 +787,11 @@ export async function buildAgentSession({
         agent: agentDef,
         thinkingLevelOverride,
     });
-    if (resolvedThinkingLevel) {
-        session.setThinkingLevel(resolvedThinkingLevel as ThinkingLevel);
-        // Keep the HostedSession footer in sync with what the root AgentSession is using.
-        if (updateHostedThinkingLevel !== false) {
-            targetHostedSession?.setThinkingLevel(resolvedThinkingLevel as ThinkingLevel | "max");
-        }
+    if (resolvedThinkingLevel) session.setThinkingLevel(resolvedThinkingLevel as ThinkingLevel);
+    // Pi can choose a default or restore it from the transcript without an explicit RunWield override.
+    const thinkingLevel = resolvedThinkingLevel ?? (resolvedModel?.reasoning ? session.thinkingLevel : undefined);
+    if (thinkingLevel && updateHostedThinkingLevel !== false) {
+        targetHostedSession?.setThinkingLevel(thinkingLevel as ThinkingLevel | "max");
     }
 
     // Ensure extension lifecycle hooks (e.g. session_start) are activated for this agent invocation.
@@ -1165,7 +1164,7 @@ export async function ensureRootAgentSession(opts: EnsureRootAgentSessionOptions
     const finalModelForUi = resolvedModel ? `${resolvedModel.provider}/${resolvedModel.id}` : undefined;
     hostedSession.resetAgentInfoStack(
         agentDef.displayName,
-        finalModelForUi,
+        resolvedModel?.id,
         resolvedModel?.provider || "",
         opts.agentName,
     );

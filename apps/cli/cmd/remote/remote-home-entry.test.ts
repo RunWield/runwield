@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
-import { makeControlFixture, within } from "./testing/session-save-test-fixture.ts";
+import { makeSessionServiceFixture } from "./testing/session-channel-fixture.ts";
+import { within } from "./testing/session-save-test-fixture.ts";
 
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
 
@@ -15,7 +16,7 @@ test(
         skip: process.platform === "win32" && "The remote server entry requires Unix absolute paths",
     },
     async () => {
-        const fixture = await makeControlFixture();
+        const fixture = await makeSessionServiceFixture();
         await fixture.ready();
         const child = spawnNativeProcess(process.execPath, {
             args: ["run", cli, "--remote-view"],
@@ -51,7 +52,7 @@ test(
                             readiness: "Ready",
                         },
                         cwd: fixture.home,
-                        connection: { port: fixture.control.port, credential: fixture.control.credential },
+                        connection: { port: fixture.service.port, credential: fixture.service.credential },
                         resources: {
                             globalRoot: fixture.mount,
                             personalOwner: { kind: "managed-remote", identity: fixture.home },

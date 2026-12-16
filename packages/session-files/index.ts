@@ -1,8 +1,12 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
-export const FILE_SESSION_STORE_VERSION = 1;
+export const FILE_SESSION_STORE_VERSION = 2;
 export const MAX_REVIEW_IMAGE_BYTES = 20 * 1024 * 1024;
+
+export function isSessionManifestVersion(version: number | undefined): boolean {
+    return version === 1 || version === FILE_SESSION_STORE_VERSION;
+}
 
 type JsonValue = null | boolean | number | string | JsonRecord | JsonValue[];
 interface JsonRecord {
@@ -137,7 +141,13 @@ export function recoveryDescriptorPath(transcriptPath: string): string {
 function readManifestFile(path: string): SessionManifestFile | null {
     const text = readFileSync(path, "utf8");
     const value = readJsonRecord(text);
-    if (value?.version !== FILE_SESSION_STORE_VERSION || typeof value.runwieldSessionId !== "string") return null;
+    if (
+        !value ||
+        typeof value.version !== "number" ||
+        !isSessionManifestVersion(value.version) ||
+        typeof value.runwieldSessionId !== "string"
+    )
+        return null;
     const firstSegment = Array.isArray(value.segments) ? value.segments[0] : null;
     const originalTranscriptPath =
         firstSegment && typeof firstSegment === "object" && !Array.isArray(firstSegment)
@@ -181,7 +191,7 @@ export function readRecoveryDescriptors(sessionDir: string): Iterable<SessionMan
     return recoverable.values();
 }
 
-/** Read Session evidence without restoring files or changing writer locks. */
+/** Read Session evidence without restoring files. */
 export function listSessionManifestFiles(sessionDir: string, includeRecovery: boolean): SessionManifestFile[] {
     const manifests: SessionManifestFile[] = [];
     try {

@@ -23,7 +23,7 @@ type PlanContinuationRequest = {
     requestId: string;
     action: string;
     expectedRevision?: string;
-    expectedGeneration?: number;
+    expectedGeneration?: number | null;
     acceptResumeWarnings?: boolean;
 };
 
@@ -59,15 +59,16 @@ export async function ownerPlanContinuationApi(ctx: PlanContinuationContext) {
                 ctx.params.runwieldSessionId ||
                 (await associatedPlanSession(ctx.state.store, ctx.params.projectId, plan.planId));
             if (sessionId) {
-                const state = ctx.state.store.inspectSessionActivation(sessionId);
-                if (state.activation?.state !== "idle") throw new Error("This Session is busy.");
                 const result = await runOwnerPlanAction(ctx.state.store, {
                     projectId: ctx.params.projectId,
                     runwieldSessionId: sessionId,
                     deviceId: ctx.state.ownerDevice?.deviceId || null,
                     requestId: body.requestId,
-                    requestHash: JSON.stringify({ action, generation: body.expectedGeneration }),
-                    expectedGeneration: body.expectedGeneration ?? state.generation?.generation ?? 0,
+                    requestHash: JSON.stringify({ action }),
+                    legacyRequestHash:
+                        body.expectedGeneration === undefined
+                            ? undefined
+                            : JSON.stringify({ action, generation: body.expectedGeneration }),
                     action,
                 });
                 return ownerJson(result.body, result.status);

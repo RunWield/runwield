@@ -2,9 +2,10 @@ import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { InteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { createInteractiveSessionRuntime, InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { SessionHost } from "@runwield/session-runtime/host";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
@@ -84,3 +85,56 @@ for (const type of ["select", "text", "approval", "plan_review"] as const) {
         });
     });
 }
+
+test(
+    "a replacement presenter receives the same question and the old presenter cannot answer it",
+    { timeout: 10_000 },
+    async () => {
+        await withRuntimeCommandFixture("acp-replace-presenter-", async ({ projectRoot }) => {
+            const runtime = createInteractiveSessionRuntime({ ownerProcessKind: "acp" });
+            try {
+                const { sessionId } = await runtime.createSession({
+                    cwd: projectRoot,
+                });
+                const firstQuestion = Promise.withResolvers<RuntimeInteractionRequest>();
+                const firstAnswer = Promise.withResolvers<RuntimeInteractionResponse>();
+                const dismissed = Promise.withResolvers<void>();
+                const release = runtime.attachInteractionPresenter(sessionId, {
+                    detachable: true,
+                    requestInteraction(request, signal) {
+                        signal?.addEventListener("abort", () => dismissed.resolve(), {
+                            once: true,
+                        });
+                        firstQuestion.resolve(request);
+                        return firstAnswer.promise;
+                    },
+                });
+                const pending = runtime.requestInteraction(sessionId, {
+                    type: "text",
+                    prompt: "Which name?",
+                });
+                const first = await firstQuestion.promise;
+                release();
+                await dismissed.promise;
+                firstAnswer.resolve({ outcome: "text", value: "Stale answer" });
+                await setImmediate();
+                const unmount = runtime.attachInteractionPresenter(sessionId, {
+                    requestInteraction(request) {
+                        assertEquals(request.id, first.id);
+                        return { outcome: "text", value: "Replacement answer" };
+                    },
+                });
+                try {
+                    assertEquals(await pending, {
+                        outcome: "text",
+                        value: "Replacement answer",
+                    });
+                } finally {
+                    unmount();
+                }
+            } finally {
+                await runtime.closeAllSessions();
+            }
+        });
+    },
+);

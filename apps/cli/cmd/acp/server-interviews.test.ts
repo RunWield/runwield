@@ -4,24 +4,20 @@ import { projects } from "@runwield/projects";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { ProviderStreams } from "@earendil-works/pi-ai";
 import { test } from "node:test";
-import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-import process from "node:process";
+import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { createAssistantMessageEventStream, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { registerApiProvider, unregisterApiProviders } from "@earendil-works/pi-ai/compat";
 import { dirname, join } from "node:path";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { assertAcpFrameSchema } from "../../../../test-support/integration/acp/acp-schema.ts";
 import {
     chatPrompt,
     closeTestServer,
-    createIdleUngeneratedPersistedSession,
     createSession,
-    framesMatching,
     joinedAgentText,
     readMessage,
     readThroughResponse,
@@ -367,31 +363,34 @@ test("ACP cancellation between interview requests settles the original turn", as
     });
 });
 
-test("ACP duplicate load rejects an already mapped Session before it opens another Runtime Session", async () => {
+test("ACP repeated load addresses the existing wire binding", async () => {
     await withRuntimeCommandFixture("runwield-acp-duplicate-load-", async (fixture) => {
         fixture.setModelResponse("Original Session remains usable.");
         const handle = startTestServer();
         try {
-            const { sessionId, persistedSessionId } = await createSession(handle, fixture.projectRoot);
-            const duplicate = await request(handle, {
+            const { sessionId } = await createSession(handle, fixture.projectRoot);
+            await sendMessage(handle, {
                 jsonrpc: "2.0",
                 id: "duplicate",
                 method: "session/load",
-                params: {
-                    sessionId: persistedSessionId,
-                    cwd: fixture.projectRoot,
-                    mcpServers: [],
-                },
+                params: { sessionId, cwd: fixture.projectRoot, mcpServers: [] },
             });
-            assertEquals(duplicate.error!.code, -32002);
+            const { response: duplicate } = await readThroughResponse(handle, "duplicate");
+            const runtimeSessionId = duplicate.result?._meta?.runwield?.runtimeSessionId;
+            assert(runtimeSessionId, JSON.stringify(duplicate));
+            await sendMessage(handle, {
+                jsonrpc: "2.0",
+                id: "resume-existing",
+                method: "session/resume",
+                params: { sessionId, cwd: fixture.projectRoot },
+            });
+            const { response: resumed } = await readThroughResponse(handle, "resume-existing");
+            assertEquals(resumed.result?._meta?.runwield?.runtimeSessionId, runtimeSessionId);
             await sendMessage(handle, {
                 jsonrpc: "2.0",
                 id: "original",
                 method: "session/prompt",
-                params: {
-                    sessionId,
-                    prompt: [{ type: "text", text: "Continue" }],
-                },
+                params: { sessionId, prompt: [{ type: "text", text: "Continue" }] },
             });
             const original = await readThroughResponse(handle, "original");
             assertStringIncludes(joinedAgentText(original.messages), "Original Session remains usable.");
@@ -528,66 +527,29 @@ test("ACP interview cancellation during a blocked question write precedes its re
     });
 });
 
-test("ACP session/delete archives a mapped Session and succeeds for repeated and missing IDs", async () => {
-    await withRuntimeCommandFixture("runwield-acp-delete-", async (fixture) => {
-        fixture.setModelResponseFactories([() => fauxAssistantMessage(fauxText("saved conversation"))]);
-        const handle = startTestServer();
-        const store = openFileSessionStore();
-        try {
-            const created = await createSession(handle, fixture.projectRoot);
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "persist-delete",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "save" }] },
-            });
-            await readThroughResponse(handle, "persist-delete", 1000);
-            const session =
-                store.getSessionById(created.persistedSessionId) ||
-                store.findSessionByLocator({ piSessionId: created.persistedSessionId });
-            assert(session);
-            const segments = store.listSessionTranscriptSegments(session.runwieldSessionId);
-            for (const [index, sessionId] of [created.sessionId, created.sessionId, "acp-missing"].entries()) {
-                await sendMessage(handle, {
-                    jsonrpc: "2.0",
-                    id: `delete-${index}`,
-                    method: "session/delete",
-                    params: { sessionId },
-                });
-                assertEquals((await readThroughResponse(handle, `delete-${index}`)).response.result, {});
-            }
-            assert(store.getSessionById(session.runwieldSessionId)?.archivedAt);
-            assertEquals(store.listSessionTranscriptSegments(session.runwieldSessionId), segments);
-            const after = await request(handle, {
-                jsonrpc: "2.0",
-                id: "deleted-prompt",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "no" }] },
-            });
-            assertEquals(after.error!.code, -32001);
-            const frame = framesMatching(handle, (message) => message.id === "delete-0")[0];
-            assertAcpFrameSchema("DeleteSessionResponse", frame, (message) => message.result);
-        } finally {
-            store.close();
-            await closeTestServer(handle);
-        }
-    });
-});
-
 test("ACP session/delete resolves an unmapped Pi segment ID to its multi-segment Session", async () => {
     await withRuntimeCommandFixture("runwield-acp-delete-pi-", async (fixture) => {
         const store = openFileSessionStore();
         const handle = startTestServer();
         try {
-            const first = await createIdleUngeneratedPersistedSession(fixture.projectRoot);
-            const neighbor = await createIdleUngeneratedPersistedSession(fixture.projectRoot);
-            const session = store.findSessionByLocator({ piSessionId: first.piSessionId });
-            const other = store.findSessionByLocator({ piSessionId: neighbor.piSessionId });
+            const first = await createSession(handle, fixture.projectRoot);
+            await sendMessage(handle, {
+                jsonrpc: "2.0",
+                id: "neighbor",
+                method: "session/new",
+                params: { cwd: fixture.projectRoot, mcpServers: [] },
+            });
+            const session = store.getSessionById(first.persistedSessionId);
+            const second = (await readThroughResponse(handle, "neighbor")).response;
+            const otherId = second.result?._meta?.runwield?.persistedSessionId;
+            const other = otherId && store.getSessionById(otherId);
             assert(session);
             assert(other);
-            // Use a fresh uncataloged transcript for the successor segment.
             const piSessionId = "delete-pi-successor";
-            const transcriptPath = join(dirname(first.transcriptPath), `2026-01-02T00-00-00-000Z_${piSessionId}.jsonl`);
+            const transcriptPath = join(
+                dirname(session.transcriptPath),
+                `2026-01-02T00-00-00-000Z_${piSessionId}.jsonl`,
+            );
             await fsWriteFile(
                 transcriptPath,
                 `${JSON.stringify({
@@ -600,29 +562,35 @@ test("ACP session/delete resolves an unmapped Pi segment ID to its multi-segment
             );
             const current = store.getCurrentSessionSegment(session.runwieldSessionId);
             assert(current);
-            store.sealSessionTranscriptSegment({
-                runwieldSessionId: session.runwieldSessionId,
-                segmentId: current.segmentId,
-                evidence: await captureTranscriptEvidence({
-                    transcriptPath: first.transcriptPath,
-                    transcriptCwd: fixture.projectRoot,
-                }),
-            });
             await store.appendSessionTranscriptSegment({
                 runwieldSessionId: session.runwieldSessionId,
                 projectId: session.projectId,
                 piSessionId,
                 transcriptPath,
                 transcriptCwd: fixture.projectRoot,
-                kind: "execution",
+                lineageParentSegmentId: current.segmentId,
+                lineageParentPiSessionId: current.piSessionId,
+                kind: "planning",
             });
+            await sendMessage(handle, {
+                jsonrpc: "2.0",
+                id: "load-old-pi",
+                method: "session/load",
+                params: { sessionId: `acp-${session.piSessionId}`, cwd: fixture.projectRoot, mcpServers: [] },
+            });
+            const loaded = (await readThroughResponse(handle, "load-old-pi")).response;
+            assertEquals(
+                loaded.result?._meta?.runwield?.persistedSessionId,
+                session.runwieldSessionId,
+                JSON.stringify(loaded),
+            );
             const segments = store.listSessionTranscriptSegments(session.runwieldSessionId);
             assertEquals(segments.length, 2);
             const deleted = await request(handle, {
                 jsonrpc: "2.0",
                 id: "delete-pi",
                 method: "session/delete",
-                params: { sessionId: `acp-${first.piSessionId}` },
+                params: { sessionId: `acp-${piSessionId}` },
             });
             assertEquals(deleted.result, {});
             assert(store.getSessionById(session.runwieldSessionId)?.archivedAt);
@@ -634,156 +602,6 @@ test("ACP session/delete resolves an unmapped Pi segment ID to its multi-segment
         }
     });
 });
-
-test("ACP session/delete cancels busy work and archives only after writer settlement", async () => {
-    await withRuntimeCommandFixture("runwield-acp-delete-busy-", async (fixture) => {
-        fixture.setModelResponseFactories([() => fauxAssistantMessage(fauxText("working ".repeat(5_000)))]);
-        const handle = startTestServer();
-        const store = openFileSessionStore();
-        try {
-            const created = await createSession(handle, fixture.projectRoot);
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "busy-delete-prompt",
-                method: "session/prompt",
-                params: { sessionId: created.sessionId, prompt: [{ type: "text", text: "work" }] },
-            });
-            for (;;) {
-                const message = await readMessage(handle);
-                if (
-                    message.params?.update?.sessionUpdate === "agent_message_chunk" &&
-                    String(message.params.update.content?.text || "").includes("working")
-                )
-                    break;
-            }
-            const session =
-                store.getSessionById(created.persistedSessionId) ||
-                store.findSessionByLocator({ piSessionId: created.persistedSessionId });
-            assert(session);
-            assertEquals(store.inspectSessionActivation(session.runwieldSessionId).activation?.state, "active");
-            assertEquals(session.archivedAt, null);
-            await sendMessage(handle, {
-                jsonrpc: "2.0",
-                id: "busy-delete",
-                method: "session/delete",
-                params: { sessionId: created.sessionId },
-            });
-            const result = await readThroughResponse(handle, "busy-delete", 10_000);
-            assertEquals(result.response.result, {});
-            const prompt = result.messages.find((message) => message.id === "busy-delete-prompt");
-            assertEquals(prompt?.result!.stopReason, "cancelled");
-            assertEquals(store.inspectSessionActivation(session.runwieldSessionId).activation?.state, "idle");
-            assert(store.getSessionById(session.runwieldSessionId)?.archivedAt);
-        } finally {
-            store.close();
-            await closeTestServer(handle);
-        }
-    });
-});
-
-for (const mapped of [false, true]) {
-    for (const cancellationFails of [false, true]) {
-        test(`ACP session/delete ${mapped ? "mapped" : "unmapped"} remote owner ${cancellationFails ? "failed cancellation keeps archive unchanged" : "waits for cancellation settlement"}`, async () => {
-            if (process.platform === "win32") return;
-            const { createServer } = await import("node:http");
-            const { createHash } = await import("node:crypto");
-            const { getHomeDir } = await import("@runwield/resources/home");
-            await withRuntimeCommandFixture("runwield-acp-delete-remote-", async (fixture) => {
-                const handle = startTestServer();
-                const store = openFileSessionStore();
-                let socket: ReturnType<typeof createServer> | undefined;
-                let proof;
-                let socketPath = "";
-                let stopped = () => {};
-                const cancellation = new Promise((resolve) => {
-                    stopped = () => resolve(undefined);
-                });
-                try {
-                    const created = mapped
-                        ? await createSession(handle, fixture.projectRoot)
-                        : await createIdleUngeneratedPersistedSession(fixture.projectRoot);
-                    const persistedId =
-                        "persistedSessionId" in created ? created.persistedSessionId : created.piSessionId;
-                    const sessionId = "sessionId" in created ? created.sessionId : `acp-${created.piSessionId}`;
-                    const session =
-                        store.getSessionById(persistedId) || store.findSessionByLocator({ piSessionId: persistedId });
-                    assert(session);
-                    proof = store.acquireSessionActivation({
-                        runwieldSessionId: session.runwieldSessionId,
-                        projectId: session.projectId,
-                        ownerInstanceId: "remote-workspace",
-                        ownerProcessKind: "workspace",
-                        operationId: "remote-delete-op",
-                    });
-                    const key = createHash("sha256")
-                        .update(`${getHomeDir()}:${session.runwieldSessionId}:remote-delete-op`)
-                        .digest("hex")
-                        .slice(0, 40);
-                    socketPath = `/tmp/runwield-${key}.sock`;
-                    socket = createServer(async (incoming, response) => {
-                        let body = "";
-                        for await (const chunk of incoming) body += chunk.toString();
-                        assertEquals((JSON.parse(body) as JsonRecord).action, "cancel");
-                        response.setHeader("content-type", "application/json");
-                        response.end(
-                            JSON.stringify(
-                                cancellationFails ? { ok: false, error: "Remote cancellation failed" } : { ok: true },
-                            ),
-                        );
-                        stopped();
-                    });
-                    const listeningSocket = socket;
-                    await new Promise((resolve) => listeningSocket.listen(socketPath, () => resolve(undefined)));
-                    await sendMessage(handle, {
-                        jsonrpc: "2.0",
-                        id: "remote-delete",
-                        method: "session/delete",
-                        params: { sessionId },
-                    });
-                    let deleteSettled = false;
-                    const deletion = readThroughResponse(handle, "remote-delete", 10_000).then((result) => {
-                        deleteSettled = true;
-                        return result.response;
-                    });
-                    await cancellation;
-                    assertEquals(store.getSessionById(session.runwieldSessionId)?.archivedAt, null);
-                    assertEquals(store.inspectSessionActivation(session.runwieldSessionId).activation?.state, "active");
-                    if (!cancellationFails) {
-                        // Cancellation acknowledgment is not writer settlement.
-                        await new Promise((resolve) => setTimeout(resolve, 100));
-                        assertEquals(deleteSettled, false);
-                        assertEquals(store.getSessionById(session.runwieldSessionId)?.archivedAt, null);
-                        store.releaseUnchangedActivation(proof);
-                        proof = null;
-                    }
-                    const result = await deletion;
-                    if (cancellationFails) {
-                        assert(result.error);
-                        assertEquals(store.getSessionById(session.runwieldSessionId)?.archivedAt, null);
-                        assertEquals(
-                            store.inspectSessionActivation(session.runwieldSessionId).activation?.state,
-                            "active",
-                        );
-                    } else {
-                        assertEquals(result.result, {});
-                        assert(store.getSessionById(session.runwieldSessionId)?.archivedAt);
-                        assertEquals(
-                            store.inspectSessionActivation(session.runwieldSessionId).activation?.state,
-                            mapped ? "idle" : "uninitialized",
-                        );
-                    }
-                } finally {
-                    if (proof) store.releaseUnchangedActivation(proof);
-                    const closingSocket = socket;
-                    if (closingSocket) await new Promise((resolve) => closingSocket.close(resolve));
-                    if (socketPath) await fsRm(socketPath).catch(() => {});
-                    store.close();
-                    await closeTestServer(handle);
-                }
-            });
-        });
-    }
-}
 
 async function saveChatMenuPlans(projectRoot: string) {
     for (const name of ["alpha", "beta"]) {

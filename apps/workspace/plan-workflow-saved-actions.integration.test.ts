@@ -20,6 +20,7 @@ import { WorkspaceSessionContinuationService } from "./server/session-continuati
 import { ownerProjectPlanProgressApi } from "./routes/owner-api.ts";
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
+import { waitForOperationSettlement } from "./testing/operation-settlement.ts";
 
 interface FixturePlanProgress extends OwnerPlanProgress {
     expectedRevision: string;
@@ -125,21 +126,7 @@ for (const choice of ["later", "feedback"] as const) {
                         },
                     );
                     assertEquals(answer.status, 202, await answer.text());
-                    const completion = Promise.withResolvers<void>();
-                    const unsubscribe = service.subscribeOperationChanges(opened.operationId, (status) => {
-                        if (status !== "running" && status !== "accepted") completion.resolve();
-                    });
-                    const timeout = setTimeout(
-                        () => completion.reject(new Error(JSON.stringify(service.getOperation(opened.operationId)))),
-                        60_000,
-                    );
-                    try {
-                        await completion.promise;
-                    } finally {
-                        clearTimeout(timeout);
-                        unsubscribe();
-                    }
-                    const settled = service.getOperation(opened.operationId);
+                    const settled = await waitForOperationSettlement(service, opened.operationId);
                     assertEquals(settled.status, "completed", JSON.stringify(settled));
                     assertEquals(turns.length, choice === "later" ? 0 : 1);
                     if (choice === "feedback") assertStringIncludes(turns[0], "You are the Architect");
@@ -211,7 +198,6 @@ for (const withSession of [false, true]) {
                             planId: held.id,
                             requestId: crypto.randomUUID(),
                             expectedRevision,
-                            expectedGeneration: progress.expectedGeneration,
                             acceptResumeWarnings,
                         }),
                     });
@@ -327,10 +313,8 @@ test("Workspace opens saved Plan review without a Session, deduplicates concurre
                     collaborationRecommendation: "autonomous",
                 },
             });
-            for (let i = 0; i < 500 && service.getOperation(first.operationId).status === "running"; i++) {
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-            assertEquals(service.getOperation(first.operationId).status, "completed");
+            const settled = await waitForOperationSettlement(service, first.operationId);
+            assertEquals(settled.status, "completed", JSON.stringify(settled));
             assertEquals((await open(restarted)).operationId, first.operationId);
             assertEquals((await store.listProjectSessions(project.projectId, { catalog: false })).sessions.length, 1);
             assertEquals(turns, 0);

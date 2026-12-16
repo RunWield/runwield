@@ -6,7 +6,13 @@
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
-import type { SessionEntry, SessionHeader, SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
+import type {
+    FileEntry,
+    SessionEntry,
+    SessionHeader,
+    SessionInfo,
+    SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import type {
     CatalogDiagnostic,
@@ -15,7 +21,7 @@ import type {
     LocalFileSessionStore,
 } from "./file-session-store-types.ts";
 import type { FileSessionManifest } from "./file-session-store-types.ts";
-import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { open, readdir, realpath, stat as fsStat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep as SEPARATOR } from "node:path";
 import {
@@ -25,9 +31,11 @@ import {
     projectSessionDirectory,
     readStoredProject,
     sessionProjectMatches,
+    writeTextAtomically,
 } from "./file-session-storage.ts";
-import { requireLocalSessionWriter } from "./local-writer.ts";
+import { requireLocalSessionStorage } from "./local-storage-guard.ts";
 import {
+    decodeSessionTranscript,
     serializeSessionManagerTranscript,
     serializeSessionTranscript,
     type SessionTranscriptSource,
@@ -77,7 +85,6 @@ export interface RootSessionCatalogStore extends Pick<
     | "listProjectRootEvidence"
     | "requireSessionProjectRoot"
     | "findSessionByLocator"
-    | "inspectSessionActivation"
     | "listSessionTranscriptSegments"
     | "ensureSessionCatalogRecord"
 > {
@@ -143,13 +150,11 @@ export interface CreatedSessionTranscriptSource extends SessionTranscriptSource 
     getSessionFile?: () => string | undefined;
 }
 
-type DisposableSessionManager = SessionManager & { dispose?(): void };
-
 /**
  * Resolve the root RunWield sessions base directory.
  */
 export function getRunWieldSessionsBaseDir(executionAccountHome?: string) {
-    requireLocalSessionWriter();
+    requireLocalSessionStorage();
     const home = executionAccountHome ?? getHomeDir();
     return join(home || "~", ".wld", "sessions");
 }
@@ -177,7 +182,7 @@ function existingProject(cwd: string) {
  * Resolve RunWield root session directory for a cwd.
  */
 export function getRunWieldSessionDir(cwd: string) {
-    requireLocalSessionWriter();
+    requireLocalSessionStorage();
     return projectSessionDirectory(projects.openSync(cwd));
 }
 
@@ -211,7 +216,7 @@ export async function createRootSessionManager(
     cwd: string,
     directory?: string,
 ): Promise<SessionManager> {
-    requireLocalSessionWriter();
+    requireLocalSessionStorage();
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     const canonicalCwd = directory ? cwd : canonicalizeCwd(cwd);
     if (!directory) ensureProject(getRunWieldSessionsBaseDir(), canonicalCwd);
@@ -225,17 +230,19 @@ export async function createRootSessionManager(
     return installSessionPersistence(manager);
 }
 
-function installSessionPersistence(sessionManager: SessionManager): SessionManager {
+function installSessionPersistence(sessionManager: SessionManager, migrated = false): SessionManager {
     function rewriteFile() {
         const transcriptPath = sessionManager.getSessionFile?.();
         const contents = serializeSessionManagerTranscript(sessionManager);
         if (!transcriptPath || contents === null) return;
-        writeFileSync(transcriptPath, contents);
+        writeTextAtomically(transcriptPath, contents);
+        migrated = false;
     }
 
     function persist(entry: SessionEntry) {
         const transcriptPath = sessionManager.getSessionFile?.();
         if (!transcriptPath) return;
+        if (migrated) return rewriteFile();
         try {
             statSync(transcriptPath);
             writeFileSync(transcriptPath, serializeSessionTranscript([entry]), { flag: "a" });
@@ -280,7 +287,7 @@ export async function resolveCreatedRootSessionPath(
     sessionManager: CreatedSessionTranscriptSource,
     directory?: string,
 ) {
-    requireLocalSessionWriter();
+    requireLocalSessionStorage();
     const piSessionId = sessionManager.getSessionId?.();
     if (!piSessionId) throw new Error("The Session could not be persisted");
     const sessions = directory ? [] : await listPersistedRootSessions(cwd);
@@ -312,12 +319,6 @@ async function assertRealPathInside(path: string, baseDir: string) {
     if (!isPathInside(realPath, realBase)) {
         throw new Error("Persisted session path resolves outside the RunWield session directory for cwd");
     }
-}
-
-function getManagerCwd(value: Pick<SessionManager, "getCwd">) {
-    if (!value || typeof value !== "object" || !("getCwd" in value) || typeof value.getCwd !== "function") return "";
-    const cwd = value.getCwd();
-    return typeof cwd === "string" ? cwd : "";
 }
 
 function isSameOrInsidePath(child: string, parent: string) {
@@ -402,8 +403,6 @@ export async function classifyRootSessionLocator(
     if (!options.sessionPath && options.sessionId) {
         const cataloged = store.findSessionByLocator({ projectId: project.projectId, piSessionId: options.sessionId });
         if (!cataloged) return { kind: "blocked", reason: "session_path_required" };
-        const inspected = store.inspectSessionActivation(cataloged.runwieldSessionId);
-        if (!inspected.activation) return { kind: "blocked", reason: "missing_activation_row" };
         return { kind: "managed", session: cataloged, project: { projectId: project.projectId, cwd: realCwd } };
     }
     const saved = projects.byIdSync(project.projectId);
@@ -458,8 +457,6 @@ export async function classifyRootSessionLocator(
     if (!session) return { kind: "blocked", reason: "session_not_cataloged" };
     if (!sessionProjectMatches(baseDir, session.projectId, project.projectId))
         return { kind: "blocked", reason: "locator_conflict" };
-    const inspected = store.inspectSessionActivation(session.runwieldSessionId);
-    if (!inspected.activation) return { kind: "blocked", reason: "missing_activation_row" };
     return { kind: "managed", session, project: { projectId: project.projectId, cwd: realCwd }, locator };
 }
 
@@ -556,20 +553,22 @@ export async function openPersistedRootSession(
 ): Promise<OpenedPersistedRootSession> {
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     const resolved = await resolvePersistedRootSession(options);
-    const sessionManager: DisposableSessionManager = SessionManager.open(
-        sessionTranscriptStoragePath(resolved.sessionPath, resolved.sessionDir),
-        resolved.sessionDir,
-        resolved.cwd,
-    );
-    if (canonicalizeCwd(getManagerCwd(sessionManager)) !== canonicalizeCwd(resolved.cwd)) {
-        try {
-            sessionManager.dispose?.();
-        } catch {
-            // Best-effort cleanup for rejected cross-cwd loads.
-        }
-        throw new Error("Persisted session cwd does not match requested cwd");
+    const transcriptPath = sessionTranscriptStoragePath(resolved.sessionPath, resolved.sessionDir);
+    const text = decodeSessionTranscript(readFileSync(transcriptPath));
+    const entries: FileEntry[] = text
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    if (entries[0]?.type !== "session" || entries[0].id !== resolved.sessionId) {
+        throw new Error(`Session transcript header does not match ${resolved.sessionId}`);
     }
-    return { sessionManager: installSessionPersistence(sessionManager), resolved };
+    const before = JSON.stringify(entries);
+    const sessionManager = SessionManager.inMemory(resolved.cwd, undefined, entries);
+    Reflect.set(sessionManager, "sessionFile", transcriptPath);
+    Reflect.set(sessionManager, "sessionDir", resolved.sessionDir);
+    Reflect.set(sessionManager, "persist", true);
+    Reflect.set(sessionManager, "flushed", true);
+    return { sessionManager: installSessionPersistence(sessionManager, before !== JSON.stringify(entries)), resolved };
 }
 
 export function getRootSessionBranchEntries<Entry>(sessionManager: RootSessionBranchReader<Entry>): Entry[] {
