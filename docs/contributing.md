@@ -48,17 +48,14 @@ bun run docs:check
 bun run compile
 ```
 
-`bun run ci` runs all ten static gates, then the source tests and Golden TUI portfolio in one isolated worker queue.
+`bun run ci` runs all ten static gates, then the source test suite in one isolated worker queue.
 `bun run pr:check` is an alias for that complete local gate. Successful CI prints one summary; failure diagnostics are
-filtered through Snip and retained in the reported log. Use `bun run ci --source-only` when a separate required Golden
-job owns those scenarios, as the PR and release workflows do. On macOS, CI prevents automatic idle sleep while its
+filtered through Snip and retained in the reported log. On macOS, CI prevents automatic idle sleep while its
 checks run and releases the sleep assertion when they finish. The display can still sleep. Manual sleep and lid closure
 can still suspend CI.
 
-`bun run test` remains the focused source suite. `bun run test:golden-tui` runs the composed TUI scenarios and their
-harness tests; `test:golden-tui:extensive` runs the same complete portfolio. Always use these tasks or
-`bun scripts/run-tests.ts <test paths or runner options>`; never invoke `bun test` directly. Each file gets a separate
-process, HOME, temporary directory, and Mnemoteca database.
+`bun run test` runs the focused source suite. Always use this task or `bun scripts/run-tests.ts <test paths or runner options>`;
+never invoke `bun test` directly. Each file gets a separate process, HOME, temporary directory, and Mnemoteca database.
 
 Workspace memory diagnostics use the same Bun compiler and embedded payload as the CLI:
 
@@ -169,35 +166,17 @@ Use this as an orientation map, not a directory inventory:
 - `docs/plans/` stores durable Plan Markdown. `docs/` (outside `docs/plans/`) stores user, contributor, architecture,
   ADR, PRD, and product docs.
 
-## Golden TUI Scenarios
-
-Golden TUI Scenarios are deterministic, Playwright-like regression tests for the composed terminal UI and workflow
-runtime. Run them with:
-
-```bash
-bun run test:golden-tui
-# release-tier alias
-bun run test:golden-tui:extensive
-```
-
-Golden tests exercise the real TUI composition, Session Runtime, workflow transitions, storage, and Git repositories.
-Keep these journey tests: passing isolated source tests cannot prove that those pieces work together. Their terminal
-adapter and scripted external model responses make failures reproducible without replacing internal machinery.
-
-Golden setup copies immutable real Git baselines into separate repositories and remotes. Each scenario still gets its
-own mutable filesystem, settings, stores, and locks. Fixture providers preserve streaming deltas without artificial
-network delays; scenarios that test interruption can explicitly request slow streaming with `modelTokensPerSecond`.
+## Test runner reports and sharding
 
 Local runs use up to eight workers, bounded by available CPUs; override with `WLD_TEST_CONCURRENCY`. PRs and releases
-run four source shards with four workers each and four Golden shards with three workers each. Every shard is required.
-The standalone Golden workflow also covers pushes to `main` and `release/**`. Shard membership depends only on the
-sorted file list, never a runner's timing cache. Reproduce one shard with `--shard 2/4` in isolated discovery mode or
+run four source shards with four workers each. Every shard is required. Shard membership depends only on the sorted
+file list, never a runner's timing cache. Reproduce one shard with `--shard 2/4` in isolated discovery mode or
 `WLD_TEST_SHARD=2/4`. Nested runner tests clear the inherited shard selection.
 
 Timing does not require verbose output. Reports under `.ci-cache/` contain:
 
 - `ci-timings.json`: elapsed time for every CI task.
-- `tests[-N-of-M]-timings.json` and `golden[-N-of-M]-timings.json`: file timing history used for scheduling.
+- `tests[-N-of-M]-timings.json`: file timing history used for scheduling.
 - `*-report/run.json`: file durations, prewarm time, worker count, and pass/fail/skip totals for the latest run.
 - `*-report/*.xml`: the isolated runner's JUnit results with each test's name, duration, failure, and ignored status.
 
@@ -212,28 +191,6 @@ caches can be reused with `WLD_TEST_DENO_DIR`; mutable RunWield state remains is
 all failures by default so an Agent can repair them together. Use `bun run ci --fail-fast` for quicker first-failure
 feedback: it stops scheduling new files after a failure and lets active files finish. Passing runs still execute every
 selected test; failures and unexecuted files never produce a green gate.
-
-Author scenarios under `apps/tui/golden-scenarios/` and shared harness helpers under `apps/tui/testing/`:
-
-- use hand-written scenario scripts and assertions; do not use raw Session Transcript JSONL as the scenario format;
-- drive user behavior through terminal actions or the public Golden runner, not by reaching into private TUI blocks;
-- keep expected answers, scripts, images, and fixtures outside the temporary Project root when an Agent's tools could
-  discover them;
-- declare coverage capabilities on scenarios and back each declaration with an assertion wrapped by
-  `assertCoverageWith`;
-- prefer semantic assertions: normalized screen text, Runtime events, Plan metadata, workflow outcomes, worktree/Git
-  facts, Session replacement identity, validation evidence, Work Records, and cleanup state;
-- normalize unstable UUIDs, paths, ports, durations, commit hashes, and animation frames only at comparison/reporting
-  edges.
-
-When diagnosing a failure, inspect the retained artifact path in the thrown error. Golden diagnostics should identify
-the scenario, active Agent/phase, recent Runtime activity, last normalized screen, remaining scripted turns, and durable
-temp state. Update expected output only when the user-visible workflow behavior intentionally changed; do not weaken a
-scenario to bypass a real Runtime, workflow, Plan Review, validation, worktree, or TUI defect.
-
-Golden TUI Scenarios are not browser Plan Review tests, live-model benchmarks, ACP parity tests, or true-PTY smoke
-tests. Browser behavior remains owned by Workspace/Playwright coverage; future PTY smoke tests should stay as a thin
-startup/raw-terminal layer rather than replacing these deterministic scenarios.
 
 ## Bundled runtime extensions
 

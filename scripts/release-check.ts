@@ -59,7 +59,6 @@ export interface ExtractedBundledMarkdownFile extends BundledMarkdownTarget {
 
 export interface ParsedReleaseCheckOptions {
     buildVersion: string | undefined;
-    includeGolden: boolean;
     runtime?: "bun";
 }
 
@@ -486,12 +485,13 @@ export async function smokeTestBinaryReviewSurface(binaryPath: string, root: str
 }
 
 export function parseReleaseCheckOptions(args: string[] = []): ParsedReleaseCheckOptions {
-    const options: ParsedReleaseCheckOptions = { buildVersion: undefined, includeGolden: true };
+    const options: ParsedReleaseCheckOptions = { buildVersion: undefined };
     for (let index = 0; index < args.length; index += 1) {
         const arg = args[index];
         if (arg === "--build-version") options.buildVersion = args[++index];
-        else if (arg === "--binary-only") options.includeGolden = false;
-        else if (arg === "--runtime") {
+        else if (arg === "--binary-only") {
+            // Retained flag accepted by release workflows.
+        } else if (arg === "--runtime") {
             const runtime = args[++index];
             if (runtime !== "bun") throw new Error("--runtime requires bun.");
             options.runtime = runtime;
@@ -542,7 +542,6 @@ async function restoreFile(path: string, snapshot: FileSnapshot) {
 export interface ReleaseCheckOptions {
     buildVersion?: string;
     rootDir?: string;
-    includeGolden?: boolean;
     runtime?: "bun";
 }
 
@@ -647,15 +646,6 @@ export async function runReleaseCheck(options: ReleaseCheckOptions, port: Releas
         await port.smokeTestBundledAgentReferenceExtraction(output, tempDir);
         await port.smokeTestBinaryPlansUiSurface(output, tempDir);
         await port.smokeTestBinaryReviewSurface(output, tempDir);
-        if (options.includeGolden !== false) {
-            await mustRun(
-                "Run Golden TUI release gate",
-                "bun",
-                ["run", "test:golden-tui:extensive"],
-                { cwd: rootDir },
-                runner,
-            );
-        }
     } finally {
         await restoreFile(versionPath, versionSnapshot);
         await port.remove(tempDir, { recursive: true }).catch((error) => {

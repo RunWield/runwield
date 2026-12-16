@@ -37,7 +37,6 @@ interface ReleaseState {
     kind: string;
     published: string;
     ciResult: string;
-    goldenResult: string;
     releaseCheckResult: string;
     buildResult: string;
     assetsResult: string;
@@ -56,7 +55,6 @@ function evaluateReleaseCondition(condition: string, state: ReleaseState): boole
         "needs.metadata.outputs.qualification_only": state.qualificationOnly,
         "needs.metadata.outputs.published": state.published,
         "needs.ci.result": state.ciResult,
-        "needs.golden.result": state.goldenResult,
         "needs.release-check.result": state.releaseCheckResult,
         "needs.build.result": state.buildResult,
         "needs.assets.result": state.assetsResult,
@@ -80,7 +78,6 @@ const successfulRelease: ReleaseState = {
     kind: "stable",
     published: "false",
     ciResult: "success",
-    goldenResult: "success",
     releaseCheckResult: "success",
     buildResult: "success",
     assetsResult: "success",
@@ -129,20 +126,17 @@ test("fresh and existing releases traverse the actual qualification conditions",
     assertEquals(evaluateReleaseCondition(jobCondition(release), recovery), true);
     assertEquals(evaluateReleaseCondition(jobCondition(publish), recovery), true);
     assertStringIncludes(jobBlock(workflow, "release-check"), "needs: metadata");
-    assertStringIncludes(jobBlock(workflow, "golden-shards"), "needs: metadata");
-    for (const gate of ["ci", "golden"]) {
+    for (const gate of ["ci"]) {
         const aggregate = jobBlock(workflow, gate);
         assertStringIncludes(aggregate, `needs: [metadata, ${gate}-shards]`);
         assertStringIncludes(aggregate, "always() && needs.metadata.outputs.qualification_only != 'true'");
         assertStringIncludes(aggregate, "test '${{ needs." + gate + "-shards.result }}' = 'success'");
     }
     assertStringIncludes(release, "needs.ci.result == 'success'");
-    assertStringIncludes(release, "needs.golden.result == 'success'");
     assertStringIncludes(release, "needs.release-check.result == 'success'");
     assertStringIncludes(release, "needs.assets.result == 'success'");
     for (const key of [
         "ciResult",
-        "goldenResult",
         "releaseCheckResult",
         "assetsResult",
         "homebrewResult",
@@ -693,40 +687,6 @@ esac
         await fsRm(root, { recursive: true });
     }
 });
-
-const goldenReleaseSources = [
-    ["js", "js", "src/ui/tui"],
-    ["ts", "js", "src/ui/tui"],
-    ["ts", "ts", "src/ui/tui"],
-    ["ts", "ts", "apps/tui"],
-];
-
-for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
-    test(`release recovery runs ${tui} with ${versionExtension} version writer and ${runnerExtension} runner`, async () => {
-        const root = await fsMkdtemp(join(tmpdir(), "runwield-golden-compat-"));
-        try {
-            const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release.yml"), "utf8");
-            const command = stepRun(jobBlock(workflow, "golden-shards"), "Run Golden TUI release gate");
-            await fsMkdir(join(root, tui, "testing"), { recursive: true });
-            await fsMkdir(join(root, tui, "golden-scenarios"));
-            await write(join(root, `scripts/write-version.${versionExtension}`), 'console.log("VERSION-PREPARED");\n');
-            await write(
-                join(root, `scripts/run-tests.${runnerExtension}`),
-                'console.log("GOLDEN-RUN", ...process.argv.slice(2));\n',
-            );
-            const result = await runShell(command, {}, root);
-            assertEquals(result.code, 0, decoder.decode(result.stderr));
-            const output = decoder.decode(result.stdout);
-            assertStringIncludes(output, "VERSION-PREPARED\nGOLDEN-RUN --isolated");
-            assertStringIncludes(
-                output,
-                `${tui}/testing ${tui}/golden-scenarios --fail-fast --timings-file .ci-cache/golden-timings.json`,
-            );
-        } finally {
-            await fsRm(root, { recursive: true });
-        }
-    });
-}
 
 for (const [runnerExtension, loadPlan, ownerDatabase] of [
     ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.js"],

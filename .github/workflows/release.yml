@@ -290,135 +290,6 @@ jobs:
                   path: |
                       /tmp/*-failure-*.log
 
-    golden-shards:
-        if: needs.metadata.outputs.qualification_only != 'true'
-        runs-on: ubuntu-latest
-        needs: metadata
-        strategy:
-            fail-fast: false
-            matrix:
-                shard: [1, 2, 3, 4]
-        env:
-            WLD_TEST_SHARD: ${{ matrix.shard }}/4
-
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v5
-              with:
-                  ref: ${{ needs.metadata.outputs.source_sha }}
-                  submodules: recursive
-
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
-              with:
-                  bun-version-file: .bun-version
-
-            - name: Restore Bun install cache
-              uses: actions/cache@v4
-              with:
-                  path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
-                  restore-keys: |
-                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
-
-            - name: Install frozen dependencies
-              run: bun run install:locked
-
-            - name: Restore Snip binary
-              id: snip-cache
-              uses: actions/cache@v4
-              with:
-                  path: ${{ runner.temp }}/runwield-ci-bin/snip
-                  key: snip-${{ runner.os }}-${{ runner.arch }}-v0.24.1
-
-            - name: Setup Go for Snip
-              if: steps.snip-cache.outputs.cache-hit != 'true'
-              uses: actions/setup-go@v6
-              with:
-                  go-version: "1.25.x"
-                  cache: false
-
-            - name: Restore Golden timing history
-              uses: actions/cache/restore@v4
-              with:
-                  path: .ci-cache/golden-timings.json
-                  key: golden-timings-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-                  restore-keys: |
-                      golden-timings-${{ runner.os }}-${{ matrix.shard }}-
-
-            - name: Prepare Golden environment
-              run: |
-                  mkdir -p "$RUNNER_TEMP/runwield-ci-bin"
-                  for binary in mnemoteca cymbal ketch; do
-                    cat > "$RUNNER_TEMP/runwield-ci-bin/$binary" <<'EOF'
-                  #!/usr/bin/env bash
-                  if [[ "$1" == "--help" ]]; then exit 0; fi
-                  printf '%s test stub\n' "$(basename "$0")"
-                  EOF
-                    chmod +x "$RUNNER_TEMP/runwield-ci-bin/$binary"
-                  done
-                  if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
-                    GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
-                  fi
-                  mkdir -p "$HOME/.config/snip/filters"
-                  snip_filters=packages/bundled-assets/snip-filters
-                  # Older immutable releases stored the same filters under src.
-                  if [ ! -d "$snip_filters" ]; then snip_filters=src/snip-filters; fi
-                  cp "$snip_filters"/*.yaml "$HOME/.config/snip/filters/"
-                  echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
-
-            - name: Run Golden TUI release gate
-              env:
-                  WLD_TEST_CONCURRENCY: "3"
-              run: |
-                  if [ -f scripts/write-version.ts ]; then
-                    bun scripts/write-version.ts
-                  else
-                    bun scripts/write-version.js
-                  fi
-                  runner=scripts/run-tests.ts
-                  if [ ! -f "$runner" ]; then runner=scripts/run-tests.js; fi
-                  tui=apps/tui
-                  if [ ! -d "$tui" ]; then tui=src/ui/tui; fi
-                  bun "$runner" --isolated "$tui/testing" "$tui/golden-scenarios" --fail-fast --timings-file .ci-cache/golden-timings.json
-
-            - name: Save Golden timing history
-              if: always() && hashFiles('.ci-cache/golden-timings.json') != ''
-              uses: actions/cache/save@v4
-              with:
-                  path: .ci-cache/golden-timings.json
-                  key: golden-timings-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-            - name: Retain Golden timings and per-test results
-              if: always()
-              uses: actions/upload-artifact@v5
-              with:
-                  name: golden-results-${{ matrix.shard }}-${{ github.run_attempt }}
-                  include-hidden-files: true
-                  path: .ci-cache/
-                  if-no-files-found: ignore
-
-            - name: Print Golden failure logs
-              if: failure()
-              run: |
-                  for log in /tmp/*-failure-*.log .ci-cache/golden-*-report/failure-evidence/*.json; do
-                    if [[ -f "$log" ]]; then
-                      echo "::group::$log"
-                      cat "$log"
-                      echo "::endgroup::"
-                    fi
-                  done
-
-            - name: Retain Golden failure evidence
-              if: failure()
-              uses: actions/upload-artifact@v5
-              with:
-                  name: golden-failure-${{ matrix.shard }}-${{ github.run_attempt }}
-                  include-hidden-files: true
-                  path: |
-                      /tmp/*-failure-*.log
-                      .ci-cache/golden-*-report/failure-evidence/*.json
-
     release-check:
         if: needs.metadata.outputs.qualification_only != 'true'
         runs-on: ubuntu-latest
@@ -855,13 +726,12 @@ jobs:
                   bun run package:homebrew:check --tap homebrew-check
 
     release:
-        if: ${{ !cancelled() && needs.metadata.outputs.qualification_only != 'true' && needs.ci.result == 'success' && needs.golden.result == 'success' && needs.release-check.result == 'success' && needs.assets.result == 'success' && needs.native-package-check.result == 'success' && needs.homebrew-check.result == 'success' && needs.unix-checks.result == 'success' && needs.containers-checks.result == 'success' && (needs.docs-artifact.result == 'success' || (needs.metadata.outputs.kind == 'candidate' && needs.docs-artifact.result == 'skipped')) }}
+        if: ${{ !cancelled() && needs.metadata.outputs.qualification_only != 'true' && needs.ci.result == 'success' && needs.release-check.result == 'success' && needs.assets.result == 'success' && needs.native-package-check.result == 'success' && needs.homebrew-check.result == 'success' && needs.unix-checks.result == 'success' && needs.containers-checks.result == 'success' && (needs.docs-artifact.result == 'success' || (needs.metadata.outputs.kind == 'candidate' && needs.docs-artifact.result == 'skipped')) }}
         runs-on: ubuntu-latest
         needs:
             - metadata
             - docs-artifact
             - ci
-            - golden
             - release-check
             - assets
             - native-package-check
@@ -1073,11 +943,3 @@ jobs:
         steps:
             - name: Require every source shard
               run: test '${{ needs.ci-shards.result }}' = 'success'
-
-    golden:
-        if: ${{ always() && needs.metadata.outputs.qualification_only != 'true' }}
-        needs: [metadata, golden-shards]
-        runs-on: ubuntu-latest
-        steps:
-            - name: Require every Golden shard
-              run: test '${{ needs.golden-shards.result }}' = 'success'

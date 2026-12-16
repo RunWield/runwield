@@ -240,17 +240,6 @@ export function selectTestShard(files: string[], shard: string | undefined) {
     return [...files].sort().filter((_file, position) => position % count === index - 1);
 }
 
-/**
- * Prepare shared immutable repositories when the selected suite has Golden scenarios.
- */
-export async function prepareGoldenFixtures(files: string[], sandboxRoot: string) {
-    if (!files.some((file) => file.replaceAll("\\", "/").includes("/apps/tui/golden-scenarios/"))) return "";
-    const { prepareGoldenRepositoryTemplates } = await import("../apps/tui/testing/isolated-environment.ts");
-    const root = join(sandboxRoot, "golden-fixtures");
-    await prepareGoldenRepositoryTemplates(root);
-    return root;
-}
-
 function isPathAtOrBelow(root: string, file: string) {
     if (file === root) return true;
     const child = relative(root, file);
@@ -336,8 +325,6 @@ async function runIsolatedSuite(
     const previousTimings = options.timingsFile ? await readTestTimings(options.timingsFile) : {};
     const files = orderTestsByTiming(selectTestShard(discoveredFiles, options.shard), REPO_ROOT, previousTimings);
 
-    const goldenFixtureRoot = await prepareGoldenFixtures(files, sandboxRoot);
-
     // Most integration work waits on Git and other subprocesses. Keep enough
     // independent files in flight to use the machine, with an explicit override
     // for smaller CI runners and concurrent local workloads.
@@ -377,7 +364,6 @@ async function runIsolatedSuite(
 
             // Nested runner tests must exercise their entire fixture suite.
             env.WLD_TEST_SHARD = "";
-            if (goldenFixtureRoot) env.WLD_GOLDEN_FIXTURE_ROOT = goldenFixtureRoot;
             slotRuns += 1;
             const reportPath = join(reportDir, `${name.replace(/[^a-zA-Z0-9.-]/g, "_")}.xml`);
             // Each child writes into its fresh sandbox; report files from other
@@ -510,11 +496,7 @@ export async function main(args = process.argv.slice(2)) {
     );
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
-    const suite =
-        runnerArgs.some((arg) => arg.includes("apps/tui/golden-scenarios")) &&
-        !excludedPaths.some((path) => path.endsWith("apps/tui/golden-scenarios"))
-            ? "golden"
-            : "tests";
+    const suite = "tests";
     const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
     const suffix = shard ? `-${shard.replace("/", "-of-")}` : "";
     const reportDir = requestedReportDir || join(reportsRoot, `${suite}${suffix}-report`);

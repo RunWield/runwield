@@ -136,16 +136,7 @@ test("published recovery retains native identity checks without demanding new re
 });
 
 test("qualification keeps candidate archive and native gates but avoids unrelated full lanes", () => {
-    for (const name of [
-        "ci-shards",
-        "golden-shards",
-        "release-check",
-        "unix-checks",
-        "containers-checks",
-        "homebrew-check",
-        "ci",
-        "golden",
-    ]) {
+    for (const name of ["ci-shards", "release-check", "unix-checks", "containers-checks", "homebrew-check", "ci"]) {
         ok(workflow.jobs[name].if?.includes(guard), `${name} runs unnecessarily during archive qualification`);
     }
     for (const name of ["build", "assets", "native-package-check"]) {

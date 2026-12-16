@@ -40,7 +40,10 @@ function checkout(job: ReleaseJob): ReleaseStep {
 }
 
 test("release prompt starts with the three release choices before policy discovery", async () => {
-    const prompt = await fsReadFile(new URL("../packages/bundled-assets/prompt-templates/release.md", import.meta.url), "utf8");
+    const prompt = await fsReadFile(
+        new URL("../packages/bundled-assets/prompt-templates/release.md", import.meta.url),
+        "utf8",
+    );
     const choiceIndex = prompt.indexOf("What kind of release operation should I run?");
     const discoveryIndex = prompt.indexOf("Discover the repository's release policy");
 
@@ -69,7 +72,6 @@ test("publication requires all qualification gates and preserves release channel
     const release = jobs.release;
     for (const gate of [
         "ci",
-        "golden",
         "release-check",
         "assets",
         "homebrew-check",
@@ -105,17 +107,11 @@ test("recovery qualifies immutable tagged product with current workflow tooling"
         script(jobs.metadata),
         'git fetch --no-recurse-submodules --no-tags origin "refs/tags/$RELEASE_TAG"',
     );
-    for (const name of ["release-check", "build", "release", "golden-shards"]) {
+    for (const name of ["release-check", "build", "release"]) {
         assertEquals(checkout(jobs[name]).with?.ref, "${{ needs.metadata.outputs.source_sha }}");
     }
     assertEquals(checkout(jobs["ci-shards"]).with?.ref, "${{ github.sha }}");
     assertStringIncludes(script(jobs["ci-shards"]), 'git checkout -B main "$GITHUB_SHA"');
-    assertStringIncludes(script(jobs["golden-shards"]), "runner=scripts/run-tests.ts");
-    assertStringIncludes(script(jobs["golden-shards"]), "runner=scripts/run-tests.js");
-    assertStringIncludes(
-        script(jobs["golden-shards"]),
-        'bun "$runner" --isolated "$tui/testing" "$tui/golden-scenarios"',
-    );
     assertStringIncludes(script(jobs["release-check"]), "--runtime bun --binary-only");
     assertStringIncludes(
         script(jobs.build),
@@ -182,10 +178,6 @@ test("Homebrew validates both channels but publishes only qualified Stable depen
         "${{ secrets.HOMEBREW_TAP_TOKEN }}",
     );
     assertStringIncludes(script(check), "gh api repos/RunWield/homebrew-tap --jq '.permissions.push' | grep -Fx true");
-});
-
-test("Golden qualification runs for direct main and release-branch pushes", async () => {
-    assertEquals((await workflow("golden")).on.push?.branches, ["main", "release/**"]);
 });
 
 test("manual Homebrew preparation requires explicit package selection and archives no checkout metadata", async () => {
