@@ -70,6 +70,7 @@
         "release:candidate": "bun scripts/release.ts candidate",
         "release:promote": "bun scripts/release.ts promote",
         "release:stable": "bun scripts/release.ts stable",
+        "release:mac-runner": "bash scripts/run-mac-release-runner.sh",
         "package:homebrew": "bun scripts/package-homebrew.ts",
         "package:homebrew:check": "bun scripts/package-homebrew-check.ts",
         "package:windows": "bun scripts/package-windows.ts",

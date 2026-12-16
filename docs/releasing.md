@@ -289,6 +289,23 @@ Manual diagnostics use a synthetic Candidate identity; release calls pass the re
 No new mandatory pre-tag check is introduced. Product fixes belong on the Release Branch and are later explicitly
 forward-ported to `main` under the release policy above.
 
+### On-demand macOS release runner
+
+By default, `release-unix.yml` runs the single macOS `source` job and `package` job on `[self-hosted, macOS, ARM64, runwield-release]`. No runner daemon runs at idle:
+
+```bash
+bun run release:mac-runner
+```
+
+This command mints one-time GitHub runner registration tokens via `gh`, sends each token over SSH stdin to `~/runwield-runner/run-ephemeral.sh` on the Mac Studio (`10.1.1.6`), boots an ephemeral Tart VM (`runwield-macos-base`, 8 CPUs, 16 GB RAM) isolated from the LAN by Softnet (`--net-softnet`), executes one job (`--ephemeral`), shuts down, and deletes the clone. Pass `--parallel` to run `package` and `source` concurrently (at most 2 VMs). Enable passwordless Softnet privilege setup once on the host:
+
+```bash
+sudo chown root:wheel "$(realpath "$(which softnet)")"
+sudo chmod u+s "$(realpath "$(which softnet)")"
+```
+
+Keep `pr-gate` strictly on GitHub-hosted runners and set **Settings → Actions → General → Fork pull request workflows** to **Require approval for all outside collaborators** so untrusted pull requests cannot target temporary runners. When away from the Mac Studio, dispatch `release.yml` or `release-unix.yml` with `-f macos_runner=github-hosted`.
+
 ## GitHub workflow ownership
 
 The tag-triggered workflow owns release qualification, builds, GitHub release creation, asset upload, native Unix archive
