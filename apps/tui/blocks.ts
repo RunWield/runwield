@@ -25,7 +25,7 @@ import type {
     RuntimeValidationProgress,
 } from "@runwield/session-runtime/events";
 import type { DocumentLinkHost } from "@runwield/browser-review/document-link-host";
-import type { RunningTask, UiAPI } from "./api.ts";
+import type { RunningTask, SelectOption, UiAPI } from "./api.ts";
 
 export interface ToolDisplayImage {
     base64: string;
@@ -965,7 +965,7 @@ export class ToolExecutionGroupBlock {
 // ─── Prompt Blocks ───────────────────────────────────────────────────────────
 
 /**
- * SelectList subclass that filters by substring across value and label.
+ * Match the value, label, and any additional search text.
  */
 class SearchableSelectList extends SelectList {
     constructor(
@@ -982,8 +982,10 @@ class SearchableSelectList extends SelectList {
 
         // Pi keeps these JavaScript fields private in its TypeScript declarations.
         this["filteredItems"] = this["items"].filter(
-            (item: SelectItem) =>
-                item.value.toLowerCase().includes(lower) || (item.label && item.label.toLowerCase().includes(lower)),
+            (item: SelectOption) =>
+                item.value.toLowerCase().includes(lower) ||
+                item.label?.toLowerCase().includes(lower) ||
+                item.searchText?.toLowerCase().includes(lower),
         );
 
         this["selectedIndex"] = 0;

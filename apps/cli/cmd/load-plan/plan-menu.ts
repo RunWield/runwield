@@ -6,6 +6,7 @@ import {
     planRevision,
     type Entry,
     type Plan,
+    type PlanSummary,
     type PlanStore,
     type PlanWriter,
 } from "@runwield/plan-store";
@@ -20,6 +21,7 @@ import {
     type PlanActionRequest,
 } from "@runwield/workflow/plan-actions";
 import type { SelectOption, UiAPI } from "../../../tui/api.ts";
+import { compareChildren, comparePlans, planPicker } from "./plan-picker.ts";
 
 type PlanMenuUi = Pick<UiAPI, "appendSystemMessage" | "promptSelect" | "promptText" | "promptComposerText">;
 type Plans = PlanStore["plans"];
@@ -186,11 +188,9 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
     return options;
 }
 
-function pickPlan(ui: PlanMenuUi, label: string, entries: Entry[]) {
-    return ui.promptSelect(
-        label,
-        entries.map(({ id, name }) => ({ value: id, label: name })),
-    );
+function pickPlan(ui: PlanMenuUi, label: string, entries: PlanSummary[]) {
+    const { options, layout } = planPicker(entries);
+    return ui.promptSelect(label, options, { layout, persistResult: false });
 }
 
 export async function runSavedPlanMenu(
@@ -200,17 +200,19 @@ export async function runSavedPlanMenu(
     workflows: PlanWorkflows,
 ) {
     const { plans } = openPlanStore(project);
-    const entries = (await plans.list()).toSorted((a, b) => a.name.localeCompare(b.name));
+    let entries: PlanSummary[] | undefined;
     if (!ref) {
+        entries = await plans.summaries();
         const topLevel = entries.filter((entry) => !entry.parentId);
         if (!topLevel.length) {
             ui.appendSystemMessage("There are no saved Plans in this Project.", false, "RunWield");
             return;
         }
-        ref = (await pickPlan(ui, "Load Plan", topLevel)) ?? undefined;
+        ref = (await pickPlan(ui, "Load Plan", topLevel.sort(comparePlans))) ?? undefined;
         if (!ref) return;
     }
-    let plan = await plans.get(ref);
+    let plan = await plans.get(ref, { refreshTitle: true });
+    entries ??= plan.type === "change" ? [] : await plans.summaries();
     let action: string | null;
     while (true) {
         const children = entries.filter((entry) => entry.parentId === plan.id);
@@ -228,9 +230,9 @@ export async function runSavedPlanMenu(
         action = await ui.promptSelect(`Work on ${plan.name}`, choices);
         if (!choices.some(({ value }) => value === action)) return;
         if (action !== "children") break;
-        const child = await pickPlan(ui, "Open child Plan", children);
+        const child = await pickPlan(ui, "Open child Plan", children.sort(compareChildren));
         if (!child) return;
-        plan = await plans.get(child);
+        plan = await plans.get(child, { refreshTitle: true });
     }
 
     const finishDraft = async (ready: Plan, outcome: LifecycleAction) => {

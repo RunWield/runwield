@@ -26,6 +26,38 @@ export interface Plan extends Entry {
     sourceKey?: string;
 }
 
+export interface PlanSummary extends Entry {
+    kind: "plan";
+    title: string;
+    /** Unreadable Plans retain their names and IDs for lookup and disambiguation. */
+    type: PlanType | null;
+    status: PlanState["status"] | null;
+    order?: number;
+}
+
+export function planTitle(body: string, name: string) {
+    let title = "";
+    Bun.markdown.render(body, {
+        heading(text, { level }) {
+            if (level === 1 && !title) title = text.replace(/\s+/g, " ").trim();
+            return "";
+        },
+    });
+    return title || name;
+}
+
+export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: string): PlanSummary {
+    const order = metadata.initialSettings?.order;
+    return {
+        ...entry,
+        kind: "plan",
+        title,
+        type: metadata.type,
+        status: metadata.state.status,
+        ...(typeof order === "number" && { order }),
+    };
+}
+
 export function reviewDigest(body: string) {
     return createHash("sha256").update(body).digest("hex");
 }
@@ -62,7 +94,8 @@ export interface PlanWriter {
 /** One adapter instance serves a single Project. Write operations inside runExclusive must be short. */
 export interface StorageAdapter {
     list(kind: DocumentKind, archived: boolean): Promise<Entry[]>;
-    read(entry: Entry): Promise<StoredDocument>;
+    listPlanSummaries(archived: boolean): Promise<PlanSummary[]>;
+    read(entry: Entry, refreshTitle?: boolean): Promise<StoredDocument>;
     save(document: StoredDocument, previous?: Entry): Promise<void>;
     remove(entry: Entry): Promise<void>;
     putAttachment(entry: Entry, digest: string, bytes: Uint8Array): Promise<void>;

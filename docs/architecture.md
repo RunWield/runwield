@@ -779,6 +779,11 @@ Users can edit `body.md` in an editor. RunWield manages the metadata files. Appr
 normalized Markdown. A material edit after approval requires a decision on the changed content.
 The store can retain the preceding body for a review diff during guided revision.
 
+Plan summaries use a display title cached in the metadata on save. The first Markdown H1 supplies the
+title, with the Plan name as a fallback. After an external edit, opening an unlocked Plan in `/load-plan`
+refreshes its title. Browsing and command completion leave the files alone. The title cache has no
+effect on approval or revision checks. The TUI sorts the summaries for the picker and completions.
+
 ### Lifecycle state machine
 
 Plan Lifecycle accepts the current state and a named event, then returns the next state or rejects the

@@ -320,7 +320,7 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         const directory = join(project.path, "plans", plan.name);
         const canonicalPath = join(directory, "body.md");
         const metadataPath = join(directory, `${plan.id}.json`);
-        const beforeMetadata = await fsReadFile(metadataPath);
+        const beforeMetadata = JSON.parse(await fsReadFile(metadataPath, "utf8"));
         const loaded = await loadWorkspaceDetail(cwd, plan.id);
         const app = createWorkspaceApp({
             cwd,
@@ -356,7 +356,8 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         assertEquals(savedBody.plan.revision === loaded.revision, false);
         const savedContent = await fsReadFile(canonicalPath);
         assertEquals(savedContent.toString("utf8"), "# Saved\n");
-        assertEquals(await fsReadFile(metadataPath), beforeMetadata);
+        const savedMetadata = await fsReadFile(metadataPath, "utf8");
+        assertEquals(JSON.parse(savedMetadata), { ...beforeMetadata, title: "Saved" });
 
         const stale = await app(
             new Request(`http://localhost/api/plans/${plan.id}/body`, {
@@ -372,7 +373,7 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         assertEquals(stale.status, 409);
         assertStringIncludes((await stale.json()).error, "changed since you opened");
         assertEquals(await fsReadFile(canonicalPath), savedContent);
-        assertEquals(await fsReadFile(metadataPath), beforeMetadata);
+        assertEquals(await fsReadFile(metadataPath, "utf8"), savedMetadata);
 
         const staleHash = await app(
             new Request(`http://localhost/api/plans/${plan.id}/body`, {
@@ -388,7 +389,7 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         assertEquals(staleHash.status, 409);
         assertEquals((await staleHash.json()).bodyHash, savedBody.bodyHash);
         assertEquals(await fsReadFile(canonicalPath), savedContent);
-        assertEquals(await fsReadFile(metadataPath), beforeMetadata);
+        assertEquals(await fsReadFile(metadataPath, "utf8"), savedMetadata);
 
         const epicPlan = await plans.write({ name: "epic", body: "# Epic\n", type: "epic" });
         const epic = await loadWorkspaceDetail(cwd, epicPlan.id);

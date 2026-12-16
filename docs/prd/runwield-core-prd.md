@@ -510,8 +510,14 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
 
 **Acceptance scenarios:**
 
-- When a user opens `/load-plan`, the picker lists the current Project’s Plans. Selecting an Epic shows its
-  children. Canceling leaves the Project as it was.
+- When a user opens `/load-plan`, the picker lists the current Project’s top-level Plans. Each row shows the
+  first level-one heading (or Plan name), the kind (Epic, Sequence, or Planned Change), and the status in
+  plain language. The title fills the available space and ends with `...` when shortened.
+- The picker and command suggestions show failed, implemented, and reviewed Plans first. Ready Plans come
+  next, followed by drafts, approved work, work in progress, verified work, closed work, and Plans on hold.
+  Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
+- Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
+  Project as it was.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and

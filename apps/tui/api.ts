@@ -54,7 +54,9 @@ export interface RunningTask {
     description: string;
 }
 
-export type SelectOption = SelectItem;
+export interface SelectOption extends SelectItem {
+    searchText?: string;
+}
 
 export interface ModelSelectorResult {
     selected: boolean;
