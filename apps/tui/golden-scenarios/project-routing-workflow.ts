@@ -12,14 +12,13 @@ type RoutedGoldenResult = GoldenScenarioResult & {
         projectState?: {
             plans?: Array<{
                 name?: string;
-                attrs?: { status?: string; classification?: string; parentPlan?: string } | null;
+                attrs?: { planId?: string; status?: string; classification?: string; parentPlan?: string } | null;
             }>;
         };
     };
 };
 
 export const routerArchitectSlicerScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "project-router-architect-slicer-journey",
     composedTui: true,
     terminal: { columns: 100, rows: 30 },
@@ -56,15 +55,14 @@ export const routerArchitectSlicerScenario = {
             agent: "architect",
             phase: "plan_review",
             ordinal: 1,
-            requiredTools: ["write"],
+            requiredTools: ["write_plan"],
             thinking: "Write the agreed Epic architecture before requesting review.",
             toolCalls: [
                 {
-                    name: "write",
+                    name: "write_plan",
                     arguments: {
-                        path: "docs/plans/routed-epic.md",
-                        content:
-                            "---\nclassification: PROJECT\ncomplexity: HIGH\nsummary: Golden routed Epic\naffectedPaths: []\nstatus: draft\n---\n# Golden Routed Epic\n\nArchitecture agreed with the user.\n",
+                        name: "routed-epic", type: "epic",
+                        body: "# Golden Routed Epic\n\nArchitecture agreed with the user.\n",
                     },
                 },
             ],
@@ -117,9 +115,9 @@ export const routerArchitectSlicerScenario = {
     actions: [
         { type: "type", text: "design and deliver a new cross-cutting subsystem" },
         { type: "enter" },
-        { type: "waitForPlanStatus", planName: "routed-epic", statuses: ["ready_for_work"], timeoutMs: 60000 },
+        { type: "waitForPlanStatus", planName: "routed-epic", statuses: ["in_progress"], timeoutMs: 60000 },
         { type: "waitForIdle", timeoutMs: 30000 },
-        { type: "captureProjectState", planNames: ["routed-epic", "routed-epic/routed-child"] },
+        { type: "captureProjectState", planNames: ["routed-epic", "Routed child"] },
     ],
     assertions: [
         (result: RoutedGoldenResult) => {
@@ -133,10 +131,10 @@ export const routerArchitectSlicerScenario = {
         (result: RoutedGoldenResult) => {
             const plans = result.state.projectState?.plans || [];
             const epic = plans.find((entry) => entry.name === "routed-epic");
-            const child = plans.find((entry) => entry.name === "routed-epic/routed-child");
-            assert(epic?.attrs?.status === "ready_for_work", `Expected decomposed Epic; got ${epic?.attrs?.status}`);
+            const child = plans.find((entry) => entry.name === "Routed child");
+            assert(epic?.attrs?.status === "in_progress", `Expected decomposed Epic; got ${epic?.attrs?.status}`);
             assert(child?.attrs?.classification === "PLANNED_CHANGE", "Expected Slicer to create a Planned Change.");
-            assert(child?.attrs?.parentPlan === "routed-epic", "Expected child to retain its routed Epic parent.");
+            assert(epic.attrs.planId && child?.attrs?.parentPlan === epic.attrs.planId, "Expected child to retain its routed Epic parent.");
         },
     ],
 };

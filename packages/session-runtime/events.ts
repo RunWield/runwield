@@ -8,7 +8,7 @@ import type { ActiveModelState } from "@runwield/pi-ai";
 import type { ToolResult } from "@runwield/pi-ai/turn";
 import { isArtifactKind } from "@runwield/resources/artifact-kind";
 
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { SequenceReviewPresentation } from "./interactions.ts";
 import type { RuntimeInteractionOutcome, RuntimeInteractionType } from "./interactions.ts";
 import type {
     ValidationCheckResults,
@@ -371,7 +371,7 @@ export type RuntimeTerminalErrorEvent = RuntimeEventBase & {
 
 /** Review facts available to clients while the interaction is pending. */
 export interface RuntimePlanReviewEventDetails {
-    sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
+    sequenceDocuments?: Pick<SequenceReviewPresentation, "planId" | "planName" | "revision">[];
     planId?: string;
     planName?: string;
     classification?: string;

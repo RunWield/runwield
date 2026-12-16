@@ -1,3 +1,4 @@
+import { legacyMetricKey } from "../../../test-support/legacy-metric-key.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { projects } from "@runwield/projects";
@@ -130,7 +131,7 @@ test("an export grant never transfers to a replacement Project at the approved p
         const original = await f.grant();
         const replacement = `${f.project}-replacement`;
         await fsMkdir(replacement);
-        const admitted = projects.checkout.admitForStorage(replacement);
+        const admitted = projects.openSync(replacement);
         await fsRename(f.project, `${f.project}-moved`);
         await fsRename(replacement, f.project);
         await setCustomSetting("workflowMetrics", true, "project", f.project);
@@ -139,7 +140,7 @@ test("an export grant never transfers to a replacement Project at the approved p
         assertEquals(f.requests, []);
 
         const approved = await f.grant();
-        assertEquals(approved.projects[0].projectId, admitted.projectId);
+        assertEquals(approved.projects[0].projectId, admitted.id);
         assert(approved.projects[0].projectId !== original.projects[0].projectId);
         await f.record();
         await runMetricsExportCycle();
@@ -185,8 +186,8 @@ test("a legacy path-based grant cannot use a replacement Project's collision fen
         await setCustomSetting("metricsExport", { destinations: [{ ...grant, projects: [legacyStart] }] }, "global");
         const replacement = `${f.project}-replacement`;
         await fsMkdir(replacement);
-        projects.checkout.admitForStorage(replacement);
-        const legacy = join(f.home, ".wld", "workflow-metrics", projects.directory.sessionKey(replacement));
+        projects.openSync(replacement);
+        const legacy = join(f.home, ".wld", "workflow-metrics", legacyMetricKey(replacement));
         await fsMkdir(legacy, { recursive: true });
         const rows = await Promise.all(
             [replacement, `${replacement}-other`].map(async (root, index) => ({

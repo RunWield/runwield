@@ -1,7 +1,10 @@
 import { defineTool, SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
-import { normalizeRecorderOutput, type GeneratedWorkRecordSections } from "@runwield/plans/work-records";
-import type { WorkRecordRecorder, WorkRecordRecorderTask } from "@runwield/plans/checkout-work-records";
+import type {
+    GeneratedWorkRecordSections,
+    WorkRecordRecorder,
+    WorkRecordRecorderTask,
+} from "@runwield/workflow/work-record-recording";
 import { toolRegistry } from "@runwield/tools";
 import { workflowEvents } from "@runwield/workflow/events";
 import { runAgentUntilWorkflowEvent, type IsolatedAgentSessionPort } from "./agent-workflow-step.ts";
@@ -19,15 +22,18 @@ function createWorkRecordCompletedTool(
         ...workRecordCompleted.definition,
 
         async execute(toolCallId, sections) {
-            const problem = workRecordCompleted.validateSections(sections);
-            if (problem) {
-                return Promise.resolve({
-                    content: [{ type: "text", text: problem }],
+            let accepted;
+            try {
+                const problem = workRecordCompleted.validateSections(sections);
+                if (problem) throw new Error(problem);
+                accepted = await acceptSections(sections);
+            } catch (error) {
+                return {
+                    content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
                     details: { accepted: false },
                     terminate: false,
-                });
+                };
             }
-            const accepted = await acceptSections(sections);
             workflowEvents(hostedSession).publish({ toolCallId, kind: "work_record_completed", payload: accepted });
             return {
                 content: [{ type: "text", text: "Work Record sections accepted." }],
@@ -38,7 +44,7 @@ function createWorkRecordCompletedTool(
     });
 }
 
-/** Prepared evidence for a native Recorder turn. Plans owns the Work Record ID and saved output. */
+/** Prepared evidence for a native Recorder turn. The Plan Store owns the Work Record ID and saved output. */
 export interface NativeWorkRecordRecorderRequest {
     cwd: string;
     prompt: string;
@@ -75,9 +81,8 @@ export async function runNativeWorkRecordRecorder(
                 "work_record_completed",
             );
             if (event) {
-                const sections = normalizeRecorderOutput(event.payload);
                 workflowEvents(hostedSession).settle(event);
-                return sections;
+                return event.payload as GeneratedWorkRecordSections;
             }
             const lastAssistant = messages.findLast((message) => message.role === "assistant");
             // Keep only protocol metadata, never provider text or private reasoning.

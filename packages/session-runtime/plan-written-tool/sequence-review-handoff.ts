@@ -1,126 +1,96 @@
-import {
-    checkoutPlanReview,
-    SAVED_APPROVAL_CHANGED,
-    type AcceptedPlanReview,
-    type SequenceApprovalHandoff,
-} from "@runwield/plans/checkout-plan-review";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { PlanNotFoundError } from "@runwield/plans/store-errors";
-import { isSequencePlan } from "@runwield/plans/format";
-import type { NativePlanSubmissionSession } from "./session.ts";
+import { openPlanStore, planRevision, type Plan, type PlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import type { TriageMeta } from "@runwield/workflow/state";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
+import {
+    nextSequenceChild,
+    planTriage,
+    reviewFeedback,
+    sequenceChildren,
+    type PlanReviewOutcome,
+} from "../plan-review.ts";
+import type { NativePlanSubmissionSession } from "./session.ts";
 
-/** Project the Plans-owned Run decision into the active Workflow queue. */
-export function publishSequenceReviewHandoff(
-    hostedSession: NativePlanSubmissionSession,
-    toolCallId: string,
-    outcome: PlanWrittenEventPayload,
-): string | undefined {
-    if (outcome.outcome === "approved_execute" && outcome.planName) hostedSession.setWorkflowPlanName(outcome.planName);
-    try {
-        workflowEvents(hostedSession).publish({ toolCallId, kind: "plan_written", payload: outcome });
-    } catch (error) {
-        return `The Sequence decision was saved, but its workflow handoff could not be published. Reopen the saved Sequence to retry. ${
-            error instanceof Error ? error.message : String(error)
-        }`;
+export async function approvedPlanOutcome(
+    root: string,
+    plans: PlanStore["plans"],
+    plan: Plan,
+    answer: PlanReviewOutcome,
+    operationId: string,
+    fallback?: TriageMeta,
+): Promise<PlanWrittenEventPayload> {
+    const common = {
+        planName: plan.name,
+        triageMeta: planTriage(plan, fallback),
+        feedback: reviewFeedback(answer),
+        images: answer.images,
+    };
+    if (plan.type === "epic") {
+        return answer.approvalAction === "decompose"
+            ? {
+                  ...common,
+                  outcome: "approved_decompose",
+                  decompositionApproval: { planId: plan.id, revision: common.triageMeta.revision! },
+              }
+            : { ...common, outcome: "saved" };
     }
-}
-
-export function sequenceRunOutcome(accepted: AcceptedPlanReview): PlanWrittenEventPayload {
-    const sequence = accepted.sequence;
-    if (!sequence?.approval || !sequence.approvalReference || !sequence.planName)
-        throw new Error("The saved Sequence has no execution handoff.");
+    if (answer.approvalAction !== "run") return { ...common, outcome: "saved" };
+    const execution = plan.type === "sequence" ? nextSequenceChild(await sequenceChildren(plans, plan)) : plan;
+    if (!execution) return { ...common, outcome: "saved" };
+    const evidence = await loadPlanActionEvidence(root, execution.id);
+    if (evidence.kind !== "success") {
+        return { ...common, outcome: "repair_required", feedback: evidence.message };
+    }
     return {
+        ...common,
+        planName: execution.name,
+        triageMeta: execution.id === plan.id ? common.triageMeta : planTriage(execution),
         outcome: "approved_execute",
-        planName: sequence.planName,
-        approval: {
-            ...sequence.approval,
-            reviewOperationId: sequence.approvalReference.operationId,
-            sequenceReview: sequence.approvalReference,
-        },
-        triageMeta: sequence.planAttrs,
-        feedback: accepted.feedback,
-        images: sequence.images,
+        approval: { ...evidence.evidence, reviewOperationId: operationId },
     };
 }
 
-export function rememberSequenceHandoff(
-    hostedSession: NativePlanSubmissionSession,
-    { documents }: SequenceApprovalHandoff,
-): void {
-    for (const document of documents ?? []) {
-        hostedSession.planReviewConversations.rememberReviewBase(document.planId, {
-            attrs: document.frontmatter,
-            body: document.body,
-        });
+export function publishSequenceReviewHandoff(
+    session: NativePlanSubmissionSession,
+    toolCallId: string,
+    outcome: PlanWrittenEventPayload,
+): string | undefined {
+    try {
+        if (outcome.outcome === "approved_execute" && outcome.planName) session.setWorkflowPlanName(outcome.planName);
+        workflowEvents(session).publish({ toolCallId, kind: "plan_written", payload: outcome });
+    } catch (error) {
+        return `The Plan was saved, but the Session could not record the next step. ${error instanceof Error ? error.message : String(error)}`;
     }
 }
 
-/** Bind the exact accepted answer to the Session that is about to continue it. */
-export function recordSequenceApprovalForSession(
-    hostedSession: NativePlanSubmissionSession,
-    planName: string,
-    planningAgentName: string,
-    submission: ReviewAnswerReference,
-): void {
-    const capability = hostedSession.getManagedOperationCapability?.();
-    if (!capability?.recordLastPlanReview) return;
-    const prior = capability.getLastPlanReview?.();
-    const review = { planId: submission.planId, planName, planningAgentName };
-    const samePlan = prior?.planId === review.planId && prior.planName === review.planName;
-    if (
-        samePlan &&
-        prior.submission?.operationId === submission.operationId &&
-        prior.submission.documentRevision === submission.documentRevision &&
-        prior.submission.decisionDigest === submission.decisionDigest
-    )
-        return;
-    if (!samePlan || prior.planningAgentName !== planningAgentName) capability.recordLastPlanReview(review);
-    capability.recordLastPlanReview({ ...review, submission });
-}
-
-/** Resume an unconsumed approval for the Sequence or child this planning request selected. */
+/** Recover a pending execution request from this Session's journal. */
 export async function recoverSequencePlanningOutcome(
-    hostedSession: NativePlanSubmissionSession,
+    session: NativePlanSubmissionSession,
     planName: string,
     cwd: string,
-    agentName: string,
+    _agentName: string,
 ): Promise<PlanWrittenEventPayload | undefined> {
-    const inspect = (root: string, name: string) =>
-        checkoutPlanLocations.inspect(root, name).catch((error: Error) => {
-            if (error instanceof PlanNotFoundError) return undefined;
-            throw error;
-        });
-    const selected = await inspect(cwd, planName);
-    if (!selected?.plan || selected.publishedSnapshot || selected.missingExecutionCheckout) return;
-    const selectedParent = isSequencePlan(selected.plan.attrs);
-    const parentName = selectedParent ? planName : selected.plan.attrs.parentPlan;
-    if (!parentName) return;
-    const parent = selectedParent ? selected : await inspect(selected.documentRoot, parentName);
-    if (
-        !parent?.plan?.attrs.planId ||
-        parent.publishedSnapshot ||
-        parent.missingExecutionCheckout ||
-        !isSequencePlan(parent.plan.attrs)
-    )
-        return;
-    const { documentRoot } = parent;
-    const accepted = await checkoutPlanReview.recoverNativeSequenceHandoff(
-        documentRoot,
-        parent.plan.attrs.planId,
-        parentName,
-    );
-    if (!accepted?.nativeSequenceSubmission) return;
-    if (!selectedParent && accepted.sequence?.planId !== selected.plan.attrs.planId) return;
-    const result = await checkoutPlanReview.prepareNativeSequenceHandoff(
-        documentRoot,
-        accepted.nativeSequenceSubmission,
-    );
-    if (result.kind === "started") return;
-    if (result.kind === "superseded")
-        return { outcome: "repair_required", planName: parentName, feedback: SAVED_APPROVAL_CHANGED };
-    rememberSequenceHandoff(hostedSession, result.handoff);
-    recordSequenceApprovalForSession(hostedSession, parentName, agentName, accepted.nativeSequenceSubmission);
-    return sequenceRunOutcome(accepted);
+    const project = projects.inspect(cwd);
+    if (!project) return;
+    const { plans } = openPlanStore(project);
+    const selected = (await plans.list()).find((entry) => entry.id === planName || entry.name === planName);
+    if (!selected) return;
+    const children = await sequenceChildren(plans, await plans.get(selected.id));
+    const ids = new Set([selected.id, ...children.map(({ id }) => id)]);
+    const queue = workflowEvents(session);
+    for (const event of queue.pending().reverse()) {
+        if (event.kind !== "plan_written") continue;
+        const payload = event.payload as PlanWrittenEventPayload;
+        if (payload.outcome !== "approved_execute" || !payload.approval || !ids.has(payload.approval.planId)) continue;
+        const current = await plans.review(payload.approval.planId);
+        if (
+            current.plan.state.executionId ||
+            current.changed ||
+            planRevision(current.plan) !== payload.approval.revision
+        )
+            continue;
+        queue.settle(event);
+        return payload;
+    }
 }

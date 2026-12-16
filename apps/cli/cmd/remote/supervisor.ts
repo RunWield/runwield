@@ -39,7 +39,7 @@ export interface RemoteSupervisorHeader {
     mount: MountHeader;
     remoteHome: string;
     memoryCollection: string;
-    personalOwner?: import("@runwield/projects").ProjectPersonalOwner;
+    personalOwner?: import("@runwield/resources/personal").ProjectPersonalOwner;
     modelProof?: RemoteModelProof;
 }
 

@@ -1,4 +1,4 @@
-import type { PlanId, PlanStatus } from "@runwield/plans";
+import type { PlanStatus } from "@runwield/plan-lifecycle";
 import type { ProjectId } from "@runwield/projects";
 import type { WorkflowActivity } from "./activity.ts";
 import type { ResumeAttemptOptions, SavedResumeAttemptOptions, WorkflowAttempt } from "./attempt.ts";
@@ -18,7 +18,7 @@ export type { PlanImplementationResult } from "./implementation-checkpoint.ts";
 export type { ReadWorkflowProgressOptions, WorkflowProgress, WorkflowValidationProgress } from "./progress.ts";
 export { WorkflowAttemptChangedError } from "./progress.ts";
 
-/** Carries the host's admitted checkout and collaboration preferences into execution. */
+/** Carries the host's checkout and collaboration preferences into execution. */
 export interface StartWorkflowOptions {
     executionCheckout?: string;
     expectedRevision?: string;
@@ -34,9 +34,9 @@ export interface WorkflowPreparation {
 
 /** Selects a workflow by Project and stable Plan ID. */
 export interface Workflow {
-    /** Inspect readiness and resume availability without admitting execution. */
+    /** Inspect readiness and resume availability without starting execution. */
     reconcilePreparation(): Promise<WorkflowPreparation>;
-    /** Reuse a recorded attempt or start fresh on the host-supplied admitted checkout. */
+    /** Reuse a recorded attempt or start fresh on the host-supplied checkout. */
     startOrResume(options?: StartWorkflowOptions): Promise<WorkflowAttempt>;
     /** Reopen the current attempt or a matching recorded attempt by ID. */
     resumeAttempt(options?: ResumeAttemptOptions): Promise<WorkflowAttempt>;
@@ -47,12 +47,12 @@ export interface Workflow {
 }
 
 export interface ProjectWorkflows {
-    forPlan(planId: PlanId): Workflow;
+    forPlan(planId: string): Workflow;
     /** Snapshot registry activity for the requested Plans and reachable execution checkouts. */
-    readActivity(planIds: readonly PlanId[]): Promise<ReadonlyMap<PlanId, WorkflowActivity>>;
+    readActivity(planIds: readonly string[]): Promise<ReadonlyMap<string, WorkflowActivity>>;
 }
 
-/** Open workflows for a Workspace registration or canonical home Project without admitting a checkout. */
+/** Open Workflows for a saved Project. */
 export function openProjectWorkflows(projectId: ProjectId): ProjectWorkflows {
     return openHostProjectWorkflows(projectId);
 }

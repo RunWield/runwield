@@ -1,11 +1,7 @@
-import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
+import type { OwnerProjects } from "@runwield/owner-coordination";
+import { openPlanStore } from "@runwield/plan-store";
+import { openRegisteredWorkspaceProject, readWorkspacePlan, type PlanReadAvailability } from "./plan-adapter.ts";
 import type { WorkflowProgressFact } from "@runwield/workflow/state";
-import { parseProjectId, type ProjectRegistry } from "@runwield/projects";
-import { plans } from "@runwield/plans";
-import type { WorkflowProgress } from "@runwield/workflow";
-import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
-import type { ValidationCheckpointPhase } from "@runwield/plans/controller-state";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { sessionBelongsToOwnerProject } from "./owner-projects.ts";
@@ -26,6 +22,8 @@ export type ProgressStageState =
     | "completed"
     | "unknown";
 
+type ValidationCheckpointPhase = "mechanical" | "semantic" | "delivery";
+
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 type PlanAttrs = { [key: string]: JsonValue | undefined };
@@ -44,7 +42,7 @@ type OwnerSession = {
     transcriptCwd: string;
 };
 type OwnerStore = {
-    projects: ProjectRegistry;
+    projects: OwnerProjects;
     getSessionById: (runwieldSessionId: string) => OwnerSession | null;
     inspectSessionActivation: (runwieldSessionId: string) => {
         activation?: { state?: string; ownerProcessKind?: string | null; activeAgentName?: string } | null;
@@ -193,11 +191,9 @@ function toProgressStageState(id: string, state: string): ProgressStageState {
     return "pending";
 }
 
-function progressFromSharedPresentation(evidence: PlanEvidence, workflow: WorkflowProgress, published: boolean) {
+function progressFromSharedPresentation(evidence: PlanEvidence, facts: WorkflowProgressFact[], published: boolean) {
     const status = published ? "verified" : text(evidence.attrs.status, "draft");
-    const updatedAt =
-        text(evidence.attrs.updatedAt) || text(evidence.attrs.verifiedAt) || workflow.registryUpdatedAt || null;
-    const facts = workflow.facts;
+    const updatedAt = text(evidence.attrs.updatedAt) || text(evidence.attrs.verifiedAt) || null;
     const presentation = buildWorkflowPresentation({
         planName: evidence.planName,
         classification: text(evidence.attrs.classification, "PLANNED_CHANGE"),
@@ -240,30 +236,6 @@ function progressFromSharedPresentation(evidence: PlanEvidence, workflow: Workfl
                       ? "running"
                       : "waiting";
     return { stages, overallState, updatedAt, progressFacts: facts };
-}
-
-function degraded(projectId: string, plan: PlanEvidence, code: string, message: string): OwnerPlanProgress {
-    const updatedAt = text(plan.attrs.updatedAt) || null;
-    return {
-        ok: false,
-        readAvailability: plan.readAvailability,
-        readOnly: true,
-        projectId,
-        plan: {
-            planId: plan.planId,
-            planName: plan.planName,
-            title: planTitle(plan),
-            status: text(plan.attrs.status, "draft"),
-            classification: text(plan.attrs.classification, "PLANNED_CHANGE"),
-            executionAgent: text(plan.attrs.executionAgent) || null,
-            updatedAt,
-        },
-        overall: { state: "degraded", label: "Progress needs attention", detail: message, updatedAt, settled: true },
-        stages: [stage("execution", "Execution", "unknown", "Evidence is degraded.", updatedAt)],
-        progressFacts: [],
-        session: null,
-        degraded: { code, message },
-    };
 }
 
 async function sessionProjection(store: OwnerStore, projectId: string, planId: string, runwieldSessionId: string) {
@@ -322,56 +294,55 @@ export async function loadOwnerPlanProgress(
     store: OwnerStore,
     options: OwnerPlanProgressOptions,
 ): Promise<OwnerPlanProgress> {
-    const resource = await openRegisteredPlanDocuments(options.projectId, store.projects).byId(options.planId);
-    const primary = resource as PlanEvidence;
-    if (primary.readAvailability?.kind === "pending") {
-        return degraded(
-            options.projectId,
-            primary,
-            "workflow_details_pending",
-            primary.readAvailability.message || "Workflow details pending. Load this Plan to prepare its workflow.",
-        );
+    const project = openRegisteredWorkspaceProject(options.projectId, store.projects);
+    const plan = await readWorkspacePlan(openPlanStore(project), options.planId);
+    const { state } = plan;
+    const published = state.completion?.kind === "runwield";
+    const primary: PlanEvidence = {
+        planId: plan.id,
+        planName: plan.name,
+        body: plan.body,
+        markdown: plan.body,
+        readAvailability: { kind: "ready" },
+        attrs: {
+            status: state.status,
+            classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
+            type: plan.type,
+            executionAgent: plan.initialSettings.executionAgent,
+            updatedAt: state.completion?.at ?? state.closedAt ?? state.heldAt,
+            validationPhase:
+                state.status === "implemented"
+                    ? state.validation.status === "passed"
+                        ? "semantic"
+                        : "mechanical"
+                    : state.status === "reviewed"
+                      ? "delivery"
+                      : undefined,
+        },
+    };
+    const facts: WorkflowProgressFact[] = [];
+    if (state.progress) facts.push({ kind: "registry", state: state.status, message: state.progress });
+    if (state.validation.status === "failed") {
+        facts.push({
+            kind: "validation_checkpoint",
+            phase: "mechanical",
+            state: "awaiting_repair",
+            failure: true,
+            message: state.validation.reason,
+        });
+    } else if (state.validation.status === "passed" && state.status === "implemented") {
+        facts.push({ kind: "validation_checkpoint", phase: "semantic", state: "ready" });
     }
-    const authoritative = primary;
-    let workflow: WorkflowProgress;
-    try {
-        const projectId = parseProjectId(options.projectId);
-        const planId = plans.identity.parse(primary.planId);
-        if (!projectId || !planId) throw new Error("The Workflow Plan is unavailable.");
-        const current = await openHostProjectWorkflows(projectId, { registry: store.projects })
-            .forPlan(planId)
-            .readProgress();
-        if (!current) throw new Error("The Workflow Plan is unavailable.");
-        workflow = current;
-    } catch (error) {
-        return degraded(
-            options.projectId,
-            primary,
-            "progress_evidence_degraded",
-            error instanceof Error ? error.message : String(error),
-        );
+    if (state.publication.status !== "pending") {
+        facts.push({
+            kind: "publication",
+            phase: state.publication.status === "published" ? "target_published" : "delivery",
+            state: state.publication.status,
+            failure: state.publication.status === "failed",
+            message: state.publication.status === "failed" ? state.publication.reason : undefined,
+        });
     }
-
-    const published = workflow.publication === "confirmed";
-    const publicationUnconfirmed = workflow.publication === "unconfirmed";
-    const publicationNotice = "Publication is unconfirmed. No applicable saved publication receipt is available.";
-    // A raw terminal label is not publication proof. Document bytes keep that label;
-    // progress projects unfinished delivery until the lifecycle owner confirms publication.
-    const progressEvidence =
-        publicationUnconfirmed && authoritative.attrs.status === "verified"
-            ? { ...authoritative, attrs: { ...authoritative.attrs, status: "reviewed", validationPhase: "delivery" } }
-            : authoritative;
-    const derived = progressFromSharedPresentation(progressEvidence, workflow, published);
-    if (publicationUnconfirmed) {
-        derived.overallState = "delivering";
-        const completion = derived.stages.find((item) => item.id === "completion");
-        if (completion) completion.state = "pending";
-        const deliveryStage = derived.stages.find((item) => item.id === "delivery");
-        if (deliveryStage) {
-            deliveryStage.detail = publicationNotice;
-            deliveryStage.state = "unknown";
-        }
-    }
+    const derived = progressFromSharedPresentation(primary, facts, published);
     const session = await sessionProjection(store, options.projectId, primary.planId, options.runwieldSessionId || "");
     const settled =
         derived.overallState === "completed" ||
@@ -379,15 +350,15 @@ export async function loadOwnerPlanProgress(
         derived.overallState === "paused";
     return {
         ok: true,
-        readAvailability: authoritative.readAvailability,
+        readAvailability: primary.readAvailability,
         readOnly: true,
         projectId: options.projectId,
         plan: {
             planId: primary.planId,
             planName: primary.planName,
-            title: planTitle(authoritative),
-            status: published ? "verified" : text(progressEvidence.attrs.status, "draft"),
-            validationPhase: savedValidationPhase(progressEvidence.attrs),
+            title: planTitle(primary),
+            status: published ? "verified" : text(primary.attrs.status, "draft"),
+            validationPhase: savedValidationPhase(primary.attrs),
             classification: text(primary.attrs.classification, "PLANNED_CHANGE"),
             executionAgent: text(primary.attrs.executionAgent) || null,
             updatedAt: derived.updatedAt,
@@ -395,10 +366,11 @@ export async function loadOwnerPlanProgress(
         overall: {
             state: derived.overallState,
             label: derived.overallState.replaceAll("_", " "),
-            detail: publicationUnconfirmed
-                ? publicationNotice
-                : derived.stages.find((item) => ["running", "needs_attention", "paused", "failed"].includes(item.state))
-                      ?.detail || "Progress is available.",
+            detail:
+                derived.stages.find((item) => ["running", "needs_attention", "paused", "failed"].includes(item.state))
+                    ?.detail ||
+                state.progress ||
+                "Progress is available.",
             updatedAt: derived.updatedAt,
             settled,
         },

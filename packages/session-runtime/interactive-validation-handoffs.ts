@@ -1,4 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore, type Plan } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 /** Native QA, repair, and Work Record handoffs for validation. */
 
 import { agentRegistry } from "@runwield/agents";
@@ -30,13 +31,13 @@ import { requestHostedSessionInteraction } from "@runwield/session-runtime/host"
 import { RuntimeInteractionOutcomes, RuntimeInteractionTypes } from "@runwield/session-runtime/interactions";
 
 import { workflowMetrics, type WorkflowMetricV1Input } from "@runwield/workflow/metrics";
+import type { IsolatedAgentSessionOutcome, IsolatedAgentSessionRequest } from "@runwield/workflow/host-contract";
 
 import {
     openNativeWorkRecordRecording,
     resolveWorkRecordSupersessionProposals,
     type WorkRecordSupersessionDecision,
 } from "./native-work-records.ts";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 /** The verified source shown to the native QA Agent. */
 export interface RunManualQaChecklistPromptOptions {
     hostedSession: import("@runwield/session-runtime/host").HostedSession;
@@ -134,11 +135,67 @@ async function presentManualQaChecklist({
 
 interface RunFeaturePostVerificationHandoffsOptions {
     pendingPublication?: boolean;
+    recordOnly?: boolean;
+    planId?: string;
     hostedSession: import("@runwield/session-runtime/host").HostedSession;
     planName: string;
     planContent: string;
     projectRoot: string;
-    mnemotecaPort: WorkRecordMnemotecaPort;
+    runEpicChecklist: (
+        request: Extract<IsolatedAgentSessionRequest, { kind: "manual_qa" }>,
+    ) => Promise<IsolatedAgentSessionOutcome>;
+}
+
+async function presentEpicChecklist(
+    options: RunFeaturePostVerificationHandoffsOptions,
+    plans: ReturnType<typeof openPlanStore>["plans"],
+    child: Plan,
+    parentId: string,
+) {
+    const { hostedSession, projectRoot, runEpicChecklist } = options;
+    try {
+        const parent = await plans.get(parentId);
+        if (parent.type !== "epic") return;
+        if (!child.manualQaAttachment) {
+            sessionValidationFeedback.emitStatus(
+                hostedSession,
+                buildValidationUserMessage({ kind: "manual_qa_start" }),
+            );
+            const result = await runEpicChecklist({
+                kind: "manual_qa",
+                agentName: agentRegistry.ids.primary.OPERATOR,
+                cwd: projectRoot,
+                userRequest: [
+                    `Prepare the post-verification checklist for ${child.name}.`,
+                    "Call qa_checklist_generated with the checklist. Do not finish with plain text.",
+                    "",
+                    "### Source context",
+                    child.body,
+                ].join("\n"),
+                manualQa: {
+                    projectRoot,
+                    epicPlanName: parent.id,
+                    childPlanName: child.id,
+                    childHeading: `## ${child.name}`,
+                },
+            });
+            if (result.kind !== "manual_qa" || (result.outcome !== "recorded" && result.outcome !== "already_present"))
+                throw new Error("Manual QA has not saved a checklist for the Epic child.");
+        }
+        hostedSession.getManagedOperationCapability()?.registerArtifact({
+            kind: "epic-artifact",
+            path: `qa/${child.id}`,
+            title: `Manual QA for ${child.name}`,
+            registeredBy: "manual-qa",
+        });
+    } catch (error) {
+        await logValidationFailure(error instanceof Error ? error : new Error(String(error)), "manual_qa");
+        sessionValidationFeedback.emitStatus(
+            hostedSession,
+            buildValidationUserMessage({ kind: "manual_qa_failed" }),
+            true,
+        );
+    }
 }
 
 /**
@@ -147,43 +204,34 @@ interface RunFeaturePostVerificationHandoffsOptions {
  * @param {string} args.planName
  * @param {string} args.planContent
  * @param {string} args.projectRoot
- * @param {WorkRecordMnemotecaPort} args.mnemotecaPort
  */
-export async function runFeaturePostVerificationHandoffs({
-    hostedSession,
-    planName,
-    planContent,
-    projectRoot,
-    mnemotecaPort,
-    pendingPublication,
-}: RunFeaturePostVerificationHandoffsOptions) {
-    const plan = await checkoutPlanDocuments
-        .open(projectRoot)
-        .load(planName)
-        .catch(() => null);
-    const isEpicChild = typeof plan?.attrs.parentPlan === "string" && plan.attrs.parentPlan.trim().length > 0;
-    if (!isEpicChild) {
+export async function runFeaturePostVerificationHandoffs(options: RunFeaturePostVerificationHandoffsOptions) {
+    const { hostedSession, planName, planContent, projectRoot, pendingPublication, recordOnly, planId } = options;
+    const manualQa = async () => {
+        if (recordOnly) return;
+        const project = projects.inspect(projectRoot);
+        const plans = project && openPlanStore(project).plans;
+        const plan = await plans?.get(planId ?? planName).catch(() => undefined);
+        if (plan?.parentId && plans) return presentEpicChecklist(options, plans, plan, plan.parentId);
         sessionValidationFeedback.emitStatus(hostedSession, buildValidationUserMessage({ kind: "manual_qa_start" }));
-    }
-    const manualQaPromise = isEpicChild
-        ? Promise.resolve()
-        : presentManualQaChecklist({
-              hostedSession,
-              name: planName,
-              classification: "PLANNED_CHANGE",
-              context: planContent,
-              cwd: projectRoot,
-          });
+        await presentManualQaChecklist({
+            hostedSession,
+            name: planName,
+            classification: "PLANNED_CHANGE",
+            context: planContent,
+            cwd: projectRoot,
+        });
+    };
+    const manualQaPromise = manualQa();
+    if (pendingPublication) return manualQaPromise;
     sessionValidationFeedback.emitStatus(
         hostedSession,
         buildValidationUserMessage({ kind: "work_record_start" }),
         "info",
     );
-    const workRecordPromise = openNativeWorkRecordRecording(
-        projectRoot,
-        mnemotecaPort,
-        hostedSession.getManagedOperationCapability?.()?.signal,
-    ).automatic(planName, pendingPublication ? "prepare_publication" : "completion");
+    const workRecordPromise = openNativeWorkRecordRecording(projectRoot, {
+        signal: hostedSession.getManagedOperationCapability?.()?.signal,
+    }).automatic(planId ?? planName);
     const [, workRecordResult] = await Promise.all([manualQaPromise, workRecordPromise]);
     sessionValidationFeedback.emitStatus(
         hostedSession,
@@ -209,7 +257,6 @@ export async function runFeaturePostVerificationHandoffs({
             projectRoot,
             successorRecordId: workRecordResult.recordId,
             proposals: workRecordResult.supersessionProposals,
-            mnemotecaPort,
             choose: async (proposal) => {
                 const response = await requestHostedSessionInteraction(
                     hostedSession,

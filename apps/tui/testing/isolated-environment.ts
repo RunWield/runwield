@@ -23,7 +23,7 @@ import {
     assertWorkflowBinaryCallsSupported,
     writeWorkflowBinaryFixtures,
 } from "../../../test-support/workflow-binary-fixtures.ts";
-import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
+import { PROJECT_MARKER_IGNORE } from "./scenario-plans.ts";
 
 export const GOLDEN_FAUX_PROVIDER = "golden";
 export const GOLDEN_FAUX_MODEL = "faux";
@@ -114,7 +114,7 @@ async function createGoldenRepository(root: string, initArtifact: boolean) {
         join(projectRoot, "README.md"),
         "# Golden TUI Fixture\n\nRouting uses the Router to select Guide.\n",
     );
-    await fsWriteFile(join(projectRoot, ".gitignore"), RUNWIELD_GITIGNORE_BLOCK);
+    await fsWriteFile(join(projectRoot, ".gitignore"), PROJECT_MARKER_IGNORE);
     if (initArtifact) {
         await fsMkdir(join(projectRoot, "docs"), { recursive: true });
         await fsWriteFile(

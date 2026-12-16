@@ -1,5 +1,4 @@
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
+import type { WorkRecordProposal } from "@runwield/plan-store";
 import { buildValidationUserMessage } from "@runwield/workflow/decisions";
 import {
     resolveWorkRecordSupersessionProposals,
@@ -10,8 +9,7 @@ import type { UiAPI } from "./api.ts";
 export interface ResolveWorkRecordSupersessionProposalsWithUiOptions {
     projectRoot: string;
     successorRecordId: string;
-    proposals: WorkRecordSupersessionCandidate[];
-    mnemotecaPort: WorkRecordMnemotecaPort;
+    proposals: WorkRecordProposal[];
     uiAPI: Pick<UiAPI, "promptSelect" | "appendSystemMessage">;
 }
 
@@ -20,14 +18,12 @@ export function resolveWorkRecordSupersessionProposalsWithUi({
     projectRoot,
     successorRecordId,
     proposals,
-    mnemotecaPort,
     uiAPI,
 }: ResolveWorkRecordSupersessionProposalsWithUiOptions): Promise<void> {
     return resolveWorkRecordSupersessionProposals({
         projectRoot,
         successorRecordId,
         proposals,
-        mnemotecaPort,
         choose: async (proposal) => {
             const answer = await uiAPI.promptSelect(
                 buildValidationUserMessage({

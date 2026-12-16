@@ -1,17 +1,12 @@
 import { openHostProjectWorkflows, type HostWorkflow } from "./project-host.ts";
-import { openWorkflow } from "./legacy-checkout.ts";
-import {
-    resolveCheckoutWorkflowReference,
-    type CheckoutWorkflowReference,
-} from "@runwield/plans/checkout-workflow-reference";
+import { readWorkflowSource, workflowProject, type WorkflowLocation } from "./workflow-source.ts";
 
-/** Open a Workflow in the admitted Project or its legacy checkout. */
-export async function openCheckoutWorkflow(reference: CheckoutWorkflowReference): Promise<HostWorkflow> {
-    const { cwd, planName } = reference;
-    const { identity, projectId, planId } = await resolveCheckoutWorkflowReference(reference);
-    if (projectId && planId) {
-        const workflows = openHostProjectWorkflows(projectId, identity ? { admitted: identity } : undefined);
-        return workflows.forPlan(planId);
-    }
-    return openWorkflow({ cwd, planName, planId });
+/** Open a saved Workflow by stable ID, or resolve an unambiguous Plan name. */
+export async function openCheckoutWorkflow(reference: WorkflowLocation): Promise<HostWorkflow> {
+    const project = workflowProject(reference);
+    if (!project) throw new Error("The checkout has no saved Project.");
+    const ref = reference.planId ?? reference.planName;
+    const source = await readWorkflowSource(project, ref);
+    if (!source || (reference.planId && source.plan.id !== reference.planId)) throw new Error(`Plan not found: ${ref}`);
+    return openHostProjectWorkflows(project.id, project).forPlan(source.plan.id);
 }

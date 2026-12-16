@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { validationHostEvidence } from "@runwield/workflow/validation-host-evidence";
+import { buildValidationRepairPrompt } from "./validation-repair-prompt.ts";
 
 test("focused validation repair packet carries worktree and failure context without a Plan", () => {
-    const prompt = validationHostEvidence.repair.prompt({
+    const prompt = buildValidationRepairPrompt({
         executionCwd: "/worktrees/child",
         repairCwd: "/worktrees/child",
         repairsNeeded: "CI failed with TS2741.",
@@ -23,7 +23,7 @@ test("focused validation repair packet carries worktree and failure context with
 });
 
 test("focused validation repair packet preserves repair-specific authority and completion rules", () => {
-    const prompt = validationHostEvidence.repair.prompt({
+    const prompt = buildValidationRepairPrompt({
         executionCwd: "/execution",
         repairCwd: "/merge-repair",
         repairsNeeded: "Resolve the content conflict.",
@@ -38,7 +38,7 @@ test("focused validation repair packet preserves repair-specific authority and c
 });
 
 test("focused validation repair packet never adds general implementation ceremony", () => {
-    const prompt = validationHostEvidence.repair.prompt({
+    const prompt = buildValidationRepairPrompt({
         executionCwd: "/project",
         repairCwd: "/project",
         repairsNeeded: "Fix the failing check.",

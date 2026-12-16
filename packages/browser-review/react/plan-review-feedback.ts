@@ -1,5 +1,4 @@
-import { parsePlanQuestions, formatPlanQuestionAnswers } from "@runwield/plans/questions";
-import type { PlanQuestionAnswer } from "@runwield/plans/lifecycle";
+import { parsePlanQuestions, formatPlanQuestionAnswers, type PlanQuestionAnswer } from "./plan-questions.ts";
 import type { Annotation, Block, CodeAnnotation, ImageAttachment } from "@plannotator/ui/types.ts";
 import { exportAnnotations, exportCodeFileAnnotations } from "@plannotator/ui/utils/parser.ts";
 import { composeRunWieldPlanFeedback } from "./plan-review-direct-edits.ts";

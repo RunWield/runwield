@@ -1,364 +1,90 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withRetainedPlanFixture } from "../plans/testing/retained-plan-fixture.ts";
-import {
-    mkdir as fsMkdir,
-    mkdtemp as fsMkdtemp,
-    readFile as fsReadFile,
-    writeFile as fsWriteFile,
-} from "node:fs/promises";
+import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tmpdir } from "node:os";
-import { assertEquals, assertStringIncludes } from "../../assertions.ts";
-import { dirname, join } from "node:path";
-import { recordPlanEvent, seedPlanState } from "../plans/testing/plan-state-fixture.ts";
-import { type PlanFrontMatterInput } from "@runwield/plans/format";
-
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { HostedSession } from "@runwield/session-runtime/host";
 import { presentEpicChildPlan } from "@runwield/session-runtime/host/epic-continuation";
 import { resolveEpicContinuation } from "@runwield/workflow/epic-continuation";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
+import { attachRecorder, makeUi } from "./validation-test-helpers.ts";
 
-import type { HostedSession } from "@runwield/session-runtime/host";
-import type { RuntimeSystemStatusEvent } from "@runwield/session-runtime/events";
-
-type CapturedStatusEvent = Pick<RuntimeSystemStatusEvent, "type" | "message" | "header" | "level">;
-type CapturedStatusSession = Pick<HostedSession, "cwd" | "getEventSink">;
-
-async function writePlan(cwd: string, name: string, attrs: PlanFrontMatterInput) {
-    const path = join(cwd, "docs", "plans", `${name}.md`);
-    await fsMkdir(dirname(path), { recursive: true });
-    const lines = ["---"];
-    for (const [key, value] of Object.entries(attrs)) {
-        if (Array.isArray(value)) {
-            lines.push(`${key}:`);
-            for (const item of value) lines.push(`  - ${JSON.stringify(item)}`);
-        } else {
-            lines.push(`${key}: ${JSON.stringify(value)}`);
-        }
-    }
-    lines.push("---", "", `# ${name}`, "");
-    await fsWriteFile(path, lines.join("\n"));
-}
-
-async function makeProject() {
-    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    return await withRetainedPlanFixture(cwd, async () => {
-        await fsMkdir(join(cwd, "docs", "plans", "epic"), { recursive: true });
-        await writePlan(cwd, "epic", {
-            classification: "PROJECT",
-            complexity: "HIGH",
-            status: "ready_for_work",
-            summary: "Parent epic",
-            affectedPaths: [],
-            createdAt: "2026-01-01T00:00:00.000Z",
+test("Epic continuation uses saved child status, order and dependencies", async () => {
+    await withRuntimeCommandFixture("epic-continuation-", async ({ projectRoot }) => {
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const parent = await plans.write({ name: "Epic", type: "epic", body: "# Epic body" });
+        const first = await plans.write({ name: "first", parentId: parent.id, body: "# First" });
+        const second = await plans.write({
+            name: "second",
+            parentId: parent.id,
+            dependencies: [first.id],
+            initialSettings: { order: 2 },
+            body: "# Second",
         });
-        return cwd;
-    });
-}
-
-test("resolveEpicContinuation selects the earliest non-terminal child by order", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        await writePlan(cwd, "epic/01-done", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "validated",
-            summary: "Done",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 1,
-            createdAt: "2026-01-01T00:00:00.000Z",
+        const last = await plans.write({
+            name: "last",
+            parentId: parent.id,
+            dependencies: [second.id],
+            initialSettings: { order: 3 },
+            body: "# Last",
         });
-        await writePlan(cwd, "epic/03-ready", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "ready_for_work",
-            summary: "Ready",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 3,
-            createdAt: "2026-01-01T00:00:00.000Z",
+        const blocked = await plans.write({
+            name: "blocked",
+            parentId: parent.id,
+            dependencies: [last.id],
+            initialSettings: { order: 1 },
+            body: "# Earlier but blocked",
         });
-        await writePlan(cwd, "epic/02-draft", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "draft",
-            summary: "Draft",
-            affectedPaths: [],
-            parentPlan: "epic",
-            dependencies: ["01-done"],
-            order: 2,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-
-        const result = await resolveEpicContinuation({ cwd, completedPlanName: "epic/01-done" });
-        assertEquals(result.kind, "plan");
-        assertEquals(result.childPlanName, "epic/02-draft");
-    });
-});
-
-test("resolveEpicContinuation trusts the delivered child document over a stale controller status", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        await writePlan(cwd, "epic/01-done", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "ready_for_work",
-            summary: "Done",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 1,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        await writePlan(cwd, "epic/02-next", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "draft",
-            summary: "Next",
-            affectedPaths: [],
-            parentPlan: "epic",
-            dependencies: ["01-done"],
-            order: 2,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        const completed = await checkoutPlanDocuments.open(cwd).load("epic/01-done");
-        if (!completed) throw new Error("Expected completed child Plan.");
-        await seedPlanState(
-            cwd,
-            "epic/01-done",
-            { status: "ready_for_work" },
-            {},
-            { expectedRevision: completed.revision },
-        );
-        const path = join(cwd, "docs", "plans", "epic", "01-done.md");
-        await fsWriteFile(
-            path,
-            (await fsReadFile(path, "utf8")).replace('status: "ready_for_work"', 'status: "validated"'),
-        );
-
-        const result = await resolveEpicContinuation({ cwd, completedPlanName: "epic/01-done" });
-
-        assertEquals(result.kind, "plan");
-        assertEquals(result.childPlanName, "epic/02-next");
-    });
-});
-
-test("a completed sequence reports no remaining children after its final child", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        await writePlan(cwd, "epic", {
-            classification: "PROJECT",
-            type: "sequence",
-            complexity: "HIGH",
-            status: "ready_for_work",
-            summary: "Completed sequence",
-            affectedPaths: [],
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        await writePlan(cwd, "epic/01-done", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "reviewed",
-            parentPlan: "epic",
-            order: 1,
-            affectedPaths: [],
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        await recordPlanEvent({
-            cwd,
-            planName: "epic/01-done",
-            event: "validation_passed",
-            currentStatus: "reviewed",
-            details: {
-                executionMode: "worktree",
-                deliveryEvidence: {
-                    version: 1,
-                    mode: "worktree_merge",
-                    executionCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    targetBranch: "main",
-                    targetHeadBeforeMerge: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                },
-            },
-        });
-        assertEquals((await checkoutPlanDocuments.open(cwd).load("epic"))?.attrs.status, "verified");
-        const result = await resolveEpicContinuation({ cwd, completedPlanName: "epic/01-done" });
-        assertEquals(result.kind, "none");
-        assertEquals(result.reason, "parent_epic_not_active");
-    });
-});
-
-test("resolveEpicContinuation stops on the first blocked child instead of skipping later work", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        await writePlan(cwd, "epic/01-done", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "verified",
-            summary: "Done",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 1,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        await writePlan(cwd, "epic/02-hold", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "on_hold",
-            summary: "Hold",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 2,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        await writePlan(cwd, "epic/03-ready", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "ready_for_work",
-            summary: "Ready",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 3,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-
-        const result = await resolveEpicContinuation({ cwd, completedPlanName: "epic/01-done" });
-        assertEquals(result.kind, "blocked");
-        assertEquals(result.reason, "child_on_hold");
-        assertEquals(result.childPlanName, "epic/02-hold");
-    });
-});
-
-test("resolveEpicContinuation requires dependencies to be verified", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        await writePlan(cwd, "epic/01-done", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "verified",
-            summary: "Done",
-            affectedPaths: [],
-            parentPlan: "epic",
-            order: 1,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-        await writePlan(cwd, "epic/02-next", {
-            classification: "PLANNED_CHANGE",
-            complexity: "MEDIUM",
-            status: "ready_for_work",
-            summary: "Next",
-            affectedPaths: [],
-            parentPlan: "epic",
-            dependencies: ["missing-child"],
-            order: 2,
-            createdAt: "2026-01-01T00:00:00.000Z",
-        });
-
-        const result = await resolveEpicContinuation({ cwd, completedPlanName: "epic/01-done" });
-        assertEquals(result.kind, "blocked");
-        assertEquals(result.reason, "dependency_missing");
-    });
-});
-
-function makeFakeHostedSession(cwd: string, events: CapturedStatusEvent[]): CapturedStatusSession {
-    return {
-        cwd,
-        getEventSink: () => (event: CapturedStatusEvent) => events.push(event),
-    };
-}
-
-test("presentEpicChildPlan shows the loading notice and the same details as the manual load flow", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        const path = join(cwd, "docs", "plans", "epic", "02-next.md");
-        await fsWriteFile(
-            path,
-            [
-                "---",
-                `classification: "PLANNED_CHANGE"`,
-                `complexity: "MEDIUM"`,
-                `status: "ready_for_work"`,
-                `parentPlan: "epic"`,
-                `order: 2`,
-                `createdAt: "2026-01-01T00:00:00.000Z"`,
-                "---",
-                "",
-                "# epic/02-next",
-                "",
-                "## Context",
-                "",
-                "Child context text.",
-                "",
-                "## Objective",
-                "",
-                "Child objective text.",
-                "",
-            ].join("\n"),
-        );
-
-        const events: CapturedStatusEvent[] = [];
-        const session = makeFakeHostedSession(cwd, events);
-        const plan = await presentEpicChildPlan(session as HostedSession, "epic/02-next");
-
-        assertEquals(Boolean(plan), true);
-        const statuses = events.filter((event) => event.type === "system_status");
-        assertEquals(statuses.length, 2);
-        assertEquals(statuses[0].header, "RunWield");
-        assertStringIncludes(statuses[0].message, "Loading Plan: epic/02-next");
-        assertEquals(statuses[1].header, "Plan");
-        assertStringIncludes(statuses[1].message, "Classification: PLANNED_CHANGE");
-        assertStringIncludes(statuses[1].message, "Summary:        Child context text.");
-        assertStringIncludes(statuses[1].message, "Child objective text.");
-    });
-});
-
-test("presentEpicChildPlan warns and returns null when the child Plan is missing", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        const events: CapturedStatusEvent[] = [];
-        const session = makeFakeHostedSession(cwd, events);
-        const plan = await presentEpicChildPlan(session as HostedSession, "epic/99-missing");
-
-        assertEquals(plan, null);
-        const statuses = events.filter((event) => event.type === "system_status");
-        assertEquals(statuses.length, 2);
-        assertStringIncludes(statuses[0].message, "Loading Plan: epic/99-missing");
-        assertEquals(statuses[1].level, "warning");
-        assertStringIncludes(statuses[1].message, "child Plan not found");
-    });
-});
-
-for (const orders of [
-    [undefined, 2],
-    [1, 1],
-]) {
-    test(`automatic continuation blocks ambiguous child order ${JSON.stringify(orders)}`, async () => {
-        const cwd = await makeProject();
-        return await withRetainedPlanFixture(cwd, async () => {
-            await writePlan(cwd, "epic/00-done", {
-                classification: "PLANNED_CHANGE",
-                status: "verified",
-                parentPlan: "epic",
-                order: 0,
+        const continuation = (plan: typeof first) =>
+            resolveEpicContinuation({
+                cwd: projectRoot,
+                completedPlanId: plan.id,
+                completedPlanName: plan.name,
+                completedStatus: "verified",
             });
-            for (const [index, order] of orders.entries()) {
-                await writePlan(cwd, `epic/0${index + 1}-next`, {
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    parentPlan: "epic",
-                    ...(order === undefined ? {} : { order }),
-                });
-            }
-            const resolution = await resolveEpicContinuation({ cwd, completedPlanName: "epic/00-done" });
-            assertEquals(resolution.kind, "blocked");
-            assertStringIncludes(resolution.reason || "", "order");
-        });
+        const verify = async (plan: typeof first) => {
+            const writer = await plans.lock(plan.id, "user verification");
+            await plans.advance(writer, {
+                type: "user_verify",
+                at: new Date().toISOString(),
+                note: "Verified the child.",
+            });
+            await plans.unlock(writer);
+        };
+        assert.equal((await continuation(first)).kind, "none");
+        await verify(first);
+        assert.equal((await continuation(first)).childPlanName, second.name);
+        await verify(second);
+        assert.equal((await continuation(second)).childPlanName, last.name);
+        await verify(last);
+        assert.equal((await continuation(last)).childPlanName, blocked.name);
+        await verify(blocked);
+        assert.equal((await continuation(blocked)).reason, "no_remaining_children");
     });
-}
+});
 
-test("a completed family needs no next-child order to finish continuation", async () => {
-    const cwd = await makeProject();
-    return await withRetainedPlanFixture(cwd, async () => {
-        await writePlan(cwd, "epic/done", { classification: "PLANNED_CHANGE", status: "verified", parentPlan: "epic" });
-        const resolution = await resolveEpicContinuation({ cwd, completedPlanName: "epic/done" });
-        assertEquals(resolution.kind, "none");
-        assertEquals(resolution.reason, "no_remaining_children");
+test("Epic continuation displays the loading notice and the saved child Plan details", async () => {
+    await withRuntimeCommandFixture("epic-continuation-display-", async ({ projectRoot }) => {
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const epic = await plans.write({ name: "Epic", type: "epic", body: "# Epic" });
+        const child = await plans.write({
+            name: "Next",
+            parentId: epic.id,
+            body: "# Next\n\n## Context\n\nChild context text.\n\n## Objective\n\nChild objective text.",
+        });
+        const ui = makeUi();
+        const session = attachRecorder(new HostedSession({ id: "epic-continuation-display", cwd: projectRoot }), ui);
+        try {
+            const shown = await presentEpicChildPlan(session, child.name);
+            assert.equal(shown?.id, child.id);
+            assert.equal(ui.systemCalls.length, 2);
+            assert.equal(ui.systemCalls[0].header, "RunWield");
+            assert.match(ui.systemCalls[0].message, /Loading Plan: Next/);
+            assert.equal(ui.systemCalls[1].header, "Plan");
+            assert.match(ui.systemCalls[1].message, /Classification: PLANNED_CHANGE/);
+            assert.match(ui.systemCalls[1].message, /Child context text/);
+            assert.match(ui.systemCalls[1].message, /Child objective text/);
+        } finally {
+            await session.dispose();
+        }
     });
 });

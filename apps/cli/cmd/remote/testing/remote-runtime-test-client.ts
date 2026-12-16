@@ -1,6 +1,8 @@
-import { projects } from "@runwield/projects";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { projectGit, projects } from "@runwield/projects";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
+import { planTriage } from "@runwield/workflow/state";
+import { reviewAnswerReference } from "@runwield/session-runtime/plan-review";
 /** Separate remote process: all Session, tool and save behavior is production code. */
 import { writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -41,18 +43,14 @@ import {
 } from "@runwield/session-runtime/transcript";
 import { runResumeCommand } from "../../resume/index.ts";
 import { requestLocalReviewInteraction } from "../../../session-interactions/local-review-interactions.ts";
-import { listEntries } from "@runwield/project-runtime/test-fixtures";
-import { openPublication } from "@runwield/workflow/publication-runtime";
 
-import { withRetainedPlanReadFixture } from "../../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { continueWorkflowValidation } from "@runwield/session-runtime/host/validation";
-import { createGitPort } from "@runwield/project-runtime/git-port";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
-import { loadPlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { configureRemoteReviewHost } from "@runwield/browser-review/server/review-host";
 import { configureGuideRunner } from "@runwield/browser-review/routes/api/review-agent-handlers";
 import { runRemoteGuideCommand } from "../guide-runner.ts";
 import { createRemoteBrowserPort } from "../browser-bridge.ts";
+import { runRemoteProjectIdentity } from "../entry.ts";
 
 export interface RuntimeReviewConfiguration {
     socketPath: string;
@@ -60,7 +58,6 @@ export interface RuntimeReviewConfiguration {
 }
 export interface RuntimeClientInput {
     review?: RuntimeReviewConfiguration;
-    planSource?: "mounted-store" | "retained-checkout";
     connection: RemoteSessionControlConnection;
     resources: string;
     laptopHome: string;
@@ -109,6 +106,7 @@ export interface RuntimeClientCommand {
         | "snapshots"
         | "image-preflight-turn";
     text?: string;
+    confirmPlanTakeover?: boolean;
     agentName?: string;
     planId?: string;
     planName?: string;
@@ -177,11 +175,17 @@ export interface RuntimeClientReport {
     workflowSystemStatuses?: WorkflowSystemStatus[];
     turnEndResults?: string[];
     publicationPhase?: string | null;
-    priorValidationCheckpoint?: import("@runwield/plans/controller-state").ValidationCheckpoint;
-    validationCheckpoint?: import("@runwield/plans/controller-state").ValidationCheckpoint;
+    publicationBranch?: string;
+    workRecordCount?: number;
+    priorValidationCheckpoint?: string;
+    validationCheckpoint?: string;
 }
 if (process.argv[2] === "--runtime-identity") {
     console.log(process.versions.bun || "");
+    process.exit(0);
+}
+if (process.argv[2] === "--remote-project-identity") {
+    await runRemoteProjectIdentity();
     process.exit(0);
 }
 const lines = processLines(stdinStream());
@@ -208,10 +212,8 @@ const runtime = new SessionRuntime({
     ownerProcessKind: "test",
     ownerInstanceId: crypto.randomUUID(),
 });
-if (input.planSource) {
-    const checkout = await projects.checkout.admit(input.cwd);
-    if (checkout.kind !== "existing") throw new Error("Remote fixture checkout admission failed.");
-}
+const project = await projects.open(input.cwd);
+const { plans, workRecords } = openPlanStore(project);
 let { sessionId } = await runtime.createSession({ cwd: input.cwd, agentName: "remote-runtime" });
 let workflowSystemStatuses: WorkflowSystemStatus[] = [];
 let workflowTurnEndResults: string[] = [];
@@ -253,19 +255,19 @@ function attachReviewInput(approval?: "later" | "decompose", images?: PlanReview
             if (request.type !== "plan_review") throw new Error("Unexpected interaction");
             reviewCount++;
             if (approval) {
-                const { checkoutPlanReview } = await import("@runwield/plans/checkout-plan-review");
-                const { createPlanReviewSubmission } = await import("@runwield/plans/retained-plan-review");
                 const displayed = request._meta?.displayedVersion;
                 if (!displayed || !request.id) throw new Error("No displayed Plan review.");
-                const decision = { approved: true, approvalAction: approval } as const;
-                const submission = createPlanReviewSubmission(displayed, decision);
-                if (
-                    !submission ||
-                    !(await runtime.recordPlanReviewSubmission(sessionId, request.id, submission, "record", images))
-                )
+                const decision = {
+                    approved: true,
+                    approvalAction: approval === "later" ? "save" : "decompose",
+                } as const;
+                const submission = reviewAnswerReference(
+                    { version: displayed, documents: [] },
+                    { outcome: "accepted", canceled: false, ...decision },
+                );
+                if (!(await runtime.recordPlanReviewSubmission(sessionId, request.id, submission, "record", images)))
                     throw new Error("Could not retain the original review answer.");
-                const accepted = await checkoutPlanReview.accept(input.cwd, displayed, decision, submission);
-                if (!accepted.approved) throw new Error(accepted.feedback);
+                return { outcome: "accepted", _meta: { ...decision, documentRevision: displayed.documentRevision } };
             }
             return { outcome: "canceled" };
         },
@@ -298,43 +300,47 @@ async function runCommands() {
                     }),
                 );
             } else if (command.kind === "local-validation-recovery") {
-                const location = await checkoutPlanLocations.resolve(input.cwd, "remote-delivery");
-                if (!location.plan) throw new Error("Delivery Plan missing");
+                const plan = await plans.get("remote-delivery");
                 const local = new HostedSession({ id: crypto.randomUUID(), cwd: input.cwd });
                 try {
                     const result = await continueWorkflowValidation({
                         hostedSession: local,
                         planName: "remote-delivery",
-                        planContent: location.plan.markdown,
-                        triageMeta: location.plan.attrs,
+                        planContent: plan.body,
+                        triageMeta: planTriage(plan),
                         trigger: "session_resume",
-                        git: createGitPort(),
-                        workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
+                        git: projectGit,
                         // Cancel at the external CI boundary, after real local checkpoint recovery.
                         localCI: {
                             run: () => Promise.resolve({ kind: "canceled", output: "Local recovery comparison" }),
                         },
                     });
-                    const recovered = await checkoutPlanDocuments.open(location.documentRoot).load("remote-delivery");
+                    const recovered = await plans.get(plan.id);
                     console.log(
                         JSON.stringify({
                             kind: command.kind,
                             result,
-                            priorValidationCheckpoint: location.plan.attrs.validationCheckpoint,
-                            validationCheckpoint: recovered?.attrs.validationCheckpoint,
+                            priorValidationCheckpoint: plan.validationCheckpoint,
+                            validationCheckpoint: recovered.validationCheckpoint,
                         }),
                     );
                 } finally {
                     local.dispose();
                 }
             } else if (command.kind === "local-recovery") {
-                // The local delivery recovery API reads these same project and Git receipts, without a Session bridge.
-                const entries = await listEntries(input.cwd);
-                const attempt = entries.find((entry) => entry.planId === "remote-delivery-plan")?.publication;
-                const recovered = attempt
-                    ? await openPublication(input.cwd).resume(attempt).reconcile({ apply: false })
-                    : null;
-                console.log(JSON.stringify({ kind: command.kind, publicationPhase: recovered?.phase || null }));
+                const entry = (await plans.list()).find(({ name }) => name === "remote-delivery");
+                const plan = entry && (await plans.get(entry.id));
+                const publication = plan && plan.state.publication;
+                const records = await workRecords.list();
+                const fromPlan = await Promise.all(records.map(({ id }) => workRecords.get(id)));
+                console.log(
+                    JSON.stringify({
+                        kind: command.kind,
+                        publicationPhase: publication?.status,
+                        publicationBranch: publication?.status === "published" ? publication.landingBranch : undefined,
+                        workRecordCount: plan ? fromPlan.filter(({ planIds }) => planIds.includes(plan.id)).length : 0,
+                    }),
+                );
             } else if (command.kind === "workflow-plan" || command.kind === "workflow-plan-start") {
                 runtime.setInteractionAdapter(sessionId, {
                     supportsInteraction: (type) => type === "plan_review",
@@ -388,18 +394,23 @@ async function runCommands() {
                 runtime.setInteractionAdapter(sessionId, {
                     requestInteraction: (request) => {
                         console.log(JSON.stringify({ kind: "workflow-interaction", text: JSON.stringify(request) }));
+                        if (
+                            command.confirmPlanTakeover &&
+                            request.type === "approval" &&
+                            request.prompt.includes("Take over")
+                        )
+                            return { outcome: "accepted" };
                         return { outcome: "canceled" };
                     },
                 });
                 const planName = command.planName || "remote-delivery";
-                const { plan } = await checkoutPlanLocations.resolve(input.cwd, planName);
-                if (!plan) throw new Error("Delivery Plan missing");
-                const evidence = await loadPlanActionEvidence(input.cwd, plan.attrs.planId || "");
+                const plan = await plans.get(planName);
+                const evidence = await loadPlanActionEvidence(input.cwd, plan.id);
                 if (evidence.kind !== "success") throw new Error(evidence.message);
                 const options = {
                     planName,
-                    planContent: plan.markdown,
-                    triageMeta: plan.attrs,
+                    planContent: plan.body,
+                    triageMeta: planTriage(plan),
                     approvalEvidence: evidence.evidence,
                 };
                 // A real workflow can span several CI and agent turns. Expose its
@@ -534,6 +545,11 @@ async function runCommands() {
             } else if (command.kind === "seed-rollover-context") {
                 const id = runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId;
                 if (!id) throw new Error("Session identity is unavailable");
+                const plan = await plans.write({ name: "remote-rollover", body: "# Restore workflow ownership" });
+                await plans.approve(plan.id, approvalHash(plan.body));
+                const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id });
+                if (workflow.writer) await plans.unlock(workflow.writer);
+                const { writer: _writer, ...savedWorkflow } = workflow;
                 const operation = await control.begin(id);
                 let bridge: ReturnType<typeof getRemoteSessionSaveBridge>;
                 try {
@@ -546,24 +562,16 @@ async function runCommands() {
                         routingIntent: "CHANGE",
                         complexity: "LOW",
                         planName: "remote-rollover",
-                        planId: "rollover-plan",
+                        planId: plan.id,
                     });
                     recordTutorialContext(manager, {
                         version: 1,
                         guidanceEnabled: true,
                         shownExplanationIds: ["rollover"],
                         recapShown: true,
-                        planId: "rollover-plan",
+                        planId: plan.id,
                     });
-                    appendExecutionWorkflowSnapshot(manager, {
-                        planName: "remote-rollover",
-                        executionAgent: "engineer",
-                        executionStarted: true,
-                        executionMode: "non_git_in_place",
-                        projectRoot: input.cwd,
-                        executionCwd: input.cwd,
-                        triageMeta: { planId: "rollover-plan", classification: "QUICK_FIX", complexity: "LOW" },
-                    });
+                    appendExecutionWorkflowSnapshot(manager, savedWorkflow);
                     await control.checkpoint(operation);
                 } catch (error) {
                     await control.markUncertain(operation).catch(() => {});
@@ -946,8 +954,7 @@ async function runCommands() {
 }
 
 try {
-    if (input.planSource === "retained-checkout") await withRetainedPlanReadFixture(input.cwd, runCommands);
-    else await runCommands();
+    await runCommands();
 } finally {
     await Promise.all(pending);
     await runtime.closeAllSessionsWhenIdle();

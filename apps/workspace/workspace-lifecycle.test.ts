@@ -1,14 +1,16 @@
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { projectGit, projects } from "@runwield/projects";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
+import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
+import { mkdir, rename } from "node:fs/promises";
 import { PLAN_UI_TOKEN_HEADER } from "@runwield/browser-review/server/request";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { savePlanWithController as savePlan } from "../../test-support/integration/plans/testing/plan-controller-fixture.ts";
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 
 import type { WorkspaceLifecyclePayload } from "./routes/api/handlers.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 
 import {
@@ -30,10 +32,7 @@ import {
 } from "./islands/PlanLifecycleActions.tsx";
 
 import { createWorkspaceApp } from "./server.ts";
-import { COLLABORATION_STATE_REMOTE_CANONICAL } from "@runwield/plans/format";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { listWorkRecords } from "@runwield/plans/work-record-store";
-import { createWorkRecordMnemotecaFixture } from "../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
 
 import { git } from "./workspace-test-helpers.ts";
 
@@ -111,27 +110,19 @@ test("workspace lifecycle action metadata blocks protected status movement and e
     );
 });
 
-test("legacy feedback Plans appear in Draft with no Feedback board column", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "legacy-feedback-board-"));
+test("Workspace Board reads saved drafts and ignores checkout Plan copies", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "workspace-lifecycle-board-"));
     try {
-        await withRetainedPlanFixture(cwd, async () => {
-            await savePlan(cwd, "legacy", "# Legacy review\n", { status: "draft", classification: "PLANNED_CHANGE" });
-            const path = join(cwd, "docs/plans/legacy.md");
-            await fsWriteFile(path, (await fsReadFile(path, "utf8")).replace('status: "draft"', 'status: "feedback"'));
-
-            const board = await loadBoard(cwd);
-            assertEquals(
-                board.screens.active.columns.some((column) => column.status === "feedback"),
-                false,
-            );
-            const draft = board.screens.active.columns.find((column) => column.status === "draft");
-            assertEquals(
-                draft?.cards.map((card: WorkspacePlanCard) => card.planName),
-                ["legacy"],
-            );
-            assertEquals(board.plans[0].readAvailability.kind, "pending");
-            assertEquals(board.plans[0].actions, null);
-        });
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const draft = await plans.write({ name: "saved", body: "# Saved review" });
+        await mkdir(join(cwd, "docs", "plans"), { recursive: true });
+        await fsWriteFile(join(cwd, "docs", "plans", "extra.md"), "# Unrelated checkout copy");
+        const board = await loadBoard(cwd);
+        const column = board.screens.active.columns.find((item) => item.status === "draft");
+        assertEquals(
+            column?.cards.map((card: WorkspacePlanCard) => card.planId),
+            [draft.id],
+        );
     } finally {
         await fsRm(cwd, { recursive: true });
     }
@@ -141,19 +132,15 @@ test("Workspace dev lifecycle projection uses core transitions without mutating 
     const summary = serializePlanSummary({
         planId: "memory-plan-id",
         planName: "memory-plan",
-        relativePath: "docs/plans/memory-plan.md",
+        relativePath: "plans/memory-plan.md",
         attrs: { planId: "memory-plan-id", status: "draft", classification: "PLANNED_CHANGE" },
     });
-    const moved = applyWorkspaceLifecycleActionInMemory(summary, {
-        action: "move_status",
-        targetStatus: "approved",
-    });
+    const held = applyWorkspaceLifecycleActionInMemory(summary, { action: "put_on_hold" });
 
     assertEquals(summary.status, "draft");
-    assertEquals(moved.plan.status, "approved");
-    assertEquals(moved.plan.attrs.status, "approved");
-    assertEquals(moved.plan.actions.allowedManualTargetStatuses.includes("draft"), true);
-    assertEquals(moved.message, "Plan moved to Approved.");
+    assertEquals(held.plan.status, "on_hold");
+    assertEquals(held.plan.attrs.status, "on_hold");
+    assertEquals(held.message, "Plan put on hold.");
 });
 
 test("Workspace Plan document loads Plannotator viewer and published markdown editor", async () => {
@@ -207,24 +194,23 @@ test("ArtifactReadSurface keeps the React read surface to Contents, notices, doc
 test("Workspace lifecycle API mutates through lifecycle events and blocks invalid actions", async () => {
     const cwd = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
     try {
-        await savePlan(cwd, "feature", "# Feature", {
-            planId: "feature-id",
-            status: "draft",
-            classification: "PLANNED_CHANGE",
-        });
-        await savePlan(cwd, "held", "# Held", {
-            planId: "held-id",
-            status: "on_hold",
-            heldFromStatus: "in_progress",
-            classification: "PLANNED_CHANGE",
-        });
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const feature = await plans.write({ name: "feature", body: "# Feature" });
+        const heldPlan = await plans.write({ name: "held", body: "# Held" });
+        const holder = await plans.lock(heldPlan.id, "fixture");
+        try {
+            await plans.approve(heldPlan.id, approvalHash(heldPlan.body), holder);
+            await plans.advance(holder, { type: "set_status", status: "ready_for_work" });
+            await plans.advance(holder, { type: "set_status", status: "on_hold" });
+        } finally {
+            await plans.unlock(holder);
+        }
         const app = createWorkspaceApp({
             cwd,
             token: "secret",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
         }).handler();
         const missingToken = await app(
-            new Request("http://localhost/api/plans/feature-id/lifecycle-action", {
+            new Request(`http://localhost/api/plans/${feature.id}/lifecycle-action`, {
                 method: "POST",
                 body: JSON.stringify({ action: "move_status", targetStatus: "approved" }),
             }),
@@ -232,7 +218,7 @@ test("Workspace lifecycle API mutates through lifecycle events and blocks invali
         assertEquals(missingToken.status, 401);
 
         const invalid = await app(
-            new Request("http://localhost/api/plans/feature-id/lifecycle-action", {
+            new Request(`http://localhost/api/plans/${feature.id}/lifecycle-action`, {
                 method: "POST",
                 headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
                 body: JSON.stringify({ action: "move_status", targetStatus: "verified" }),
@@ -240,29 +226,30 @@ test("Workspace lifecycle API mutates through lifecycle events and blocks invali
         );
         assertEquals(invalid.status, 409);
 
-        const moved = await postLifecycle(app, cwd, "feature-id", { action: "move_status", targetStatus: "approved" });
-        assertEquals(moved.status, 200);
-        assertEquals((await loadWorkspaceDetail(cwd, "feature-id")).status, "approved");
+        const moved = await postLifecycle(app, cwd, feature.id, { action: "move_status", targetStatus: "approved" });
+        assertEquals(moved.status, 409);
+        const reviewed = await plans.approve(feature.id, approvalHash(feature.body));
+        assertEquals(reviewed.state.status, "approved");
 
-        const held = await postLifecycle(app, cwd, "feature-id", { action: "put_on_hold", holdReason: "pause" });
+        const held = await postLifecycle(app, cwd, feature.id, { action: "put_on_hold", holdReason: "pause" });
         assertEquals(held.status, 200);
-        let loaded = await loadWorkspaceDetail(cwd, "feature-id");
+        let loaded = await loadWorkspaceDetail(cwd, feature.id);
         assertEquals(loaded.status, "on_hold");
         assertEquals(loaded.heldFromStatus, "approved");
         assertEquals(loaded.holdReason, "pause");
 
-        const reset = await postLifecycle(app, cwd, "feature-id", { action: "reset_to_draft" });
+        const reset = await postLifecycle(app, cwd, feature.id, { action: "reset_to_draft" });
         assertEquals(reset.status, 200);
-        loaded = await loadWorkspaceDetail(cwd, "feature-id");
+        loaded = await loadWorkspaceDetail(cwd, feature.id);
         assertEquals(loaded.status, "draft");
         assertEquals(loaded.heldFromStatus, "");
 
-        const resumed = await postLifecycle(app, cwd, "held-id", { action: "resume_from_hold" });
+        const resumed = await postLifecycle(app, cwd, heldPlan.id, { action: "resume_from_hold" });
         assertEquals(resumed.status, 200);
-        assertEquals((await loadWorkspaceDetail(cwd, "held-id")).status, "in_progress");
+        assertEquals((await loadWorkspaceDetail(cwd, heldPlan.id)).status, "ready_for_work");
 
         const blankClose = await app(
-            new Request("http://localhost/api/plans/feature-id/lifecycle-action", {
+            new Request(`http://localhost/api/plans/${feature.id}/lifecycle-action`, {
                 method: "POST",
                 headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
                 body: JSON.stringify({ action: "close_without_verification", closedWithoutVerificationReason: "  " }),
@@ -270,15 +257,15 @@ test("Workspace lifecycle API mutates through lifecycle events and blocks invali
         );
         assertEquals(blankClose.status, 409);
 
-        const closed = await postLifecycle(app, cwd, "feature-id", {
+        const closed = await postLifecycle(app, cwd, feature.id, {
             action: "close_without_verification",
             closedWithoutVerificationReason: "Verified manually in staging.",
         });
         assertEquals(closed.status, 200);
-        loaded = await loadWorkspaceDetail(cwd, "feature-id");
+        loaded = await loadWorkspaceDetail(cwd, feature.id);
         assertEquals(loaded.status, "closed_without_verification");
         assertEquals(loaded.closedWithoutVerificationReason, "Verified manually in staging.");
-        assertEquals(loaded.frontMatter.verifiedAt, null);
+        assertEquals(loaded.frontMatter.verifiedAt, undefined);
     } finally {
         await fsRm(cwd, { recursive: true });
     }
@@ -286,12 +273,8 @@ test("Workspace lifecycle API mutates through lifecycle events and blocks invali
 
 test("Workspace persisted User Verification records attestation and triggers Work Record generation", async () => {
     await withRuntimeCommandFixture("workspace-user-verify-", async ({ projectRoot: cwd, setModelMessages }) => {
-        await savePlan(cwd, "feature", "# Feature", {
-            planId: "feature-id",
-            status: "implemented",
-            classification: "PLANNED_CHANGE",
-            failureReason: "Workflow Validation failed.",
-        });
+        const { plans, workRecords } = openPlanStore(await projects.open(cwd));
+        const feature = await plans.write({ name: "feature", body: "# Feature" });
         setModelMessages([
             fauxAssistantMessage(
                 fauxToolCall("work_record_completed", {
@@ -300,15 +283,13 @@ test("Workspace persisted User Verification records attestation and triggers Wor
                 }),
             ),
         ]);
-        const mnemotecaPort = createWorkRecordMnemotecaFixture();
         const app = createWorkspaceApp({
             cwd,
             token: "secret",
-            mnemotecaPort,
         }).handler();
 
         const blank = await app(
-            new Request("http://localhost/api/plans/feature-id/lifecycle-action", {
+            new Request(`http://localhost/api/plans/${feature.id}/lifecycle-action`, {
                 method: "POST",
                 headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
                 body: JSON.stringify({ action: "user_verify", userVerificationNote: "  " }),
@@ -316,213 +297,126 @@ test("Workspace persisted User Verification records attestation and triggers Wor
         );
         assertEquals(blank.status, 409);
 
-        const response = await postLifecycle(app, cwd, "feature-id", {
+        const response = await postLifecycle(app, cwd, feature.id, {
             action: "user_verify",
             userVerificationNote: "Checked in staging.",
         });
         assertEquals(response.status, 200);
         const payload = await response.json();
-        assertStringIncludes(payload.message, "RunWield Workflow Validation was not claimed");
+        assertStringIncludes(payload.message, "Plan marked User Verified.");
         assertStringIncludes(payload.message, "Work Record generated");
-        const detail = await loadWorkspaceDetail(cwd, "feature-id");
+        const detail = await loadWorkspaceDetail(cwd, feature.id);
         assertEquals(detail.status, "user_verified");
         assertEquals(detail.userVerificationNote, "Checked in staging.");
         assertEquals(detail.frontMatter.verifiedAt, undefined);
-        assertEquals(detail.failureReason, "Workflow Validation failed.");
-        const records = await listWorkRecords(cwd);
+        const records = await workRecords.list();
         assertEquals(records.length, 1);
-        assertEquals(records[0].attrs.completionMode, "user_verified");
-        assertEquals(detail.frontMatter.workRecord?.recordId, records[0].attrs.recordId);
-        assertEquals(mnemotecaPort.snapshot().length, 1);
+        assertEquals(records[0].completionMode, "user_verified");
+        assertEquals(detail.frontMatter.workRecord?.recordId, records[0].id);
     });
 });
 
-test("Workspace persisted close without verification triggers Work Record generation after closure", async () => {
-    await withRuntimeCommandFixture("workspace-close-", async ({ projectRoot: cwd, setModelMessages }) => {
-        await savePlan(cwd, "feature", "# Feature", {
-            planId: "feature-id",
-            status: "implemented",
-            classification: "PLANNED_CHANGE",
-        });
-        setModelMessages([
-            fauxAssistantMessage(
-                fauxToolCall("work_record_completed", {
-                    title: "Manually Accepted Feature",
-                    summary: "Generated after close without verification.",
-                }),
-            ),
-        ]);
-        const mnemotecaPort = createWorkRecordMnemotecaFixture();
-        const app = createWorkspaceApp({
-            cwd,
-            token: "secret",
-            mnemotecaPort,
-        }).handler();
-
-        const response = await postLifecycle(app, cwd, "feature-id", {
+test("Workspace closure without verification leaves Work Records unchanged", async () => {
+    const cwd = await fsMkdtemp(join(tmpdir(), "workspace-close-"));
+    try {
+        const { plans, workRecords } = openPlanStore(await projects.open(cwd));
+        const feature = await plans.write({ name: "feature", body: "# Feature" });
+        const app = createWorkspaceApp({ cwd, token: "secret" }).handler();
+        const response = await postLifecycle(app, cwd, feature.id, {
             action: "close_without_verification",
             closedWithoutVerificationReason: "Manual acceptance.",
         });
         assertEquals(response.status, 200);
-        const payload = await response.json();
-        assertStringIncludes(payload.message, "Work Record generated");
-        const detail = await loadWorkspaceDetail(cwd, "feature-id");
+        const detail = await loadWorkspaceDetail(cwd, feature.id);
         assertEquals(detail.status, "closed_without_verification");
         assertEquals(detail.closedWithoutVerificationReason, "Manual acceptance.");
-        const records = await listWorkRecords(cwd);
-        assertEquals(records.length, 1);
-        assertEquals(records[0].attrs.completionMode, "closed_without_verification");
-        assertEquals(detail.frontMatter.workRecord?.recordId, records[0].attrs.recordId);
-        assertEquals(mnemotecaPort.snapshot().length, 1);
-    });
+        assertEquals(await workRecords.list(), []);
+    } finally {
+        await fsRm(cwd, { recursive: true });
+    }
 });
 
-test("Workspace persisted close preserves closure when Work Record generation fails", async () => {
-    await withRuntimeCommandFixture("workspace-close-failure-", async ({ projectRoot: cwd, setModelMessages }) => {
-        await savePlan(cwd, "feature", "# Feature", {
-            planId: "feature-id",
-            status: "implemented",
-            classification: "PLANNED_CHANGE",
-        });
-        setModelMessages([
-            fauxAssistantMessage(fauxText("recorder unavailable")),
-            fauxAssistantMessage(fauxText("recorder still unavailable")),
-        ]);
-        const app = createWorkspaceApp({
-            cwd,
-            token: "secret",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        }).handler();
+const worktreeRepository = defineCommittedGitFixture({ "README.md": "# Worktree resume fixture\n" });
 
-        const response = await postLifecycle(app, cwd, "feature-id", {
-            action: "close_without_verification",
-            closedWithoutVerificationReason: "Manual acceptance despite CI gap.",
-        });
-        assertEquals(response.status, 200);
-        const payload = await response.json();
-        assertStringIncludes(payload.message, "Work Record generation failed");
-        assertStringIncludes(payload.message, "Recorder submission failed after 2 attempt(s)");
-        assertStringIncludes(payload.message, "without an accepted work_record_completed call");
-        const detail = await loadWorkspaceDetail(cwd, "feature-id");
-        assertEquals(detail.status, "closed_without_verification");
-        assertEquals(detail.closedWithoutVerificationReason, "Manual acceptance despite CI gap.");
-        assertEquals(detail.frontMatter.workRecord?.status, "failed");
-        assertEquals(await listWorkRecords(cwd), []);
-    });
-});
-
-test("Workspace lifecycle API requires Resume Check confirmation for staleness warnings", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
+async function withHeldWorktree(run: (fixture: Awaited<ReturnType<typeof prepareHeldWorktree>>) => Promise<void>) {
+    const cwd = await worktreeRepository.checkout();
     try {
-        await savePlan(cwd, "held-warning", "# Held Warning", {
-            planId: "held-warning-id",
-            status: "on_hold",
-            heldFromStatus: "ready_for_work",
-            holdStalenessBaseline: "baseline",
-            classification: "PLANNED_CHANGE",
-        });
-        const app = createWorkspaceApp({
-            cwd,
-            token: "secret",
-            mnemotecaPort: createWorkRecordMnemotecaFixture(),
-        }).handler();
-        const warned = await postLifecycle(app, cwd, "held-warning-id", { action: "resume_from_hold" });
-        assertEquals(warned.status, 409);
-        const warningBody = await warned.json();
-        assertEquals(warningBody.requiresConfirmation, true);
+        await run(await prepareHeldWorktree(cwd));
+    } finally {
+        await fsRm(cwd, { recursive: true, force: true });
+    }
+}
 
-        const accepted = await postLifecycle(app, cwd, "held-warning-id", {
+async function prepareHeldWorktree(cwd: string) {
+    const project = await projects.open(cwd);
+    const { plans } = openPlanStore(project);
+    const plan = await plans.write({ name: "held", body: "# Held Plan" });
+    await plans.approve(plan.id, approvalHash(plan.body));
+    const active = await startActiveExecutionWorkflow({ project, planId: plan.id });
+    const writer = active.writer!;
+    await plans.unlock(writer);
+    const worktree = (await projectGit.worktree(project, plan.id))!;
+    const app = createWorkspaceApp({ cwd, token: "secret" }).handler();
+    const response = await postLifecycle(app, cwd, plan.id, { action: "put_on_hold" });
+    assertEquals(response.status, 200);
+    return { cwd, worktree, app, plan, plans };
+}
+
+test("Workspace lifecycle API requires Resume Check confirmation when the held worktree changed", async () => {
+    await withHeldWorktree(async ({ cwd, worktree, app, plan, plans }) => {
+        await fsWriteFile(join(worktree.path, "README.md"), "# External work while on hold\n");
+        const warned = await postLifecycle(app, cwd, plan.id, { action: "resume_from_hold" });
+        assertEquals(warned.status, 409);
+        assertStringIncludes(await warned.text(), "Confirm the current work");
+
+        const accepted = await postLifecycle(app, cwd, plan.id, {
             action: "resume_from_hold",
             acceptResumeWarnings: true,
         });
-        assertEquals(accepted.status, 200);
-        assertEquals((await loadWorkspaceDetail(cwd, "held-warning-id")).status, "ready_for_work");
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
+        assertEquals(accepted.status, 200, await accepted.clone().text());
+        assertEquals((await plans.get(plan.id)).state.status, "in_progress");
+    });
 });
 
-test("Workspace Resume Check does not expose absolute worktree paths in blocked API responses", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
-    try {
-        await withRetainedPlanFixture(cwd, async () => {
-            const missingWorktreePath = `${cwd}/missing-worktree`;
-            await savePlan(cwd, "held-leak", "# Held Leak", {
-                planId: "held-leak-id",
-                status: "on_hold",
-                heldFromStatus: "ready_for_work",
-                worktreeId: "missing-attempt",
-                worktreePath: missingWorktreePath,
-                worktreeBranch: "missing-branch",
-                classification: "PLANNED_CHANGE",
-            });
-            const app = createWorkspaceApp({
-                cwd,
-                token: "secret",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            }).handler();
-            const response = await postLifecycle(app, cwd, "held-leak-id", { action: "resume_from_hold" });
+test("Workspace Resume Check keeps the path private when the recorded worktree is missing", async () => {
+    await withHeldWorktree(async ({ cwd, worktree, app, plan }) => {
+        const moved = worktree.path + "-moved";
+        await rename(worktree.path, moved);
+        try {
+            const result = await runWorkspaceResumeCheck(cwd, { planId: plan.id });
+            assertEquals(result.ok, false);
+            assertStringIncludes(result.message, "Recover the worktree");
+            const response = await postLifecycle(app, cwd, plan.id, { action: "resume_from_hold" });
             assertEquals(response.status, 409);
-            const bodyText = await response.text();
-            assertEquals(bodyText.includes(cwd), false);
-            assertEquals(bodyText.includes(missingWorktreePath), false);
-        });
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
+            const body = await response.text();
+            assertEquals(body.includes(cwd), false);
+            assertEquals(body.includes(worktree.path), false);
+        } finally {
+            await rename(moved, worktree.path);
+        }
+    });
 });
 
-test("Workspace Resume Check blocks resume when recorded branch cannot be determined", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
-    try {
-        await git(cwd, ["init", "-b", "main"]);
-        await git(cwd, ["config", "user.email", "test@example.com"]);
-        await git(cwd, ["config", "user.name", "Test User"]);
-        await fsWriteFile(`${cwd}/README.md`, "hello\n");
-        await git(cwd, ["add", "README.md"]);
-        await git(cwd, ["commit", "-m", "initial"]);
-        const head = (await git(cwd, ["rev-parse", "HEAD"])).trim();
-        await git(cwd, ["checkout", "--detach", head]);
-
-        const resumeCheck = await runWorkspaceResumeCheck(cwd, {
-            status: "on_hold",
-            heldFromStatus: "ready_for_work",
-            worktreePath: cwd,
-            worktreeBranch: "main",
-        });
-
-        assertEquals(resumeCheck.ok, false);
-        assertEquals(
-            resumeCheck.failures.includes("Recorded worktree branch could not be determined for verification."),
-            true,
-        );
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
+test("Workspace Resume Check blocks resume when the recorded worktree branch is detached", async () => {
+    await withHeldWorktree(async ({ cwd, worktree, plan }) => {
+        await git(worktree.path, ["checkout", "--detach"]);
+        const result = await runWorkspaceResumeCheck(cwd, { planId: plan.id });
+        assertEquals(result.ok, false);
+        assertEquals(result.failures.length, 1);
+    });
 });
 
 test("Workspace APIs return lock-aware 409 responses without mutating locked Plans", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "runwield-fixture-"));
+    const cwd = await fsMkdtemp(join(tmpdir(), "workspace-plan-lock-"));
     try {
-        await withRetainedPlanFixture(cwd, async () => {
-            await savePlan(cwd, "locked", "# Locked\n", {
-                planId: "locked-api-id",
-                status: "draft",
-                classification: "PLANNED_CHANGE",
-                collaborationState: COLLABORATION_STATE_REMOTE_CANONICAL,
-                collaborationServerUrl: "https://plans.example.test",
-                collaborationSpaceId: "space-1",
-            });
-            const loaded = await checkoutPlanDocuments.open(cwd).bodyById("locked-api-id");
-            const before = await fsReadFile(`${cwd}/docs/plans/locked.md`, "utf8");
-            const app = createWorkspaceApp({
-                cwd,
-                token: "secret",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
-            }).handler();
-
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const plan = await plans.write({ name: "locked", body: "# Locked\n" });
+        const loaded = await loadWorkspaceDetail(cwd, plan.id);
+        const writer = await plans.lock(plan.id, "review in another Session");
+        try {
+            const app = createWorkspaceApp({ cwd, token: "secret" }).handler();
             const bodyEdit = await app(
-                new Request("http://localhost/api/plans/locked-api-id/body", {
+                new Request(`http://localhost/api/plans/${plan.id}/body`, {
                     method: "POST",
                     headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
                     body: JSON.stringify({
@@ -533,28 +427,16 @@ test("Workspace APIs return lock-aware 409 responses without mutating locked Pla
                 }),
             );
             assertEquals(bodyEdit.status, 409);
-            const bodyPayload = await bodyEdit.json();
-            assertStringIncludes(bodyPayload.error, "remote-canonical");
-            assertStringIncludes(bodyPayload.repair, "wld plans pull");
-            assertEquals(await fsReadFile(`${cwd}/docs/plans/locked.md`, "utf8"), before);
-
-            const lifecycle = await app(
-                new Request("http://localhost/api/plans/locked-api-id/lifecycle-action", {
-                    method: "POST",
-                    headers: { [PLAN_UI_TOKEN_HEADER]: "secret", "content-type": "application/json" },
-                    body: JSON.stringify({
-                        action: "move_status",
-                        targetStatus: "approved",
-                        expectedRevision: loaded.revision,
-                    }),
-                }),
-            );
+            assertStringIncludes(await bodyEdit.text(), "review in another Session");
+            const lifecycle = await postLifecycle(app, cwd, plan.id, {
+                action: "put_on_hold",
+            });
             assertEquals(lifecycle.status, 409);
-            const lifecyclePayload = await lifecycle.json();
-            assertStringIncludes(lifecyclePayload.blockedReason, "remote-canonical");
-            assertStringIncludes(lifecyclePayload.repair, "wld plans pull");
-            assertEquals(await fsReadFile(`${cwd}/docs/plans/locked.md`, "utf8"), before);
-        });
+            assertStringIncludes(await lifecycle.text(), "review in another Session");
+            assertEquals(planRevision(await plans.get(plan.id)), planRevision(plan));
+        } finally {
+            await plans.unlock(writer);
+        }
     } finally {
         await fsRm(cwd, { recursive: true });
     }

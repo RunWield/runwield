@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { getHomeDir } from "@runwield/resources/home";
-import { resolveMemoryCollection, USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
+import { projects } from "@runwield/projects";
+import { USE_PROJECT_MEMORY } from "./memory-service.ts";
 import { match as assertMatch, notDeepStrictEqual as assertNotEquals } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { bindRemoteMemory, remoteMemoryIdentity } from "./memory-binding.ts";
@@ -87,7 +88,7 @@ for (const choice of ["0", "1"]) {
             };
             try {
                 const bound = await bindRemoteMemory(remote);
-                const expected = choice === "1" ? await resolveMemoryCollection({ cwd: local }) : USE_PROJECT_MEMORY;
+                const expected = choice === "1" ? (await projects.open(local)).id : USE_PROJECT_MEMORY;
                 assertEquals(bound, expected);
                 assertMatch(question, /Is dev@SCT.example:/);
                 assertEquals(question.includes(local), true);
@@ -119,7 +120,7 @@ test("remote Memory lists each local folder with the same name", () =>
         };
         try {
             const bound = await bindRemoteMemory(target(`/remote/${folder}`));
-            assertEquals(bound, await resolveMemoryCollection({ cwd: roots[1] }));
+            assertEquals(bound, (await projects.open(roots[1])).id);
             for (const root of roots) assertEquals(question.includes(root), true);
             assertEquals(question.includes("0. No"), true);
         } finally {

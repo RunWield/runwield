@@ -73,6 +73,13 @@ test("excluded direct edits cannot be saved by a chat turn and approval still fo
     }, questionPlan);
 });
 
+function withRecommendedAnswer(markdown: string) {
+    return markdown.replace(
+        /`{3}wld-question[^]*?`{3}/,
+        "**Keep old links?**\n\nYes (recommended; not answered in review)",
+    );
+}
+
 for (const sentEdit of [false, true]) {
     test(`an Agent revision preserves direct edits made while waiting ${sentEdit ? "after sending an earlier edit" : "without a sent edit"}`, async () => {
         await withReview(
@@ -89,7 +96,7 @@ for (const sentEdit of [false, true]) {
                 await act(() => container.querySelector('[role="checkbox"]').click());
                 const ownerDraft = sentEdit ? questionPlan : questionPlan.replace("- [ ]", "- [x]");
                 const revisedPlan = `${sentPlan}\nAgent rollout detail.\n`;
-                revise(revisedPlan);
+                revise(revisedPlan, sentPlan);
                 await release();
 
                 assertStringIncludes(container.textContent, "Agent rollout detail.");
@@ -106,7 +113,7 @@ for (const sentEdit of [false, true]) {
                 confirm(true);
                 await act(() => button("Approve & Run").click());
                 assertEquals(submitted.length, 2);
-                assertEquals(submitted[1].plan, ownerDraft);
+                assertEquals(submitted[1].plan, withRecommendedAnswer(ownerDraft));
                 assertStringIncludes(submitted[1].feedback, "Keep saved links");
             },
             questionPlan,
@@ -163,7 +170,7 @@ test("a saved owner revision permits approval when the Agent echoes the sent Pla
         assertEquals(container.querySelector("dialog"), null);
         assertEquals(submitted.length, 3);
         assertEquals(submitted[2].approved, true);
-        assertEquals(submitted[2].plan, editedPlan);
+        assertEquals(submitted[2].plan, withRecommendedAnswer(editedPlan));
     }, questionPlan);
 });
 
@@ -214,7 +221,11 @@ test("Ask Architect to update sends a fixed chat turn, not approval, and retains
             );
         },
         "# Epic\n",
-        { agentLabel: "Architect", classification: "PROJECT", executionPolicy: { classification: "PROJECT" } },
+        {
+            agentLabel: "Architect",
+            classification: "PROJECT",
+            executionPolicy: { classification: "PROJECT" },
+        },
     );
 });
 
@@ -242,7 +253,14 @@ test("all queue types are included by default and only included types leave afte
         const draft = createPlanReviewDraft({
             basePlan: questionPlan,
             editedPlan: questionPlan.replace("[ ]", "[x]"),
-            annotations: [{ id: "note", type: "GLOBAL_COMMENT", text: "Plan note.", createdA: 1 }],
+            annotations: [
+                {
+                    id: "note",
+                    type: "GLOBAL_COMMENT",
+                    text: "Plan note.",
+                    createdA: 1,
+                },
+            ],
             codeAnnotations: [
                 {
                     id: "file",
@@ -286,7 +304,12 @@ const sequenceDocuments = [
         plan: "# Sequence\n",
         frontmatter: { classification: "PLANNED_CHANGE", type: "SEQUENCE" },
     },
-    { planId: "child", planName: "child", plan: questionPlan, frontmatter: { classification: "PLANNED_CHANGE" } },
+    {
+        planId: "child",
+        planName: "child",
+        plan: questionPlan,
+        frontmatter: { classification: "PLANNED_CHANGE" },
+    },
 ];
 
 test("a Sequence revision keeps a new child draft after an earlier direct edit was sent", async () => {
@@ -315,7 +338,7 @@ test("a Sequence revision keeps a new child draft after an earlier direct edit w
             confirm(true);
             await act(() => button("Approve & Execute").click());
             assertEquals(submitted.length, 2);
-            assertEquals(submitted[1].documents[1].plan, questionPlan);
+            assertEquals(submitted[1].documents[1].plan, withRecommendedAnswer(questionPlan));
             assertStringIncludes(submitted[1].documents[1].feedback, "Keep saved links");
         },
         sequenceDocuments[0].plan,
@@ -347,7 +370,7 @@ test("a saved owner child revision clears the Sequence warning when the Agent ec
             assertEquals(container.querySelector("dialog"), null);
             assertEquals(submitted.length, 2);
             assertEquals(submitted[1].approved, true);
-            assertEquals(submitted[1].documents[1].plan, editedPlan);
+            assertEquals(submitted[1].documents[1].plan, withRecommendedAnswer(editedPlan));
         },
         sequenceDocuments[0].plan,
         { sequenceDocuments },
@@ -482,7 +505,10 @@ test("a Sequence child revision clears the group approval warning and preserves 
             await fill(child.querySelector('textarea[aria-label="Message Planner"]'), "Revise this child only.");
             reviseDocuments([
                 sequenceDocuments[0],
-                { ...sequenceDocuments[1], plan: `${questionPlan}\nUpdated verification.\n` },
+                {
+                    ...sequenceDocuments[1],
+                    plan: `${questionPlan}\nUpdated verification.\n`,
+                },
             ]);
             await act(() =>
                 [...child.querySelectorAll("button")]
@@ -533,3 +559,21 @@ for (const workspace of [false, true]) {
         );
     });
 }
+
+test("Plannotator compares the displayed Plan with the preceding draft only", async () => {
+    await withReview(
+        async ({ container, button }) => {
+            await act(() => button("Changes").click());
+            await act(() => button("Raw").click());
+            assertStringIncludes(container.textContent, "Removed in this revision.");
+            assertStringIncludes(container.textContent, "Added in this revision.");
+            assertEquals(container.textContent.includes("Obsolete change."), false);
+            assertEquals(container.querySelector('button[title="Versions"]'), null);
+        },
+        "# Plan\n\nAdded in this revision.\n",
+        {
+            previousPlan: "# Plan\n\nRemoved in this revision.\n",
+            planVersions: [{ plan: "Obsolete change." }],
+        },
+    );
+});

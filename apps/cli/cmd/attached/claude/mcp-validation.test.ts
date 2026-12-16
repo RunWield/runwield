@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "../validation-test-fixture.ts";
 import { inspectSemantic } from "../delivery-test-fixture.ts";
-import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/projects";
 import { parseDiffFiles, readReviewDiff } from "@runwield/workflow/review";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import {
@@ -56,7 +56,7 @@ for (const host of [
             assert(rejected.ok && rejected.workflow.nextAction.kind === "validation");
             const action = rejected.workflow.nextAction;
             assert(action.request.kind === "repair");
-            assertStringIncludes(action.request.prompt, "review_diff");
+            assertStringIncludes(action.request.prompt, "Wrong value");
 
             // A separate host process restores the already-pending repair; no new request fields are required.
             await worker.connect(transport);
@@ -138,9 +138,9 @@ for (const host of [
                 actionId: next.actionId,
                 approved: true,
             });
-            assert(unread.ok && unread.workflow.nextAction.kind === "validation");
-            assert(unread.workflow.nextAction.request.kind === "reviewer");
-            assertEquals(unread.workflow.nextAction.request.identity.correctionCount, 1);
+            assert(!unread.ok);
+            assertEquals(unread.rejection.code, "action_superseded");
+            assertStringIncludes(unread.rejection.message, "Review is incomplete");
         } finally {
             await worker.close().catch(() => {});
             await transport.close().catch(() => {});
@@ -688,6 +688,10 @@ for (const carrier of ["CLI", "MCP"] as const) {
                 const started = await fixture.call("start_validation", await fixture.status());
                 assert(started.ok && started.workflow.nextAction.kind === "validation");
                 const action = started.workflow.nextAction;
+                const position =
+                    operation === "review_complete"
+                        ? (await inspectSemantic(fixture, started.workflow)).workflow
+                        : started.workflow;
                 const payload: AttachedJsonObject =
                     operation === "review_complete"
                         ? { actionId: action.actionId, approved: true }
@@ -698,7 +702,7 @@ for (const carrier of ["CLI", "MCP"] as const) {
                 const args = {
                     operationId: `execute-${carrier}-${operation}`,
                     workflowId: fixture.workflowId,
-                    expectedRevision: started.workflow.revision,
+                    expectedRevision: position.revision,
                     payload,
                 };
                 let result: AttachedOperationResult;
@@ -709,19 +713,19 @@ for (const carrier of ["CLI", "MCP"] as const) {
                     const response = await client.callTool({ name: operation, arguments: args });
                     result = JSON.parse(JSON.stringify(response.structuredContent));
                 }
-                assert(result.ok && result.workflow.nextAction.kind === "validation", JSON.stringify(result));
+                assert(result.ok, JSON.stringify(result));
                 assertEquals(result.operation, operation);
-                assertEquals(result.workflow.nextAction.request.kind, "reviewer");
+                if (operation === "review_complete") {
+                    assertEquals(result.workflow.nextAction.kind, "code_review");
+                } else {
+                    assert(result.workflow.nextAction.kind === "validation");
+                    assertEquals(result.workflow.nextAction.request.kind, "reviewer");
+                    assertStringIncludes(JSON.stringify(result), "review_diff");
+                }
                 const handoff = JSON.stringify(result);
                 assertEquals(handoff.includes("fullDiff"), false);
                 assertEquals(handoff.includes("repairDiff"), false);
-                assertStringIncludes(handoff, "review_diff");
-                assert(result.workflow.revision > started.workflow.revision);
-                if (operation === "review_complete") {
-                    const request = result.workflow.nextAction.request;
-                    assert(request.kind === "reviewer");
-                    assertEquals(request.identity.correctionCount, 1);
-                }
+                assert(result.workflow.revision > position.revision);
                 assertEquals(await fixture.ciCount(), operation === "task_completed" ? 2 : 1);
             } finally {
                 await client.close().catch(() => {});
@@ -761,7 +765,7 @@ test("compact recovery status preserves Core guidance and the next recovery acti
             actionId: started.workflow.nextAction.actionId,
             answer: { outcome: "canceled" },
         });
-        assert(!canceled.ok && canceled.workflow?.nextAction.kind === "validation_recovery");
+        assert(canceled.ok && canceled.workflow.nextAction.kind === "validation_recovery");
         const expected = canceled.workflow.nextAction;
         await client.connect(transport);
         const response = await client.callTool({ name: "status", arguments: { workflowId: fixture.workflowId } });

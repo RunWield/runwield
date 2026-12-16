@@ -272,7 +272,11 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
     const { confirmRemoteHost } = await import("./host-confirmation.ts");
     target = confirmRemoteHost(target);
     const { bindRemoteMemory } = await import("./memory-binding.ts");
-    const memoryCollection = await bindRemoteMemory(target);
+    const { resolveRemoteProjectIdentity } = await import("./project-identity.ts");
+    const identityTarget = { host, cwd: target.cwd, remoteHome: target.home, executable };
+    const memoryCollection = await bindRemoteMemory(target, async () =>
+        (await resolveRemoteProjectIdentity(identityTarget, AbortSignal.timeout(15_000)))?.projectId,
+    );
     const { startRemoteControlService } = await import("./control.ts");
     const reservation = serveHttp({ hostname: "127.0.0.1", port: 0 }, () => new Response(null, { status: 404 }));
     const reviewPort = reservation.addr.port;
@@ -289,7 +293,7 @@ export async function runRemoteCommand(args: string[]): Promise<void> {
             },
             memoryCollection,
             `http://127.0.0.1:${reviewPort}`,
-            { host, cwd: target.cwd, remoteHome: target.home, executable },
+            identityTarget,
         );
     } catch (error) {
         await sftp.close();

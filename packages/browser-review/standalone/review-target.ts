@@ -7,7 +7,7 @@ import {
     type PRRuntime,
 } from "@plannotator/shared/pr-types.ts";
 import { parseRemoteHost, parseRemoteUrl } from "@plannotator/shared/repo.ts";
-import { getReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { getReviewDiff } from "@runwield/projects";
 import { createPRRuntime } from "./forge-review.ts";
 import { git } from "./git.ts";
 import type { ReviewWorktree } from "./review-worktree.ts";

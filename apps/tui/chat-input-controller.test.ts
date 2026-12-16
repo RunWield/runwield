@@ -2,7 +2,7 @@ import { Editor, TuiAltScreen } from "@earendil-works/pi-tui";
 import { projects } from "@runwield/projects";
 import process from "node:process";
 import * as fs from "node:fs";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { writeSavedTuiPlan } from "./testing/saved-plan-fixture.ts";
 import { after, test } from "node:test";
 
 import { installFakeClipboardCommands } from "./testing/clipboard-command-fixture.ts";
@@ -342,8 +342,8 @@ test("composed TUI completes /load-plan names from the current Session checkout 
     await withRuntimeCommandFixture("chat-input-plan-completion-", async ({ alternateRoot, projectRoot }) => {
         const { composition, terminal } = await startComposition();
         try {
-            await seedPlan(alternateRoot, "ship-first-checkout", "# First\n", { status: "draft" });
-            await seedPlan(projectRoot, "ship-second-checkout", "# Second\n", { status: "draft" });
+            await writeSavedTuiPlan(alternateRoot, "ship-first-checkout", "# First\n");
+            await writeSavedTuiPlan(projectRoot, "ship-second-checkout", "# Second\n");
 
             terminal.typeText("/load-plan ship-");
             await waitFor(() => terminal.getScreenText().includes("ship-first-checkout"), "first checkout completion");
@@ -391,20 +391,11 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
             });
             try {
                 await composition.waitForIdle();
-                await seedPlan(projectRoot, "target", "# Target\n\nReview this saved Plan.\n", {
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    executionAgent: "engineer",
-                    collaborationRecommendation: "autonomous",
-                    affectedPaths: [],
-                });
+                await writeSavedTuiPlan(projectRoot, "target", "# Target\n\nReview this saved Plan.\n");
 
                 await submitText(terminal, "/load-plan target");
-                await waitFor(
-                    () => terminal.getScreenText().includes("What would you like to do?"),
-                    "loaded Plan actions",
-                );
-                terminal.input("\x1b[B");
+                await waitFor(() => terminal.getScreenText().includes("Work on target"), "loaded Plan actions");
+                terminal.typeText("Review Plan");
                 terminal.pressEnter();
                 await terminal.flush();
                 await waitFor(() => urls.length === 1, "original browser review");
@@ -448,7 +439,7 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
                         headers: { "content-type": "application/json", "x-runwield-review-token": token },
                         body: JSON.stringify({
                             approved: true,
-                            approvalAction: "later",
+                            approvalAction: "save",
                             reviewRevision,
                             documentRevision,
                         }),
@@ -470,8 +461,8 @@ async function seedActiveElsewhereManagedSession(
 ): Promise<ReturnType<typeof openOwnerCoordinationStore>> {
     const store = openOwnerCoordinationStore();
     try {
-        assertEquals((await projects.checkout.admit(projectRoot)).kind, "existing");
-        store.projects.register({ root: projectRoot, now: () => "2026-01-01T00:00:01.000Z" });
+        const project = await projects.open(projectRoot);
+        assertEquals(store.projects.register({ root: projectRoot }).projectId, project.id);
         const runtime = createSessionRuntime({
             sessionStore: store,
             ownerProcessKind: "test",

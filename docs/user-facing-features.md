@@ -28,7 +28,6 @@ planning.
 - Search the Work Record index with `wld wr search <query>`.
 - Search all maintenance states with `wld wr search <query> --all`.
 - Open a Work Record read-only in the browser by stable ID with `wld wr read <recordId>`.
-- Rebuild the derived Work Record index with `wld wr index rebuild`.
 - Backfill missing Work Records with `wld wr backfill`.
 - Preview Work Record backfill with `wld wr backfill --dry-run`.
 

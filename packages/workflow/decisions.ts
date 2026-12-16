@@ -3,7 +3,7 @@
  * outcomes into semantic caller actions without mutating Plan Status.
  */
 
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { TriageMeta } from "./state.ts";
 import type { PlanWrittenEventPayload } from "./events.ts";
 import type { ValidationLocalCIResult } from "./host-contract.ts";
 
@@ -61,7 +61,7 @@ export type WorkflowDecisionReason =
 /** Carries the Plan, agent, feedback, or pause details needed for the chosen action. */
 export interface WorkflowDecisionPayload {
     planName?: string;
-    triageMeta?: Partial<PlanFrontMatter>;
+    triageMeta?: Partial<TriageMeta>;
     approval?: PlanWrittenEventPayload["approval"];
     decompositionApproval?: PlanWrittenEventPayload["decompositionApproval"];
     reviewFeedback?: string;
@@ -83,13 +83,13 @@ export interface WorkflowDecision {
 /** Identifies the planning agent and supplies triage metadata when the Plan report omits it. */
 export interface PostPlanningOptions {
     planningAgentName: string;
-    fallbackTriageMeta?: Partial<PlanFrontMatter>;
+    fallbackTriageMeta?: Partial<TriageMeta>;
 }
 
 /** Identifies the Plan and agent to carry forward after an execution turn. */
 export interface PostExecutionOptions {
     planName: string;
-    triageMeta: Partial<PlanFrontMatter>;
+    triageMeta: Partial<TriageMeta>;
     executionAgentName: string;
 }
 

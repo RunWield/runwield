@@ -1,19 +1,17 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import process from "node:process";
 import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile, stat } from "node:fs/promises";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { inspectSemantic, prepareIndexRuntime, toDelivery } from "./delivery-test-fixture.ts";
+import { inspectSemantic, toDelivery } from "./delivery-test-fixture.ts";
 import { DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
-import { listWorkRecords } from "@runwield/plans/work-record-store";
 
 import { git } from "../../../../test-support/git-test-fixture.ts";
 import type { AttachedJsonObject, AttachedOperationName } from "@runwield/workflow/attached-operations";
@@ -51,7 +49,6 @@ export async function crash(
 }
 
 export async function recoverDelivery(point: string, timing: string): Promise<void> {
-    await prepareIndexRuntime();
     const fixture = await attachedValidationFixture({ attrs: { workKind: "FEATURE" } });
     try {
         let workflow;
@@ -83,11 +80,6 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
                 };
             }
         }
-        const savedRecorder =
-            point !== "code_review_wait" && point !== "recorder_wait"
-                ? (await fixture.plan()).attrs.validationCheckpoint?.hostRecorder
-                : undefined;
-        if (point !== "code_review_wait" && point !== "recorder_wait") assert(savedRecorder);
         await crash(
             fixture,
             operation,
@@ -101,13 +93,9 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
             point,
             timing,
         );
-        if (point === "record_saved") {
-            const records = await listWorkRecords(fixture.cwd);
-            assertEquals(records.length, 1);
-            assertEquals(records[0].attrs.recordId, savedRecorder?.recordId);
-            assertEquals((await fixture.plan()).attrs.workRecord, undefined);
-            assert((await fixture.plan()).attrs.validationCheckpoint?.hostRecorder?.sections);
-        }
+        const { workRecords } = openPlanStore(await projects.open(fixture.root));
+        const alreadySaved = (await workRecords.list())[0];
+        if (point === "record_saved") assert(alreadySaved);
         const status = await spawnAttachedCli("status", fixture.root, { workflowId: workflow.workflowId });
         assert(status.result.ok, JSON.stringify(status.result));
         workflow = status.result.workflow;
@@ -122,9 +110,6 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
         if (workflow.nextAction.kind !== "delivered") {
             assert(resumed.result.ok, JSON.stringify(resumed.result));
             workflow = resumed.result.workflow;
-        }
-        if (savedRecorder) {
-            assertEquals(workflow.nextAction.kind, "delivered", "Recovery must not request accepted work again.");
         }
         if (workflow.nextAction.kind === "code_review") {
             const approved = await fixture.call("validation_decision", workflow, {
@@ -144,23 +129,14 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
             workflow = recorded.workflow;
         }
         assertEquals(workflow.nextAction.kind, "delivered", JSON.stringify(workflow));
-        const records = await listWorkRecords(fixture.root);
+        const records = await workRecords.list();
         assertEquals(records.length, 1);
-        if (savedRecorder) assertEquals(records[0].attrs.recordId, savedRecorder.recordId);
+        if (alreadySaved) assertEquals(records[0].id, alreadySaved.id);
         assert(records[0].body.includes("The implementation exports the new value."));
-        assertEquals(
-            (
-                await inspectWorkRecordIndex.documentIds(fixture.root, records[0].attrs.recordId, {
-                    mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-                })
-            ).length,
-            1,
-        );
-        const plan = await checkoutPlanDocuments.open(fixture.root).load("p");
-        assert(plan?.attrs.publicationReceipt);
-        await git(fixture.root, ["merge-base", "--is-ancestor", plan.attrs.publicationReceipt.publishedCommit, "main"]);
-        const evidence = await fixture.evidence();
-        assertEquals(evidence.filter((entry) => entry.kind === "human" && entry.outcome === "Approved").length, 1);
+        const plan = await fixture.plan();
+        const publication = plan.state.publication;
+        assert(publication.status === "published");
+        await git(fixture.root, ["merge-base", "--is-ancestor", publication.commit, publication.landingBranch]);
         assertEquals(
             await stat(fixture.modelMarker).then(
                 () => true,
@@ -168,8 +144,6 @@ export async function recoverDelivery(point: string, timing: string): Promise<vo
             ),
             false,
         );
-        const logs = await git(fixture.root, ["log", "--format=%B", "main"]);
-        assertEquals(logs.split(`RunWield-Publication-Attempt: ${fixture.id}`).length - 1, 1);
     } finally {
         await fixture.close();
     }

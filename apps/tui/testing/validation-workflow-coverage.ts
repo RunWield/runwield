@@ -216,69 +216,52 @@ function ownerFor(id: ValidationWorkflowBranchId): string {
 }
 
 function transcriptRequirementFor(id: ValidationWorkflowBranchId): string[] {
-    if (id === "lifecycle:missing-plan-fails-closed") return ["Plan not found: missing-plan"];
-    if (id === "lifecycle:malformed-front-matter-fails-closed") return ["No canonical Plan named broken."];
+    if (id === "lifecycle:missing-plan-fails-closed") return ["Document not found: missing-plan"];
+    if (id === "lifecycle:malformed-front-matter-fails-closed") return ["Document not found: broken"];
     if (
         id === "lifecycle:resume-implemented" ||
         id === "lifecycle:resume-validated-ci" ||
         id === "lifecycle:resume-validated-reviewer" ||
         id === "lifecycle:ahead-status-keeps-canonical-progress"
     )
-        return ["Published commit confirmed on main."];
+        return ["Verified delivery on main."];
     if (id === "lifecycle:missing-execution-context-fails-closed") {
-        return ["Validation blocked: RunWield cannot tell where"];
+        return ["has no recorded execution"];
     }
     if (id === "lifecycle:registry-authority-ignores-stale-worktree-metadata") {
-        return ["Published commit confirmed on main."];
+        return ["Verified delivery on main."];
     }
-    if (id === "lifecycle:unsupported-status-fails-closed") return ["Plan has unknown status: sideways"];
+    if (id === "lifecycle:unsupported-status-fails-closed") return ["Document not found: unsupported-status"];
     if (id.includes("plan-amendment")) return ["Plan amendment"];
-    if (id.includes(":ci:")) return ["CI"];
+    if (id.includes(":ci:cancel-")) return ["Validation canceled."];
+    if (id.includes(":ci:")) return ["validation command"];
     if (id.startsWith("semantic:round-limit:")) return ["Look once more, read it, or stop."];
-    if (id === "semantic:provider-error-retry") return ["The model provider could not complete AI review"];
-    if (id.startsWith("semantic:nudge:")) return ["Semantic review approved"];
+    if (id === "semantic:provider-error-retry")
+        return ["The model provider could not complete AI review.", "Verified delivery on main."];
+    if (id === "semantic:nudge:missing-review-complete")
+        return ["AI review needs more time", "Semantic review passed."];
+    if (id.startsWith("semantic:nudge:")) return ["Semantic review passed."];
     if (id === "semantic:entry:non-git-skip") return ["AI review skipped"];
     if (id === "semantic:entry:empty-diff-skip") return ["AI review skipped"];
-    if (id === "semantic:entry:plan-only-diff-fails") return ["No implementation changes detected"];
+    if (id === "semantic:entry:plan-only-diff-fails") return ["The execution worktree has no implementation diff."];
     if (id.startsWith("semantic:")) return ["AI review"];
-    if (id === "human-review:none") return ["Published commit confirmed on main."];
-    if (id === "human-review:ask-skip") return ["Published commit confirmed on main."];
+    if (id === "human-review:none") return ["Verified delivery on main."];
+    if (id === "human-review:ask-skip") return ["Verified delivery on main."];
     if (id === "human-review:no-answer-retry" || id === "human-review:no-answer-stop") {
         return ["Pick Retry to open it again"];
     }
     if (id === "human-review:ask-close") return ["Code Review is still pending."];
     if (id.startsWith("human-review:")) return ["Need your review:"];
-    if (id === "publication:non-git-success") return ["Plan: non-git-plan", "Merge: Not applicable"];
-    const successfulPublicationProgress = [
-        "The commits are ready",
-        "Checking main for new commits",
-        "Merging work into main",
-        "Sending the new commits to main",
-        "Checking the new commits on main",
-        "Cleaning up the worktree",
-    ];
-    if (id === "publication:isolated-dirty-primary") {
-        return [...successfulPublicationProgress, "Published commit confirmed on main"];
-    }
-    if (id === "publication:dirty-primary-retry") {
-        return [
-            "have not saved to git yet",
-            "No remote is configured. Adding the commits to the local main",
-            "Cleaning up the worktree",
-            "Published commit confirmed on main",
-        ];
-    }
-    if (id === "publication:remote-target-advance") {
-        return [...successfulPublicationProgress, "Adding new commits from main", "Published commit confirmed on main"];
-    }
-    if (id === "publication:primary-plan-restored") {
-        return [
-            "Plan loaded: validation-tree-publication-primary-plan-restored",
-            ...successfulPublicationProgress,
-            "Published commit confirmed on main",
-        ];
-    }
-    if (id === "publication:missing-target-branch") return ["Target branch main is missing"];
+    if (id === "publication:non-git-success") return ["Verified delivery in place."];
+    if (id === "publication:dirty-primary-retry") return ["has local edits", "Verified delivery on main."];
+    if (
+        id === "publication:isolated-dirty-primary" ||
+        id === "publication:remote-target-advance" ||
+        id === "publication:primary-plan-restored"
+    )
+        return ["Verified delivery on main."];
+    if (id === "publication:missing-target-branch")
+        return ["Cannot compare the saved worktree with target branch main"];
     if (id.startsWith("publication:")) return ["Publication"];
     return ["Plan recovery"];
 }
@@ -292,63 +275,82 @@ function turnRequirementFor(id: ValidationWorkflowBranchId): string[] {
 }
 
 function statePathsFor(id: ValidationWorkflowBranchId): string[] {
-    if (id === "lifecycle:missing-plan-fails-closed" || id === "lifecycle:malformed-front-matter-fails-closed") {
+    if (
+        id === "lifecycle:missing-plan-fails-closed" ||
+        id === "lifecycle:malformed-front-matter-fails-closed" ||
+        id === "lifecycle:unsupported-status-fails-closed"
+    ) {
         return ["projectState.plans.0.name"];
     }
-    if (id === "publication:primary-plan-restored") {
-        return [
-            "projectState.plans.0.attrs.status",
-            "publication.validatedCommitPublished",
-            "publication.registryEntries",
-        ];
-    }
-    if (id === "publication:isolated-dirty-primary" || id === "publication:remote-target-advance") {
+    if (
+        id === "publication:isolated-dirty-primary" ||
+        id === "publication:remote-target-advance" ||
+        id === "publication:primary-plan-restored"
+    ) {
         return ["publication.remotePlanStatus", "publication.registryEntries"];
     }
     if (id === "publication:dirty-primary-retry") {
         return ["localPublication.planStatus", "localPublication.registryEntries"];
     }
     const paths = ["projectState.plans.0.attrs.status"];
-    if (id.includes(":ci:")) paths.push("projectState.plans.0.controllerState.validationCiAttempts");
-    if (id.startsWith("semantic:")) paths.push("projectState.plans.0.controllerState.validationSemanticRounds");
+    if (id.includes(":ci:") || id.startsWith("semantic:"))
+        paths.push("projectState.plans.0.controllerState.validation.status");
+    if (id === "semantic:repair-incomplete") paths.push("projectState.plans.0.attrs.validationCheckpoint.repair");
     if (id.startsWith("human-review:") && id !== "human-review:ask-close") {
-        paths.push("projectState.plans.0.controllerState.humanReviewDecision");
+        paths.push("projectState.plans.0.controllerState.publication.status");
     }
     return paths;
 }
 
 function stateEqualsFor(id: ValidationWorkflowBranchId): Record<string, ValidationStateValue> {
-    if (id === "publication:primary-plan-restored") {
-        return { "projectState.plans.0.attrs.status": "verified", "publication.validatedCommitPublished": true };
+    if (id === "mechanical:ci:cancel-retry" || id === "mechanical:ci:exhausted-retry") {
+        return {
+            "projectState.plans.0.controllerState.validation.status": "passed",
+        };
+    }
+    if (id.includes("mechanical:ci:cancel-")) {
+        return { "projectState.plans.0.attrs.status": "implemented" };
+    }
+    if (
+        id.includes("mechanical:ci:exhausted-") ||
+        id === "mechanical:ci:repair-incomplete" ||
+        id === "semantic:repair-incomplete"
+    ) {
+        return {
+            "projectState.plans.0.controllerState.validation.status": "failed",
+        };
     }
     if (id === "human-review:none") {
         return {
-            "projectState.plans.0.controllerState.humanReviewMode": "none",
-            "projectState.plans.0.controllerState.humanReviewDecision": "not_required",
+            "projectState.plans.0.controllerState.publication.status": "published",
         };
     }
     if (id === "human-review:ask-close") {
         return {
             "projectState.plans.0.attrs.status": "reviewed",
-            "projectState.plans.0.controllerState.humanReviewMode": null,
-            "projectState.plans.0.controllerState.humanReviewDecision": null,
+            "projectState.plans.0.controllerState.publication.status": "pending",
         };
     }
     if (id === "human-review:ask-skip") {
         return {
-            "projectState.plans.0.controllerState.humanReviewMode": "ask",
-            "projectState.plans.0.controllerState.humanReviewDecision": "skipped",
+            "projectState.plans.0.controllerState.publication.status": "published",
         };
     }
     return {};
 }
 
-function stateAbsentFor(): string[] {
+function stateAbsentFor(id: ValidationWorkflowBranchId): string[] {
+    if (
+        id === "lifecycle:missing-plan-fails-closed" ||
+        id === "lifecycle:malformed-front-matter-fails-closed" ||
+        id === "lifecycle:unsupported-status-fails-closed"
+    )
+        return ["projectState.plans.0.attrs"];
     return [];
 }
 
 function interactionValuesFor(id: ValidationWorkflowBranchId): string[] {
-    if (id === "publication:dirty-primary-retry") return ["retry"];
+    if (id === "publication:dirty-primary-retry") return ["validate"];
     if (id === "human-review:ask-close") return ["close"];
     return id === "human-review:ask-skip" ? ["skip"] : [];
 }
@@ -370,11 +372,17 @@ function evidenceFor(id: ValidationWorkflowBranchId): ValidationEvidenceRequirem
     return {
         transcriptIncludes: transcriptRequirementFor(id),
         transcriptExcludes: transcriptExcludesFor(id),
-        eventIncludes: ["project:state:captured"],
+        eventIncludes: [
+            "project:state:captured",
+            ...(id === "semantic:nudge:missing-diff-inspection"
+                ? ["runtime:completion:review-incomplete-inspection"]
+                : []),
+            ...(id === "semantic:nudge:omitted-prior-finding" ? ["runtime:completion:review-invalid-findings"] : []),
+        ],
         turnIncludes: turnRequirementFor(id),
         statePaths: statePathsFor(id),
         stateEquals: stateEqualsFor(id),
-        stateAbsent: stateAbsentFor(),
+        stateAbsent: stateAbsentFor(id),
         interactionValues: interactionValuesFor(id),
         interactionAbsentValues: interactionAbsentValuesFor(id),
     };
@@ -531,7 +539,11 @@ export function assertValidationEvidenceRejectsCounterfeits(
     result: ValidationWorkflowResultLike,
 ): void {
     assertValidationBranchEvidence(id, result);
-    const withoutText: ValidationWorkflowResultLike = { ...result, screenText: "", scrollbackText: "" };
+    const withoutText: ValidationWorkflowResultLike = {
+        ...result,
+        screenText: "",
+        scrollbackText: "",
+    };
     assertThrowsForEvidence(id, withoutText, "transcript");
     const withoutRouting: ValidationWorkflowResultLike = {
         ...result,

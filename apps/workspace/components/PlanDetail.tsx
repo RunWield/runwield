@@ -1,19 +1,15 @@
-import type { PlanDocumentView } from "@runwield/plans/checkout-plan-documents";
 import type { WorkflowPresentationInput } from "@runwield/workflow-presentation";
 import type { PlanBodyEditorPlan } from "../islands/PlanBodyEditor.tsx";
 import type { LifecycleActions, PlanLifecycleActionPlan } from "../islands/PlanLifecycleActions.tsx";
 import type { BoardCardData, BoardColumnData } from "./BoardColumn.tsx";
 import type { ProjectCardProgress } from "./EpicCard.tsx";
 import type { PlanCardData } from "./PlanCard.tsx";
-import {
-    type PlanFrontMatter,
-    type PlanFrontMatterInput,
-    type resolveSiblingChildPlanDependencyStates,
-    type TicketReference,
-    PLAN_FRONT_MATTER_KEY_ORDER as FRONT_MATTER_KEY_ORDER,
-    PLAN_FRONT_MATTER_KEYS as FM,
-    safeHttpTicketReferenceUrl,
-} from "@runwield/plans/format";
+import type {
+    WorkspacePlanDependency,
+    WorkspacePlanDocument,
+    WorkspacePlanMetadata,
+    WorkspaceTicketReference,
+} from "../server/plan-adapter.ts";
 import { PlanBodyEditor } from "../islands/PlanBodyEditor.tsx";
 import { PlanLifecycleActions } from "../islands/PlanLifecycleActions.tsx";
 import { BoardColumn } from "./BoardColumn.tsx";
@@ -22,12 +18,12 @@ import { ComplexityLabel, workspaceHref } from "./PlanCard.tsx";
 import { buildWorkflowPresentation } from "@runwield/workflow-presentation";
 import { WorkflowSidebar } from "../react/WorkflowSidebar.tsx";
 
-type DependencyState = ReturnType<typeof resolveSiblingChildPlanDependencyStates>[number];
+type DependencyState = WorkspacePlanDependency;
 type HoldMetadata = Pick<PlanLifecycleActionPlan, "holdReason"> & Pick<PlanCardData, "heldFromStatus" | "heldAt">;
 type DetailProgressSummary = Pick<ProjectCardProgress, "verified" | "userVerified" | "total" | "active" | "remaining">;
 type DetailPlanFields = Partial<
     Pick<
-        PlanFrontMatter,
+        WorkspacePlanMetadata,
         | "classification"
         | "workKind"
         | "parentPlan"
@@ -50,7 +46,7 @@ interface DetailChild
     extends
         HoldMetadata,
         Pick<PlanCardData, "planId" | "planName" | "missingDependencyCount" | "unverifiedDependencyCount"> {
-    failureReason?: PlanFrontMatter["failureReason"];
+    failureReason?: WorkspacePlanMetadata["failureReason"];
     dependencyStates: DependencyState[];
 }
 
@@ -78,18 +74,18 @@ export interface PlanDetailData
     title?: string;
     path?: string;
     markdown?: string;
-    frontMatter?: PlanFrontMatterInput;
-    attrs?: PlanFrontMatterInput;
-    packageDocument?: PlanDocumentView;
+    frontMatter?: WorkspacePlanMetadata;
+    attrs?: WorkspacePlanMetadata;
+    packageDocument?: WorkspacePlanDocument;
     relativePath?: string;
-    worktreeStatus?: PlanFrontMatter["worktreeStatus"] | "";
-    humanReviewMode?: PlanFrontMatter["humanReviewMode"] | "";
-    workRecord?: PlanFrontMatter["workRecord"] | null;
-    epicCompletionMode?: PlanFrontMatter["epicCompletionMode"] | "";
+    worktreeStatus?: WorkspacePlanMetadata["worktreeStatus"] | "";
+    humanReviewMode?: WorkspacePlanMetadata["humanReviewMode"] | "";
+    workRecord?: WorkspacePlanMetadata["workRecord"] | null;
+    epicCompletionMode?: WorkspacePlanMetadata["epicCompletionMode"] | "";
     dependsOn?: string[];
     dependencyStates?: DependencyState[];
     orphanReason?: string;
-    inheritedEpicTickets?: TicketReference[];
+    inheritedEpicTickets?: WorkspaceTicketReference[];
     isEpic?: boolean;
     doneEnough?: boolean;
     childProgress?: DetailProgressSummary;
@@ -136,13 +132,16 @@ interface EpicDetailSectionsProps extends EpicSummaryProps {
     url: URL | string;
 }
 
-type Metadata = Record<string, unknown>;
-type TicketLink = Pick<TicketReference, "url">;
+type MetadataValue = string | number | boolean | null | undefined | MetadataValue[] | Metadata;
+interface Metadata {
+    [key: string]: MetadataValue;
+}
+type TicketLink = WorkspaceTicketReference;
 
 interface MetadataEntry {
     key: string;
     label: string;
-    value: unknown;
+    value: MetadataValue;
 }
 
 interface MetadataGroupProps {
@@ -185,12 +184,10 @@ function isEpicDetail(plan: PlanDetailData) {
 }
 
 function dependencyLabel(entry: DependencyState) {
-    return `${entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`;
+    return `${entry.name || entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`;
 }
 
-const FRONT_MATTER_KEYS_IN_ORDER: string[] = [...FRONT_MATTER_KEY_ORDER];
-const FRONT_MATTER_KEY_SET: Set<string> = new Set(FRONT_MATTER_KEYS_IN_ORDER);
-const HIDDEN_METADATA_KEYS: Set<string> = new Set([FM.worktreePath, FM.tickets]);
+const HIDDEN_METADATA_KEYS: Set<string> = new Set(["worktreePath", "tickets", "title"]);
 const RESOURCE_METADATA_KEYS = Object.freeze({
     relativePath: "relativePath",
     dependencyState: "dependencyState",
@@ -198,63 +195,73 @@ const RESOURCE_METADATA_KEYS = Object.freeze({
 });
 
 const METADATA_LABELS: Record<string, string> = Object.freeze({
-    [FM.planId]: "Plan ID",
+    ["planId"]: "Plan ID",
     [RESOURCE_METADATA_KEYS.relativePath]: "Path",
-    [FM.origin]: "Origin",
-    [FM.classification]: "Plan Classification",
-    [FM.workKind]: "Work Kind",
-    [FM.complexity]: "Complexity",
-    [FM.summary]: "Summary",
-    [FM.affectedPaths]: "Affected paths",
-    [FM.tickets]: "Ticket references",
-    [FM.createdAt]: "Created at",
-    [FM.updatedAt]: "Updated at",
-    [FM.parentPlan]: "Epic",
-    [FM.dependencies]: "Depends on",
+    ["origin"]: "Origin",
+    ["classification"]: "Plan Classification",
+    ["workKind"]: "Work Kind",
+    ["complexity"]: "Complexity",
+    ["summary"]: "Summary",
+    ["affectedPaths"]: "Affected paths",
+    ["tickets"]: "Ticket references",
+    ["createdAt"]: "Created at",
+    ["updatedAt"]: "Updated at",
+    ["parentPlan"]: "Epic",
+    ["dependencies"]: "Depends on",
     [RESOURCE_METADATA_KEYS.dependencyState]: "Dependency state",
     [RESOURCE_METADATA_KEYS.repairParent]: "Repair parent",
-    [FM.status]: "Status",
-    [FM.failureReason]: "Failure reason",
-    [FM.failedAt]: "Failed at",
-    [FM.implementedAt]: "Implemented at",
-    [FM.verifiedAt]: "RunWield verified at",
-    [FM.userVerifiedAt]: "User verified at",
-    [FM.userVerificationNote]: "User verification note",
-    [FM.closedWithoutVerificationReason]: "Closed without verification reason",
-    [FM.closedWithoutVerificationAt]: "Closed without verification at",
-    [FM.workRecord]: "Work Record",
-    [FM.executionMode]: "Execution mode",
-    [FM.deliveryEvidence]: "Delivery Evidence",
-    [FM.executionBaselineTree]: "Execution baseline tree",
-    [FM.worktreeId]: "Worktree ID",
-    [FM.worktreeBranch]: "Worktree branch",
-    [FM.worktreeStatus]: "Worktree status",
-    [FM.humanReviewMode]: "Code review mode",
-    [FM.humanReviewDecision]: "Code review decision",
-    [FM.humanReviewedAt]: "Code reviewed at",
-    [FM.epicCompletionMode]: "Epic completion mode",
-    [FM.epicDoneEnoughAt]: "Epic done enough at",
-    [FM.epicDoneEnoughSummary]: "Epic done enough summary",
-    [FM.heldFromStatus]: "Held from status",
-    [FM.heldAt]: "Held at",
-    [FM.holdReason]: "Hold reason",
-    [FM.holdStalenessBaseline]: "Hold staleness baseline",
+    ["status"]: "Status",
+    ["failureReason"]: "Failure reason",
+    ["failedAt"]: "Failed at",
+    ["implementedAt"]: "Implemented at",
+    ["verifiedAt"]: "RunWield verified at",
+    ["userVerifiedAt"]: "User verified at",
+    ["userVerificationNote"]: "User verification note",
+    ["closedWithoutVerificationReason"]: "Closed without verification reason",
+    ["closedWithoutVerificationAt"]: "Closed without verification at",
+    ["workRecord"]: "Work Record",
+    ["executionMode"]: "Execution mode",
+    ["deliveryEvidence"]: "Delivery Evidence",
+    ["executionBaselineTree"]: "Execution baseline tree",
+    ["worktreeId"]: "Worktree ID",
+    ["worktreeBranch"]: "Worktree branch",
+    ["worktreeStatus"]: "Worktree status",
+    ["humanReviewMode"]: "Code review mode",
+    ["humanReviewDecision"]: "Code review decision",
+    ["humanReviewedAt"]: "Code reviewed at",
+    ["epicCompletionMode"]: "Epic completion mode",
+    ["epicDoneEnoughAt"]: "Epic done enough at",
+    ["epicDoneEnoughSummary"]: "Epic done enough summary",
+    ["heldFromStatus"]: "Held from status",
+    ["heldAt"]: "Held at",
+    ["holdReason"]: "Hold reason",
+    ["holdStalenessBaseline"]: "Hold staleness baseline",
 });
 
 const METADATA_GROUPS = Object.freeze([
     {
         title: "Identity",
-        keys: [FM.planId, RESOURCE_METADATA_KEYS.relativePath, FM.origin],
+        keys: ["planId", RESOURCE_METADATA_KEYS.relativePath, "origin"],
     },
     {
         title: "Planning",
-        keys: [FM.classification, FM.workKind, FM.complexity, FM.summary, FM.affectedPaths, FM.createdAt, FM.updatedAt],
+        keys: [
+            "classification",
+            "type",
+            "workKind",
+            "complexity",
+            "summary",
+            "affectedPaths",
+            "createdAt",
+            "updatedAt",
+        ],
     },
     {
         title: "Hierarchy & dependencies",
         keys: [
-            FM.parentPlan,
-            FM.dependencies,
+            "parentPlan",
+            "parentPlanId",
+            "dependencies",
             RESOURCE_METADATA_KEYS.dependencyState,
             RESOURCE_METADATA_KEYS.repairParent,
         ],
@@ -262,44 +269,44 @@ const METADATA_GROUPS = Object.freeze([
     {
         title: "Lifecycle",
         keys: [
-            FM.status,
-            FM.failureReason,
-            FM.failedAt,
-            FM.implementedAt,
-            FM.verifiedAt,
-            FM.userVerifiedAt,
-            FM.userVerificationNote,
-            FM.closedWithoutVerificationReason,
-            FM.closedWithoutVerificationAt,
-            FM.workRecord,
+            "status",
+            "failureReason",
+            "failedAt",
+            "implementedAt",
+            "verifiedAt",
+            "userVerifiedAt",
+            "userVerificationNote",
+            "closedWithoutVerificationReason",
+            "closedWithoutVerificationAt",
+            "workRecord",
         ],
     },
     {
         title: "Execution worktree",
         keys: [
-            FM.executionMode,
-            FM.deliveryEvidence,
-            FM.executionBaselineTree,
-            FM.worktreeId,
-            FM.worktreeBranch,
-            FM.worktreeStatus,
+            "executionMode",
+            "deliveryEvidence",
+            "executionBaselineTree",
+            "worktreeId",
+            "worktreeBranch",
+            "worktreeStatus",
         ],
     },
     {
         title: "Review",
-        keys: [FM.humanReviewMode, FM.humanReviewDecision, FM.humanReviewedAt],
+        keys: ["humanReviewMode", "humanReviewDecision", "humanReviewedAt"],
     },
     {
         title: "Epic completion",
-        keys: [FM.epicCompletionMode, FM.epicDoneEnoughAt, FM.epicDoneEnoughSummary],
+        keys: ["epicCompletionMode", "epicDoneEnoughAt", "epicDoneEnoughSummary"],
     },
     {
         title: "Hold",
-        keys: [FM.heldFromStatus, FM.heldAt, FM.holdReason, FM.holdStalenessBaseline],
+        keys: ["heldFromStatus", "heldAt", "holdReason", "holdStalenessBaseline"],
     },
 ]);
 
-function hasMetadataValue(value: unknown) {
+function hasMetadataValue(value: MetadataValue) {
     return value !== undefined && value !== null && value !== "";
 }
 
@@ -312,40 +319,41 @@ function planMetadata(plan: PlanDetailData): Metadata {
     const source = plan.frontMatter || plan.attrs || {};
     return {
         ...source,
-        [FM.planId]: source[FM.planId] ?? plan.planId,
+        ["planId"]: source["planId"] ?? plan.planId,
         [RESOURCE_METADATA_KEYS.relativePath]: plan.relativePath,
-        [FM.status]: source[FM.status] ?? plan.status,
-        [FM.classification]: source[FM.classification] ?? plan.classification,
-        [FM.workKind]: source[FM.workKind] ?? plan.workKind,
-        [FM.complexity]: source[FM.complexity] ?? plan.complexity,
-        [FM.summary]: source[FM.summary] ?? plan.summary,
-        [FM.tickets]: source[FM.tickets],
-        [FM.parentPlan]: source[FM.parentPlan] ?? plan.parentPlan,
-        [FM.dependencies]: source[FM.dependencies] ?? plan.dependsOn,
-        [FM.worktreeBranch]: source[FM.worktreeBranch] ?? plan.worktreeBranch,
-        [FM.worktreeStatus]: source[FM.worktreeStatus] ?? plan.worktreeStatus,
-        [FM.humanReviewMode]: source[FM.humanReviewMode] ?? plan.humanReviewMode,
-        [FM.heldFromStatus]: source[FM.heldFromStatus] ?? plan.heldFromStatus,
-        [FM.heldAt]: source[FM.heldAt] ?? plan.heldAt,
-        [FM.holdReason]: source[FM.holdReason] ?? plan.holdReason,
-        [FM.failureReason]: source[FM.failureReason] ?? plan.failureReason,
-        [FM.failedAt]: source[FM.failedAt] ?? plan.failedAt,
-        [FM.implementedAt]: source[FM.implementedAt] ?? plan.implementedAt,
-        [FM.verifiedAt]: source[FM.verifiedAt] ?? plan.verifiedAt,
-        [FM.userVerifiedAt]: source[FM.userVerifiedAt] ?? plan.userVerifiedAt,
-        [FM.userVerificationNote]: source[FM.userVerificationNote] ?? plan.userVerificationNote,
-        [FM.closedWithoutVerificationReason]:
-            source[FM.closedWithoutVerificationReason] ?? plan.closedWithoutVerificationReason,
-        [FM.closedWithoutVerificationAt]: source[FM.closedWithoutVerificationAt] ?? plan.closedWithoutVerificationAt,
-        [FM.workRecord]: source[FM.workRecord] ?? plan.workRecord,
-        [FM.executionMode]: source[FM.executionMode] ?? plan.executionMode,
-        [FM.deliveryEvidence]: source[FM.deliveryEvidence] ?? plan.deliveryEvidence,
-        [FM.epicCompletionMode]: source[FM.epicCompletionMode] ?? plan.epicCompletionMode,
-        [FM.epicDoneEnoughSummary]: source[FM.epicDoneEnoughSummary] ?? plan.epicDoneEnoughSummary,
-        [FM.epicDoneEnoughAt]: source[FM.epicDoneEnoughAt] ?? plan.epicDoneEnoughAt,
+        ["status"]: source["status"] ?? plan.status,
+        ["classification"]: source["classification"] ?? plan.classification,
+        ["workKind"]: source["workKind"] ?? plan.workKind,
+        ["complexity"]: source["complexity"] ?? plan.complexity,
+        ["summary"]: source["summary"] ?? plan.summary,
+        ["tickets"]: source.tickets?.map(({ url }) => ({ url })),
+        ["parentPlan"]: source["parentPlan"] ?? plan.parentPlan,
+        ["dependencies"]: source["dependencies"] ?? plan.dependsOn,
+        ["worktreeBranch"]: source["worktreeBranch"] ?? plan.worktreeBranch,
+        ["worktreeStatus"]: source["worktreeStatus"] ?? plan.worktreeStatus,
+        ["humanReviewMode"]: source["humanReviewMode"] ?? plan.humanReviewMode,
+        ["heldFromStatus"]: source["heldFromStatus"] ?? plan.heldFromStatus,
+        ["heldAt"]: source["heldAt"] ?? plan.heldAt,
+        ["holdReason"]: source["holdReason"] ?? plan.holdReason,
+        ["failureReason"]: source["failureReason"] ?? plan.failureReason,
+        ["failedAt"]: source["failedAt"] ?? plan.failedAt,
+        ["implementedAt"]: source["implementedAt"] ?? plan.implementedAt,
+        ["verifiedAt"]: source["verifiedAt"] ?? plan.verifiedAt,
+        ["userVerifiedAt"]: source["userVerifiedAt"] ?? plan.userVerifiedAt,
+        ["userVerificationNote"]: source["userVerificationNote"] ?? plan.userVerificationNote,
+        ["closedWithoutVerificationReason"]:
+            source["closedWithoutVerificationReason"] ?? plan.closedWithoutVerificationReason,
+        ["closedWithoutVerificationAt"]: source["closedWithoutVerificationAt"] ?? plan.closedWithoutVerificationAt,
+        ["workRecord"]: source["workRecord"] ?? plan.workRecord,
+        ["executionMode"]: source["executionMode"] ?? plan.executionMode,
+        ["deliveryEvidence"]: source["deliveryEvidence"] ?? plan.deliveryEvidence,
+        ["epicCompletionMode"]: source["epicCompletionMode"] ?? plan.epicCompletionMode,
+        ["epicDoneEnoughSummary"]: source["epicDoneEnoughSummary"] ?? plan.epicDoneEnoughSummary,
+        ["epicDoneEnoughAt"]: source["epicDoneEnoughAt"] ?? plan.epicDoneEnoughAt,
         [RESOURCE_METADATA_KEYS.dependencyState]: plan.dependencyStates?.length
             ? plan.dependencyStates.map(
-                  (entry) => `${entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`,
+                  (entry) =>
+                      `${entry.name || entry.dependency}: ${entry.state}${entry.status ? ` (${entry.status})` : ""}`,
               )
             : undefined,
         [RESOURCE_METADATA_KEYS.repairParent]:
@@ -355,14 +363,14 @@ function planMetadata(plan: PlanDetailData): Metadata {
     };
 }
 
-function stringifyMetadataValue(value: unknown): string {
+function stringifyMetadataValue(value: MetadataValue): string {
     if (Array.isArray(value)) return value.length ? value.map(stringifyMetadataValue).join(", ") : "[]";
     if (value && typeof value === "object") return JSON.stringify(value);
     return String(value);
 }
 
-function metadataValue(key: string, value: unknown) {
-    if (key === FM.complexity && hasMetadataValue(value)) {
+function metadataValue(key: string, value: MetadataValue) {
+    if (key === "complexity" && hasMetadataValue(value)) {
         return <ComplexityLabel complexity={String(value)} />;
     }
     return stringifyMetadataValue(value);
@@ -383,21 +391,27 @@ function metadataEntries(metadata: Metadata, keys: string[], renderedKeys: Set<s
 function additionalMetadataEntries(metadata: Metadata, renderedKeys: Set<string>) {
     return Object.entries(metadata)
         .filter(([key, value]) => !renderedKeys.has(key) && !HIDDEN_METADATA_KEYS.has(key) && hasMetadataValue(value))
-        .sort(([a], [b]) => {
-            const aKnown = FRONT_MATTER_KEY_SET.has(a);
-            const bKnown = FRONT_MATTER_KEY_SET.has(b);
-            if (aKnown && bKnown) return FRONT_MATTER_KEYS_IN_ORDER.indexOf(a) - FRONT_MATTER_KEYS_IN_ORDER.indexOf(b);
-            if (aKnown) return -1;
-            if (bKnown) return 1;
-            return a.localeCompare(b);
-        })
+        .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, value]) => ({ key, label: metadataLabel(key), value }));
 }
 
-function ticketReferences(value: unknown): TicketLink[] {
+function ticketReferences(value: MetadataValue): TicketLink[] {
     return Array.isArray(value)
-        ? value.filter((ticket) => ticket && typeof ticket === "object" && typeof ticket.url === "string")
+        ? value.flatMap((ticket) =>
+              ticket && typeof ticket === "object" && !Array.isArray(ticket) && typeof ticket.url === "string"
+                  ? [{ url: ticket.url }]
+                  : [],
+          )
         : [];
+}
+
+function safeHttpTicketReferenceUrl(label: string) {
+    try {
+        const url = new URL(label);
+        return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 function TicketReferenceGroup({ title, tickets }: TicketReferenceGroupProps) {
@@ -457,8 +471,8 @@ function DetailMetadata({ plan }: DetailPlanProps) {
     })).filter((group) => group.entries.length);
     const additionalEntries = additionalMetadataEntries(metadata, renderedKeys);
 
-    const directTickets = ticketReferences(metadata[FM.tickets]);
-    const inheritedEpicTickets = ticketReferences(plan.inheritedEpicTickets);
+    const directTickets = ticketReferences(metadata["tickets"]);
+    const inheritedEpicTickets = plan.inheritedEpicTickets || [];
 
     return (
         <div className="metadata-section">

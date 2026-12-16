@@ -1,10 +1,9 @@
-import { snapshotPlanEvidence } from "../../acceptance-plan-evidence.ts";
+import { newProjectMarker, snapshotAttachedWorkflow, snapshotPlanEvidence } from "../../acceptance-plan-evidence.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { field, map, type Check, type HostObservation, type JsonMap } from "./evidence.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { extractYaml } from "@runwield/parsing/front-matter";
 
 export interface CollectedEvidence {
     observations: HostObservation[];
@@ -209,12 +208,15 @@ export function hostedReview(result: JsonMap, kind: "review" | "code_review"): b
 function snapshotFiles(snapshot: JsonMap): JsonMap[] {
     return Array.isArray(snapshot.files) ? snapshot.files.flatMap((value) => (map(value) ? [map(value)!] : [])) : [];
 }
-function workflow(snapshot: JsonMap): JsonMap | null {
-    const files = snapshotFiles(snapshot).filter(
-        (file) => typeof file.path === "string" && file.path.includes("/workflows/") && file.path.endsWith(".json"),
+function evidenceFiles(snapshot: JsonMap) {
+    return snapshotFiles(snapshot).flatMap((file) =>
+        typeof file.path === "string"
+            ? [{ path: file.path, text: typeof file.text === "string" ? file.text : undefined }]
+            : [],
     );
-    if (files.length !== 1 || typeof files[0].text !== "string") return null;
-    return map(JSON.parse(files[0].text));
+}
+function workflow(snapshot: JsonMap): JsonMap | null {
+    return snapshotAttachedWorkflow(evidenceFiles(snapshot));
 }
 function invokingCheckoutUnchanged(before: JsonMap, after: JsonMap): boolean {
     // The disposable fixture starts without .gitignore; Core may add exactly its documented runtime block.
@@ -230,7 +232,11 @@ function invokingCheckoutUnchanged(before: JsonMap, after: JsonMap): boolean {
                         )
                         .digest("hex"),
         );
-    const owned = (path: string) => path === ".gitignore" && setupIgnore;
+    const setupProject =
+        !snapshotFiles(before).some((file) => file.path === "fixture/.wld/project.json") &&
+        newProjectMarker(evidenceFiles(after), workflow(after));
+    const owned = (path: string) =>
+        (path === ".gitignore" && setupIgnore) || (path === ".wld/project.json" && setupProject);
     const source = (snapshot: JsonMap) =>
         snapshotFiles(snapshot)
             .filter(
@@ -244,7 +250,7 @@ function invokingCheckoutUnchanged(before: JsonMap, after: JsonMap): boolean {
         return typeof value === "string"
             ? value
                   .split(/\r?\n/)
-                  .filter((line) => line && !owned(line.slice(3)))
+                  .filter((line) => line && !(line.startsWith("?? ") && owned(line.slice(3))))
                   .sort()
             : null;
     };
@@ -261,13 +267,18 @@ function invokingCheckoutUnchanged(before: JsonMap, after: JsonMap): boolean {
 }
 export function assessExecution(before: JsonMap, implemented: JsonMap): Check {
     const record = workflow(implemented);
-    const cwd = field(record, "execution", "executionCwd");
-    const suffix = typeof cwd === "string" ? cwd.split("/runwield-home/")[1] : undefined;
-    const prefix = suffix?.startsWith(".wld/worktrees/") ? `runwield-home/${suffix}` : null;
+    const personal = snapshotPlanEvidence(
+        evidenceFiles(implemented),
+        record,
+        typeof implemented.captureRoot === "string" ? implemented.captureRoot : undefined,
+    );
+    const prefix = personal?.worktreePath;
     const original = snapshotFiles(before).find((file) => file.path === "fixture/check.sh");
     const files = snapshotFiles(implemented);
     const passed =
         !!prefix &&
+        field(record, "execution", "executionCwd") === personal.executionCwd &&
+        field(record, "execution", "executionId") === personal.state?.executionId &&
         invokingCheckoutUnchanged(before, implemented) &&
         field(record, "execution", "executionMode") === "worktree" &&
         files.some((file) => file.path === `${prefix}/greet.sh`) &&
@@ -315,39 +326,13 @@ export async function assessDurableArtifacts(root: string): Promise<Check[]> {
     ];
     const record = workflow(final);
     const planId = field(record, "plan", "planId");
-    const files = snapshotFiles(final);
-    const personal = snapshotPlanEvidence(
-        files.flatMap((file) =>
-            typeof file.path === "string"
-                ? [{ path: file.path, text: typeof file.text === "string" ? file.text : undefined }]
-                : [],
-        ),
-        record,
-    );
-    const receipt = personal?.delivery;
-    const commit = field(receipt, "publishedCommit"),
-        validated = field(receipt, "validatedCommit");
-    const workRecord = field(record, "closure", "workRecord");
-    const id = field(workRecord, "recordId");
-    let attrs: JsonMap = {};
-    for (const file of files) {
-        if (
-            typeof file.path !== "string" ||
-            !file.path.startsWith(`${personal?.projectPath}/work-records/`) ||
-            typeof file.text !== "string"
-        )
-            continue;
-        try {
-            const candidate = extractYaml<JsonMap>(file.text).attrs;
-            if (candidate.recordId === id) {
-                attrs = candidate;
-                break;
-            }
-        } catch {
-            /* A malformed record cannot attest delivery. */
-        }
-    }
-    const target = field(receipt, "targetBranch");
+    const personal = snapshotPlanEvidence(evidenceFiles(final), record, root);
+    const receipt = personal?.publication;
+    const commit = receipt?.commit;
+    const validated = personal?.execution?.implementationCommit;
+    const id = field(record, "closure", "workRecord", "id");
+    const workRecord = personal?.workRecord;
+    const target = receipt?.landingBranch;
     let publishedOnTarget = false;
     if (typeof commit === "string" && /^[a-f0-9]{40}$/.test(commit) && typeof target === "string") {
         try {
@@ -368,14 +353,16 @@ export async function assessDurableArtifacts(root: string): Promise<Check[]> {
         /^[a-f0-9]{40}$/.test(commit) &&
         typeof validated === "string" &&
         /^[a-f0-9]{40}$/.test(validated) &&
-        field(workRecord, "status") === "generated" &&
+        receipt?.status === "published" &&
+        personal?.state?.status === "verified" &&
+        field(personal?.state, "completion", "kind") === "runwield" &&
+        field(personal?.state, "validation", "status") === "passed" &&
         typeof id === "string" &&
-        attrs.recordId === id &&
-        attrs.kind === "work_record" &&
-        attrs.status === "approved" &&
-        attrs.completionMode === "verified" &&
-        Array.isArray(field(attrs, "provenance", "sourcePlans")) &&
-        (field(attrs, "provenance", "sourcePlans") as string[]).includes(String(planId));
+        workRecord?.id === id &&
+        workRecord.archived === false &&
+        workRecord.completionMode === "verified" &&
+        Array.isArray(workRecord.planIds) &&
+        workRecord.planIds.includes(String(planId));
     checks.push({
         id: "publication-work-record",
         outcome: publication ? "pass" : "fail",

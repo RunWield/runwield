@@ -1,6 +1,6 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { planRevision } from "@runwield/plan-store";
 import type { ActiveModelState } from "@runwield/pi-ai";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { writeSavedTuiPlan } from "./testing/saved-plan-fixture.ts";
 import { test } from "node:test";
 import { assertEquals, assertInstanceOf, assertStringIncludes } from "../../test-support/assertions.ts";
 import { Container, Editor, Image, Spacer, Text, type TUI, TuiMainScreen } from "@earendil-works/pi-tui";
@@ -155,18 +155,14 @@ for (const type of ["plan_review", "code_review"] as const) {
             await withRuntimeCommandFixture("visible-review-input-", async ({ projectRoot }) => {
                 const harness = makeHarness(projectRoot);
                 const controller = new AbortController();
-                const scripted = createScriptedReviewBrowser("decision", { approved: true, approvalAction: "later" });
+                const scripted = createScriptedReviewBrowser("decision", { approved: true, approvalAction: "save" });
                 const adapter = createTuiInteractionAdapter(harness.uiAPI, {
                     browser: approved ? scripted.browser : NO_OPEN_BROWSER_PORT,
                 });
                 const originalChildren = [...harness.container.children];
                 let surfaceReady = false;
                 try {
-                    await seedPlan(projectRoot, "feature", "# Feature\n\nDo the work.\n", {
-                        planId: "tui-input-review-plan",
-                        classification: "PLANNED_CHANGE",
-                        status: "draft",
-                    });
+                    const plan = await writeSavedTuiPlan(projectRoot, "feature", "# Feature\n\nDo the work.\n");
                     harness.editor.setText("Keep this draft");
                     harness.uiAPI.updateValidationProgress?.({
                         kind: "workflow",
@@ -187,7 +183,9 @@ for (const type of ["plan_review", "code_review"] as const) {
                                 cwd: projectRoot,
                                 executionCwd: projectRoot,
                                 planName: "feature",
-                                planPath: (await checkoutPlanDocuments.open(projectRoot).load("feature"))!.path,
+                                planId: plan.id,
+                                planContent: plan.body,
+                                expectedRevision: planRevision(plan),
                                 diffText: "diff --git a/a b/a\n",
                                 onSurfaceReady: () => {
                                     surfaceReady = true;

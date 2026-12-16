@@ -1,4 +1,5 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { getCwd } from "@runwield/resources/home";
@@ -51,50 +52,26 @@ test("getLoadPlanCompletions handles missing plans dir", async () => {
     });
 });
 
-test("getLoadPlanCompletions sorts loadable plans by workflow priority", async () => {
-    await withProcessGlobalTestLock(async () => {
-        const originalCwd = getCwd();
-        const tempDir = await fsMkdtemp(join(tmpdir(), "runwield-load-plan-completions-"));
-        try {
-            const plans = [
-                ["z-verified", "PLANNED_CHANGE", "verified"],
-                ["b-ready-epic", "PROJECT", "ready_for_work"],
-                ["a-ready-epic", "PROJECT", "ready_for_work"],
-                ["ready-feature", "PLANNED_CHANGE", "ready_for_work"],
-                ["draft-plan", "PLANNED_CHANGE", "draft"],
-                ["failed-plan", "PLANNED_CHANGE", "failed"],
-                ["implemented-plan", "PLANNED_CHANGE", "implemented"],
-                ["held-plan", "PLANNED_CHANGE", "on_hold"],
-                ["decompose-epic", "PROJECT", "ready_for_decomposition"],
-            ] as const;
-            for (const [name, classification, status] of plans) {
-                await seedPlan(tempDir, name, `# ${name}\n`, {
-                    classification,
-                    status,
-                    summary: name,
-                    createdAt: "2026-01-01T00:00:00.000Z",
-                });
-            }
-
-            process.chdir(tempDir);
-            const items = await getLoadPlanCompletions("");
-            assertEquals(
-                items.map((item) => item.value),
-                [
-                    "failed-plan",
-                    "implemented-plan",
-                    "a-ready-epic",
-                    "b-ready-epic",
-                    "ready-feature",
-                    "decompose-epic",
-                    "draft-plan",
-                    "z-verified",
-                    "held-plan",
-                ],
-            );
-        } finally {
-            process.chdir(originalCwd);
-            await fsRm(tempDir, { recursive: true });
-        }
-    });
+test("Plan completions sort by name, omit archived Plans and disambiguate child names by ID", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "plan-completions-"));
+    try {
+        const { plans } = openPlanStore(await projects.open(root));
+        const second = await plans.write({ name: "second", body: "second", type: "epic" });
+        const first = await plans.write({ name: "first", body: "first", type: "sequence" });
+        for (const parent of [first, second])
+            await plans.write({ name: "shared", body: parent.name, parentId: parent.id });
+        const hidden = await plans.write({ name: "hidden", body: "archive" });
+        await plans.archive(hidden.id);
+        const items = await getLoadPlanCompletions("", root);
+        assertEquals(
+            items.map((item) => item.label),
+            ["first", "second", "shared", "shared"],
+        );
+        const children = await getLoadPlanCompletions("sha", root);
+        assertEquals(children.map((item) => item.description).sort(), ["first", "second"]);
+        for (const item of children) assertEquals((await plans.get(item.value)).body, item.description);
+        assertEquals(await getLoadPlanCompletions("second", root), []);
+    } finally {
+        await fsRm(root, { recursive: true, force: true });
+    }
 });

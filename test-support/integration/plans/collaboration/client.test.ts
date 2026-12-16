@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../../assertions.ts";
-import { createCollaborationClient } from "@runwield/plans/plan-server";
-import type { CollaborationApiError } from "@runwield/plans/plan-server";
+import { createCollaborationClient } from "@runwield/plan-server/transport";
+import type { CollaborationApiError } from "@runwield/plan-server/transport";
 
 type FetchHandler = (url: string, init: RequestInit) => Response | Promise<Response>;
 

@@ -1,4 +1,4 @@
-import { projects } from "@runwield/projects";
+import { sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 import { assertEquals } from "../../test-support/assertions.ts";
 import {
     mkdir as fsMkdir,
@@ -24,7 +24,7 @@ async function makeFixture() {
     const sessionBaseDir = join(rootDir, "sessions");
     await fsMkdir(projectRoot);
     const canonicalProjectRoot = await fsRealpath(projectRoot);
-    const sessionDir = join(sessionBaseDir, projects.directory.sessionKey(canonicalProjectRoot));
+    const sessionDir = sessionDirForRoot(sessionBaseDir, canonicalProjectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     return { rootDir, projectRoot, sessionBaseDir, sessionDir };
 }

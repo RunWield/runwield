@@ -1,4 +1,4 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { GoldenWorktreeObservation } from "../testing/scenario-plans.ts";
 import process from "node:process";
 /**
  * @module apps/tui/golden-scenarios/planned-change-workflow
@@ -9,9 +9,9 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { assertEventIncludes, assertScreenIncludes } from "../testing/scenario-runner.ts";
 import { assertRuntimeEvent, assertsGoldenCoverage } from "../testing/portfolio-assertions.ts";
-import { type PlanFrontMatter } from "@runwield/plans/format";
+import type { GoldenPlanMetadata } from "../testing/scenario-plans.ts";
 import type { TutorialContext } from "@runwield/session-runtime/events";
-import type { WorkflowControllerState } from "@runwield/plans/controller-state";
+import type { PlanState } from "@runwield/plan-store";
 import type {
     ConsumedScriptedInteraction,
     GoldenScenario,
@@ -76,7 +76,7 @@ interface CapturedWorkflowDurability {
 }
 
 interface CapturedPlanAttrs extends Pick<
-    Partial<PlanFrontMatter>,
+    Partial<GoldenPlanMetadata>,
     "executionMode" | "deliveryEvidence" | "status" | "planId"
 > {
     validationCiAttempts?: number;
@@ -88,20 +88,21 @@ interface CapturedProjectPlan {
 
 interface CapturedProjectState {
     plans?: CapturedProjectPlan[];
-    registryEntries?: WorktreeRegistryEntry[];
+    registryEntries?: GoldenWorktreeObservation[];
 }
 
 interface CapturedPublication {
     deliveredText?: string;
     remotePlanFields?: string[];
     remotePlanAttrs?: CapturedPlanAttrs;
-    controllerState?: WorkflowControllerState;
-    registryEntries?: WorktreeRegistryEntry[];
+    controllerState?: PlanState;
+    registryEntries?: GoldenWorktreeObservation[];
 }
 
 interface CapturedExecutionPlan {
     attrs?: CapturedPlanAttrs | null;
-    registryEntry?: Pick<WorktreeRegistryEntry, "status"> | null;
+    validation?: { status: string };
+    registryEntry?: Pick<GoldenWorktreeObservation, "status" | "planId"> | null;
 }
 
 function countVisibleOccurrences(result: GoldenScenarioResult, text: string) {
@@ -129,12 +130,13 @@ function assertRealPlanReviewRevisionAndApproval(result: GoldenScenarioResult) {
     assertScreenIncludes(result, 'Plan "plan" approved');
     assertEventIncludes(result, "runtime:tool:start:write");
     assertEventIncludes(result, "runtime:tool:start:task_completed");
-    assertEventIncludes(result, "runtime:tool:start:review_complete");
-    assertEventIncludes(result, "runtime:tool:start:review_complete");
-    assertScreenIncludes(result, "Published commit confirmed on main.");
-    assertEventIncludes(result, "runtime:tool:start:review_complete");
-    assertScreenIncludes(result, "found no need for a fix");
-    assertScreenIncludes(result, "Merging work into main");
+    assert(
+        result.events.filter((event) => event === "runtime:tool:start:review_complete").length >= 2,
+        "Verify both review rounds.",
+    );
+    assertScreenIncludes(result, "Verified delivery on main.");
+    assertScreenIncludes(result, "Semantic review passed.");
+    assertScreenIncludes(result, "Publishing the validated implementation.");
     assertEventIncludes(result, "workflow:durability:delivery-checked");
     assertEventIncludes(result, "workflow:durability:registry-clean");
     assertEventIncludes(result, "workflow:durability:ancestry-checked");
@@ -163,20 +165,8 @@ function assertRealPlanReviewRevisionAndApproval(result: GoldenScenarioResult) {
         .split("\n")
         .filter(Boolean);
     assert(
-        // Plus the Work Record the post-verification handoff writes under docs/, which
-        // is a product output the user keeps or discards, not publication residue.
-        statusLines.every((line) => {
-            const path = line.slice(3).trim();
-            return (
-                line.endsWith("docs/plans/plan.md") ||
-                line.endsWith(".wld/internal/worktrees.json") ||
-                line.endsWith("docs/") ||
-                line.includes("docs/work-records/") ||
-                path === ".gitignore" ||
-                path === ".wld/settings.json"
-            );
-        }),
-        `Expected only lifecycle/registry status after Direct Delivery publication; got ${statusLines.join("; ")}`,
+        statusLines.every((line) => [".gitignore", ".wld/settings.json"].includes(line.slice(3).trim())),
+        `Unexpected checkout changes after publication: ${statusLines.join(", ")}`,
     );
     assert(durability?.editorUsable === true, "Expected terminal/editor ready after verification.");
 }
@@ -413,7 +403,7 @@ export const plannedChangeReviewRepairValidationScenario = {
         { type: "waitForIdle", timeoutMs: 240000 },
         { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 60000 },
         { type: "waitForRemotePlanStatus", planName: "plan", statuses: ["verified"], timeoutMs: 240000 },
-        { type: "waitForWorktreeRegistryStatus", planName: "plan", statuses: ["absent"], timeoutMs: 90000 },
+        { type: "waitForWorktreeRegistryStatus", planName: "plan", statuses: ["completed"], timeoutMs: 90000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "assertWorkflowDurability" },
         { type: "waitForScreen", text: "What would you like to do next?", timeoutMs: 15000 },
@@ -451,10 +441,10 @@ export const plannedChangeReviewRepairValidationScenario = {
         }),
         assertsGoldenCoverage("recovery:reviewer-rejection", (result) => {
             assertEventIncludes(result, "runtime:tool:start:review_complete");
-            assertScreenIncludes(result, "found no need for a fix");
+            assertScreenIncludes(result, "Semantic review approved");
         }),
         assertsGoldenCoverage("recovery:workflow-validation", (result) => {
-            assertScreenIncludes(result, "Published commit confirmed on main.");
+            assertScreenIncludes(result, "Verified delivery on main.");
             assertEventIncludes(result, "workflow:durability:terminal-ready");
             const transcript = `${result.scrollbackText || ""}\n${result.screenText || ""}`;
             assertEquals(
@@ -530,11 +520,9 @@ export const onboardingTutorialDeliveryScenario = {
                   }
                 : interaction,
         ),
-        { type: "select", promptIncludes: "were stopped before they finished", value: "stop" },
         { type: "select", promptIncludes: "Resume tutorial guidance", value: "resume" },
-        { type: "select", promptIncludes: "Plan recovery", value: "validate" },
-        // The recap can settle before the second reload. Otherwise startup asks to resume guidance.
-        { type: "select", promptIncludes: "Resume tutorial guidance", value: "resume", optional: true },
+        { type: "select", promptIncludes: "Work on plan", value: "validate" },
+        { type: "select", promptIncludes: "Work on plan", value: "view" },
     ],
     script: [
         {
@@ -609,9 +597,8 @@ export const onboardingTutorialDeliveryScenario = {
         { type: "enter" },
         { type: "enter" },
         { type: "waitForRemotePlanStatus", planName: "plan", statuses: ["verified"], timeoutMs: 240000 },
-        { type: "waitForWorktreeRegistryStatus", planName: "plan", statuses: ["absent"], timeoutMs: 90000 },
-        { type: "waitForScreen", text: "What would you like to do", timeoutMs: 15000 },
-        { type: "escape" },
+        { type: "waitForWorktreeRegistryStatus", planName: "plan", statuses: ["completed"], timeoutMs: 90000 },
+        { type: "waitForScreen", text: "plan · verified", timeoutMs: 15000 },
         { type: "waitForIdle", timeoutMs: 90000 },
         { type: "assertWorkflowDurability" },
         {
@@ -829,14 +816,13 @@ export const plannedChangeCiRepairReentryScenario = {
     assertions: [
         assertsGoldenCoverage("recovery:ci-repair", (result) => {
             // CI really failed and the repair was really dispatched.
-            assertScreenIncludes(result, "Tests and CI failed");
-            // ...and then the loop went back and ran CI again, rather than moving on or
-            // starting the Plan over.
-            assertScreenIncludes(result, "Running the tests in");
-            // Semantic Review is only reachable once Mechanical Validation passes, so
-            // this is the proof that re-entry landed in the right place.
-            assertScreenIncludes(result, "found no need for a fix");
-            assertScreenIncludes(result, "Merging work into main");
+            const failed = result.events.indexOf("runtime:validation-ci:failed");
+            const passed = result.events.indexOf("runtime:validation-ci:passed");
+            const approved = result.events.indexOf("runtime:completion:review-accepted");
+            assert(failed >= 0 && failed < passed && passed < approved, "Repair must rerun CI before semantic review.");
+            assertScreenIncludes(result, "Running the Project validation command.");
+            assertScreenIncludes(result, "Semantic review passed.");
+            assertScreenIncludes(result, "Publishing the validated implementation.");
             const durability = result.state.workflowDurability as CapturedWorkflowDurability | undefined;
             assert(
                 durability?.executionCommitPublished === true,
@@ -1104,14 +1090,14 @@ export const plannedChangeValidationFailureRetryScenario: GoldenScenario = {
         {
             type: "waitForWorktreeRegistryStatus",
             planName: "validation-retry",
-            statuses: ["absent"],
+            statuses: ["completed"],
             timeoutMs: 90000,
         },
         { type: "capturePublicationState", planName: "validation-retry", deliveredPath: "golden-validation-retry.txt" },
     ],
     assertions: [
         assertsGoldenCoverage("recovery:validation-failure-retry", (result) => {
-            assertScreenIncludes(result, "Running the tests in");
+            assertScreenIncludes(result, "Running the Project validation command.");
             assertScreenIncludes(result, "Repaired retry fixture after CI failure.");
             const publication = result.state.publication as CapturedPublication;
             const attrs = publication.remotePlanAttrs;
@@ -1120,7 +1106,7 @@ export const plannedChangeValidationFailureRetryScenario: GoldenScenario = {
                 "repaired",
                 "Expected the published branch to contain the CI repair.",
             );
-            const ciRuns = countVisibleOccurrences(result, "Running the tests in");
+            const ciRuns = countVisibleOccurrences(result, "Running the Project validation command.");
             assert(ciRuns >= 2, `Expected failed CI plus retry CI; saw ${ciRuns} CI runs.`);
             const completedTurns = result.events.filter(
                 (event) => event === "runtime:tool:start:task_completed",
@@ -1131,16 +1117,11 @@ export const plannedChangeValidationFailureRetryScenario: GoldenScenario = {
             );
             assert(attrs?.status === "verified", `Expected retry scenario verified after repair; got ${attrs?.status}`);
             assert(attrs?.planId, "Expected Plan identity to remain populated after validation retry.");
-            assert(
-                publication.controllerState?.validationCiAttempts === 0,
-                `Expected controller CI attempts reset after success; got ${publication.controllerState?.validationCiAttempts}`,
-            );
+            assertEquals(publication.controllerState?.validation.status, "passed");
             assertEquals(
-                publication.remotePlanFields?.includes("validationCiAttempts"),
-                false,
-                "retry counters must not be written into the published Plan",
+                publication.registryEntries?.map((entry) => [entry.planId, entry.status]),
+                [[attrs.planId, "completed"]],
             );
-            assertEquals(publication.registryEntries?.length, 0, "Expected successful publication cleanup.");
         }),
     ],
 };
@@ -1167,7 +1148,6 @@ export const plannedChangeValidationExhaustedScenario: GoldenScenario = {
         },
     ],
     reviewedPlan: "# Validation exhausted\n\nGolden exhausted validation content.\n",
-    scriptedInteractions: [{ type: "select", promptIncludes: "tests for", value: "stop" }],
     script: [
         {
             id: "planner-submits-validation-exhausted-plan",
@@ -1233,20 +1213,19 @@ export const plannedChangeValidationExhaustedScenario: GoldenScenario = {
             timeoutMs: 90000,
         },
         { type: "waitForEventCount", event: "runtime:tool:start:task_completed", count: 4, timeoutMs: 150000 },
-        { type: "waitForEventCount", event: "runtime:interaction_resolved", count: 2, timeoutMs: 150000 },
+        { type: "waitForEventCount", event: "runtime:validation-ci:failed", count: 4, timeoutMs: 150000 },
+        { type: "waitForIdle", timeoutMs: 30000 },
         {
             type: "waitForExecutionPlanStatus",
             planName: "validation-exhausted",
             statuses: ["implemented"],
             timeoutMs: 90000,
         },
-        { type: "sleep", ms: 1000 },
         { type: "captureExecutionPlanState", planName: "validation-exhausted" },
     ],
     assertions: [
         assertsGoldenCoverage("recovery:validation-exhausted", (result) => {
-            assertScreenIncludes(result, "Tests and CI failed");
-            assertScreenIncludes(result, "tests for");
+            assertEventIncludes(result, "runtime:validation-ci:failed");
             const executionPlan = result.state.executionPlan as CapturedExecutionPlan;
             const attrs = executionPlan.attrs;
             const completedTurns = result.events.filter(
@@ -1261,11 +1240,13 @@ export const plannedChangeValidationExhaustedScenario: GoldenScenario = {
                 `Expected exhausted validation to remain implemented/recoverable; got ${attrs?.status}`,
             );
             assert(
-                String(executionPlan.registryEntry?.status || "") === "completed",
+                executionPlan.registryEntry?.status === "validation_failed" &&
+                    executionPlan.registryEntry.planId === attrs.planId,
                 `Expected the completed worktree to remain available for validation recovery; got ${executionPlan.registryEntry?.status}`,
             );
+            assertEquals(executionPlan.validation?.status, "failed");
             assert(attrs?.planId, "Expected exhausted recoverable state to preserve Plan identity.");
-            const ciRuns = countVisibleOccurrences(result, "Running the tests in");
+            const ciRuns = countVisibleOccurrences(result, "Running the Project validation command.");
             assert(ciRuns >= 3, `Expected exhausted scenario to show at least three CI attempts; saw ${ciRuns}.`);
         }),
     ],

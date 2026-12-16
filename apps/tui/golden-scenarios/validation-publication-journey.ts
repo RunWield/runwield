@@ -9,6 +9,7 @@ interface CheckoutState {
     branch: string;
     status: string;
     files: Record<string, string | null>;
+    executionWorktrees: string[];
 }
 
 interface PublishedState {
@@ -24,6 +25,7 @@ interface PublishedState {
     registryEntries: Array<{ id: string }>;
     worktreeBranchExists: boolean;
     remainingExecutionWorktrees: string[];
+    workRecordIds: string[];
     registeredWorktrees: string[];
     executionCommitsPublished: boolean[];
     validatedCommitPublished: boolean;
@@ -49,9 +51,13 @@ interface JourneyResult {
  * Model responses are the external boundary; they do not call workflow helpers.
  */
 export const validationPublicationJourneyScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     // This scenario isolates automated delivery; human policy gates have dedicated journeys.
-    globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
+    globalSettings: {
+        defaultProvider: "golden",
+        defaultModel: "faux",
+        codereview: "none",
+        plans: { autoMergeIntoTargetBranch: true },
+    },
     name: planName,
     composedTui: true,
     initialAgentName: "guide",
@@ -70,8 +76,10 @@ export const validationPublicationJourneyScenario = {
         },
         { path: deliveredPath, text: "original\n" },
         { path: "user-work.txt", text: "committed user work\n" },
+    ],
+    initialPlans: [
         {
-            path: `docs/plans/${planName}.md`,
+            planName,
             text: `---
 classification: PLANNED_CHANGE
 complexity: LOW
@@ -94,8 +102,14 @@ Replace the original feature with the implemented feature.
             ordinal: 1,
             toolCalls: [
                 { name: "review_diff", arguments: { command: "list" } },
-                { name: "review_diff", arguments: { command: "show", path: deliveredPath } },
-                { name: "review_diff", arguments: { command: "show", path: `docs/plans/${planName}.md` } },
+                {
+                    name: "review_diff",
+                    arguments: { command: "show", path: deliveredPath },
+                },
+                {
+                    name: "review_diff",
+                    arguments: { command: "show", path: `docs/plans/${planName}.md` },
+                },
             ],
         },
         {
@@ -150,27 +164,54 @@ Replace the original feature with the implemented feature.
             attrs: { humanReviewMode: "none", humanReviewDecision: "not_required" },
             files: [{ path: deliveredPath, text: "implemented\n" }],
         },
-        { type: "advancePlanRemoteTarget", planName, path: deliveredPath, text: "upstream edit\n" },
-        { type: "writeProjectFile", path: "user-work.txt", text: "unsaved user work\n" },
-        { type: "writeProjectFile", path: "untracked-note.txt", text: "keep this note\n" },
+        {
+            type: "advancePlanRemoteTarget",
+            planName,
+            path: deliveredPath,
+            text: "upstream edit\n",
+        },
+        {
+            type: "writeProjectFile",
+            path: "user-work.txt",
+            text: "unsaved user work\n",
+        },
+        {
+            type: "writeProjectFile",
+            path: "untracked-note.txt",
+            text: "keep this note\n",
+        },
         {
             type: "capturePublicationBaseline",
             paths: ["user-work.txt", "untracked-note.txt", `docs/plans/${planName}.md`],
         },
         { type: "type", text: `/load-plan ${planName}` },
         { type: "enter" },
-        { type: "waitForScreen", text: "Plan recovery (implemented)", timeoutMs: 30000 },
-        { type: "type", text: "Retry Workflow Validation" },
+        { type: "waitForScreen", text: `Work on ${planName}`, timeoutMs: 30000 },
+        { type: "type", text: "Continue validation and publication" },
         { type: "enter" },
         // Observation only from here. No retries, resets, status writes, or Git fixes.
-        { type: "waitForRemotePlanStatus", planName, statuses: ["verified"], timeoutMs: 90000 },
-        { type: "waitForWorktreeRegistryStatus", planName, statuses: ["absent"], timeoutMs: 30000 },
+        {
+            type: "waitForRemotePlanStatus",
+            planName,
+            statuses: ["verified"],
+            timeoutMs: 90000,
+        },
+        {
+            type: "waitForWorktreeRegistryStatus",
+            planName,
+            statuses: ["completed"],
+            timeoutMs: 30000,
+        },
         { type: "waitForIdle", timeoutMs: 30000 },
         { type: "capturePublicationState", planName, deliveredPath },
         // The complete delivery report plus the Session menu exceeds 35 rows.
         // Inspect the actual expanded terminal frame, independent of earlier redraws.
         { type: "resize", columns: 120, rows: 60 },
-        { type: "waitForScreen", text: `Plan: ${planName}`, timeoutMs: 10000 },
+        {
+            type: "waitForScreen",
+            text: "Verified delivery on main.",
+            timeoutMs: 10000,
+        },
     ],
     assertions: [
         (result: JourneyResult) => {
@@ -191,16 +232,16 @@ Replace the original feature with the implemented feature.
             );
             assertEquals(published.deliveredText, "implemented");
             assert(published.remoteHead !== baseline.head);
-            assert(published.remoteTree.includes("docs/work-records/"));
-            assertEquals(published.registryEntries, []);
-            assertEquals(published.worktreeBranchExists, false);
+            assertEquals(published.workRecordIds.length, 1);
+            assertEquals(published.registryEntries.length, 1);
+            assertEquals(published.worktreeBranchExists, true);
             assertEquals(
                 published.executionCommitsPublished,
                 [true],
                 "The implementation commit must reach the remote.",
             );
-            assertEquals(published.remainingExecutionWorktrees, []);
-            assertEquals(published.registeredWorktrees.length, 1);
+            assertEquals(published.remainingExecutionWorktrees, baseline.executionWorktrees);
+            assertEquals(published.registeredWorktrees.length, 2);
             assertEquals(result.actor.remaining, []);
             assertEquals(result.actor.consumed, [
                 "reviewer-reads-implementation",
@@ -230,7 +271,8 @@ Replace the original feature with the implemented feature.
                 "Real fixture CI must execute successfully, not merely display a passing status.",
             );
             assert(
-                visible.includes(`Plan: ${planName}`) && visible.includes("Published commit confirmed on main"),
+                visible.includes(`Manual verification steps for ${planName}`) &&
+                    visible.includes("Verified delivery on main."),
                 "TUI must report the delivered Plan and confirmed publication.",
             );
             assert(!visible.includes("Validation paused before it could finish"));

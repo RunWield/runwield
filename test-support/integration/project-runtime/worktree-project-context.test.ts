@@ -1,176 +1,72 @@
-import {
-    mkdir as fsMkdir,
-    mkdtemp as fsMkdtemp,
-    readFile as fsReadFile,
-    rm as fsRm,
-    stat as fsStat,
-    symlink as fsSymlink,
-    writeFile as fsWriteFile,
-} from "node:fs/promises";
-import { test } from "node:test";
-import { tmpdir } from "node:os";
-import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
+import { deepEqual, equal, rejects } from "node:assert/strict";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git, makeRepo } from "./testing/worktree-test-helpers.ts";
-import { createWorktreeGitArtifacts } from "./testing/legacy-worktree.ts";
-import { removeWorktreeGitArtifacts } from "@runwield/project-runtime/test-fixtures";
-import { ensureRunWieldOwnedGitignoreBlock, RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
+import { test, type TestContext } from "node:test";
+import { openRegistry, projectGit, projects } from "@runwield/projects";
+import { defineCommittedGitFixture, git } from "../../git-test-fixture.ts";
 
-async function write(root: string, path: string, content: string) {
-    const fullPath = join(root, path);
-    await fsMkdir(join(fullPath, ".."), { recursive: true });
-    await fsWriteFile(fullPath, content);
+const fixture = defineCommittedGitFixture();
+
+async function checkout(t: TestContext) {
+    const root = await fixture.checkout();
+    const project = await projects.open(root);
+    t.after(async () => {
+        await rm(root, { recursive: true, force: true });
+        await rm(project.path, { recursive: true, force: true });
+    });
+    return project;
 }
 
-test("new worktrees carry only setup context, preserve staging, and recreate the managed ignore block", async () => {
-    const root = await makeRepo();
-    const worktreeRoot = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await write(root, ".wld/settings.json", '{"verification_command":"printf verified"}\n');
-        await write(root, "docs/domain-language.md", "# Domain Language\n\nInitial glossary.\n");
-        await git(root, ["add", "docs/domain-language.md"]);
-        await write(root, "docs/domain-language.md", "# Domain Language\n\nLatest glossary.\n");
-        await write(root, "README.md", "Unrelated dirty work\n");
-        await write(root, "unrelated.txt", "untracked\n");
-        await write(root, ".gitignore", "unrelated-local-rule/\n");
-        await ensureRunWieldOwnedGitignoreBlock(root);
-        const status = await git(root, ["status", "--porcelain"]);
-        const staged = await git(root, ["diff", "--cached"]);
-        const head = await git(root, ["rev-parse", "HEAD"]);
-        const entry = await createWorktreeGitArtifacts({
-            projectRoot: root,
-            planName: "context",
-            planId: "context",
-            worktreeRoot,
-        });
-        for (const path of [".wld/settings.json", "docs/domain-language.md"]) {
-            assertEquals(await fsReadFile(join(entry.path, path), "utf8"), await fsReadFile(join(root, path), "utf8"));
-        }
-        assertEquals(await fsReadFile(join(entry.path, ".gitignore"), "utf8"), RUNWIELD_GITIGNORE_BLOCK);
-        assertEquals(await fsReadFile(join(entry.path, "README.md"), "utf8"), "base\n");
-        await assertRejects(() => fsStat(join(entry.path, "unrelated.txt")), Error, "ENOENT");
-        assertEquals(await git(root, ["status", "--porcelain"]), status);
-        assertEquals(await git(root, ["diff", "--cached"]), staged);
-        assertEquals(await git(root, ["rev-parse", "HEAD"]), head);
-        assertEquals(await git(entry.path, ["rev-parse", "HEAD"]), head);
-        await removeWorktreeGitArtifacts({ projectRoot: root, path: entry.path, force: true });
-    } finally {
-        await fsRm(root, { recursive: true });
-        await fsRm(worktreeRoot, { recursive: true });
-    }
+test("independent Plan worktrees use the selected branch and leave primary edits and staging alone", async (t) => {
+    const project = await checkout(t);
+    const { root } = project;
+    await writeFile(join(root, "README.md"), "staged");
+    await git(root, ["add", "README.md"]);
+    await writeFile(join(root, "README.md"), "unstaged");
+    await writeFile(join(root, "local.txt"), "private");
+    const before = await git(root, ["status", "--porcelain"]);
+    const [a, b] = await Promise.all(["first", "second"].map((id) => projectGit.prepareWorktree(project, id, "main")));
+    equal(a.path, join(project.path, "worktrees", "first"));
+    equal(b.path, join(project.path, "worktrees", "second"));
+    await writeFile(join(a.path, "README.md"), "first");
+    equal(await readFile(join(b.path, "README.md"), "utf8"), "# Fixture\n");
+    await rejects(readFile(join(b.path, "local.txt")), { code: "ENOENT" });
+    equal((await projects.open(a.path)).id, project.id);
+    equal((await projects.open(b.path)).root, project.root);
+    equal(await git(root, ["status", "--porcelain"]), before);
+    equal(await git(root, ["show", ":README.md"]), "staged");
+    equal(await readFile(join(root, "README.md"), "utf8"), "unstaged");
 });
 
-test("context transfer merges compatible target changes and rejects conflicts before creating a worktree", async () => {
-    const root = await makeRepo();
-    const worktreeRoot = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        const base = "# Domain Language\n\nFirst: original.\n\nMiddle paragraph.\n\nLast: original.\n";
-        await write(root, "docs/domain-language.md", base);
-        await git(root, ["add", "docs/domain-language.md"]);
-        await git(root, ["commit", "-m", "context baseline"]);
-        await git(root, ["checkout", "-b", "target"]);
-        await write(root, "docs/domain-language.md", base.replace("First: original", "First: target"));
-        await git(root, ["commit", "-am", "target context"]);
-        await git(root, ["checkout", "main"]);
-        await write(root, "docs/domain-language.md", base.replace("Last: original", "Last: init"));
-        const entry = await createWorktreeGitArtifacts({
-            projectRoot: root,
-            planName: "merge-context",
-            planId: "merge-context",
-            worktreeRoot,
-            baseRef: "target",
-        });
-        const merged = await fsReadFile(join(entry.path, "docs/domain-language.md"), "utf8");
-        assertStringIncludes(merged, "First: target");
-        assertStringIncludes(merged, "Last: init");
-        await removeWorktreeGitArtifacts({ projectRoot: root, path: entry.path, force: true });
-        await write(root, "docs/domain-language.md", base.replace("First: original", "First: conflicting init"));
-        const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
-        const branches = await git(root, ["branch", "--list"]);
-        await assertRejects(
-            () =>
-                createWorktreeGitArtifacts({
-                    projectRoot: root,
-                    planName: "conflict",
-                    planId: "conflict",
-                    worktreeRoot,
-                    baseRef: "target",
-                }),
-            Error,
-            "Uncommitted project context conflicts",
-        );
-        assertEquals(await git(root, ["worktree", "list", "--porcelain"]), worktrees);
-        assertEquals(await git(root, ["branch", "--list"]), branches);
-        assertStringIncludes(
-            await fsReadFile(join(root, "docs/domain-language.md"), "utf8"),
-            "First: conflicting init",
-        );
-    } finally {
-        await fsRm(root, { recursive: true });
-        await fsRm(worktreeRoot, { recursive: true });
-    }
+test("retry restores a missing registration without losing the existing checkout or Session links", async (t) => {
+    const project = await checkout(t);
+    const registry = openRegistry(project);
+    const tree = await projectGit.prepareWorktree(project, "feature", "main");
+    await registry.linkSession("feature", "session");
+    await registry.setWorktree("feature", undefined);
+    await writeFile(join(tree.path, "notes"), "unfinished");
+    deepEqual(await projectGit.prepareWorktree(project, "feature", "main"), tree);
+    equal(await readFile(join(tree.path, "notes"), "utf8"), "unfinished");
+    deepEqual(await registry.get("feature"), { sessions: ["session"], worktree: "worktrees/feature" });
 });
 
-test("ignored setup files are carried but committed branch-specific context is not transplanted", async () => {
-    const root = await makeRepo();
-    const worktreeRoot = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await git(root, ["branch", "target"]);
-        await write(root, "docs/domain-language.md", "Committed only on main\n");
-        await git(root, ["add", "docs/domain-language.md"]);
-        await git(root, ["commit", "-m", "main context"]);
-        await write(root, ".gitignore", ".wld/\n");
-        await write(root, ".wld/settings.json", '{"verification_command":"printf ignored"}\n');
-        const entry = await createWorktreeGitArtifacts({
-            projectRoot: root,
-            planName: "ignored-context",
-            planId: "ignored-context",
-            worktreeRoot,
-            baseRef: "target",
-        });
-        assertEquals(
-            await fsReadFile(join(entry.path, ".wld/settings.json"), "utf8"),
-            '{"verification_command":"printf ignored"}\n',
-        );
-        await assertRejects(() => fsStat(join(entry.path, "docs/domain-language.md")), Error, "ENOENT");
-        await removeWorktreeGitArtifacts({ projectRoot: root, path: entry.path, force: true });
-    } finally {
-        await fsRm(root, { recursive: true });
-        await fsRm(worktreeRoot, { recursive: true });
-    }
+test("retry refuses an independent checkout with the expected name and branch", async (t) => {
+    const project = await checkout(t);
+    const path = join(project.path, "worktrees", "feature");
+    await mkdir(path, { recursive: true });
+    await git(path, ["init", "-b", "wld/feature"]);
+    await writeFile(join(path, "notes"), "unrelated");
+    await rejects(projectGit.prepareWorktree(project, "feature", "main"), /does not belong/);
+    equal(await readFile(join(path, "notes"), "utf8"), "unrelated");
+    equal(await openRegistry(project).get("feature"), undefined);
 });
 
-test("context transfer refuses symlink destinations and removes only its newly created checkout", async () => {
-    const root = await makeRepo();
-    const worktreeRoot = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    const outside = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await git(root, ["checkout", "-b", "symlink-target"]);
-        await fsSymlink(outside, join(root, "docs"));
-        await git(root, ["add", "docs"]);
-        await git(root, ["commit", "-m", "symlink docs"]);
-        await git(root, ["checkout", "main"]);
-        await write(root, "docs/domain-language.md", "Local Init glossary\n");
-        const worktrees = await git(root, ["worktree", "list", "--porcelain"]);
-        const branches = await git(root, ["branch", "--list"]);
-        await assertRejects(
-            () =>
-                createWorktreeGitArtifacts({
-                    projectRoot: root,
-                    planName: "symlink",
-                    planId: "symlink",
-                    worktreeRoot,
-                    baseRef: "symlink-target",
-                }),
-            Error,
-            "symlink",
-        );
-        assertEquals(await git(root, ["worktree", "list", "--porcelain"]), worktrees);
-        assertEquals(await git(root, ["branch", "--list"]), branches);
-        await assertRejects(() => fsStat(join(outside, "domain-language.md")), Error, "ENOENT");
-    } finally {
-        await fsRm(root, { recursive: true });
-        await fsRm(worktreeRoot, { recursive: true });
-        await fsRm(outside, { recursive: true });
-    }
+test("a redirected worktrees folder is rejected before Git writes files or creates a branch", async (t) => {
+    const project = await checkout(t);
+    const outside = join(project.root, "outside");
+    await mkdir(outside);
+    await symlink(outside, join(project.path, "worktrees"), "junction");
+    await rejects(projectGit.prepareWorktree(project, "feature", "main"), /Symbolic link/);
+    deepEqual(await readdir(outside), []);
+    equal(await git(project.root, ["branch", "--list", "wld/feature"]), "");
 });

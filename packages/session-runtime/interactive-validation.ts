@@ -1,15 +1,13 @@
-import type { GitPort } from "@runwield/project-runtime/git-port";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { projects } from "@runwield/projects";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-
+import { projects, type projectGit } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
+import { acceptedTakeover, planTakeoverRequest, planTriage } from "./plan-review.ts";
+import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";
+import type { TriageMeta } from "@runwield/workflow/state";
 /** Bind a live Session to Workflow's validation engine and attempt supervisor. */
 
 import * as engine from "@runwield/workflow/validation-engine";
 import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
 
-import { readLegacyActiveCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
 import { emitPausedProgress } from "@runwield/workflow/validation-feedback";
 import { sessionValidationFeedback } from "@runwield/session-runtime/validation-feedback";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -32,10 +30,7 @@ export {
     type RunManualQaChecklistPromptOptions,
 } from "./interactive-validation-handoffs.ts";
 
-type PlanFrontMatter = import("@runwield/plans").PlanFrontMatter;
-type TriageMeta = import("@runwield/workflow/state").TriageMeta & Partial<PlanFrontMatter>;
 type HostedSession = import("@runwield/session-runtime/host").HostedSession;
-type WorkRecordMnemotecaPort = import("@runwield/plans/work-record-mnemoteca").WorkRecordMnemotecaPort;
 
 /**
  * Inputs for validation of a Plan in a live Session.
@@ -53,10 +48,9 @@ export interface ValidationLoopArgs extends Pick<
     triageMeta: TriageMeta;
     hostedSession: HostedSession;
     sessionManager?: SessionManager;
-    git: GitPort;
+    git: typeof projectGit;
     semanticReviewPort?: SemanticReviewPort;
     localCI: LocalCIPort;
-    workRecordMnemotecaPort: WorkRecordMnemotecaPort;
     supportsSemanticRepairHandoff?: boolean;
 }
 
@@ -95,7 +89,6 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
     const session = createValidationSessionPort(args.hostedSession, {
         semanticReviewPort: args.semanticReviewPort,
         reviewerInput: args.reviewerInput,
-        workRecordMnemotecaPort: args.workRecordMnemotecaPort,
     });
     return {
         planName: args.planName,
@@ -106,26 +99,33 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
         executionContext: args.executionContext,
         git: args.git,
         localCI: {
-            run: ({ cwd }) => {
+            run: (options) => {
                 session.assertLive();
-                return args.localCI.run({ hostedSession: args.hostedSession, cwd, settingsPolicy: "exact-project" });
+                return args.localCI.run({
+                    ...options,
+                    hostedSession: args.hostedSession,
+                    settingsPolicy: "exact-project",
+                });
             },
         },
-        workRecordMnemotecaPort: args.workRecordMnemotecaPort,
         supportsSemanticRepairHandoff: args.supportsSemanticRepairHandoff,
+        writer: args.hostedSession.getActiveExecutionWorkflow()?.writer,
+        expectedExecutionId: args.hostedSession.getActiveExecutionWorkflow()?.executionId,
         continuationPhase: args.continuationPhase,
         validationCheckpoint: args.validationCheckpoint,
     };
 }
 
 function validationProjectRoot(args: ContinueWorkflowValidationArgs): string {
-    return projects.checkout.primaryRoot(args.executionContext?.projectRoot || args.hostedSession.cwd);
+    return projects.primaryRoot(args.executionContext?.projectRoot || args.hostedSession.cwd);
 }
 
-async function validationPlanCwd(projectRoot: string, planName: string): Promise<string> {
-    const attempt = await readLegacyActiveCheckoutWorktree(projectRoot, planName);
-    if (attempt) return attempt.path;
-    return (await checkoutPlanLocations.resolve(projectRoot, planName)).documentRoot;
+async function validationPlan(args: ContinueWorkflowValidationArgs) {
+    const project = projects.inspect(validationProjectRoot(args));
+    if (!project) throw new Error("The validation Project is unavailable.");
+    const plan = await openPlanStore(project).plans.get(args.triageMeta.planId ?? args.planName);
+    if (plan.archived || plan.name !== args.planName) throw new Error("The Plan changed during validation.");
+    return plan;
 }
 
 function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: WorkflowValidationResult): void {
@@ -137,41 +137,89 @@ function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: Wor
 export async function continueWorkflowValidation(
     args: ContinueWorkflowValidationArgs,
 ): Promise<WorkflowValidationResult> {
-    const active = args.hostedSession.getActiveExecutionWorkflow();
-    if (active?.packageSelection && !checkoutPlanAccess.capture()) {
-        const selection = active.packageSelection;
-        return await checkoutPlanAccess.resumeAttempt(
-            args.hostedSession.cwd,
-            selection,
-            active.packageAttemptId || active.worktreeId,
-            () => continueWorkflowValidation(args),
-            args.planName,
-        );
-    }
     // Publication can remove the execution checkout before this call settles.
     const projectRoot = validationProjectRoot(args);
-    const result = await runValidationAttempt({
-        projectRoot,
-        planName: args.planName,
-        taskCompletionId: args.taskCompletionId,
-        runtime: {
-            kind: "core",
-            session: { assertLive: () => args.hostedSession.getManagedOperationCapability?.()?.assertLive() },
-            bindPorts: () => createEngineValidationArgs(args),
-        },
-    });
+    const project = projects.inspect(projectRoot);
+    if (!project) throw new Error("The validation Project is unavailable.");
+    const { plans } = openPlanStore(project);
+    const plan = await validationPlan(args);
+    const workflow = args.hostedSession.getActiveExecutionWorkflow();
+    const active = workflow?.triageMeta.planId === plan.id ? workflow : undefined;
+    if (workflow?.writer && (!active || workflow.project?.id !== project.id)) {
+        return {
+            kind: "paused",
+            planName: plan.name,
+            projectRoot,
+            reason: `Leave ${workflow.planName} before validating ${plan.name} in this Session.`,
+            retainTaskCompletionClaim: true,
+        };
+    }
+    const run = (writer: Parameters<typeof plans.checkWriter>[0]) =>
+        runValidationAttempt({
+            projectRoot,
+            planName: args.planName,
+            expectedPlanId: plan.id,
+            expectedExecutionId: active?.executionId ?? plan.state.executionId,
+            writer,
+            taskCompletionId: args.taskCompletionId,
+            runtime: {
+                kind: "core",
+                session: { assertLive: () => args.hostedSession.getManagedOperationCapability?.()?.assertLive() },
+                bindPorts: () => createEngineValidationArgs(args),
+            },
+        });
+    const confirm = async (planName: string, owner: string) => {
+        const request = planTakeoverRequest(planName, owner);
+        const response = await requestHostedSessionInteraction(
+            args.hostedSession,
+            request,
+            undefined,
+            args.hostedSession.getManagedOperationCapability(),
+        );
+        return acceptedTakeover(request, response);
+    };
+    const existing =
+        active?.writer?.id === plan.id &&
+        (await plans.checkWriter(active.writer).then(
+            () => true,
+            () => false,
+        ))
+            ? active.writer
+            : undefined;
+    let result: WorkflowValidationResult;
+    if (existing) result = await run(existing);
+    else {
+        let writer;
+        try {
+            writer = await plans.lock(plan.id, "RunWield Session", (owner) => confirm(plan.name, owner));
+            result = await run(writer);
+        } catch (error) {
+            return {
+                kind: "paused",
+                planName: plan.name,
+                projectRoot,
+                reason: error instanceof Error ? error.message : String(error),
+                retainTaskCompletionClaim: true,
+            };
+        } finally {
+            // The supervisor adopts the lock when it installs the active workflow.
+            if (writer && args.hostedSession.getActiveExecutionWorkflow()?.writer?.token !== writer.token)
+                await plans.unlock(writer).catch((error: Error) => {
+                    if (error.message !== "Plan lock lost") throw error;
+                });
+        }
+    }
     if (
         result.recovery?.code !== "validation_owner_active" &&
         result.recovery?.code !== "task_completion_already_settled"
     ) {
-        const settledPlan = await checkoutPlanDocuments
-            .open(await validationPlanCwd(projectRoot, args.planName))
-            .load(args.planName);
-        if (settledPlan) {
+        const settledPlan = await validationPlan(args);
+        {
             const progress = sessionValidationFeedback.getProgress(args.hostedSession);
             const active = args.hostedSession.getActiveExecutionWorkflow();
-            const triageMeta = settledPlan.attrs as TriageMeta;
-            if (active) args.hostedSession.setActiveExecutionWorkflow({ ...active, triageMeta });
+            const triageMeta = planTriage(settledPlan, args.triageMeta);
+            if (active?.triageMeta.planId === plan.id)
+                args.hostedSession.setActiveExecutionWorkflow({ ...active, triageMeta });
             args.hostedSession.setWorkflowExecutionContext?.({ planName: args.planName, triageMeta });
             if (progress) {
                 args.hostedSession.replaceWorkflowContext?.(
@@ -184,7 +232,7 @@ export async function continueWorkflowValidation(
             }
         }
     }
-    if (result.kind === "verified") args.hostedSession.clearActiveExecutionWorkflow();
+    if (result.kind === "verified") await args.hostedSession.leaveActiveExecutionWorkflow();
     if (
         result.recovery?.code !== "validation_owner_active" &&
         result.recovery?.code !== "task_completion_already_settled"
@@ -210,24 +258,13 @@ export async function runWorkflowValidationToStableBoundary(
     // explicit decisions below still stop immediately at Agent/user boundaries.
     for (let phase = 0; phase < 5; phase += 1) {
         if (result?.kind !== "paused" || !result.continueValidation) break;
-        const planCwd = await validationPlanCwd(validationProjectRoot(args), args.planName);
-        const plan = await checkoutPlanDocuments
-            .open(planCwd)
-            .load(args.planName)
-            .catch(() => null);
-        const status = String(plan?.attrs.status || "");
-        if (!plan) break;
-        if (
-            status !== "validated_ci" &&
-            status !== "reviewed" &&
-            !(status === "implemented" && plan.attrs.validationPhase === "semantic")
-        )
-            break;
+        const plan = await validationPlan(args);
+        if (plan.state.status !== "reviewed" && plan.state.status !== "implemented") break;
         args = {
             ...args,
             reviewerInput: undefined,
-            planContent: plan.markdown,
-            triageMeta: plan.attrs as ContinueWorkflowValidationArgs["triageMeta"],
+            planContent: plan.body,
+            triageMeta: planTriage(plan, args.triageMeta),
         };
         result = await continueWorkflowValidation(args);
     }

@@ -1,7 +1,7 @@
 import { sessionExecutionPreparationHost } from "@runwield/session-runtime/execution-setup";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { parseProjectId } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
+import { planTriage } from "@runwield/workflow/state";
 /** Separate process. Exercise workflow boundaries with a real remote managed operation. */
 import type { ExtensionToolContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -23,12 +23,10 @@ import { runPublicationPhase } from "@runwield/workflow/validation-publication";
 import { resolvePhaseContext } from "@runwield/workflow/validation-context";
 import type { PhaseContext } from "@runwield/workflow/validation-types";
 import { createValidationSessionPort } from "@runwield/session-runtime/host/validation";
-import { createGitPort } from "@runwield/project-runtime/git-port";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
+import { projectGit, projects } from "@runwield/projects";
 
-import { withRetainedPlanReadFixture } from "../../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
 import { remoteBackgroundTaskLogDirectory } from "@runwield/session-runtime/background-tasks";
-import { git } from "../../../../../test-support/integration/workflow/validation-test-helpers.ts";
+import { git } from "../../../../../test-support/git-test-fixture.ts";
 
 interface Input {
     connection: RemoteSessionControlConnection;
@@ -113,13 +111,13 @@ async function runScenario() {
                         } else {
                             const manager = session.getRootSessionManager() as SessionManager | null;
                             if (!manager) throw new Error("Missing root manager");
-                            let plan = await checkoutPlanDocuments.open(input.cwd).load("effect-gate");
-                            if (!plan) throw new Error("Missing fixture Plan");
+                            const { plans } = openPlanStore(await projects.open(input.cwd));
+                            let plan = await plans.get("effect-gate");
                             const planWorkflow = await openCheckoutWorkflow({
                                 cwd: session.cwd,
                                 planName: "effect-gate",
-                                planId: plan.attrs.planId,
-                                projectId: parseProjectId(session.getManagedMetadata()?.projectId),
+                                planId: plan.id,
+                                projectId: session.getManagedMetadata()?.projectId,
                             });
                             let executionCwd = input.cwd;
                             if (input.scenario !== "handoff") {
@@ -134,19 +132,19 @@ async function runScenario() {
                                 executionCwd = workflow.executionCwd;
                                 await writeFile(join(executionCwd, "sentinel.txt"), "remote implementation\n");
                                 await (
-                                    await planWorkflow.resumeAttempt({
-                                        attemptId: workflow?.packageAttemptId || workflow?.worktreeId,
+                                    await planWorkflow.resumeSavedAttempt({
+                                        workflow,
                                         hostedSession: session,
                                     })
                                 ).acceptCompletion({});
-                                plan = (await checkoutPlanDocuments.open(executionCwd).load("effect-gate"))!;
+                                plan = await plans.get(plan.id);
                             }
                             const args = {
                                 hostedSession: session,
                                 planName: "effect-gate",
-                                planContent: plan.markdown,
-                                triageMeta: plan.attrs,
-                                git: createGitPort(),
+                                planContent: plan.body,
+                                triageMeta: planTriage(plan),
+                                git: projectGit,
                                 localCI: {
                                     run: () => {
                                         ciStarted++;
@@ -157,7 +155,6 @@ async function runScenario() {
                                         });
                                     },
                                 },
-                                workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                             };
                             if (["publication", "publication-catch", "repair"].includes(input.scenario)) {
                                 await runValidationPhase(args);
@@ -171,11 +168,11 @@ async function runScenario() {
                                 publicationContext = phase.context;
                             }
                             session.replaceWorkflowContext(
-                                { planName: "effect-gate", planId: "effect-gate-plan", status: plan.attrs.status },
+                                { planName: "effect-gate", planId: plan.id, status: plan.state.status },
                                 { persist: true },
                             );
-                            const canonicalPlan = await checkoutPlanDocuments.open(executionCwd).load("effect-gate");
-                            const beforePlan = await readFile(join(executionCwd, "docs/plans/effect-gate.md"), "utf8");
+                            const canonicalPlan = await plans.get(plan.id);
+                            const beforePlan = canonicalPlan.body;
                             const beforeRefs = await git(input.cwd, ["show-ref"]);
                             const beforeCommands = await readFile(input.commandLog, "utf8");
                             const ciBeforeFault = ciStarted;
@@ -208,11 +205,7 @@ async function runScenario() {
                                     });
                                 } else {
                                     if (!publicationContext) throw new Error("Publication context missing");
-                                    await runPublicationPhase(engine, publicationContext, {
-                                        humanReviewMode: "always",
-                                        humanReviewDecision: "approved",
-                                        humanReviewedAt: new Date().toISOString(),
-                                    });
+                                    await runPublicationPhase(engine, publicationContext);
                                 }
                             } catch (error) {
                                 boundaryError = String(error);
@@ -226,8 +219,8 @@ async function runScenario() {
                                     ciBeforeFault,
                                     executionCwd,
                                     beforePlan,
-                                    planStatus: canonicalPlan?.attrs.status,
-                                    validationPhase: canonicalPlan?.attrs.validationPhase,
+                                    planStatus: canonicalPlan.state.status,
+                                    validationPhase: planTriage(canonicalPlan).validationPhase,
                                     beforeRefs,
                                     beforeCommands,
                                     afterCommands: await readFile(input.commandLog, "utf8"),
@@ -246,8 +239,7 @@ async function runScenario() {
 }
 
 try {
-    if (input.scenario === "logs") await runScenario();
-    else await withRetainedPlanReadFixture(input.cwd, runScenario);
+    await runScenario();
 } finally {
     await runtime.closeAllSessionsWhenIdle();
     await clearMcp();

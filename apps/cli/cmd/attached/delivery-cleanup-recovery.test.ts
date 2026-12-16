@@ -2,7 +2,6 @@ import { test } from "node:test";
 import { recoverDelivery } from "./delivery-recovery-test-fixture.ts";
 
 for (const [point, timing] of [
-    ["target_published", "after"],
     ["delivered_record", "before"],
     ["delivered_record", "after"],
 ] as const) {

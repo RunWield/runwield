@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { getWorktreeRegistryPath } from "@runwield/project-runtime/test-fixtures";
+import { openRegistry, projects } from "@runwield/projects";
 import {
     ATTACHED_OPERATIONS,
     type AttachedJsonObject,
@@ -246,13 +246,14 @@ test("mutating operations reject incompatible host, contract, and floor before c
     try {
         const location = locateAttachedWorkflows(fixture.root);
         const recordPath = join(location.workflowsDir, `${fixture.workflowId}.json`);
-        const paths = [
-            recordPath,
-            (await fixture.plan()).path,
-            join(dirname((await fixture.plan()).path), "plan.wld.json"),
-            join(fixture.cwd, "implementation.ts"),
-            getWorktreeRegistryPath(fixture.root),
-        ];
+        const registry = openRegistry(await projects.open(fixture.root));
+        const snapshot = () =>
+            Promise.all([
+                readFile(recordPath, "utf8"),
+                fixture.plan(),
+                readFile(join(fixture.cwd, "implementation.ts"), "utf8"),
+                registry.get(fixture.planId),
+            ]);
         const operations = ATTACHED_OPERATIONS.filter((entry) => entry.inputSchema.required.includes("evidence"));
         for (const refusal of refusals) {
             for (const operation of operations) {
@@ -261,7 +262,7 @@ test("mutating operations reject incompatible host, contract, and floor before c
                 await t.test(
                     `${operation.name} rejects ${refusal.reason} before changing workflow, Plan, worktree, or registry`,
                     async () => {
-                        const before = await Promise.all(paths.map((path) => readFile(path, "utf8")));
+                        const before = await snapshot();
                         const workflowFiles = await readdir(location.workflowsDir);
                         const input: AttachedJsonObject = {
                             operationId: `stale-${operation.name}`,
@@ -275,7 +276,7 @@ test("mutating operations reject incompatible host, contract, and floor before c
                         const result = await runOperation(operation.name, fixture.root, input);
                         assert(!result.ok);
                         assertEquals(result.rejection.code, refusal.code);
-                        assertEquals(await Promise.all(paths.map((path) => readFile(path, "utf8"))), before);
+                        assertEquals(await snapshot(), before);
                         assertEquals(await readdir(location.workflowsDir), workflowFiles);
                         const status = await runOperation("status", fixture.root, { workflowId: fixture.workflowId });
                         assert(status.ok);

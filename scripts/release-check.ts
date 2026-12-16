@@ -141,11 +141,11 @@ export function assertBinaryReviewHtml(html: string) {
     if (html.includes("Workspace Astro build unavailable")) {
         throw new Error("Standalone binary rendered the Workspace build-unavailable error.");
     }
-    if (!html.includes("data-astro-review-shell")) throw new Error("Standalone binary review shell did not render.");
-    if (!html.includes("astro-island")) throw new Error("Standalone binary review page lacks Astro island markup.");
-    if (!html.includes("/_astro/")) throw new Error("Standalone binary review page lacks built Astro asset links.");
-    if (!html.includes("Release binary review smoke")) {
-        throw new Error("Standalone binary review page did not include the smoke-test Plan content.");
+    if (
+        !html.includes("<main><h1>Release binary review smoke</h1>") ||
+        !html.includes('action="/api/review/exit?token=')
+    ) {
+        throw new Error("The saved Plan page is missing the rendered Plan or its close button.");
     }
 }
 
@@ -328,16 +328,26 @@ export async function smokeTestBinaryPlansUiSurface(binaryPath: string, root: st
     console.log("\n==> Smoke test standalone Plans UI surface");
     const projectDir = join(root, "plans-ui-project");
     const home = join(root, "plans-ui-home");
-    await fsMkdir(home, { mode: 0o700 });
-    await fsMkdir(join(projectDir, "docs", "plans"), { recursive: true });
-    await fsWriteFile(
-        join(projectDir, "docs", "plans", "release-plans-ui-smoke.md"),
-        `---\nplanId: release-plans-ui-smoke\nclassification: PLANNED_CHANGE\nstatus: draft\n---\n# Release binary Plans UI smoke\n`,
-    );
-
+    const env = {
+        ...process.env,
+        HOME: home,
+        ...(process.env.WLD_TEST_SANDBOX_HOME ? { WLD_TEST_SANDBOX_HOME: home } : {}),
+    };
+    await Promise.all([fsMkdir(home, { recursive: true }), fsMkdir(projectDir, { recursive: true })]);
+    const source = "release-plans-ui-smoke.md";
+    await fsWriteFile(join(projectDir, source), "# Release binary Plans UI smoke\n");
+    const imported = await run(binaryPath, ["plans", "import", source], {
+        cwd: projectDir,
+        env,
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+    });
+    if (!imported.success)
+        throw new Error(`Standalone binary failed to import the Plans UI fixture: ${imported.stderr}`);
     const child = spawn(binaryPath, ["plans", "ui", "--no-open"], {
         cwd: projectDir,
-        env: { ...process.env, HOME: home },
+        env,
         stdio: ["ignore", "pipe", "pipe"],
     });
     const childStatus = waitForScriptExit(child);
@@ -440,7 +450,8 @@ export async function smokeTestBinaryReviewSurface(binaryPath: string, root: str
         const html = await response.text();
         if (response.status !== 200) throw new Error(`Review URL returned ${response.status}: ${html.slice(0, 200)}`);
         assertBinaryReviewHtml(html);
-        await assertReviewAssetsLoad(url, html);
+        const unauthorized = await fetch(new URL(url).origin + new URL(url).pathname);
+        if (unauthorized.status !== 404) throw new Error("The saved Plan page must require its token.");
 
         const token = new URL(url).searchParams.get("token") || "";
         const origin = new URL(url).origin;

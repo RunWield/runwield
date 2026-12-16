@@ -1,4 +1,5 @@
-import type { PlanClassification } from "@runwield/plans/format";
+import type { PlanApprovalAction } from "@runwield/session-runtime/interactions";
+import type { TriageMeta } from "@runwield/workflow/state";
 
 export type PlanExecutionAgent = "engineer" | "frontend-engineer";
 export type PlanCollaborationRecommendation = "autonomous" | "pair";
@@ -8,9 +9,8 @@ export type PlanReviewOptions = {
     token: string;
     planPath?: string;
     previousPlan?: string;
-    planVersions?: Array<{ plan: string; timestamp: string }>;
     mode: "workflow" | "dev";
-    classification?: PlanClassification;
+    classification?: TriageMeta["classification"];
     frontmatter?: Record<string, unknown>;
     executionPolicy?: {
         executionAgent: PlanExecutionAgent;
@@ -78,7 +78,7 @@ export type PlanReviewDecision = {
     codeAnnotations?: PlanReviewCodeAnnotation[];
     plan?: string;
     savedPath?: string;
-    approvalAction?: "run" | "decompose" | "later";
+    approvalAction?: PlanApprovalAction;
     executionAgent?: PlanExecutionAgent;
     collaborationRecommendation?: PlanCollaborationRecommendation;
     planAttrs?: Record<string, unknown>;

@@ -5,21 +5,18 @@ import {
     updateCustomSetting,
 } from "@runwield/pi-ai/settings";
 import { processOutput, spawnForegroundShell } from "@runwield/resources/process";
-import {
-    captureValidationSettingsWrite,
-    recordValidationSettingsWrite,
-} from "@runwield/project-runtime/worktree-project-context";
+import { projects } from "@runwield/projects";
 import type { ValidationLocalCIResult } from "./host-contract.ts";
 import { validationRecovery } from "./validation-recovery.ts";
 import { openValidationLog, formatValidationOutput, VALIDATION_OUTPUT_LIMIT_BYTES } from "./validation-log.ts";
 
 export type ValidationCommandSettingsPolicy = "ordinary-project" | "exact-project";
 
-/** Resolve the command, seeding a missing exact checkout setting from the project preference. */
-async function resolveValidationCommand(
+/** Resolve the command with the Project preference as a fallback. */
+function resolveValidationCommand(
     projectRoot: string,
     settingsPolicy: ValidationCommandSettingsPolicy = "ordinary-project",
-): Promise<string> {
+): string {
     const existingCommand =
         settingsPolicy === "exact-project"
             ? getExactProjectCustomSetting("verification_command", projectRoot)
@@ -32,11 +29,8 @@ async function resolveValidationCommand(
     // execution worktree may predate that write (or the settings are uncommitted).
     // Seed only the command, keeping checkout-local repairs authoritative.
     if (settingsPolicy === "exact-project") {
-        const projectCommand = getCustomSetting("verification_command", "project", projectRoot);
+        const projectCommand = getCustomSetting("verification_command", "project", projects.primaryRoot(projectRoot));
         if (typeof projectCommand === "string" && projectCommand.trim()) {
-            const settingsWrite = await captureValidationSettingsWrite(projectRoot);
-            setExactProjectCustomSetting("verification_command", projectCommand, projectRoot);
-            await recordValidationSettingsWrite(settingsWrite, projectCommand);
             return projectCommand;
         }
     }
@@ -50,14 +44,16 @@ async function saveValidationCommand(
     settingsPolicy: ValidationCommandSettingsPolicy = "ordinary-project",
 ): Promise<void> {
     const newCommand = command.trim();
-    const settingsWrite = await captureValidationSettingsWrite(projectRoot);
     // Save it in both places so repair/resume retains it and the repair Agent can
     // inspect or correct the exact command that failed in its own checkout.
-    await updateCustomSetting({ kind: "set", key: "verification_command", value: newCommand }, "project", projectRoot);
+    await updateCustomSetting(
+        { kind: "set", key: "verification_command", value: newCommand },
+        "project",
+        projects.primaryRoot(projectRoot),
+    );
     if (settingsPolicy === "exact-project") {
         setExactProjectCustomSetting("verification_command", newCommand, projectRoot);
     }
-    await recordValidationSettingsWrite(settingsWrite, newCommand);
 }
 
 export type ValidationCommandResult = ValidationLocalCIResult | { kind: "command_missing" };
@@ -78,7 +74,7 @@ async function runValidationCommand({
     onCommandStart,
 }: ValidationCommandOptions): Promise<ValidationCommandResult> {
     if (!cwd) throw new Error("runValidationCommand: cwd is required");
-    const command = await resolveValidationCommand(cwd, settingsPolicy);
+    const command = resolveValidationCommand(cwd, settingsPolicy);
     if (signal?.aborted) return { kind: "canceled", output: "Validation canceled." };
     if (!command) return { kind: "command_missing" };
 
@@ -122,9 +118,9 @@ async function runValidationCommand({
 
 /** Resolve and save a checkout's validation command, or run it without a Session. */
 export const workflowValidationCommand = {
-    /** Read the selected settings and seed missing exact checkout settings when needed. */
+    /** Read the selected checkout and Project settings. */
     resolve: resolveValidationCommand,
-    /** Save a validation command and track the checkout settings write for publication. */
+    /** Save a validation command for the Project. */
     save: saveValidationCommand,
     /** Run the selected command with cancellation, complete logs and a bounded output tail. */
     run: runValidationCommand,

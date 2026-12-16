@@ -10,7 +10,7 @@ import {
     resolvePersistedExecutionRootConfiguration,
     restoreExecutionWorkflow,
 } from "../execution-workflow-recovery.ts";
-import { projects } from "@runwield/projects";
+import { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import { stat as fsStat } from "node:fs/promises";
 import {
     readPersistedActiveAgentName,
@@ -153,11 +153,10 @@ export class RuntimeManagedOperations {
     }
 
     async awaitSettlement(sessionId: string) {
-        while (this.currentManagedOperations.has(sessionId)) {
-            await this.currentManagedOperationSettlements.get(sessionId)?.catch(() => undefined);
-            if (this.currentManagedOperations.has(sessionId)) {
-                await new Promise((resolve) => setTimeout(resolve, 10));
-            }
+        while (this.hasOperation(sessionId)) {
+            const settlement = this.currentManagedOperationSettlements.get(sessionId);
+            if (settlement) await settlement.catch(() => undefined);
+            else await new Promise((resolve) => setTimeout(resolve, 10));
         }
     }
 
@@ -281,7 +280,7 @@ export class RuntimeManagedOperations {
                 transcriptPath: managed.transcriptPath,
                 transcriptCwd: hostedSession.cwd,
             });
-            this.services.sessionStore.publishGenerationAndRelease(activeProof, {
+            await this.services.sessionStore.publishLocalSessionGeneration(activeProof, {
                 generation: 0,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
@@ -370,9 +369,10 @@ export class RuntimeManagedOperations {
         if (!session) return { ok: false, error: "not_found" };
         const managed = session.getManagedMetadata?.();
         const currentCapability = this.currentManagedOperations.get(sessionId) || null;
-        if (currentCapability) {
+        if (currentCapability || this.currentManagedOperationSettlements.has(sessionId)) {
             const context = this.activeManagedOperation.getStore();
             if (
+                currentCapability &&
                 context?.runtime === this &&
                 context.sessionId === sessionId &&
                 context.capability === currentCapability
@@ -782,17 +782,12 @@ export class RuntimeManagedOperations {
                 isPathInside(transcriptPath, transcriptProjectSessionDir)
                     ? transcriptProjectSessionDir
                     : undefined;
-            const currentPlanningBinding =
-                generationSegment?.kind === "planning" &&
-                projects.storage
-                    .inspect(hostedSession.cwd)
-                    .some(
-                        (binding) =>
-                            (binding.historicalRoots ?? [binding.root]).includes(generationSegment.transcriptCwd) &&
-                            isPathInside(transcriptPath, binding.sessionDirectory),
-                    );
+            const planningCheckout =
+                generationSegment?.kind === "planning"
+                    ? admittedTranscriptCheckout(hostedSession.cwd, transcriptPath, generationSegment.transcriptCwd)
+                    : undefined;
             const { sessionManager } = await openPersistedRootSession({
-                cwd: currentPlanningBinding ? hostedSession.cwd : generationSegment?.transcriptCwd || hostedSession.cwd,
+                cwd: planningCheckout || generationSegment?.transcriptCwd || hostedSession.cwd,
                 sessionId: generationSegment?.piSessionId || managed.piSessionId,
                 sessionPath: transcriptPath,
                 sessionDir: managedProjectSessionDir,
@@ -918,9 +913,9 @@ export class RuntimeManagedOperations {
             await syncTranscriptFileAndParent(transcriptPath);
             const evidence = await captureTranscriptEvidence({
                 transcriptPath,
-                transcriptCwd: hostedSession.cwd,
+                transcriptCwd: generationSegment?.transcriptCwd ?? hostedSession.cwd,
             });
-            this.services.sessionStore.publishGenerationAndRelease(activeProof, {
+            await this.services.sessionStore.publishLocalSessionGeneration(activeProof, {
                 generation: nextGeneration,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,

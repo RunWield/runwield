@@ -1,6 +1,8 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlanState, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { ok } from "node:assert/strict";
+import { loadBoard } from "./server/plan-adapter.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { devPlanCatalog } from "./server/dev-owner-fixtures.ts";
@@ -12,7 +14,6 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
-import { resolveSiblingChildPlanDependencyStates } from "@runwield/plans/format";
 
 import {
     buildBoardGroups,
@@ -27,31 +28,17 @@ import { matchingPlanIds, normalizePlanSearchQuery, PLAN_SEARCH_QUERY_PARAM } fr
 
 type WorkspaceBoardColumn = BoardColumnData;
 
-type WorkspaceDependencyState = ReturnType<typeof resolveSiblingChildPlanDependencyStates>[number];
-
-type PlanMetadataFixture = NonNullable<Parameters<typeof seedPlan>[3]>;
-
-type NamedPlan = Pick<Parameters<typeof resolveSiblingChildPlanDependencyStates>[2][number], "name">;
-
-type PlanOrderingFixture = [
-    name: string,
-    planId: string,
-    classification: PlanMetadataFixture["classification"],
-    status: PlanMetadataFixture["status"],
-];
-
-type ChildOrderingFixture = NamedPlan & Pick<PlanMetadataFixture, "order" | "status">;
-
 test("serializePlanSummary omits absolute paths and surfaces hierarchy/dependency metadata", () => {
     const summary = serializePlanSummary({
         planId: "p1",
         planName: "epic/child",
-        relativePath: "docs/plans/epic/child.md",
+        relativePath: "epic / child",
         path: "/tmp/project/docs/plans/epic/child.md",
         attrs: {
             status: "draft",
             classification: "PLANNED_CHANGE",
             parentPlan: "epic",
+            parentPlanId: "epic-id",
             summary: "Child",
             dependencies: ["sibling-id"],
             executionMode: "worktree",
@@ -62,10 +49,9 @@ test("serializePlanSummary omits absolute paths and surfaces hierarchy/dependenc
                 targetBranch: "main",
                 targetHeadBeforeMerge: "b".repeat(40),
             },
-            worktreePath: "/tmp/project-runwield-worktree",
         },
     });
-    assertEquals(summary.relativePath, "docs/plans/epic/child.md");
+    assertEquals(summary.relativePath, "epic / child");
     assertEquals(Object.hasOwn(summary, "path"), false);
     assertEquals(Object.hasOwn(summary.attrs, "worktreePath"), false);
     assertEquals(summary.attrs.executionMode, "worktree");
@@ -102,7 +88,7 @@ test("buildBoardGroups separates active closed and on-hold Plans", () => {
         },
         { name: "hold", planName: "hold", planId: "h", status: "on_hold", attrs: {}, classification: "PLANNED_CHANGE" },
     ];
-    const groups = buildBoardGroups(plans);
+    const groups = buildBoardGroups(plans.map((plan) => ({ ...plan, hierarchyRole: "top-level" })));
     assertEquals(
         groups.active.standalone.map((plan: PlanCardData) => plan.planName),
         ["active"],
@@ -138,6 +124,7 @@ test("buildWorkspaceBoard groups top-level cards into status columns and hides r
             attrs: { classification: "PLANNED_CHANGE", parentPlan: "epic" },
             classification: "PLANNED_CHANGE",
             parentPlan: "epic",
+            parentPlanId: "epic-id",
             isEpic: false,
             isChild: true,
             hierarchyRole: "child",
@@ -191,6 +178,7 @@ test("buildWorkspaceBoard keeps closed children with their active Epic instead o
             attrs: { classification: "PLANNED_CHANGE", parentPlan: "epic", status: "verified" },
             classification: "PLANNED_CHANGE",
             parentPlan: "epic",
+            parentPlanId: "epic-id",
             isEpic: false,
             isChild: true,
             hierarchyRole: "child",
@@ -292,175 +280,6 @@ test("workspaceHref omits ephemeral token on owner Project Plan routes", () => {
     assertEquals(detailHref({ planId: "plan id" }, url), "/projects/project-id/plans/plan%20id?q=fuzzy+plan");
 });
 
-test("loadPlanSummaries marks top-level, Epic, child, and orphan-child hierarchy roles", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await withRetainedPlanFixture(cwd, async () => {
-            await seedPlan(cwd, "top", "# Top", { planId: "top-id", classification: "PLANNED_CHANGE" });
-            await seedPlan(cwd, "epic", "# Epic", {
-                planId: "epic-id",
-                classification: "PROJECT",
-            });
-            await seedPlan(cwd, "epic/child", "# Child", {
-                planId: "child-id",
-                classification: "PLANNED_CHANGE",
-                parentPlan: "epic",
-            });
-            await seedPlan(cwd, "missing/child", "# Orphan", {
-                planId: "orphan-id",
-                classification: "PLANNED_CHANGE",
-                parentPlan: "missing",
-            });
-            const byId = new Map((await loadPlanSummaries(cwd)).map((plan) => [plan.planId, plan.hierarchyRole]));
-            assertEquals(byId.get("top-id"), "top-level");
-            assertEquals(byId.get("epic-id"), "epic");
-            assertEquals(byId.get("child-id"), "child");
-            assertEquals(byId.get("orphan-id"), "orphan-child");
-        });
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
-});
-
-test("loadPlanSummaries preserves the core plan-list order", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        const plans: PlanOrderingFixture[] = [
-            ["held", "held-id", "FEATURE", "on_hold"],
-            ["ready-feature", "ready-feature-id", "FEATURE", "ready_for_work"],
-            ["failed-feature", "failed-feature-id", "FEATURE", "failed"],
-            ["ready-project", "ready-project-id", "PROJECT", "ready_for_work"],
-            ["failed-project", "failed-project-id", "PROJECT", "failed"],
-            ["verified", "verified-id", "FEATURE", "verified"],
-        ];
-        for (const [name, planId, classification, status] of plans) {
-            await seedPlan(cwd, name, `# ${name}`, {
-                planId,
-                classification: classification,
-                status: status,
-            });
-        }
-
-        assertEquals(
-            (await loadPlanSummaries(cwd)).map((plan) => plan.name),
-            ["failed-project", "failed-feature", "ready-project", "ready-feature", "verified", "held"],
-        );
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
-});
-
-test("loadWorkspaceDetail returns Epic detail with children grouped by status", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await seedPlan(cwd, "epic", "# Epic\n\nBody", {
-            planId: "epic-id",
-            classification: "PROJECT",
-            status: "draft",
-            type: "epic",
-        });
-        await seedPlan(cwd, "epic/child", "# Child", {
-            planId: "child-id",
-            classification: "PLANNED_CHANGE",
-            parentPlan: "epic",
-            status: "failed",
-        });
-        const detail = await loadWorkspaceDetail(cwd, "epic-id");
-        assertEquals(detail.detailKind, "epic");
-        assertEquals(detail.attrs.type, "epic");
-        assertEquals(detail.frontMatter.type, "epic");
-        assertEquals(detail.childProgress.total, 1);
-        assertEquals(detail.childProgress.byStatus.failed, 1);
-        assertEquals(
-            detail.childHealth.failed.map((plan: PlanCardData) => plan.planId),
-            ["child-id"],
-        );
-        const failedColumn = detail.childColumns.find((column: WorkspaceBoardColumn) => column.status === "failed");
-        assertEquals(
-            failedColumn.cards.map((plan: PlanCardData) => plan.planId),
-            ["child-id"],
-        );
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
-});
-
-test("workspace adapter exposes Epic dependency health done-enough held and orphan repair metadata", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
-    try {
-        await withRetainedPlanFixture(cwd, async () => {
-            await seedPlan(cwd, "epic", "# Epic", {
-                planId: "epic-id",
-                classification: "PROJECT",
-                status: "on_hold",
-                heldFromStatus: "in_progress",
-                heldAt: "2026-01-01T00:00:00.000Z",
-                holdReason: "paused",
-                epicCompletionMode: "done_enough",
-                epicDoneEnoughSummary: "Enough value shipped",
-                epicDoneEnoughAt: "2026-01-02T00:00:00.000Z",
-            });
-            await seedPlan(cwd, "epic/01-done", "# Done", {
-                planId: "done-id",
-                classification: "PLANNED_CHANGE",
-                parentPlan: "epic",
-                status: "verified",
-                verifiedAt: "2026-01-01T00:00:00.000Z",
-                deliveryEvidence: { version: 1, mode: "non_git_in_place" },
-            });
-            await seedPlan(cwd, "epic/02-blocked", "# Blocked", {
-                planId: "blocked-id",
-                classification: "PLANNED_CHANGE",
-                parentPlan: "epic",
-                status: "draft",
-                dependencies: ["01-done", "03-held", "04-missing"],
-            });
-            await seedPlan(cwd, "epic/03-held", "# Held", {
-                planId: "held-id",
-                classification: "PLANNED_CHANGE",
-                parentPlan: "epic",
-                status: "on_hold",
-                holdReason: "child paused",
-            });
-            await seedPlan(cwd, "missing/child", "# Orphan", {
-                planId: "orphan-id",
-                classification: "PLANNED_CHANGE",
-                parentPlan: "missing",
-                status: "draft",
-                dependencies: ["other"],
-            });
-
-            const detail = await loadWorkspaceDetail(cwd, "epic-id");
-            const blocked = detail.children.find((child: PlanCardData) => child.planId === "blocked-id");
-            assertEquals(detail.doneEnough, true);
-            assertEquals(
-                detail.childHealth.held.map((child: PlanCardData) => child.planId),
-                ["held-id"],
-            );
-            assertEquals(
-                detail.childHealth.blocked.map((child: PlanCardData) => child.planId),
-                ["blocked-id"],
-            );
-            assertEquals(
-                detail.childHealth.missingDependencies.map((child: PlanCardData) => child.planId),
-                ["blocked-id"],
-            );
-            assertEquals(
-                blocked.dependencyStates.map((entry: WorkspaceDependencyState) => entry.state),
-                ["verified", "unverified", "missing"],
-            );
-
-            const orphan = await loadWorkspaceDetail(cwd, "orphan-id");
-            assertEquals(orphan.hierarchyRole, "orphan-child");
-            assertEquals(orphan.parentResolved, false);
-            assertStringIncludes(orphan.orphanReason, "missing");
-            assertEquals(orphan.dependencyStates, [{ dependency: "other", state: "missing" }]);
-        });
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
-});
-
 test("renderMarkdown renders links and escapes unsafe markdown input", () => {
     const html = renderMarkdown(
         "# Title\n\nParagraph <script>alert(1)</script> with [RunWield](https://runwield.dev) and [bad](javascript:alert(1))\n\n- one\n- two\n\n```\ncode\n```",
@@ -484,44 +303,6 @@ test("Workspace Markdown preserves wrapped nested lists, full link URLs, and inl
     assertStringIncludes(html, 'href="https://en.wikipedia.org/wiki/Function_(mathematics)"');
     assertStringIncludes(html, "<img");
     assertStringIncludes(html, 'src="https://example.com/diagram.png"');
-});
-
-test("Epic detail order ignores filename prefixes and status and follows metadata edits", async () => {
-    const cwd = await fsMkdtemp(join(tmpdir(), "child-order-board-"));
-    try {
-        await seedPlan(cwd, "epic", "# Epic", { planId: "epic-id", classification: "PROJECT" });
-        const children: ChildOrderingFixture[] = [
-            { name: "99-first", order: 1, status: "draft" },
-            { name: "middle", order: 2, status: "ready_for_work" },
-            { name: "01-last", order: 10, status: "failed" },
-        ];
-        for (const child of children) {
-            await seedPlan(cwd, `epic/${child.name}`, `# ${child.name}`, {
-                planId: child.name,
-                parentPlan: "epic",
-                order: child.order,
-                status: child.status,
-            });
-        }
-        const before = await loadWorkspaceDetail(cwd, "epic-id");
-        assertEquals(
-            before.children.map((child: NamedPlan) => child.name),
-            ["epic/99-first", "epic/middle", "epic/01-last"],
-        );
-        const last = await checkoutPlanDocuments.open(cwd).load("epic/01-last");
-        await seedPlanState(cwd, "epic/01-last", { order: 0 }, {}, { expectedRevision: last!.revision });
-        const after = await loadWorkspaceDetail(cwd, "epic-id");
-        assertEquals(
-            after.children.map((child: NamedPlan) => child.name),
-            ["epic/01-last", "epic/99-first", "epic/middle"],
-        );
-        assertEquals(
-            after.children.map((child: PlanCardData) => child.planId),
-            ["01-last", "99-first", "middle"],
-        );
-    } finally {
-        await fsRm(cwd, { recursive: true });
-    }
 });
 
 test("Board keeps healthy cards beside named escaped document diagnostics", () => {
@@ -561,29 +342,89 @@ test("Board refresh variants remove corrected or deleted diagnostics and preserv
     }
 });
 
-test("admitted package Board keeps healthy Plans beside diagnostics and ignores repository delivery copies", async () => {
-    const { packageFixture, create, tree } = await import("../../test-support/integration/plans/testing/plan-package-fixture.ts");
-    const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-    const { loadBoard } = await import("./server/plan-adapter.ts");
-    const { mkdir, writeFile } = await import("node:fs/promises");
-    const f = await packageFixture();
-    try {
-        await create(f.identity, { definition: { classification: "PLANNED_CHANGE", status: "draft" } });
-        await mkdir(join(f.root, "docs/plans"), { recursive: true });
-        await writeFile(join(f.root, "docs/plans/one.md"), "# Stale repository delivery copy\n");
-        const broken = await create(f.identity, { planId: "broken", name: "broken" });
-        await writeFile(join(broken.path, "plan.wld.json"), "{");
-        const before = await tree(f.root);
-        await checkoutPlanAccess.withReadScope(f.root, async () => {
-            const board = await loadBoard(f.root);
-            assertEquals(board.plans.length, 1);
-            assertEquals(board.plans[0].planId, "plan-one");
-            assertEquals(board.diagnostics.length, 1);
-            const detail = await loadWorkspaceDetail(f.root, "plan-one", { reviewOnly: true });
-            assertStringIncludes(detail.body, "Prose — 世界");
-        });
-        assertEquals(await tree(f.root), before);
-    } finally {
-        await f.cleanup();
-    }
+test("Board and Epic detail show the saved hierarchy, child order, progress and dependencies", async (t) => {
+    const root = await fsMkdtemp(join(tmpdir(), "workspace-family-"));
+    t.after(() => fsRm(root, { recursive: true, force: true }));
+    const { plans } = openPlanStore(await projects.open(root));
+    const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
+    const single = await plans.write({ name: "standalone", body: "# Standalone" });
+    const parentId = epic.id;
+    const held = await plans.write({ name: "a-last", body: "# Held", parentId, initialSettings: { order: 3 } });
+    const done = await plans.write({ name: "z-first", body: "# Delivered", parentId, initialSettings: { order: 1 } });
+    const child = await plans.write({
+        name: "middle",
+        body: "# Work",
+        parentId,
+        initialSettings: { order: 2 },
+        dependencies: [done.id, held.id],
+    });
+    const writer = await plans.lock(done.id, "attest");
+    await plans.advance(writer, { type: "user_verify", at: new Date().toISOString(), note: "Done" });
+    await plans.unlock(writer);
+    const lock = await plans.lock(held.id, "pause");
+    await plans.advance(lock, { type: "set_status", status: "on_hold", reason: "Deferred" });
+    await plans.unlock(lock);
+    const summaries = await loadPlanSummaries(root);
+    assertEquals(summaries.find((row) => row.planId === single.id)?.hierarchyRole, "top-level");
+    assertEquals(summaries.find((row) => row.planId === child.id)?.parentPlanId, parentId);
+    const detail = await loadWorkspaceDetail(root, parentId);
+    ok("children" in detail);
+    assertEquals(detail.detailKind, "epic");
+    assertEquals(detail.attrs.type, "epic");
+    assertEquals(
+        detail.children.map((row) => row.planId),
+        [done.id, child.id, held.id],
+    );
+    assertEquals(detail.childProgress.total, 3);
+    assertEquals(detail.childProgress.userVerified, 1);
+    assertEquals(
+        detail.childHealth.held.map((row) => row.planId),
+        [held.id],
+    );
+    assertEquals(
+        detail.childHealth.blocked.map((row) => row.planId),
+        [child.id],
+    );
+    assertEquals(
+        detail.children.find((row) => row.planId === child.id)?.dependencyStates.map((entry) => entry.state),
+        ["verified", "unverified"],
+    );
+    assertEquals(
+        detail.childColumns.find((column) => column.status === "on_hold")?.cards.map((row) => row.planId),
+        [held.id],
+    );
+});
+
+test("Board isolates broken metadata, ignores delivery copies and reads repairs on refresh", async (t) => {
+    const root = await fsMkdtemp(join(tmpdir(), "workspace-copies-"));
+    t.after(() => fsRm(root, { recursive: true, force: true }));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const one = await plans.write({ name: "one", body: "# Prose — 世界" });
+    const broken = await plans.write({ name: "broken", body: "# Broken" });
+    await mkdir(join(root, "docs/plans"), { recursive: true });
+    const copy = join(root, "docs/plans/one.md");
+    await writeFile(copy, "# Stale repository delivery copy");
+    const path = join(project.path, "plans", broken.name, broken.id + ".json");
+    const saved = await readFile(path, "utf8");
+    await writeFile(path, "{");
+    const board = await loadBoard(root);
+    assertEquals(
+        board.plans.map((row) => row.planId),
+        [one.id],
+    );
+    assertEquals(
+        board.diagnostics.map((d) => d.planId),
+        [broken.id],
+    );
+    const detail = await loadWorkspaceDetail(root, one.id, { reviewOnly: true });
+    assertEquals(detail.body, one.body);
+    assertEquals(JSON.stringify(detail).includes(root), false);
+    assertEquals(JSON.stringify(detail).includes(project.path), false);
+    assertEquals(await readFile(copy, "utf8"), "# Stale repository delivery copy");
+    assertEquals(await readFile(path, "utf8"), "{");
+    await writeFile(path, saved);
+    const refreshed = await loadBoard(root);
+    assertEquals(refreshed.plans.length, 2);
+    assertEquals(refreshed.diagnostics, []);
 });

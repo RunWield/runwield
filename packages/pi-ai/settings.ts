@@ -102,7 +102,7 @@ export function getSettingsDir(scope: string, projectRoot: string = getCwd()): s
     if (scope === "global") return personalGlobalRoot();
     let resolvedRoot = projectSettingsRootMemo.get(projectRoot);
     if (!resolvedRoot) {
-        resolvedRoot = projects.checkout.primaryRoot(projectRoot);
+        resolvedRoot = projects.primaryRoot(projectRoot);
         projectSettingsRootMemo.set(projectRoot, resolvedRoot);
     }
     return join(resolvedRoot, ".wld");

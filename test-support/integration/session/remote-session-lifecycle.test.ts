@@ -58,6 +58,7 @@ interface ProcessReply {
 type SessionFixture = Awaited<ReturnType<typeof makeSessionFixture>>;
 function processOptions(f: SessionFixture, mode: "contend" | "owner" | "monitor" | "migration-refusal") {
     const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
+    const home = getHomeDir();
     return {
         args: runtimeSourceArgs([
             "run",
@@ -76,7 +77,7 @@ function processOptions(f: SessionFixture, mode: "contend" | "owner" | "monitor"
             }),
         ]),
         cwd: getCwd(),
-        env: { HOME: f.home, MNEMOTECA_DB_PATH: join(f.home, "memory.sqlite3") },
+        env: { HOME: home, MNEMOTECA_DB_PATH: join(home, "memory.sqlite3") },
         stdin: "piped" as const,
         stdout: "piped" as const,
         stderr: "piped" as const,
@@ -151,8 +152,6 @@ test("an actual second OS process is excluded before saves and before generation
 test("remote rollover keeps native lock exclusion and rejects stale old payload after successor", async () => {
     await withProcessGlobalTestLock(async () => {
         const f = await makeSessionFixture({ homeSessions: true });
-        const home = getHomeDir();
-        process.env["HOME"] = f.home;
         const monitor = spawnNativeProcess(process.execPath, processOptions(f, "monitor"));
         const reader = monitor.stdout.pipeThrough(decodeTextStream()).pipeThrough(lines()).getReader();
         const errors = new Response(monitor.stderr).text();
@@ -256,7 +255,6 @@ test("remote rollover keeps native lock exclusion and rejects stale old payload 
             await reader.cancel();
             reader.releaseLock();
             await errors;
-            process.env["HOME"] = home;
             await f.close();
         }
     });
@@ -533,8 +531,6 @@ test("uncertain recovery preserves malformed UTF-8 in an unterminated final reco
 test("rollover after committed laptop migration uses authoritative proof rather than stale hosted generation", async () => {
     await withProcessGlobalTestLock(async () => {
         const f = await makeSessionFixture({ version: 2, committedLegacy: true, homeSessions: true });
-        const home = getHomeDir();
-        process.env["HOME"] = f.home;
         try {
             f.owner.handle(f.request("hydrate", 0));
             const segment = f.store.getCurrentSessionSegment(f.session.runwieldSessionId);
@@ -577,7 +573,6 @@ test("rollover after committed laptop migration uses authoritative proof rather 
             assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).activation?.state, "idle");
             assertEquals(f.store.inspectSessionActivation(f.session.runwieldSessionId).generation?.generation, 2);
         } finally {
-            process.env["HOME"] = home;
             await f.close();
         }
     });

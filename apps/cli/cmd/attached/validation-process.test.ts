@@ -7,7 +7,6 @@ import { stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
-import { makeValidationCheckpoint, createLedger } from "@runwield/workflow/state";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
@@ -120,19 +119,8 @@ test("CI runs outside the Attached record lock; concurrent calls are bounded and
     }
 });
 
-test("fresh CLI workers complete CI repair, direct review, semantic repair, and verify-round approval", async () => {
-    const fixture = await attachedValidationFixture({
-        attrs: {
-            validationCheckpoint: makeValidationCheckpoint({
-                attemptId: "wt-host",
-                generation: "multiprocess-validation",
-                status: "implemented",
-                phase: "mechanical",
-                state: "ready",
-                reviewState: { semanticRound: 1, reviewLedger: createLedger(), repairBaselineTree: "" },
-            }),
-        },
-    });
+test("fresh CLI workers complete CI repair, direct review, semantic repair, and approval", async () => {
+    const fixture = await attachedValidationFixture();
     try {
         let workflow = await fixture.status();
         const call = async (
@@ -155,11 +143,9 @@ test("fresh CLI workers complete CI repair, direct review, semantic repair, and 
         await fsWriteFile(join(fixture.cwd, "marker"), "fixed");
         await call("task_completed", { actionId: workflow.nextAction.actionId, message: "- Fixed CI marker." });
         let repaired = false;
-        let verified = false;
         for (let round = 0; round < 6 && workflow.nextAction.kind === "validation"; round++) {
             const action: AttachedNextAction = workflow.nextAction;
             assert(action.kind === "validation" && action.request.kind === "reviewer");
-            verified ||= action.request.reviewMode === "verify";
             const { parseDiffFiles } = await import("@runwield/workflow/review");
             for (const file of parseDiffFiles(
                 action.request.requiredScope === "full" ? action.request.fullDiff : action.request.repairDiff,
@@ -181,7 +167,7 @@ test("fresh CLI workers complete CI repair, direct review, semantic repair, and 
             await call("review_complete", {
                 actionId: action.actionId,
                 ...(repaired
-                    ? { approved: true, findings: [{ id: "R2-1", title: "Value", status: "fix_confirmed" }] }
+                    ? { approved: true, findings: [{ id: "R1-1", title: "Value", status: "fix_confirmed" }] }
                     : {
                           approved: false,
                           findings: [
@@ -200,14 +186,13 @@ test("fresh CLI workers complete CI repair, direct review, semantic repair, and 
                 await fsWriteFile(join(fixture.cwd, "implementation.ts"), "export const value = 2; // repaired\n");
                 await call("task_completed", {
                     actionId: repair.actionId,
-                    message: "- R2-1 — fixed the value. Focused checks passed.",
+                    message: "- R1-1 — fixed the value. Focused checks passed.",
                 });
                 repaired = true;
             }
         }
-        assert(verified);
         assertEquals(workflow.nextAction.kind, "code_review");
-        assertEquals((await fixture.plan()).attrs.status, "reviewed");
+        assertEquals((await fixture.plan()).state.status, "reviewed");
         assertEquals(await fixture.ciCount(), 3);
     } finally {
         await fixture.close();

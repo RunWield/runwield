@@ -1,4 +1,3 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
 import { readAttachedAction } from "@runwield/connect";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -11,7 +10,6 @@ import { EVIDENCE, readRecordBytes, spawnAttachedCli } from "./attached-test-fix
 import { conversation, pendingChat, reply, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
-import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 
 test("Code page chat queues and replies without a decision, survives a fresh process, and permits later approval", async () => {
     const fixture = await attachedValidationFixture();
@@ -20,14 +18,14 @@ test("Code page chat queues and replies without a decision, survives a fresh pro
         assert(started.workflow.nextAction.kind === "code_review");
         const hosted = await ensureReviewHosted(fixture.root, started.workflow, NO_OPEN_BROWSER_PORT);
         assert(hosted);
-        const originalPlan = (await checkoutPlanDocuments.open(fixture.cwd).load("p"))?.markdown;
+        const originalPlan = (await fixture.plan()).body;
         const before = await conversation(hosted.url);
         await sendChat(hosted.url, "PRIVATE_CODE_FIRST");
         await sendChat(hosted.url, "PRIVATE_CODE_SECOND");
         let current = await fixture.status();
         const first = pendingChat(current);
         assertEquals(first.message, "PRIVATE_CODE_FIRST");
-        assertEquals((await checkoutPlanDocuments.open(fixture.cwd).load("p"))?.markdown, originalPlan);
+        assertEquals((await fixture.plan()).body, originalPlan);
         assertEquals((await conversation(hosted.url)).revision, before.revision);
         await stopHostedAttachedReviews();
         const fresh = await spawnAttachedCli("status", fixture.root, { workflowId: fixture.workflowId });
@@ -63,7 +61,7 @@ test("Code page chat queues and replies without a decision, survives a fresh pro
         assertEquals(restoredReply.pending, true);
         current = await fixture.status();
         assertEquals(pendingChat(current).message, "PRIVATE_CODE_SECOND");
-        assertEquals((await fixture.evidence()).filter((entry) => entry.kind === "human").length, 0);
+        assertEquals((await fixture.plan()).state.publication.status, "pending");
         const beforeDuplicate = await readRecordBytes(fixture.root, fixture.workflowId);
         const duplicate = await reply(
             fixture.root,
@@ -115,12 +113,10 @@ test("a code chat change persists only its summary, re-verifies, and opens the c
         );
         await ensureReviewHosted(fixture.root, changed.workflow, NO_OPEN_BROWSER_PORT, changed.reviewReply);
         assertStringIncludes(changed.workflow.nextAction.request.prompt, "Export value 3.");
-        assertStringIncludes(JSON.stringify(await fixture.evidence()), "Export value 3.");
         assertStringIncludes(await fixture.checkpointBytes(), "Export value 3.");
         for (const artifact of [
-            JSON.stringify(await fixture.evidence()),
             await fixture.checkpointBytes(),
-            (await checkoutPlanDocuments.open(fixture.cwd).load("p"))?.markdown || "",
+            (await fixture.plan()).body || "",
             await readRecordBytes(fixture.root, fixture.workflowId),
         ])
             assertEquals(artifact.includes("PRIVATE_RENAME"), false);
@@ -144,7 +140,8 @@ test("a code chat change persists only its summary, re-verifies, and opens the c
             actionId: changed.workflow.nextAction.actionId,
             message: "- Exported value 3.",
         });
-        assert(repaired.ok && repaired.workflow.nextAction.kind === "code_review", JSON.stringify(repaired));
+        assert(repaired.ok);
+        assert(repaired.workflow.nextAction.kind === "code_review", JSON.stringify(repaired));
         assert(repaired.workflow.nextAction.actionId !== previousActionId);
         assertEquals(await fixture.ciCount(), 2);
         const next = await ensureReviewHosted(fixture.root, repaired.workflow, NO_OPEN_BROWSER_PORT);
@@ -161,12 +158,7 @@ test("a code chat change persists only its summary, re-verifies, and opens the c
             answer: { outcome: "approved" },
         });
         assert(!stale.ok && stale.rejection.code === "action_superseded");
-        assertEquals(
-            (await fixture.evidence()).filter(
-                (entry) => entry.kind === "human" && JSON.stringify(entry).includes("approved"),
-            ).length,
-            0,
-        );
+        assertEquals((await fixture.plan()).state.publication.status, "pending");
         assertEquals(live.reviewRevision, 1);
         await sendChat(next.url, "Question on revised code", live.reviewRevision);
         const revised = await fixture.status();
@@ -203,9 +195,7 @@ test("an external Core decision closes the saved code chat without retaining tex
                 })
             ).ok,
         );
-        const workflow = await openCheckoutWorkflow({ cwd: fixture.root, planName: "p" });
-        const attempt = await workflow.resumeAttempt();
-        const advanced = await attempt.answerInteraction({
+        const advanced = await fixture.turn({
             kind: "decision",
             identity: started.workflow.nextAction.request.identity,
             answer: { outcome: "approved" },
@@ -228,20 +218,30 @@ test("Code Review recovery keeps the displayed revision stable through later sta
         const started = await toDelivery(fixture);
         const hosted = await ensureReviewHosted(fixture.root, started.workflow, NO_OPEN_BROWSER_PORT);
         assert(hosted);
+        const original = await conversation(hosted.url);
         const rejected = await fetch(reviewApi(hosted.url, "deny"), {
             method: "POST",
-            body: JSON.stringify({ conversationTurn: true, feedback: "", reviewRevision: 0 }),
+            body: JSON.stringify({ conversationTurn: true, feedback: "", reviewRevision: original.reviewRevision }),
         });
         assertEquals(rejected.status, 409);
         await rejected.text();
         const recovered = await ensureReviewHosted(fixture.root, await fixture.status(), NO_OPEN_BROWSER_PORT);
         assertEquals(recovered?.url, hosted.url);
         const displayed = await conversation(hosted.url);
-        assertEquals(displayed.reviewRevision, 1);
+        assertEquals(displayed.rawPatch, original.rawPatch);
+        assertEquals(displayed.reviewRevision, original.reviewRevision + 1);
         for (let poll = 0; poll < 3; poll++) {
             await ensureReviewHosted(fixture.root, await fixture.status(), NO_OPEN_BROWSER_PORT);
             assertEquals((await conversation(hosted.url)).reviewRevision, displayed.reviewRevision);
         }
+        const stale = await fetch(reviewApi(hosted.url, "decision"), {
+            method: "POST",
+            body: JSON.stringify({ approved: true, reviewRevision: original.reviewRevision }),
+        });
+        assertEquals(stale.status, 409);
+        assertEquals((await stale.json()).error, "stale_code_review");
+        assertEquals((await fixture.plan()).state.publication.status, "pending");
+
         const approved = await fetch(reviewApi(hosted.url, "decision"), {
             method: "POST",
             body: JSON.stringify({ approved: true, reviewRevision: displayed.reviewRevision }),

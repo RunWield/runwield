@@ -2,11 +2,10 @@
  * Golden concurrent Plan workflow coverage.
  */
 
-import type { PlanFrontMatter } from "@runwield/plans";
-import { deepStrictEqual as assertEqual, ok as assert, rejects } from "node:assert/strict";
-import type { Stats } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import type { GoldenPlanMetadata } from "../testing/scenario-plans.ts";
+import type { PlanState } from "@runwield/plan-store";
+import { ok as assert } from "node:assert/strict";
+import { lstat } from "node:fs/promises";
 import { assertEventIncludes } from "../testing/scenario-runner.ts";
 import type { GoldenScriptTurn } from "../testing/scenario-actor.ts";
 import type { captureGoldenDeliveryEvidence } from "../testing/published-plan-fixture.ts";
@@ -39,8 +38,8 @@ interface GitState {
 interface PublishedPlan {
     remoteTree?: string;
     remotePlanStatus?: string;
-    remotePlanAttrs?: PlanFrontMatter;
-    controllerState?: Pick<PlanFrontMatter, "deliveryEvidence" | "publicationReceipt"> | null;
+    remotePlanAttrs?: GoldenPlanMetadata;
+    controllerState?: PlanState | null;
     deliveredText?: string;
     validatedCommitPublished?: boolean;
     deliveryEvidence?: Awaited<ReturnType<typeof captureGoldenDeliveryEvidence>>;
@@ -66,29 +65,6 @@ interface GoldenScenarioResult {
 
 function plans(result: GoldenScenarioResult): CapturedPlan[] {
     return result.state.projectState?.plans || [];
-}
-
-async function describeSurvivingExecutionPath(path: string, planName: string, info: Stats) {
-    if (!info.isDirectory()) return { kind: info.isSymbolicLink() ? "symlink" : "non-directory" };
-    const entries = await readdir(path, { withFileTypes: true }).catch(() => undefined);
-    if (!entries) return { kind: "unreadable-directory" };
-    const gitMarker = entries.find((entry) => entry.name === ".git");
-    const knownNames = [".git", ".gitignore", ".pi", ".wld", "docs", "README.md", `golden-${planName}.txt`];
-    const runtime = entries.find((entry) => entry.name === ".wld");
-    const runtimeEntries = runtime?.isDirectory()
-        ? await readdir(join(path, ".wld")).catch(() => undefined)
-        : undefined;
-    return {
-        kind: entries.length ? "directory" : "empty-directory",
-        gitMarker: gitMarker?.isFile() ? "file" : gitMarker ? "other" : "absent",
-        implementationArtifact: entries.some((entry) => entry.name === `golden-${planName}.txt`),
-        projectFiles: entries.some((entry) => [".gitignore", "docs", "README.md"].includes(entry.name)),
-        runtimeDirectory: Boolean(runtime),
-        runtimeSettings: runtimeEntries?.includes("settings.json"),
-        runtimeOtherEntries: runtimeEntries?.filter((entry) => entry !== "settings.json").length,
-        piDirectory: entries.some((entry) => entry.name === ".pi"),
-        otherEntries: entries.filter((entry) => !knownNames.includes(entry.name)).length,
-    };
 }
 
 function reviewTurns(planName: string, artifact: string, firstTurn: number): GoldenScriptTurn[] {
@@ -141,7 +117,6 @@ function reviewTurns(planName: string, artifact: string, firstTurn: number): Gol
 }
 
 export const concurrentPlansIdentityScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     // Both Plans deliver to the same target; human policy gates have dedicated journeys.
     globalSettings: {
         defaultProvider: "golden",
@@ -158,19 +133,19 @@ export const concurrentPlansIdentityScenario = {
     committedProjectFiles: [
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "true" }, null, 4)}\n` },
     ],
-    initialProjectFiles: [
+    initialPlans: [
         {
-            path: "docs/plans/concurrent-a.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Concurrent A\naffectedPaths: []\nstatus: ready_for_work\nplanId: concurrent-plan-a\n---\n# Concurrent A\n",
+            planName: "concurrent-a",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Concurrent A\naffectedPaths: []\nstatus: ready_for_work\n---\n# Concurrent A\n",
         },
         {
-            path: "docs/plans/concurrent-b.md",
-            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Concurrent B\naffectedPaths: []\nstatus: ready_for_work\nplanId: concurrent-plan-b\n---\n# Concurrent B\n",
+            planName: "concurrent-b",
+            text: "---\nclassification: PLANNED_CHANGE\ncomplexity: LOW\nsummary: Concurrent B\naffectedPaths: []\nstatus: ready_for_work\n---\n# Concurrent B\n",
         },
     ],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do", value: "proceed" },
-        { type: "select", promptIncludes: "What would you like to do", value: "proceed" },
+        { type: "select", promptIncludes: "Work on concurrent-", value: "execute" },
+        { type: "select", promptIncludes: "Work on concurrent-", value: "execute" },
     ],
     script: [
         {
@@ -297,12 +272,16 @@ export const concurrentPlansIdentityScenario = {
                 registryPlanNames.includes("concurrent-a") && registryPlanNames.includes("concurrent-b"),
                 `Expected active registry attempts for both Plans; got ${registryPlanNames.join(", ")}`,
             );
+            const active = result.state.concurrentActiveProjectState?.plans;
+            const a = active?.find(plan => plan.name === "concurrent-a")?.attrs?.planId;
+            const b = active?.find(plan => plan.name === "concurrent-b")?.attrs?.planId;
+            assert(a && b && a !== b, "Each saved Plan needs a distinct ID.");
             for (const entry of registryEntries) {
                 if (entry.planName === "concurrent-a") {
-                    assert(entry.planId === "concurrent-plan-a", `Plan A registry identity drifted: ${entry.planId}`);
+                    assert(entry.planId === a, `Plan A registry identity drifted: ${entry.planId}`);
                 }
                 if (entry.planName === "concurrent-b") {
-                    assert(entry.planId === "concurrent-plan-b", `Plan B registry identity drifted: ${entry.planId}`);
+                    assert(entry.planId === b, `Plan B registry identity drifted: ${entry.planId}`);
                 }
             }
             const executionPaths = registryEntries.map((entry) => entry.path);
@@ -310,41 +289,31 @@ export const concurrentPlansIdentityScenario = {
                 executionPaths.length === 2 && executionPaths.every(Boolean) && new Set(executionPaths).size === 2,
                 "Expected separate execution worktree paths for the two Plans",
             );
-            const orderedNames = [...registryEntries]
-                .sort((left, right) => String(left.createdAt || "").localeCompare(String(right.createdAt || "")))
-                .map((entry) => entry.planName);
-            if (orderedNames.includes("concurrent-b")) {
-                assert(
-                    orderedNames.indexOf("concurrent-a") <= orderedNames.indexOf("concurrent-b"),
-                    `Expected registry creation order A before B; got ${orderedNames.join(", ")}`,
-                );
-            }
             const captured = plans(result);
             const first = captured.find((entry) => entry.name === "concurrent-a")?.attrs;
             const second = captured.find((entry) => entry.name === "concurrent-b")?.attrs;
             assert(first?.status === "verified", `Expected concurrent-a delivery to verify; got ${first?.status}`);
             assert(second?.status === "verified", `Expected concurrent-b delivery to verify; got ${second?.status}`);
-            assert(first?.planId === "concurrent-plan-a", `Unexpected concurrent-a planId ${first?.planId}`);
-            assert(second?.planId === "concurrent-plan-b", `Unexpected concurrent-b planId ${second?.planId}`);
+            assert(first?.planId === a, `Unexpected concurrent-a planId ${first?.planId}`);
+            assert(second?.planId === b, `Unexpected concurrent-b planId ${second?.planId}`);
             const remoteTree = String(result.state.publishedB?.remoteTree || "");
             assert(
                 remoteTree.includes("golden-concurrent-a.txt") && remoteTree.includes("golden-concurrent-b.txt"),
                 `Expected both delivery artifacts upstream; got ${remoteTree}`,
             );
             const validatedCommits = new Set<string>();
-            const workRecordPaths = new Set<string>();
             const workRecordIds = new Set<string>();
             for (const [published, planId, contents] of [
-                [result.state.publishedA, "concurrent-plan-a", "alpha"],
-                [result.state.publishedB, "concurrent-plan-b", "beta"],
+                [result.state.publishedA, a, "alpha"],
+                [result.state.publishedB, b, "beta"],
             ] as const) {
                 assert(published?.remotePlanStatus === "verified", `Expected ${planId} verified upstream`);
                 assert(published.remotePlanAttrs?.planId === planId, `Expected the published Plan ID to be ${planId}`);
                 assert(published.deliveredText === contents, `Expected ${planId} to deliver ${contents}`);
                 assert(published.validatedCommitPublished, `Expected ${planId}'s validated commit upstream`);
                 const validatedCommit = published.remotePlanAttrs.validatedCommit;
-                const stamp = published.controllerState?.deliveryEvidence;
-                const receipt = published.controllerState?.publicationReceipt;
+                const stamp = published.remotePlanAttrs.deliveryEvidence;
+                const receipt = published.controllerState?.publication;
                 assert(
                     validatedCommit && stamp?.mode === "worktree_merge",
                     `Expected a Git delivery attestation for ${planId}`,
@@ -354,63 +323,34 @@ export const concurrentPlansIdentityScenario = {
                     `Expected ${planId}'s attestation to name its validated commit and target`,
                 );
                 assert(
-                    receipt?.validatedCommit === validatedCommit && receipt.targetBranch === "main",
+                    receipt?.status === "published" && receipt.landingBranch === "main",
                     `Expected ${planId}'s saved receipt for its validated commit and target`,
                 );
+                validatedCommits.add(validatedCommit);
                 const evidence = published.deliveryEvidence;
                 assert(
                     evidence?.validatedArtifact === contents,
                     `Expected ${contents} in ${planId}'s validated commit`,
                 );
-                const { path, attrs } = evidence.workRecord;
-                assert(/^docs\/work-records\/[^/]+\.md$/.test(path), `Unexpected Work Record path: ${path}`);
+                workRecordIds.add(evidence.workRecord.id);
                 assert(
-                    attrs.recordId === published.remotePlanAttrs.workRecord?.recordId,
-                    `Expected ${planId}'s Work Record backlink to identify the published document`,
+                    evidence.workRecord.planIds.includes(published.remotePlanAttrs.planId || ""),
+                    `Expected ${planId}'s Work Record to link to the saved Plan`,
                 );
-                assertEqual(attrs.provenance?.sourcePlans, [planId]);
-                assert(attrs.completionMode === "verified", `Expected a verified Work Record for ${planId}`);
-                validatedCommits.add(validatedCommit);
-                workRecordPaths.add(path);
-                workRecordIds.add(attrs.recordId);
             }
             assert(validatedCommits.size === 2, "Expected a separate validated commit for each Plan");
-            assert(workRecordPaths.size === 2 && workRecordIds.size === 2, "Expected separate published Work Records");
-            assert(
-                result.state.publishedB?.registeredWorktrees?.length === 1,
-                "Expected only the primary worktree in Git",
-            );
-            for (const { path, planName } of registryEntries) {
-                assert(path && (planName === "concurrent-a" || planName === "concurrent-b"));
-                const pathStat = lstat(path);
-                const survivingPath = await pathStat.catch(() => undefined);
-                const diagnostics = survivingPath
-                    ? ` ${JSON.stringify({
-                          ...(await describeSurvivingExecutionPath(path, planName, survivingPath)),
-                          executionBranchesPresent: result.state.publishedB.worktreeBranchExists,
-                          registryEntries: result.state.projectState?.registryEntries?.length,
-                          planRegistered: result.state.projectState?.registryEntries?.some(
-                              (entry) => entry.planName === planName,
-                          ),
-                      })}`
-                    : "";
-                await rejects(
-                    pathStat,
-                    { code: "ENOENT" },
-                    `Expected execution worktree removed: ${planName}${diagnostics}`,
-                );
+            assert(workRecordIds.size === 2, "Expected separate published Work Records");
+            assert(result.state.publishedA?.worktreeBranchExists && result.state.publishedB?.worktreeBranchExists);
+            for (const { path, planId } of registryEntries) {
+                assert(path && (await lstat(path)).isDirectory());
+                const saved = result.state.projectState?.registryEntries?.find(entry => entry.planId === planId);
+                assert(saved?.path === path && saved.status === "completed", "Keep each completed checkout with its Plan.");
             }
-            assert(result.state.publishedB.worktreeBranchExists === false, "Expected both execution branches removed");
             assert(
                 !String(result.state.gitState?.trackedFiles || "").trim(),
                 "Expected publication to leave the primary checkout untouched.",
             );
-            assert(
-                (result.state.projectState?.registryEntries || []).length === 0,
-                `Expected fully drained registry; got ${JSON.stringify(
-                    result.state.projectState?.registryEntries || [],
-                )}`,
-            );
+            assert(result.state.projectState?.nonTerminalRegistryEntries?.length === 0, "Neither Plan should remain active.");
         }),
     ],
 };

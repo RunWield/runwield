@@ -4,94 +4,93 @@ import {
     type ActiveExecutionWorkflow,
 } from "@runwield/workflow/state";
 import type { WorkflowContext } from "./workflow-context-session.ts";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
-import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { parseProjectId, projects, type ProjectIdentity } from "@runwield/projects";
+import { projects, type Project } from "@runwield/projects";
+import { openPlanStore, type Plan } from "@runwield/plan-store";
+import { isComplete } from "@runwield/plan-lifecycle";
+import { verifyPublication } from "@runwield/workflow/publication";
 
-/** Check delivery for the attempt saved in the Session, never a replacement found by Plan ID. */
-async function confirmRecordedDelivery(
+async function publicationConfirmed(project: Project, plan: Plan) {
+    return (
+        plan.state.status === "user_verified" ||
+        (plan.state.status === "verified" && (await verifyPublication(project, plan.state.publication)))
+    );
+}
+
+async function readDelivery(
     cwd: string,
     projectId: string,
     planId: string,
     workflow: ActiveExecutionWorkflow | null | undefined,
+    mode: "display" | "reconnect",
 ) {
-    const attemptId = recordedExecutionAttemptId(workflow);
-    if (!workflow || workflow.triageMeta?.planId !== planId || !attemptId) return false;
-    return await withProjectRuntimeReadScope(async () => {
-        try {
-            const { transitionRecovery } = await import("@runwield/plans/transition-recovery");
-            const transitions = await transitionRecovery.reconcile(cwd, { planName: workflow.planName, apply: false });
-            if (transitions.remaining.length) return false;
-            if (await confirmExecutionDelivery(cwd, projectId, workflow)) return true;
-            if (workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace || workflow.inPlaceAttemptId)
-                return false;
-
-            const checkout = projects.checkout.inspect(cwd);
-            if (checkout.kind !== "existing" || checkout.identity.projectId !== projectId) return false;
-            const { openPublication } = await import("@runwield/workflow/publication-runtime");
-            const owner = openPublication(checkout.identity.checkoutRoot);
-            const record = await owner.attempt(attemptId).load();
-            if (record?.attemptId !== attemptId || record.planId !== planId || record.revalidation) return false;
-            return await owner.resume(record).confirmDelivery();
-        } catch {
-            return false;
-        }
-    });
+    try {
+        const project = projects.inspect(cwd);
+        if (project?.id !== projectId || (workflow?.project && workflow.project.id !== projectId)) return;
+        const plan = await openPlanStore(project).plans.get(planId);
+        if (plan.id !== planId) return;
+        const { status, publication } = plan.state;
+        const attemptId = recordedExecutionAttemptId(workflow);
+        if (status === "user_verified" && !plan.state.executionId && !workflow) return { plan, confirmed: true };
+        if (!attemptId || workflow?.triageMeta?.planId !== planId || plan.state.executionId !== attemptId) return;
+        const confirmed =
+            mode === "reconnect"
+                ? await publicationConfirmed(project, plan)
+                : status === "user_verified" ||
+                  (status === "verified" && (publication.status === "in_place" || publication.status === "published"));
+        return { plan, confirmed };
+    } catch {
+        return;
+    }
 }
 
-/** Legacy transcripts may lack progress even when a saved attempt has a current delivery receipt. */
+// Passive Session polls display the saved outcome without contacting the remote.
 export async function reconcileLegacyCompletion(
     cwd: string,
     projectId: string,
     context: WorkflowContext | null,
     workflow: ActiveExecutionWorkflow | null | undefined,
 ): Promise<WorkflowContext | null> {
-    if (!context?.planId || context.validationProgress || context.status === "verified") return context;
-    return (await confirmRecordedDelivery(cwd, projectId, context.planId, workflow))
-        ? { ...context, status: "verified" }
-        : context;
+    if (!context?.planId || context.validationProgress || isRecordedComplete(context)) return context;
+    const result = await readDelivery(cwd, projectId, context.planId, workflow, "display");
+    return result?.confirmed ? { ...context, status: result.plan.state.status, planName: result.plan.name } : context;
 }
 
-/** Reconnect displays the saved Plan status and confirms completion separately. */
+function isRecordedComplete(context: WorkflowContext) {
+    return context.status === "verified" || context.status === "user_verified";
+}
+
+/** Reconnect projects remote authority into memory. It never resumes a workflow or writes its evidence. */
 export async function reconcileRemoteWorkflow(
     cwd: string,
     projectId: string,
     context: WorkflowContext | null,
-    workflow: ActiveExecutionWorkflow | null | undefined,
+    workflow: ActiveExecutionWorkflow | null,
 ): Promise<WorkflowContext | null> {
-    if (!context?.planId || !context.validationProgress)
-        return await reconcileLegacyCompletion(cwd, projectId, context, workflow);
-    const { planId, validationProgress } = context;
-    if (!["running", "paused"].includes(validationProgress.outcome)) return context;
-    let status = context.status;
-    try {
-        const plan = await checkoutPlanDocuments.open(cwd).byId(planId);
-        status = plan.attrs.status;
-    } catch {
-        // Preserve the displayed status if the saved Plan cannot be read.
+    if (!context?.planId) return context;
+    if (!context.validationProgress) {
+        if (isRecordedComplete(context)) return context;
+        const result = await readDelivery(cwd, projectId, context.planId, workflow, "reconnect");
+        return result?.confirmed
+            ? { ...context, status: result.plan.state.status, planName: result.plan.name }
+            : context;
     }
-    const verified = await confirmRecordedDelivery(cwd, projectId, planId, workflow);
+    if (!["running", "paused"].includes(context.validationProgress.outcome)) return context;
+    const delivery = await readDelivery(cwd, projectId, context.planId, workflow, "reconnect");
+    const planStatus = delivery?.plan.state.status;
+    const status = planStatus && (delivery?.confirmed || !isComplete(planStatus)) ? planStatus : context.status;
     return {
         ...context,
-        status: verified ? "verified" : status,
-        validationProgress: verified
+        status,
+        validationProgress: delivery?.confirmed
             ? completeValidationProgress(
-                  {
-                      ...validationProgress,
-                      checks: {
-                          ...validationProgress.checks,
-                          merge: validationProgress.kind === "workflow" ? "passed" : "skipped",
-                      },
-                  },
+                  context.validationProgress,
                   true,
-                  "Publication confirmed from remote delivery evidence. No workflow was repeated.",
+                  status === "user_verified" ? "The user verified this Plan." : "RunWield verified this Plan.",
               )
             : {
-                  ...validationProgress,
+                  ...context.validationProgress,
                   outcome: "paused",
-                  message:
-                      "The interrupted result is uncertain. Remote evidence does not prove completion. No workflow was repeated.",
+                  message: "The interrupted result is uncertain. Check the Plan before continuing.",
               },
     };
 }
@@ -103,43 +102,13 @@ export async function currentRemoteDeliveryOwnsExecution(
     context: WorkflowContext | null,
     workflow: ActiveExecutionWorkflow,
 ): Promise<boolean> {
-    if (context?.planId !== workflow.triageMeta?.planId || context?.validationProgress?.outcome !== "verified")
+    if (!context?.planId || context.planId !== workflow.triageMeta?.planId) return false;
+    if (context.validationProgress ? context.validationProgress.outcome !== "verified" : !isRecordedComplete(context))
         return false;
     return await confirmExecutionDelivery(cwd, projectId, workflow);
 }
 
-export async function confirmExecutionDelivery(
-    cwd: string,
-    projectId: string,
-    workflow: ActiveExecutionWorkflow,
-    admitted?: ProjectIdentity,
-) {
+export async function confirmExecutionDelivery(cwd: string, projectId: string, workflow: ActiveExecutionWorkflow) {
     const planId = workflow.triageMeta?.planId;
-    const attemptId = recordedExecutionAttemptId(workflow);
-    if (!planId || !attemptId) return false;
-    return await withProjectRuntimeReadScope(async () => {
-        try {
-            const selected = await openCheckoutWorkflow({
-                cwd,
-                planId,
-                planName: workflow.planName,
-                projectId: parseProjectId(projectId),
-                admitted,
-            });
-            const inPlace =
-                workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace || workflow.inPlaceAttemptId;
-            const progress = await selected.readProgress({ attemptId, confirmDelivery: !inPlace });
-            if (progress?.planId !== planId || progress.attemptId !== attemptId || progress.status !== "verified")
-                return false;
-            if (!inPlace) return progress.confirmedDelivery?.completionMode === "publication";
-            const { state } = await selected.resumeAttempt({ attemptId });
-            return (
-                state.triageMeta.status === "verified" &&
-                state.triageMeta.deliveryEvidence?.mode === "non_git_in_place" &&
-                recordedExecutionAttemptId(state) === attemptId
-            );
-        } catch {
-            return false;
-        }
-    });
+    return !!planId && !!(await readDelivery(cwd, projectId, planId, workflow, "reconnect"))?.confirmed;
 }

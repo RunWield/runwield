@@ -1,4 +1,4 @@
-import type { PlanFrontMatter, PlanStatus } from "@runwield/plans";
+import type { TriageMeta } from "./state.ts";
 import type { ValidationPhaseName } from "./state.ts";
 
 export type UserActionChoice = "engineer_follow_up" | "retry" | "stop";
@@ -44,7 +44,7 @@ export const MAX_PHASES_PER_CALL = 12;
 export const VALIDATION_STATUS_ORDER = ["implemented", "validated_ci", "reviewed", "validated"];
 
 /** The status a phase expects to find on the Plan it is about to run. */
-export const PHASE_STATUS: Record<ValidationPhaseName, PlanStatus> = {
+export const PHASE_STATUS: Record<ValidationPhaseName, string> = {
     mechanical: "implemented",
     semantic: "validated_ci",
     delivery: "reviewed",
@@ -59,7 +59,7 @@ export function semanticReviewMode(round: number): "discovery" | "verify" {
 }
 
 /** Read the positive repair attempt count from Plan front matter. */
-export function readCiAttempts(meta: Partial<PlanFrontMatter>): number {
+export function readCiAttempts(meta: TriageMeta): number {
     return typeof meta.validationCiAttempts === "number" && meta.validationCiAttempts > 0
         ? meta.validationCiAttempts
         : 0;

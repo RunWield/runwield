@@ -1,23 +1,16 @@
 import { liveSession } from "@runwield/session-runtime/live/host";
-import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
-import type { ProjectId, ProjectRegistry, RegisteredProject } from "@runwield/projects";
-import { plans as planDomain, type PlanId } from "@runwield/plans";
-import { publicationPhaseAtLeast } from "@runwield/workflow/publication";
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
+import type { OwnerProjects, RegisteredProject } from "@runwield/owner-coordination";
 /** @module ui/workspace/server/owner-dashboard */
 
-import { compareChildPlansByOrder, isSequencePlan } from "@runwield/plans/format";
-import type { ProjectWorkflows, WorkflowActivity } from "@runwield/workflow";
-import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
-import { loadRegisteredPlanSummaryCatalog } from "./plan-adapter.ts";
+import { loadRegisteredPlanSummaryCatalog, type PlanReadAvailability } from "./plan-adapter.ts";
 import type { OwnerProjectView } from "./owner-projects.ts";
 import { requireOwnerProjectRoot, serializeOwnerProject } from "./owner-projects.ts";
-import { ProjectRuntimeEntryRefusedError, withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
 
 type DashboardCategory = "needs-you" | "ready" | "in-progress" | "recently-finished";
 
 type PlanAttrs = {
     parentPlan?: string;
+    parentPlanId?: string;
     order?: number;
     status?: string;
     classification?: string;
@@ -41,6 +34,7 @@ type PlanAttrs = {
 
 type OwnerPlan = {
     readAvailability?: PlanReadAvailability;
+    blockedByDependencies?: boolean;
     planId: string;
     title?: string;
     name?: string;
@@ -109,12 +103,11 @@ type SidebarProject = Omit<OwnerProjectView, "healthStatus"> & {
     dashboardPlans?: OwnerPlan[];
     dashboardSessions?: DashboardItem[];
     activeEvidenceByPlan?: Map<string, ClassificationEvidence>;
-    activityByPlan?: Map<string, WorkflowActivity | null>;
     root?: string;
 };
 
 type OwnerStore = {
-    projects: ProjectRegistry;
+    projects: OwnerProjects;
     listSessionPlanAssociations?: (
         runwieldSessionId: string,
         projectId?: string,
@@ -242,32 +235,16 @@ function planUpdatedAt(plan: OwnerPlan): string {
 function isDashboardEligible(plan: OwnerPlan): boolean {
     if (!safeText(plan.planId).trim() || plan.readAvailability?.kind === "pending") return false;
     if (planStatus(plan) === "on_hold") return false;
-    if (isSequencePlan(plan.attrs || {})) return false;
+    if (plan.attrs?.type === "sequence") return false;
     return true;
 }
 
-function completionTime(plan: OwnerPlan, activity: WorkflowActivity | null = null): string {
+function completionTime(plan: OwnerPlan): string {
     const attrs = plan.attrs || {};
     const status = planStatus(plan);
     if (status === "user_verified") return safeText(attrs.userVerifiedAt);
     if (status === "closed_without_verification") return safeText(attrs.closedWithoutVerificationAt);
-    if (attrs.classification === "PROJECT" && status === "validated") {
-        return safeText(attrs.epicDoneEnoughAt || attrs.validatedAt);
-    }
-    if (status === "verified") {
-        return safeText(activity?.publication ? activity.publication.verifiedAt : attrs.verifiedAt);
-    }
-    if (status === "validated" && attrs.verifiedAt) return safeText(attrs.verifiedAt);
-    if (status === "validated" && attrs.deliveryEvidence?.mode === "non_git_in_place") {
-        return safeText(attrs.verifiedAt || attrs.validatedAt);
-    }
-    if (
-        status === "validated" &&
-        activity?.publication &&
-        publicationPhaseAtLeast(activity.publication.phase, "publication_verified")
-    ) {
-        return safeText(activity?.publication?.verifiedAt || attrs.verifiedAt || attrs.validatedAt);
-    }
+    if (status === "verified") return safeText(attrs.verifiedAt);
     return "";
 }
 
@@ -281,15 +258,11 @@ type ClassificationEvidence = {
     updatedAt?: string;
 };
 
-function classifyPlan(
-    plan: OwnerPlan,
-    activity: WorkflowActivity | null = null,
-    evidence: ClassificationEvidence = {},
-): DashboardCategory | null {
+function classifyPlan(plan: OwnerPlan, evidence: ClassificationEvidence = {}): DashboardCategory | null {
     if (!isDashboardEligible(plan)) return null;
     const status = planStatus(plan);
     if (evidence.liveQuestion) return "needs-you";
-    if (completionTime(plan, activity)) return "recently-finished";
+    if (completionTime(plan)) return "recently-finished";
     if (READY.has(status) && evidence.ready) return "ready";
     if (evidence.activeSession) return "in-progress";
     if (evidence.stopped && UNFINISHED_EXECUTION.has(status)) return "needs-you";
@@ -300,7 +273,6 @@ function dashboardItem(
     project: Pick<RegisteredProject, "projectId" | "displayName">,
     plan: OwnerPlan,
     category: DashboardCategory,
-    activity: WorkflowActivity | null = null,
     evidence: ClassificationEvidence = {},
 ): DashboardItem {
     return {
@@ -329,13 +301,8 @@ function dashboardItem(
             category === "needs-you" && evidence.attentionHref
                 ? evidence.attentionHref
                 : planHref(project.projectId, plan.planId),
-        recentAt: completionTime(plan, activity),
-        updatedAt: latestTimestamp(
-            planUpdatedAt(plan),
-            evidence.updatedAt,
-            activity?.updatedAt,
-            completionTime(plan, activity),
-        ),
+        recentAt: completionTime(plan),
+        updatedAt: latestTimestamp(planUpdatedAt(plan), evidence.updatedAt, completionTime(plan)),
     };
 }
 
@@ -430,23 +397,22 @@ function sidebarPlan(
 function orderSidebarChildren(plans: OwnerPlan[]): OwnerPlan[] {
     const siblings = new Map<string, OwnerPlan[]>();
     for (const plan of plans) {
-        const parent = plan.attrs?.parentPlan;
+        const parent = plan.attrs?.parentPlanId || plan.attrs?.parentPlan;
         if (!parent) continue;
         const group = siblings.get(parent) || [];
         group.push(plan);
         siblings.set(parent, group);
     }
     for (const group of siblings.values()) {
-        group.sort((left, right) =>
-            compareChildPlansByOrder(
-                { name: left.name || left.planName || left.planId, attrs: left.attrs || {} },
-                { name: right.name || right.planName || right.planId, attrs: right.attrs || {} },
-            ),
+        group.sort(
+            (left, right) =>
+                (left.attrs?.order ?? Number.MAX_SAFE_INTEGER) - (right.attrs?.order ?? Number.MAX_SAFE_INTEGER) ||
+                (left.name || left.planId).localeCompare(right.name || right.planId),
         );
     }
     const positions = new Map<string, number>();
     return plans.map((plan) => {
-        const parent = plan.attrs?.parentPlan;
+        const parent = plan.attrs?.parentPlanId || plan.attrs?.parentPlan;
         if (!parent) return plan;
         const index = positions.get(parent) || 0;
         positions.set(parent, index + 1);
@@ -481,30 +447,6 @@ function operationPlanId(store: OwnerStore, projectId: string, operation: Worksp
     if (!sessionId) return "";
     const associations = store.listSessionPlanAssociations?.(sessionId, projectId) || [];
     return safeText(associations.filter((association) => association.committedGeneration !== null).at(-1)?.planId);
-}
-
-async function activityFor(
-    projectWorkflows: Promise<ProjectWorkflows>,
-    plan: OwnerPlan,
-    diagnostics: Diagnostic[],
-    projectId: ProjectId,
-    onFailure: () => void,
-): Promise<WorkflowActivity | null> {
-    const planId = planDomain.identity.parse(plan.planId);
-    if (!planId) return null;
-    try {
-        const workflows = await projectWorkflows;
-        return (await workflows.readActivity([planId])).get(planId) ?? null;
-    } catch (error) {
-        onFailure();
-        diagnostics.push({
-            source: "registry-reader",
-            message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
-            repairHref: projectId ? settingsHref(projectId) : "/",
-            repairLabel: "Open Project settings",
-        });
-        return null;
-    }
 }
 
 async function projectPayload(
@@ -548,7 +490,7 @@ async function projectPayload(
             }
             if (catalog.diagnostics.length) reportFailure(CATEGORY_ORDER);
             const pending = plans.find((plan) => plan.readAvailability?.kind === "pending");
-            if (pending) {
+            if (pending?.readAvailability?.kind === "pending") {
                 diagnostics.push({
                     source: "plans-reader",
                     message:
@@ -562,10 +504,7 @@ async function projectPayload(
             }
         } catch (error) {
             diagnostics.push({
-                source:
-                    error instanceof ProjectRuntimeEntryRefusedError && error.reason === "malformed_registry"
-                        ? "registry-reader"
-                        : "plans-reader",
+                source: "plans-reader",
                 message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
                 repairHref: settingsHref(project.projectId),
                 repairLabel: "Open Project settings",
@@ -744,7 +683,7 @@ async function projectPayload(
     const plansForSidebar = plans.filter((plan) => {
         if (!safeText(plan.planId)) return false;
         if (TERMINAL.has(planStatus(plan))) return false;
-        if (isSequencePlan(plan.attrs || {})) return false;
+        if (plan.attrs?.type === "sequence") return false;
         return true;
     });
     associatedSessionIds.clear();
@@ -760,19 +699,6 @@ async function projectPayload(
     // A resolved live socket can publish its standalone Session without waiting for other sockets.
     for (const task of liveBySession.values()) task.then(publishStandalone);
     publishStandalone();
-    const activities = new Map<string, WorkflowActivity | null>();
-    const projectWorkflows = root
-        ? Promise.resolve().then(() => openHostProjectWorkflows(projectRecord.projectId, { registry: store.projects }))
-        : undefined;
-    const activityBatch =
-        projectWorkflows
-            ?.then((workflows) => {
-                const planIds = plans
-                    .map((plan) => planDomain.identity.parse(plan.planId))
-                    .filter((id): id is PlanId => Boolean(id));
-                return workflows.readActivity(planIds);
-            })
-            .catch(() => null) ?? Promise.resolve(null);
     // Each Plan settles after its own evidence, not after another Plan's readiness.
     const remaining = new Map<DashboardCategory, number>(CATEGORY_ORDER.map((category) => [category, 0]));
     const categoriesFor = (plan: OwnerPlan): DashboardCategory[] => {
@@ -806,43 +732,8 @@ async function projectPayload(
         Array.from({ length: Math.min(6, plans.length) }, async () => {
             while (nextPlan < plans.length) {
                 const plan = plans[nextPlan++];
-                const [, batch] = await Promise.all([liveForPlan(plan), activityBatch]);
-                let ready = false;
-                if (root && READY.has(planStatus(plan))) {
-                    try {
-                        const result = await openRegisteredPlanDocuments(
-                            projectRecord.projectId,
-                            store.projects,
-                        ).actionEvidence(plan.planId);
-                        if (result.kind === "success") ready = READY.has(result.evidence.status);
-                        else {
-                            diagnostics.push({
-                                source: "readiness-reader",
-                                message: result.message,
-                                repairHref: settingsHref(project.projectId),
-                                repairLabel: "Open Project settings",
-                            });
-                            reportFailure(["ready"]);
-                        }
-                    } catch (error) {
-                        diagnostics.push({
-                            source: "readiness-reader",
-                            message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
-                            repairHref: settingsHref(project.projectId),
-                            repairLabel: "Open Project settings",
-                        });
-                        reportFailure(["ready"]);
-                    }
-                }
-                const planId = planDomain.identity.parse(plan.planId);
-                const activity = batch
-                    ? (planId && batch.get(planId)) || null
-                    : projectWorkflows
-                      ? await activityFor(projectWorkflows, plan, diagnostics, projectRecord.projectId, () =>
-                            reportFailure(categoriesFor(plan)),
-                        )
-                      : null;
-                activities.set(plan.planId, activity);
+                await liveForPlan(plan);
+                const ready = READY.has(planStatus(plan)) && !plan.blockedByDependencies;
                 const evidence = activeEvidenceByPlan.get(plan.planId) || {};
                 for (const [operationId, operation] of currentOperations) {
                     if (operation.projectId !== project.projectId || operation.status !== "running") continue;
@@ -866,25 +757,19 @@ async function projectPayload(
                 }
                 if (ready) evidence.ready = true;
                 activeEvidenceByPlan.set(plan.planId, evidence);
-                const category = classifyPlan(plan, activity, evidence);
-                if (category) publish(dashboardItem(project, plan, category, activity, evidence));
+                const category = classifyPlan(plan, evidence);
+                if (category) publish(dashboardItem(project, plan, category, evidence));
                 finish(categoriesFor(plan));
             }
         }),
     );
-    // Empty Projects have no Plan worker to await their activity read.
-    // Drain it before reporting completion or releasing the Project's files.
-    await Promise.all([allLive, activityBatch]);
+    await allLive;
     plansForSidebar.sort((left, right) => {
         const leftHold = planStatus(left) === "on_hold" ? 1 : 0;
         const rightHold = planStatus(right) === "on_hold" ? 1 : 0;
         if (leftHold !== rightHold) return leftHold - rightHold;
-        const leftCategory =
-            classifyPlan(left, activities.get(left.planId) || null, activeEvidenceByPlan.get(left.planId) || {}) ||
-            "recently-finished";
-        const rightCategory =
-            classifyPlan(right, activities.get(right.planId) || null, activeEvidenceByPlan.get(right.planId) || {}) ||
-            "recently-finished";
+        const leftCategory = classifyPlan(left, activeEvidenceByPlan.get(left.planId) || {}) || "recently-finished";
+        const rightCategory = classifyPlan(right, activeEvidenceByPlan.get(right.planId) || {}) || "recently-finished";
         return (
             STATUS_PRIORITY[leftCategory] - STATUS_PRIORITY[rightCategory] ||
             (Date.parse(planUpdatedAt(right)) || 0) - (Date.parse(planUpdatedAt(left)) || 0) ||
@@ -904,7 +789,6 @@ async function projectPayload(
         dashboardPlans: plans,
         dashboardSessions,
         activeEvidenceByPlan,
-        activityByPlan: activities,
     };
 }
 
@@ -914,162 +798,157 @@ export async function loadOwnerSidebar(
     store: OwnerStore,
     continuation: SessionContinuation,
 ): Promise<SidebarProject[]> {
-    return await withProjectRuntimeReadScope(async () => {
-        const records = store.projects.list();
-        const projects: SidebarProject[] = new Array(records.length);
-        let next = 0;
-        await Promise.all(
-            Array.from({ length: Math.min(4, records.length) }, async () => {
-                while (next < records.length) {
-                    const index = next++;
-                    const record = records[index];
-                    const project = serializeOwnerProject(record, store.projects.getHealth(record.projectId));
-                    const diagnostics: Diagnostic[] = [];
-                    let planDiagnostics: SidebarPlanDiagnostic[] = [];
-                    let root = "";
-                    try {
-                        root = requireOwnerProjectRoot(store, record.projectId);
-                    } catch (error) {
-                        if (record.status === "active") {
-                            diagnostics.push({
-                                source: "project-reader",
-                                message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
-                                repairHref: settingsHref(record.projectId),
-                                repairLabel: "Open Project settings",
-                            });
-                        }
+    const records = store.projects.list();
+    const projects: SidebarProject[] = new Array(records.length);
+    let next = 0;
+    await Promise.all(
+        Array.from({ length: Math.min(4, records.length) }, async () => {
+            while (next < records.length) {
+                const index = next++;
+                const record = records[index];
+                const project = serializeOwnerProject(record, store.projects.getHealth(record.projectId));
+                const diagnostics: Diagnostic[] = [];
+                let planDiagnostics: SidebarPlanDiagnostic[] = [];
+                let root = "";
+                try {
+                    root = requireOwnerProjectRoot(store, record.projectId);
+                } catch (error) {
+                    if (record.status === "active") {
+                        diagnostics.push({
+                            source: "project-reader",
+                            message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
+                            repairHref: settingsHref(record.projectId),
+                            repairLabel: "Open Project settings",
+                        });
                     }
-                    const plansRead = (async (): Promise<OwnerPlan[]> => {
-                        if (!root) return [];
-                        try {
-                            const catalog = await loadRegisteredPlanSummaryCatalog(record.projectId, store.projects);
-                            const plans = catalog.plans as OwnerPlan[];
-                            planDiagnostics = catalog.diagnostics;
-                            const pending = plans.find((plan) => plan.readAvailability?.kind === "pending");
-                            if (pending)
-                                diagnostics.push({
-                                    source: "plans-reader",
-                                    message:
-                                        pending.readAvailability?.message ||
-                                        "Workflow details pending. Load this Plan to prepare its workflow.",
-                                    repairHref: `/projects/${encodeURIComponent(record.projectId)}/plans`,
-                                    repairLabel: "Browse Plans",
-                                });
-                            return plans.filter((plan) => plan.readAvailability?.kind !== "pending");
-                        } catch (error) {
+                }
+                const plansRead = (async (): Promise<OwnerPlan[]> => {
+                    if (!root) return [];
+                    try {
+                        const catalog = await loadRegisteredPlanSummaryCatalog(record.projectId, store.projects);
+                        const plans = catalog.plans as OwnerPlan[];
+                        planDiagnostics = catalog.diagnostics;
+                        const pending = plans.find((plan) => plan.readAvailability?.kind === "pending");
+                        if (pending?.readAvailability?.kind === "pending")
                             diagnostics.push({
                                 source: "plans-reader",
-                                message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
-                                repairHref: settingsHref(record.projectId),
-                                repairLabel: "Open Project settings",
+                                message:
+                                    pending.readAvailability?.message ||
+                                    "Workflow details pending. Load this Plan to prepare its workflow.",
+                                repairHref: `/projects/${encodeURIComponent(record.projectId)}/plans`,
+                                repairLabel: "Browse Plans",
                             });
-                            return [];
-                        }
-                    })();
-                    const sessionsRead = (async () => {
-                        try {
-                            const result = await continuation.listSessions(record.projectId, {
-                                page: 0,
-                                pageSize: 100,
-                                includeTotal: false,
-                                archiveState: "all",
-                            });
-                            for (const diagnostic of result.diagnostics || []) {
-                                diagnostics.push({
-                                    source: safeText(diagnostic.source || diagnostic.code || "sessions-reader"),
-                                    message: scrubLocalPaths(
-                                        safeText(diagnostic.message || diagnostic.code || "Session reader failed."),
-                                    ),
-                                    repairHref: settingsHref(record.projectId),
-                                    repairLabel: "Open Project settings",
-                                });
-                            }
-                            return {
-                                sessions: (result.sessions || [])
-                                    .filter((session) => session.runwieldSessionId)
-                                    .map((session) => sessionSummary(record.projectId, session)),
-                                hasMoreSessions: result.hasNext === true,
-                            };
-                        } catch (error) {
-                            diagnostics.push({
-                                source: "sessions-reader",
-                                message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
-                                repairHref: settingsHref(record.projectId),
-                                repairLabel: "Open Project settings",
-                            });
-                            const sessions: SessionSummary[] = [];
-                            return { sessions, hasMoreSessions: false };
-                        }
-                    })();
-                    const [plans, { sessions, hasMoreSessions }] = await Promise.all([plansRead, sessionsRead]);
-                    const plansForSidebar = plans.filter(
-                        (plan) =>
-                            safeText(plan.planId) &&
-                            !TERMINAL.has(planStatus(plan)) &&
-                            !isSequencePlan(plan.attrs || {}),
-                    );
-                    const associations = new Map<string, SessionSummary[]>();
-                    const associatedIds = new Set<string>();
-                    const planIds = new Set(plansForSidebar.map((plan) => plan.planId));
-                    const stateByPlan = new Map<string, { activeSession: boolean; stopped: boolean }>();
-                    for (const session of sessions) {
-                        const id = session.runwieldSessionId!;
-                        const committed = new Set(
-                            (store.listSessionPlanAssociations?.(id, record.projectId) || [])
-                                .filter(
-                                    (association) =>
-                                        association.committedGeneration !== null &&
-                                        planIds.has(association.planId || ""),
-                                )
-                                .map((association) => association.planId!),
-                        );
-                        for (const planId of committed) {
-                            const matches = associations.get(planId) || [];
-                            matches.push(session);
-                            associations.set(planId, matches);
-                            associatedIds.add(id);
-                            const state = stateByPlan.get(planId) || { activeSession: false, stopped: false };
-                            state.activeSession ||= session.state === "active";
-                            state.stopped ||= session.state === "idle" || session.state === "interrupted";
-                            stateByPlan.set(planId, state);
-                        }
+                        return plans.filter((plan) => plan.readAvailability?.kind !== "pending");
+                    } catch (error) {
+                        diagnostics.push({
+                            source: "plans-reader",
+                            message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
+                            repairHref: settingsHref(record.projectId),
+                            repairLabel: "Open Project settings",
+                        });
+                        return [];
                     }
-                    plansForSidebar.sort((left, right) => {
-                        const leftHold = planStatus(left) === "on_hold" ? 1 : 0;
-                        const rightHold = planStatus(right) === "on_hold" ? 1 : 0;
-                        const rank = (plan: OwnerPlan) =>
-                            STATUS_PRIORITY[
-                                classifyPlan(plan, null, {
-                                    ...stateByPlan.get(plan.planId),
-                                    ready: READY.has(planStatus(plan)),
-                                }) || "recently-finished"
-                            ];
-                        return (
-                            leftHold - rightHold ||
-                            rank(left) - rank(right) ||
-                            (Date.parse(planUpdatedAt(right)) || 0) - (Date.parse(planUpdatedAt(left)) || 0) ||
-                            left.planId.localeCompare(right.planId)
-                        );
-                    });
-                    const standalone = sessions.filter(
-                        (session) => !session.archivedAt && !associatedIds.has(session.runwieldSessionId!),
+                })();
+                const sessionsRead = (async () => {
+                    try {
+                        const result = await continuation.listSessions(record.projectId, {
+                            page: 0,
+                            pageSize: 100,
+                            includeTotal: false,
+                            archiveState: "all",
+                        });
+                        for (const diagnostic of result.diagnostics || []) {
+                            diagnostics.push({
+                                source: safeText(diagnostic.source || diagnostic.code || "sessions-reader"),
+                                message: scrubLocalPaths(
+                                    safeText(diagnostic.message || diagnostic.code || "Session reader failed."),
+                                ),
+                                repairHref: settingsHref(record.projectId),
+                                repairLabel: "Open Project settings",
+                            });
+                        }
+                        return {
+                            sessions: (result.sessions || [])
+                                .filter((session) => session.runwieldSessionId)
+                                .map((session) => sessionSummary(record.projectId, session)),
+                            hasMoreSessions: result.hasNext === true,
+                        };
+                    } catch (error) {
+                        diagnostics.push({
+                            source: "sessions-reader",
+                            message: diagnosticMessage(error instanceof Error ? error : new Error(String(error))),
+                            repairHref: settingsHref(record.projectId),
+                            repairLabel: "Open Project settings",
+                        });
+                        const sessions: SessionSummary[] = [];
+                        return { sessions, hasMoreSessions: false };
+                    }
+                })();
+                const [plans, { sessions, hasMoreSessions }] = await Promise.all([plansRead, sessionsRead]);
+                const plansForSidebar = plans.filter(
+                    (plan) =>
+                        safeText(plan.planId) && !TERMINAL.has(planStatus(plan)) && plan.attrs?.type !== "sequence",
+                );
+                const associations = new Map<string, SessionSummary[]>();
+                const associatedIds = new Set<string>();
+                const planIds = new Set(plansForSidebar.map((plan) => plan.planId));
+                const stateByPlan = new Map<string, { activeSession: boolean; stopped: boolean }>();
+                for (const session of sessions) {
+                    const id = session.runwieldSessionId!;
+                    const committed = new Set(
+                        (store.listSessionPlanAssociations?.(id, record.projectId) || [])
+                            .filter(
+                                (association) =>
+                                    association.committedGeneration !== null && planIds.has(association.planId || ""),
+                            )
+                            .map((association) => association.planId!),
                     );
-                    projects[index] = {
-                        ...project,
-                        plans: orderSidebarChildren(plansForSidebar).map((plan) =>
-                            sidebarPlan(project, plan, associations.get(plan.planId) || []),
-                        ),
-                        hasMorePlans: plansForSidebar.length > 5,
-                        sessions: standalone.slice(0, 5),
-                        hasMoreSessions: hasMoreSessions || standalone.length > 5,
-                        diagnostics,
-                        planDiagnostics,
-                    };
+                    for (const planId of committed) {
+                        const matches = associations.get(planId) || [];
+                        matches.push(session);
+                        associations.set(planId, matches);
+                        associatedIds.add(id);
+                        const state = stateByPlan.get(planId) || { activeSession: false, stopped: false };
+                        state.activeSession ||= session.state === "active";
+                        state.stopped ||= session.state === "idle" || session.state === "interrupted";
+                        stateByPlan.set(planId, state);
+                    }
                 }
-            }),
-        );
-        return projects;
-    });
+                plansForSidebar.sort((left, right) => {
+                    const leftHold = planStatus(left) === "on_hold" ? 1 : 0;
+                    const rightHold = planStatus(right) === "on_hold" ? 1 : 0;
+                    const rank = (plan: OwnerPlan) =>
+                        STATUS_PRIORITY[
+                            classifyPlan(plan, {
+                                ...stateByPlan.get(plan.planId),
+                                ready: READY.has(planStatus(plan)) && !plan.blockedByDependencies,
+                            }) || "recently-finished"
+                        ];
+                    return (
+                        leftHold - rightHold ||
+                        rank(left) - rank(right) ||
+                        (Date.parse(planUpdatedAt(right)) || 0) - (Date.parse(planUpdatedAt(left)) || 0) ||
+                        left.planId.localeCompare(right.planId)
+                    );
+                });
+                const standalone = sessions.filter(
+                    (session) => !session.archivedAt && !associatedIds.has(session.runwieldSessionId!),
+                );
+                projects[index] = {
+                    ...project,
+                    plans: orderSidebarChildren(plansForSidebar).map((plan) =>
+                        sidebarPlan(project, plan, associations.get(plan.planId) || []),
+                    ),
+                    hasMorePlans: plansForSidebar.length > 5,
+                    sessions: standalone.slice(0, 5),
+                    hasMoreSessions: hasMoreSessions || standalone.length > 5,
+                    diagnostics,
+                    planDiagnostics,
+                };
+            }
+        }),
+    );
+    return projects;
 }
 
 type DashboardPayload = { projects: SidebarProject[]; dashboard: { sections: DashboardSection[] } };
@@ -1122,7 +1001,7 @@ function startDashboardRead(store: OwnerStore, continuation: SessionContinuation
             }
         }
     };
-    read.promise = withProjectRuntimeReadScope(() => readOwnerDashboard(store, continuation, emit))
+    read.promise = readOwnerDashboard(store, continuation, emit)
         .then(
             (payload) => {
                 emit({ ...read.frame, type: "complete", progress: { ...read.frame.progress, pending: false } });
@@ -1252,7 +1131,6 @@ async function readOwnerDashboard(
                     delete project.dashboardPlans;
                     delete project.dashboardSessions;
                     delete project.activeEvidenceByPlan;
-                    delete project.activityByPlan;
                     delete project.root;
                     projects[index] = project;
                 } catch (error) {

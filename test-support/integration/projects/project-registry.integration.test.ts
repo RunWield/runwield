@@ -1,4 +1,4 @@
-import { projects, type RegisteredProject } from "@runwield/projects";
+import { projects, type Project } from "@runwield/projects";
 import { deepEqual, equal } from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -38,23 +38,17 @@ async function installProjectsForWorker(consumerRoot: string) {
     await install("@runwield/projects");
 }
 
-async function readFromWorker(consumerRoot: string, registration: RegisteredProject) {
+async function readFromWorker(consumerRoot: string, project: Project) {
     const program = `
         import { projects } from "@runwield/projects";
-        const registry = projects.registrations.open();
-        try {
-            const registration = registry.get(process.argv[1]);
-            const checkout = projects.checkout.inspect(registration.currentRoot);
-            console.log(JSON.stringify([registration, checkout.kind === "existing" && checkout.identity.projectId]));
-        } finally {
-            registry.close();
-        }`;
+        const project = projects.byIdSync(process.argv[1]);
+        console.log(JSON.stringify([project, projects.inspect(project.root)]));`;
     const result = await captureForegroundProcess(process.execPath, {
-        args: ["--no-install", "-e", program, registration.projectId],
+        args: ["--no-install", "-e", program, project.id],
         cwd: consumerRoot,
     });
     equal(result.code, 0, new TextDecoder().decode(result.stderr));
-    deepEqual(JSON.parse(new TextDecoder().decode(result.stdout)), [registration, registration.projectId]);
+    deepEqual(JSON.parse(new TextDecoder().decode(result.stdout)), [project, project]);
 }
 
 test("Workspace and an independent worker resolve the same zero-Plan project before and after a move", async () => {
@@ -64,20 +58,17 @@ test("Workspace and an independent worker resolve the same zero-Plan project bef
     const workspace = openOwnerCoordinationStore();
     try {
         await installProjectsForWorker(consumer);
-        const admission = await projects.checkout.admit(root);
-        equal(admission.kind, "existing");
-        if (admission.kind !== "existing") throw Error("Expected admitted checkout");
+        const project = await projects.open(root);
         const registration = workspace.projects.register({ root });
-        equal(registration.projectId, admission.identity.projectId);
-        await readFromWorker(consumer, registration);
+        equal(registration.projectId, project.id);
+        await readFromWorker(consumer, project);
 
         await rename(root, moved);
-        const movedAdmission = await projects.checkout.admit(moved);
-        equal(movedAdmission.kind, "existing");
         const relinked = workspace.projects.relink({ projectId: registration.projectId, newRoot: moved });
-        equal(relinked.projectId, registration.projectId);
-        equal(relinked.projectId, admission.identity.projectId);
-        await readFromWorker(consumer, relinked);
+        equal(relinked.projectId, project.id);
+        const current = await projects.open(moved);
+        equal(current.id, project.id);
+        await readFromWorker(consumer, current);
     } finally {
         workspace.close();
         await Promise.all([root, moved, consumer].map((path) => rm(path, { recursive: true, force: true })));

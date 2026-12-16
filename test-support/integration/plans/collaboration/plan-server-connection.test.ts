@@ -10,9 +10,9 @@ import {
     importContentKey,
     normalizeEncryptedPlanPayload,
     openPlanServerConnection,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 
-import type { CreateSharedSpacePayload } from "@runwield/plans/plan-server";
+import type { CreateSharedSpacePayload } from "@runwield/plan-server/transport";
 
 interface RecordedRequest {
     method: string;

@@ -5,6 +5,7 @@ import type { ManifestPlanAssociation } from "../plan-association.ts";
  */
 
 import { sessionStoragePath, sessionTranscriptStoragePath } from "@runwield/session-files";
+import { linkPublishingSessionPlans } from "./session-plan-registry.ts";
 import { readPlanReviewSegmentImages } from "./session-attachments.ts";
 import { readFileSync, openSync, closeSync, writeSync, fsyncSync } from "node:fs";
 import { dirname } from "node:path";
@@ -47,6 +48,8 @@ import type {
     FileSessionManifest,
     NativeSessionFileStore,
     HeldFileLock,
+    RolloverCommitResult,
+    RolloverOptions,
     SessionArtifactReference,
     SessionControlSnapshot,
     SessionRecoveryOptions,
@@ -88,14 +91,43 @@ type FileSessionControl = Pick<
     | "stagePlanAssociation"
     | "recordLastPlanReview"
     | "publishGenerationAndRelease"
+    | "publishLocalSessionGeneration"
     | "releaseUnchangedActivation"
     | "recoverSessionControl"
+    | "recoverLocalSessionControl"
     | "recoverNativeSession"
     | "markSessionReconcileRequired"
     | "markSessionUncertain"
     | "markSessionReconcileRequiredWithProof"
     | "commitSegmentRolloverAndPublish"
+    | "commitLocalSegmentRollover"
 >;
+
+interface PreparedPublication<Result> {
+    manifest: FileSessionManifest;
+    path: string;
+    commit(): Result;
+    release(): void;
+}
+
+function publishPrepared<Result>(publication: PreparedPublication<Result>): Result {
+    try {
+        return publication.commit();
+    } finally {
+        publication.release();
+    }
+}
+
+async function publishPreparedLocal<Result>(publication: PreparedPublication<Result>): Promise<Result> {
+    try {
+        // The Session lock remains held from validation through publication.
+        // Record the links before exposing a generation that refers to them.
+        await linkPublishingSessionPlans(publication.manifest, publication.path);
+        return publication.commit();
+    } finally {
+        publication.release();
+    }
+}
 
 export function createFileSessionControl(options: FileSessionControlOptions): FileSessionControl {
     const { locks, manifests } = options;
@@ -103,7 +135,7 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
     function refreshLocalProject(path: string, manifest: FileSessionManifest): void {
         const project = readStoredProject(options.baseDir, sessionDirForManifestPath(path));
         if (project?.projectId === manifest.projectId && !project.remote)
-            requestWorkspaceSearchRefreshSync(manifest.transcriptCwd);
+            requestWorkspaceSearchRefreshSync(project.currentRoot);
     }
 
     function setArchiveState(runwieldSessionId: string, projectId: string | undefined, archived: boolean) {
@@ -189,10 +221,10 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
         return { activation: activationView(manifest), generation: generationView(manifest) };
     }
 
-    function recoverSession(
+    function prepareRecovery(
         recoveryOptions: Omit<SessionRecoveryOptions, "transcriptEvidence">,
         suppliedEvidence?: TranscriptEvidence,
-    ): SessionControlSnapshot {
+    ): PreparedPublication<SessionControlSnapshot> {
         const found = manifests.resolve(recoveryOptions.runwieldSessionId, recoveryOptions.projectId);
         if (!found) throw new Error("Session identity is unavailable");
         const sessionDir = sessionDirForManifestPath(found.path);
@@ -201,6 +233,10 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             file.close();
             throw new Error("Session is still open in another RunWield surface");
         }
+        const release = () => {
+            file.unlockSync();
+            file.close();
+        };
         try {
             const manifest = manifests.requirePath(found.path);
             if (manifest.fence !== recoveryOptions.expectedFence) {
@@ -293,11 +329,216 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             };
             manifest.activation = idleActivation(manifest);
             stampPendingPlanAssociations(manifest, generation);
-            manifests.write(manifest, found.path);
-            return { activation: activationView(manifest), generation: generationView(manifest) };
-        } finally {
-            file.unlockSync();
-            file.close();
+            return {
+                manifest,
+                path: found.path,
+                commit() {
+                    manifests.write(manifest, found.path);
+                    refreshLocalProject(found.path, manifest);
+                    return { activation: activationView(manifest), generation: generationView(manifest) };
+                },
+                release,
+            };
+        } catch (error) {
+            release();
+            throw error;
+        }
+    }
+
+    function prepareCheckpoint(
+        proof: FileActivationProof,
+        evidence: TranscriptEvidence & { generation: number },
+    ): PreparedPublication<SessionControlSnapshot> {
+        const held = requireHeldLock(locks, proof);
+        const release = () => releaseHeldLock(locks, proof);
+        try {
+            const manifest = manifests.requirePath(held.manifestPath);
+            assertProof(manifest, proof);
+            if (proof.phase !== "checkpointing") throw new Error("Session publication requires checkpointing");
+            const expected = manifest.generation ? manifest.generation.generation + 1 : 0;
+            if (evidence.generation !== expected) throw new Error(`Session generation must advance to ${expected}`);
+            const currentSegmentId = evidence.currentSegmentId || proof.expectedCurrentSegmentId;
+            if (currentSegmentId !== manifest.currentSegmentId) {
+                throw new Error("Current segment proof was rejected");
+            }
+            const now = isoNow(options.now);
+            manifest.generation = {
+                runwieldSessionId: manifest.runwieldSessionId,
+                projectId: manifest.projectId,
+                generation: evidence.generation,
+                evidenceVersion: evidence.evidenceVersion || 1,
+                digestAlgorithm: evidence.digestAlgorithm || "sha256",
+                byteLength: evidence.byteLength,
+                terminalEntryId: evidence.terminalEntryId ?? null,
+                digestHex: evidence.digestHex,
+                operationId: proof.operationId,
+                fence: proof.fence,
+                currentSegmentId: manifest.currentSegmentId,
+                committedAt: now,
+            };
+            manifest.activation = idleActivation(manifest);
+            stampPendingPlanAssociations(manifest, evidence.generation);
+            return {
+                manifest,
+                path: held.manifestPath,
+                commit() {
+                    assertProof(manifests.requirePath(held.manifestPath), proof);
+                    manifests.write(manifest, held.manifestPath);
+                    refreshLocalProject(held.manifestPath, manifest);
+                    return { activation: activationView(manifest), generation: generationView(manifest) };
+                },
+                release,
+            };
+        } catch (error) {
+            release();
+            throw error;
+        }
+    }
+
+    function prepareRollover(
+        proof: FileActivationProof,
+        rolloverOptions: RolloverOptions,
+    ): PreparedPublication<RolloverCommitResult> {
+        const held = requireHeldLock(locks, proof);
+        const release = () => {
+            if (locks.has(proof.operationId)) releaseHeldLock(locks, proof);
+        };
+        try {
+            let successorProof: FileActivationProof | undefined;
+            const manifest = manifests.requirePath(held.manifestPath);
+            assertProof(manifest, proof);
+            if (proof.phase !== "checkpointing") throw new Error("Segment rollover requires checkpointing");
+            const predecessor = manifest.segments.find(
+                (segment) => segment.segmentId === rolloverOptions.predecessorSegmentId,
+            );
+            if (!predecessor || predecessor.segmentId !== manifest.currentSegmentId) {
+                throw new Error("Rollover predecessor is not current");
+            }
+            const supplied = rolloverOptions.predecessorEvidence;
+            const bytes = readFileSync(sessionTranscriptStoragePath(predecessor.transcriptPath, options.baseDir));
+            if (bytes.byteLength !== supplied.byteLength || sessionDigest(bytes) !== supplied.digestHex) {
+                throw new Error("Rollover predecessor evidence changed");
+            }
+            const now = isoNow(rolloverOptions.now || options.now);
+            predecessor.sealedAt = now;
+            predecessor.sealedByteLength = supplied.byteLength;
+            predecessor.sealedDigestHex = supplied.digestHex;
+            predecessor.sealedTerminalEntryId = supplied.terminalEntryId ?? null;
+            predecessor.lastCatalogedAt = now;
+            const successorOptions = rolloverOptions.successor;
+            const safe = rolloverOptions.successorSafeLocator;
+            const successorDirectory = sessionDirForSuccessor(
+                options.baseDir,
+                held.manifestPath,
+                manifest.projectId,
+                safe.headerCwd,
+            );
+            if (
+                dirname(sessionTranscriptStoragePath(safe.sessionPath, options.baseDir)) !== successorDirectory ||
+                sessionStoragePath(successorOptions.transcriptPath, options.baseDir) !==
+                    sessionStoragePath(safe.sessionPath, options.baseDir) ||
+                successorOptions.piSessionId !== safe.piSessionId ||
+                successorOptions.runwieldSessionId !== manifest.runwieldSessionId ||
+                !sessionProjectMatches(options.baseDir, manifest.projectId, successorOptions.projectId)
+            ) {
+                throw new Error("Rollover successor does not belong to the Session storage directory");
+            }
+            const successor = {
+                segmentId: successorOptions.idFactory ? successorOptions.idFactory() : crypto.randomUUID(),
+                runwieldSessionId: manifest.runwieldSessionId,
+                projectId: manifest.projectId,
+                piSessionId: safe.piSessionId,
+                transcriptPath: safe.sessionPath,
+                transcriptCwd: safe.headerCwd,
+                ordinal: manifest.segments.length,
+                kind: successorOptions.kind,
+                sealedAt: null,
+                headerVersion: safe.headerVersion,
+                headerTimestamp: safe.headerTimestamp,
+                firstCatalogedAt: now,
+                lastCatalogedAt: now,
+                lineageParentSegmentId: successorOptions.lineageParentSegmentId ?? null,
+                lineageParentPiSessionId: successorOptions.lineageParentPiSessionId ?? null,
+                lineageGroupKey: successorOptions.lineageGroupKey ?? null,
+                lineageRecordedAt: now,
+                sealedByteLength: null,
+                sealedDigestHex: null,
+                sealedTerminalEntryId: null,
+            };
+            if (manifest.segments.some((segment) => segment.segmentId === successor.segmentId)) {
+                throw new Error("Successor segment identity already exists");
+            }
+            manifest.segments.push(successor);
+            manifest.currentSegmentId = successor.segmentId;
+            const evidence = rolloverOptions.generationEvidence;
+            const expected = manifest.generation ? manifest.generation.generation + 1 : 0;
+            if (evidence.generation !== expected) throw new Error(`Session generation must advance to ${expected}`);
+            manifest.generation = {
+                runwieldSessionId: manifest.runwieldSessionId,
+                projectId: manifest.projectId,
+                generation: evidence.generation,
+                evidenceVersion: evidence.evidenceVersion || 1,
+                digestAlgorithm: evidence.digestAlgorithm || "sha256",
+                byteLength: evidence.byteLength,
+                terminalEntryId: evidence.terminalEntryId ?? null,
+                digestHex: evidence.digestHex,
+                operationId: proof.operationId,
+                fence: proof.fence,
+                currentSegmentId: successor.segmentId,
+                committedAt: now,
+            };
+            manifest.activation = idleActivation(manifest);
+            if (rolloverOptions.retainActivation) {
+                const operationId = crypto.randomUUID();
+                manifest.fence += 1;
+                manifest.activation = {
+                    state: "active",
+                    phase: "preparing",
+                    ownerInstanceId: proof.ownerInstanceId,
+                    ownerProcessKind: proof.ownerProcessKind,
+                    operationId,
+                    expectedGeneration: evidence.generation,
+                    expectedCurrentSegmentId: successor.segmentId,
+                    acquiredAt: now,
+                    blockedReason: null,
+                    baselineByteLength: evidence.byteLength,
+                    baselineDigestHex: evidence.digestHex,
+                };
+                successorProof = {
+                    ...proof,
+                    operationId,
+                    fence: manifest.fence,
+                    phase: "preparing",
+                    expectedGeneration: evidence.generation,
+                    expectedCurrentSegmentId: successor.segmentId,
+                };
+            }
+            stampPendingPlanAssociations(manifest, evidence.generation);
+            return {
+                manifest,
+                path: held.manifestPath,
+                commit() {
+                    assertProof(manifests.requirePath(held.manifestPath), proof);
+                    manifests.write(manifest, held.manifestPath);
+                    refreshLocalProject(held.manifestPath, manifest);
+                    if (successorProof) {
+                        // Keep the same native lock across the segment change.
+                        locks.set(successorProof.operationId, held);
+                        locks.delete(proof.operationId);
+                    }
+                    return {
+                        ...(successorProof ? { successorProof } : {}),
+                        predecessor: { ...predecessor },
+                        successor: { ...successor },
+                        activation: activationView(manifest),
+                        generation: generationView(manifest),
+                    };
+                },
+                release,
+            };
+        } catch (error) {
+            release();
+            throw error;
         }
     }
 
@@ -619,40 +860,11 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
         },
 
         publishGenerationAndRelease(proof, evidence) {
-            const held = requireHeldLock(locks, proof);
-            try {
-                const manifest = manifests.requirePath(held.manifestPath);
-                assertProof(manifest, proof);
-                if (proof.phase !== "checkpointing") throw new Error("Session publication requires checkpointing");
-                const expected = manifest.generation ? manifest.generation.generation + 1 : 0;
-                if (evidence.generation !== expected) throw new Error(`Session generation must advance to ${expected}`);
-                const currentSegmentId = evidence.currentSegmentId || proof.expectedCurrentSegmentId;
-                if (currentSegmentId !== manifest.currentSegmentId) {
-                    throw new Error("Current segment proof was rejected");
-                }
-                const now = isoNow(options.now);
-                manifest.generation = {
-                    runwieldSessionId: manifest.runwieldSessionId,
-                    projectId: manifest.projectId,
-                    generation: evidence.generation,
-                    evidenceVersion: evidence.evidenceVersion || 1,
-                    digestAlgorithm: evidence.digestAlgorithm || "sha256",
-                    byteLength: evidence.byteLength,
-                    terminalEntryId: evidence.terminalEntryId ?? null,
-                    digestHex: evidence.digestHex,
-                    operationId: proof.operationId,
-                    fence: proof.fence,
-                    currentSegmentId: manifest.currentSegmentId,
-                    committedAt: now,
-                };
-                manifest.activation = idleActivation(manifest);
-                stampPendingPlanAssociations(manifest, evidence.generation);
-                manifests.write(manifest, held.manifestPath);
-                refreshLocalProject(held.manifestPath, manifest);
-                return { activation: activationView(manifest), generation: generationView(manifest) };
-            } finally {
-                releaseHeldLock(locks, proof);
-            }
+            return publishPrepared(prepareCheckpoint(proof, evidence));
+        },
+
+        async publishLocalSessionGeneration(proof, evidence) {
+            return await publishPreparedLocal(prepareCheckpoint(proof, evidence));
         },
 
         releaseUnchangedActivation(proof) {
@@ -671,7 +883,11 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
         },
 
         recoverSessionControl(recoveryOptions) {
-            return recoverSession(recoveryOptions, recoveryOptions.transcriptEvidence);
+            return publishPrepared(prepareRecovery(recoveryOptions, recoveryOptions.transcriptEvidence));
+        },
+
+        async recoverLocalSessionControl(recoveryOptions) {
+            return await publishPreparedLocal(prepareRecovery(recoveryOptions, recoveryOptions.transcriptEvidence));
         },
 
         recoverNativeSession(recoveryOptions) {
@@ -680,13 +896,15 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
             if (!activation || !["uncertain", "reconcile_required"].includes(activation.state)) {
                 throw new Error("Session is not awaiting recovery");
             }
-            return recoverSession({
-                ...recoveryOptions,
-                projectId: recoveryOptions.projectId ?? activation.projectId,
-                expectedFence: activation.fence,
-                expectedGeneration: inspected.generation?.generation ?? null,
-                expectedCurrentSegmentId: activation.currentSegmentId,
-            });
+            return publishPrepared(
+                prepareRecovery({
+                    ...recoveryOptions,
+                    projectId: recoveryOptions.projectId ?? activation.projectId,
+                    expectedFence: activation.fence,
+                    expectedGeneration: inspected.generation?.generation ?? null,
+                    expectedCurrentSegmentId: activation.currentSegmentId,
+                }),
+            );
         },
 
         markSessionReconcileRequired(session, reconciliationOptions = {}) {
@@ -761,135 +979,11 @@ export function createFileSessionControl(options: FileSessionControlOptions): Fi
         },
 
         commitSegmentRolloverAndPublish(proof, rolloverOptions) {
-            const held = requireHeldLock(locks, proof);
-            let successorProof: FileActivationProof | undefined;
-            try {
-                const manifest = manifests.requirePath(held.manifestPath);
-                assertProof(manifest, proof);
-                if (proof.phase !== "checkpointing") throw new Error("Segment rollover requires checkpointing");
-                const predecessor = manifest.segments.find(
-                    (segment) => segment.segmentId === rolloverOptions.predecessorSegmentId,
-                );
-                if (!predecessor || predecessor.segmentId !== manifest.currentSegmentId) {
-                    throw new Error("Rollover predecessor is not current");
-                }
-                const supplied = rolloverOptions.predecessorEvidence;
-                const bytes = readFileSync(sessionTranscriptStoragePath(predecessor.transcriptPath, options.baseDir));
-                if (bytes.byteLength !== supplied.byteLength || sessionDigest(bytes) !== supplied.digestHex) {
-                    throw new Error("Rollover predecessor evidence changed");
-                }
-                const now = isoNow(rolloverOptions.now || options.now);
-                predecessor.sealedAt = now;
-                predecessor.sealedByteLength = supplied.byteLength;
-                predecessor.sealedDigestHex = supplied.digestHex;
-                predecessor.sealedTerminalEntryId = supplied.terminalEntryId ?? null;
-                predecessor.lastCatalogedAt = now;
-                const successorOptions = rolloverOptions.successor;
-                const safe = rolloverOptions.successorSafeLocator;
-                const successorDirectory = sessionDirForSuccessor(
-                    options.baseDir,
-                    held.manifestPath,
-                    manifest.projectId,
-                    safe.headerCwd,
-                );
-                if (
-                    dirname(sessionTranscriptStoragePath(safe.sessionPath, options.baseDir)) !== successorDirectory ||
-                    sessionStoragePath(successorOptions.transcriptPath, options.baseDir) !==
-                        sessionStoragePath(safe.sessionPath, options.baseDir) ||
-                    successorOptions.piSessionId !== safe.piSessionId ||
-                    successorOptions.runwieldSessionId !== manifest.runwieldSessionId ||
-                    !sessionProjectMatches(options.baseDir, manifest.projectId, successorOptions.projectId)
-                ) {
-                    throw new Error("Rollover successor does not belong to the Session storage directory");
-                }
-                const successor = {
-                    segmentId: successorOptions.idFactory ? successorOptions.idFactory() : crypto.randomUUID(),
-                    runwieldSessionId: manifest.runwieldSessionId,
-                    projectId: manifest.projectId,
-                    piSessionId: safe.piSessionId,
-                    transcriptPath: safe.sessionPath,
-                    transcriptCwd: safe.headerCwd,
-                    ordinal: manifest.segments.length,
-                    kind: successorOptions.kind,
-                    sealedAt: null,
-                    headerVersion: safe.headerVersion,
-                    headerTimestamp: safe.headerTimestamp,
-                    firstCatalogedAt: now,
-                    lastCatalogedAt: now,
-                    lineageParentSegmentId: successorOptions.lineageParentSegmentId ?? null,
-                    lineageParentPiSessionId: successorOptions.lineageParentPiSessionId ?? null,
-                    lineageGroupKey: successorOptions.lineageGroupKey ?? null,
-                    lineageRecordedAt: now,
-                    sealedByteLength: null,
-                    sealedDigestHex: null,
-                    sealedTerminalEntryId: null,
-                };
-                if (manifest.segments.some((segment) => segment.segmentId === successor.segmentId)) {
-                    throw new Error("Successor segment identity already exists");
-                }
-                manifest.segments.push(successor);
-                manifest.currentSegmentId = successor.segmentId;
-                const evidence = rolloverOptions.generationEvidence;
-                const expected = manifest.generation ? manifest.generation.generation + 1 : 0;
-                if (evidence.generation !== expected) throw new Error(`Session generation must advance to ${expected}`);
-                manifest.generation = {
-                    runwieldSessionId: manifest.runwieldSessionId,
-                    projectId: manifest.projectId,
-                    generation: evidence.generation,
-                    evidenceVersion: evidence.evidenceVersion || 1,
-                    digestAlgorithm: evidence.digestAlgorithm || "sha256",
-                    byteLength: evidence.byteLength,
-                    terminalEntryId: evidence.terminalEntryId ?? null,
-                    digestHex: evidence.digestHex,
-                    operationId: proof.operationId,
-                    fence: proof.fence,
-                    currentSegmentId: successor.segmentId,
-                    committedAt: now,
-                };
-                manifest.activation = idleActivation(manifest);
-                if (rolloverOptions.retainActivation) {
-                    const operationId = crypto.randomUUID();
-                    manifest.fence += 1;
-                    manifest.activation = {
-                        state: "active",
-                        phase: "preparing",
-                        ownerInstanceId: proof.ownerInstanceId,
-                        ownerProcessKind: proof.ownerProcessKind,
-                        operationId,
-                        expectedGeneration: evidence.generation,
-                        expectedCurrentSegmentId: successor.segmentId,
-                        acquiredAt: now,
-                        blockedReason: null,
-                        baselineByteLength: evidence.byteLength,
-                        baselineDigestHex: evidence.digestHex,
-                    };
-                    successorProof = {
-                        ...proof,
-                        operationId,
-                        fence: manifest.fence,
-                        phase: "preparing",
-                        expectedGeneration: evidence.generation,
-                        expectedCurrentSegmentId: successor.segmentId,
-                    };
-                }
-                stampPendingPlanAssociations(manifest, evidence.generation);
-                manifests.write(manifest, held.manifestPath);
-                refreshLocalProject(held.manifestPath, manifest);
-                if (successorProof) {
-                    // Re-key the same native handle. Never unlock or reopen it during the transfer.
-                    locks.set(successorProof.operationId, held);
-                    locks.delete(proof.operationId);
-                }
-                return {
-                    ...(successorProof ? { successorProof } : {}),
-                    predecessor: { ...predecessor },
-                    successor: { ...successor },
-                    activation: activationView(manifest),
-                    generation: generationView(manifest),
-                };
-            } finally {
-                if (!successorProof || locks.has(proof.operationId)) releaseHeldLock(locks, proof);
-            }
+            return publishPrepared(prepareRollover(proof, rolloverOptions));
+        },
+
+        async commitLocalSegmentRollover(proof, rolloverOptions) {
+            return await publishPreparedLocal(prepareRollover(proof, rolloverOptions));
         },
     };
 }

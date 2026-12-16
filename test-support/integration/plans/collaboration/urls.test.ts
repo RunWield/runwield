@@ -6,7 +6,7 @@ import {
     buildCollaborationUrl,
     parseCollaborationUrl,
     redactCollaborationUrl,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 
 test("collaboration URLs keep key and capability in distinct fragment fields", () => {
     const url = buildCollaborationUrl({

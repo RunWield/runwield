@@ -134,7 +134,10 @@ test("usage page renders daily costs and completeness from the real report and r
                 (table) => table.querySelector("caption")?.textContent === "By Project",
             );
             assertEquals(byProject?.querySelectorAll("tbody tr").length, 1);
-            assertStringIncludes(byProject?.textContent || "", "Primary / Worktree (shared history)");
+            const projectLabel = byProject?.querySelector("tbody th")?.textContent ?? "";
+            const aliases = projectLabel.replace(" (shared history)", "").split(" / ").sort();
+            assertEquals(aliases, ["Primary", "Worktree"]);
+            assertStringIncludes(projectLabel, " (shared history)");
             assertEquals(
                 [...container.querySelectorAll("button,a")].some((node) =>
                     /Download|Recorded activity/.test(node.textContent || ""),

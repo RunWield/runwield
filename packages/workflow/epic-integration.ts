@@ -7,35 +7,13 @@ import { tmpdir } from "node:os";
 import { mkdtemp, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { checkoutEpicDecomposition } from "@runwield/plans/checkout-epic-decomposition";
-import { checkoutEpicBranches } from "@runwield/plans/checkout-epic-branches";
-import { checkoutPlanningTarget } from "@runwield/plans/planning-target";
-import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { compareChildPlansByOrder } from "@runwield/plans/format";
-import type { PlanFrontMatter } from "@runwield/plans";
-import {
-    isIntegrationRepairChild,
-    observeEpicDelivery,
-    observeReviewedEpicDelivery,
-    readEpicIntegrationReview,
-    resolveEpicBranch,
-    resolveEpicDeliveryTarget,
-    reviewedEpicPublication,
-    type EpicDeliveryState,
-} from "@runwield/plans/checkout-epic-delivery";
-import type { ReviewLedger, EpicIntegrationReviewState } from "@runwield/plans/controller-state";
-import { StaleControllerWriteError } from "@runwield/plans/store-errors";
-import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
+import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
+import { isComplete } from "@runwield/plan-lifecycle";
+import { projectGit, projects } from "@runwield/projects";
+import { gitContains, verifyPublication } from "./publication-receipt.ts";
+import { publicationUpstream } from "./publication-target.ts";
+import { planTriage, type ReviewLedger, type TriageMeta } from "./state.ts";
 import { getCustomSetting, getExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { REVIEW_DIFF_FORMAT_ARGS } from "@runwield/project-runtime/git-snapshot";
-import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { projects } from "@runwield/projects";
 import {
     captureForegroundProcess,
     processOutput,
@@ -45,7 +23,6 @@ import {
 import {
     ReviewInspection,
     applyRoundFindings,
-    claimReviewFixes,
     createLedger,
     normalizeLedger,
     openItems,
@@ -54,7 +31,7 @@ import {
     unaccountedOpenItems,
 } from "./state.ts";
 import { getCodeReviewMode } from "./review-settings.ts";
-import { SEMANTIC_REVIEW_CYCLES, ValidationInteractionTypes } from "./decisions.ts";
+import { ValidationInteractionTypes } from "./decisions.ts";
 import { formatCodeReviewAnnotations, normalizeHumanReview } from "./validation-human-review.ts";
 import type {
     EpicContinuationResolution,
@@ -78,7 +55,7 @@ const CHECK_OUTPUT_TAIL = 6000;
 export interface EpicReconcileResult {
     state: EpicDeliveryState | null;
     /** The Epic status after reconciliation. */
-    status?: PlanFrontMatter["status"];
+    status?: TriageMeta["status"];
     /** The Epic is `implemented` with every child settled: the integration gate should run. */
     gateReady: boolean;
     /** Only unstarted integration repair drafts prevent strict readiness. */
@@ -141,153 +118,107 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
     return result.stdout;
 }
 
-async function refCommit(primaryRoot: string, ref: string): Promise<string | null> {
-    const result = await captureForegroundProcess("git", {
-        cwd: primaryRoot,
-        args: ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
-        env: { GIT_NO_LAZY_FETCH: "1" },
-    });
-    return result.success ? new TextDecoder().decode(result.stdout).trim() : null;
+interface EpicDeliveryState {
+    branch: string;
+    head: string;
+    base: string;
+    epic: Plan;
+    children: Array<{
+        name: string;
+        id: string;
+        status: string;
+        settled: boolean;
+        independentTarget?: string;
+        delivery?: { from: string; to: string };
+    }>;
 }
 
-async function recordEpicPublication(documentRoot: string, epicPlanName: string, attrs: PlanFrontMatter) {
-    return await checkoutPlanLifecycle.applyWorkflowEvent({
-        cwd: documentRoot,
-        planName: epicPlanName,
-        event: "epic_publication_confirmed",
-        currentStatus: "reviewed",
-        details: { triageMeta: attrs },
-    });
-}
-
-/** Confirm delivery on request without preparing the branch or the children's worktrees. */
-export async function confirmReviewedEpicDelivery(projectRoot: string, epicPlanName: string, attrs: PlanFrontMatter) {
-    if (
-        attrs.classification !== "PROJECT" ||
-        attrs.type === "sequence" ||
-        attrs.status !== "reviewed" ||
-        attrs.epicCompletionMode === "done_enough" ||
-        !attrs.validatedCommit ||
-        !attrs.epicDeliveryTargetBranch
-    )
-        return;
-    if ((await observeReviewedEpicDelivery(projectRoot, epicPlanName, attrs)) === "published")
-        return await recordEpicPublication(projectRoot, epicPlanName, attrs);
-}
-
-/**
- * Bring an Epic's status in line with its branch:
- *
- * - `ready_for_work` with every child settled becomes `implemented`.
- * - `reviewed` by the gate whose branch has moved since becomes `implemented`
- *   again: the old pass proves an older commit.
- *
- * Call after child delivery and before an explicit integration gate run.
- */
-export async function reconcileEpicDelivery(projectRoot: string, epicPlanName: string): Promise<EpicReconcileResult> {
-    if (!checkoutPlanAccess.capture()) {
-        const selection = await checkoutPlanAccess.select(projectRoot, epicPlanName);
-        if (selection)
-            return await checkoutPlanAccess.withAccess(projectRoot, selection, () =>
-                reconcileEpicDelivery(projectRoot, epicPlanName),
-            );
+/** Check child delivery without starting work or changing a branch. */
+export async function reconcileEpicDelivery(cwd: string, name: string): Promise<EpicReconcileResult> {
+    const unavailable = { state: null, gateReady: false, gateRetryReady: false };
+    const project = projects.inspect(cwd);
+    if (!project) return unavailable;
+    const { plans } = openPlanStore(project);
+    const epic = await plans.get(name);
+    const saved = epic.state.execution;
+    if (epic.archived || epic.type !== "epic" || saved?.mode !== "worktree") return unavailable;
+    const tree = await projectGit.worktree(project, epic.id);
+    if (!tree || tree.branch !== "wld/" + epic.id) return unavailable;
+    const head = await projectGit.branchHead(project.root, tree.branch);
+    const entries = (await plans.list()).filter((entry) => entry.parentId === epic.id);
+    const children: EpicDeliveryState["children"] = [];
+    for (const entry of entries) {
+        const child = await plans.get(entry.id);
+        const { publication, execution, status } = child.state;
+        const delivery =
+            publication.status === "published" && execution?.mode === "worktree"
+                ? { from: execution.baseCommit, to: publication.commit }
+                : undefined;
+        const independentTarget =
+            publication.status === "published" && publication.landingBranch !== tree.branch
+                ? publication.landingBranch
+                : undefined;
+        const settled =
+            status === "closed_without_verification" ||
+            (isComplete(status) &&
+                (!delivery || !!independentTarget || (await gitContains(project.root, delivery.to, head))));
+        children.push({ name: child.name, id: child.id, status, settled, delivery, independentTarget });
     }
-    const prepared = await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, epicPlanName);
-    const branch = (await isGitRepository(projectRoot))
-        ? await resolveEpicBranch(projectRoot, prepared.plan?.attrs)
-        : "";
-    if (!checkoutPlanAccess.hasCanonicalAccess() && branch) {
-        await checkoutPlanningTarget.prepareSnapshot(projects.checkout.primaryRoot(projectRoot), branch);
-    }
-    let observation = await observeEpicDelivery(projectRoot, epicPlanName, "verify");
-    let { state } = observation;
-    if (!checkoutPlanAccess.hasCanonicalAccess() && state?.head) {
-        for (const child of state.children) {
-            // A settled anonymous child already has committed evidence. Assigning an ID now
-            // would replace that generation and invalidate its link to the checked branch.
-            if (child.settled && !child.planId) continue;
-            await checkoutWorkflowPreparation.prepareWorkflow(prepared.documentRoot, child.name);
-        }
-        observation = await observeEpicDelivery(projectRoot, epicPlanName, "verify");
-        state = observation.state;
-    }
-    if (state?.allSettled && !state.head && prepared.plan?.attrs.status === "ready_for_work") {
-        const landing = await checkoutEpicBranches.prepare(prepared.documentRoot, epicPlanName);
-        if (landing.kind === "ready") {
-            observation = await observeEpicDelivery(projectRoot, epicPlanName, "verify");
-            state = observation.state;
-        }
-    }
-    if (!state)
-        return {
-            state: null,
-            gateReady: false,
-            gateRetryReady: false,
-            ...(observation.branchEpicMissing ? { branchEpicMissing: true } : {}),
-            ...(observation.targetConflict ? { targetConflict: observation.targetConflict } : {}),
-        };
-    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    const epic = (await checkoutPlanLocations.resolve(prepared.documentRoot, epicPlanName)).plan;
-    if (!epic || epic.attrs.planId !== state.epicPlanId) return { state, gateReady: false, gateRetryReady: false };
-    let status = epic.attrs.status;
-
-    if (status === "ready_for_work" && state.head && state.allSettled) {
-        const attrs = await checkoutPlanLifecycle.applyWorkflowEvent({
-            cwd: prepared.documentRoot,
-            planName: epicPlanName,
-            event: "epic_children_delivered",
-            currentStatus: "ready_for_work",
-            expectedPlanId: state.epicPlanId,
-            expectedRevision: epic.revision,
-            details: { triageMeta: epic.attrs },
-        });
-        status = attrs.status;
-    } else if (
-        (status === "reviewed" || status === "validated") &&
-        epic.attrs.epicCompletionMode !== "done_enough" &&
-        typeof epic.attrs.validatedCommit === "string" &&
-        state.head
-    ) {
-        const proof = await reviewedEpicPublication(primaryRoot, state, epic.attrs, epicPlanName);
-        if (proof === "published") {
-            const attrs = await recordEpicPublication(prepared.documentRoot, epicPlanName, epic.attrs);
-            return { state, status: attrs.status, gateReady: false, gateRetryReady: false };
-        }
-        if (proof === "pending") return { state, status, gateReady: false, gateRetryReady: false };
-        const attrs = await checkoutPlanLifecycle.applyWorkflowEvent({
-            cwd: prepared.documentRoot,
-            planName: epicPlanName,
-            event: "epic_integration_stale",
-            currentStatus: status,
-            details: { triageMeta: epic.attrs },
-        });
-        status = attrs.status;
-    }
+    const gateReady =
+        ["in_progress", "implemented"].includes(epic.state.status) &&
+        children.length > 0 &&
+        children.every((child) => child.settled) &&
+        epic.state.approvedHash === approvalHash(epic.body);
     return {
-        state,
-        status,
-        gateReady: status === "implemented" && Boolean(state.head) && state.allSettled,
-        gateRetryReady:
-            status === "implemented" &&
-            Boolean(state.head) &&
-            state.children.some((child) => !child.settled) &&
-            state.children.every((child) => child.settled || child.openRepairDraft),
+        state: { branch: tree.branch, head, base: saved.baseCommit, epic, children },
+        status: epic.state.status,
+        gateReady,
+        gateRetryReady: gateReady,
     };
 }
 
-/** The commit the Epic diff starts from: the recorded branch base, or where the branch left the primary branch. */
-async function resolveEpicDiffBase(primaryRoot: string, epic: PlanFrontMatter, head: string): Promise<string> {
-    if (typeof epic.epicBaseCommit === "string" && (await refCommit(primaryRoot, epic.epicBaseCommit))) {
-        return epic.epicBaseCommit;
+export async function confirmReviewedEpicDelivery(
+    cwd: string,
+    name: string,
+    confirmTakeover?: (owner: string) => Promise<boolean>,
+) {
+    const project = projects.inspect(cwd);
+    if (!project) return false;
+    const { plans } = openPlanStore(project);
+    const plan = await plans.get(name);
+    const execution = plan.state.execution;
+    if (
+        plan.type !== "epic" ||
+        plan.archived ||
+        plan.state.status !== "reviewed" ||
+        plan.state.approvedHash !== approvalHash(plan.body) ||
+        execution?.mode !== "worktree" ||
+        !execution.implementationCommit
+    )
+        return false;
+    const landingBranch = execution.baseBranch;
+    const commit = execution.implementationCommit;
+    const delivery = async () => {
+        const remote = await publicationUpstream(project.root, landingBranch, landingBranch);
+        const publication = { status: "published" as const, landingBranch, commit, ...(remote && { remote }) };
+        return (await verifyPublication(project, publication)) ? publication : undefined;
+    };
+    if (!(await delivery())) return false;
+    const writer = await plans.lock(plan.id, "Epic delivery", confirmTakeover);
+    try {
+        // The target can change while the user decides whether to take over.
+        const publication = await delivery();
+        if (!publication) return false;
+        const published = await plans.advance(
+            writer,
+            { type: "publication", outcome: publication },
+            planRevision(plan),
+        );
+        await plans.advance(writer, { type: "verify", at: new Date().toISOString() }, planRevision(published));
+        return true;
+    } finally {
+        await plans.unlock(writer);
     }
-    const remoteHead = await runGitResult(primaryRoot, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-    const candidates = [remoteHead.success ? remoteHead.stdout.trim() : "", "refs/heads/main", "refs/heads/master"];
-    for (const candidate of candidates.filter(Boolean)) {
-        if (!(await refCommit(primaryRoot, candidate))) continue;
-        const base = await runGitResult(primaryRoot, ["merge-base", head, candidate]);
-        if (base.success && base.stdout.trim()) return base.stdout.trim();
-    }
-    throw new Error("Cannot find where the Epic branch started. Record epicBaseCommit on the Epic and retry.");
 }
 
 function tail(text: string): string {
@@ -424,7 +355,7 @@ async function runGateCodeReview(
     primaryRoot: string,
     epicPlanName: string,
     epicMarkdown: string,
-    epicAttrs: PlanFrontMatter,
+    epicAttrs: TriageMeta,
     diffText: string,
     checkoutPath: string,
     branch: string,
@@ -550,7 +481,6 @@ async function withGateCheckout<T>(primaryRoot: string, commit: string, run: (pa
     const path = join(parent, "checkout");
     await runGit(primaryRoot, ["worktree", "add", "--detach", path, commit]);
     try {
-        await enterProjectRuntime(path);
         return await run(path);
     } finally {
         await runGitResult(primaryRoot, ["worktree", "remove", "--force", "--force", path]);
@@ -596,341 +526,119 @@ async function prepareGateCheckout(checkoutPath: string, port: EpicGateHost): Pr
     }
 }
 
-/**
- * Run the integration gate on the exact Epic branch head.
- *
- * The gate runs for an `implemented` Epic whose children are settled or unstarted gate repair drafts.
- * Checks and the integration review both run so one report carries everything;
- * Code Review is offered only when both pass.
- */
+interface EpicReview {
+    round: number;
+    ledger: ReviewLedger;
+    checkedCommit: string;
+}
+
 export async function runEpicIntegrationGate(
     options: RunEpicIntegrationGateOptions,
 ): Promise<EpicIntegrationGateResult> {
-    const { host: port, epicPlanName, projectRoot } = options;
-    const primaryRoot = projects.checkout.primaryRoot(projectRoot);
-    if (!checkoutPlanAccess.capture()) {
-        const selection = await checkoutPlanAccess.select(projectRoot, epicPlanName);
-        if (selection)
-            return await checkoutPlanAccess.withAccess(projectRoot, selection, () => runEpicIntegrationGate(options));
-    }
-    const reconciled = await reconcileEpicDelivery(projectRoot, epicPlanName);
-    const state = reconciled.state;
-    if (reconciled.branchEpicMissing)
-        return { kind: "paused", reason: `Epic document is missing from the checked branch: ${epicPlanName}` };
-    if (reconciled.targetConflict) return { kind: "not_ready", reason: reconciled.targetConflict };
-    if (!state || (!reconciled.gateReady && !reconciled.gateRetryReady) || !state.head) {
-        return { kind: "not_ready", reason: "Not every child of the Epic is delivered to the Epic branch yet." };
-    }
-    const location = await checkoutPlanLocations.resolve(projectRoot, epicPlanName);
-    const epic = location.plan;
-    if (!epic || epic.attrs.planId !== state.epicPlanId)
-        return { kind: "not_ready", reason: `The saved Epic changed: ${epicPlanName}` };
-    const head = state.head;
-    if ((await refCommit(primaryRoot, state.ref)) !== head)
-        return { kind: "not_ready", reason: "The Epic branch changed before the integration gate started." };
-    const base = await resolveEpicDiffBase(primaryRoot, epic.attrs, head);
-    port.emitStatus(
-        `Running the integration gate for ${epicPlanName} on ${state.branch} at ${head.slice(0, 12)}.`,
-        "info",
-    );
-
-    const integrationReview = await readEpicIntegrationReview(location.documentRoot, epicPlanName, epic.attrs.planId);
-    const saved = integrationReview.review;
-    const round = (saved?.round ?? state.children.filter((child) => isIntegrationRepairChild(child.name)).length) + 1;
-    let ledger = saved ? normalizeLedger(saved.ledger) : createLedger();
-    if (saved && saved.checkedCommit !== head) ledger = claimReviewFixes(ledger);
-    const mode = saved ? "integration_verify" : "integration";
-
-    const result = await withGateCheckout(
-        primaryRoot,
-        head,
-        async (checkoutPath): Promise<EpicIntegrationGateResult> => {
-            // Review the requirements committed with this exact Epic head, not a primary copy.
-            const reviewEpic = await checkoutPlanDocuments.open(checkoutPath).load(epicPlanName);
-            if (!reviewEpic)
-                return { kind: "paused", reason: `Epic document is missing from the checked branch: ${epicPlanName}` };
-            try {
-                await prepareGateCheckout(checkoutPath, port);
-            } catch (error) {
-                return { kind: "paused", reason: error instanceof Error ? error.message : String(error) };
-            }
-            const diffText = await runGit(primaryRoot, ["diff", ...REVIEW_DIFF_FORMAT_ARGS, base, head]);
-            const repairDiff = saved
-                ? await runGit(primaryRoot, ["diff", ...REVIEW_DIFF_FORMAT_ARGS, saved.checkedCommit, head])
-                : undefined;
-            const checks = await runGateChecks(options, checkoutPath);
-            if (checks.result.kind === "canceled")
-                return { kind: "paused", reason: "The project checks were canceled." };
+    const { projectRoot, epicPlanName, host } = options;
+    const project = projects.inspect(projectRoot);
+    const { state, gateReady } = await reconcileEpicDelivery(projectRoot, epicPlanName);
+    if (!state || !gateReady || !project)
+        return { kind: "not_ready", reason: "The Epic needs an approved body and settled children." };
+    const { plans } = openPlanStore(project);
+    const { epic, head, base, branch } = state;
+    const writer = await plans.lock(epic.id, "Epic integration");
+    try {
+        let current = await plans.checkWriter(writer);
+        if (planRevision(current) !== planRevision(epic)) throw new Error("The Epic changed. Run the check again.");
+        if (current.state.status === "in_progress")
+            current = await plans.advance(writer, { type: "implement", commit: head }, planRevision(current));
+        const saved: EpicReview | undefined = current.validationCheckpoint
+            ? JSON.parse(current.validationCheckpoint)
+            : undefined;
+        const round = (saved?.round ?? 0) + 1;
+        const ledger = saved ? normalizeLedger(saved.ledger) : createLedger();
+        return await withGateCheckout<EpicIntegrationGateResult>(project.root, head, async (path) => {
+            await prepareGateCheckout(path, host);
+            const diffText = await runGit(project.root, ["diff", "--no-ext-diff", base, head]);
+            const checks = await runGateChecks(options, path);
+            if (checks.result.kind === "canceled") return { kind: "paused", reason: "Project checks canceled." };
             if (checks.result.kind === "operational_failure")
                 return { kind: "paused", reason: checks.result.failure.message };
-            const checksSummary = checks.finding
-                ? `The project checks FAILED on this commit.\n\n${checks.finding.detail}`
-                : "The project checks passed on this commit.";
-            port.emitStatus(
-                saved
-                    ? `Verifying earlier integration findings (round ${round}).`
-                    : `Running the full integration review (round ${round}).`,
-                "info",
-            );
-            const request = buildIntegrationReviewRequest(
+            const prompt = buildIntegrationReviewRequest(
                 epicPlanName,
-                reviewEpic.markdown,
+                epic.body,
                 state,
-                checksSummary,
-                await filesByChild(primaryRoot, state),
+                checks.finding?.detail ?? "Project checks passed.",
+                await filesByChild(project.root, state),
             );
             const review = await runIntegrationReview(
-                port,
-                checkoutPath,
+                host,
+                path,
                 diffText,
-                saved
-                    ? [
-                          request,
-                          "### Open Integration Findings",
-                          renderOpenItems(ledger),
-                          "### Resolved Integration Findings",
-                          renderResolvedItems(ledger),
-                          `Verify the findings and repair diff from ${saved.checkedCommit} to ${head}; do not repeat discovery.`,
-                      ].join("\n\n")
-                    : request,
+                [prompt, renderOpenItems(ledger), renderResolvedItems(ledger)].join("\n"),
                 ledger,
-                mode,
-                repairDiff,
+                saved ? "integration_verify" : "integration",
+                saved ? await runGit(project.root, ["diff", "--no-ext-diff", saved.checkedCommit, head]) : undefined,
             );
             if (review.kind === "paused") return review;
-            const current = (await checkoutPlanLocations.resolve(location.documentRoot, epicPlanName)).plan;
-            if (
-                !current ||
-                current.attrs.status !== "implemented" ||
-                current.attrs.planId !== epic.attrs.planId ||
-                current.revision !== epic.revision
-            ) {
-                return { kind: "not_ready", reason: "The Epic changed while the integration gate ran." };
-            }
-            if ((await refCommit(primaryRoot, state.ref)) !== head) {
-                return {
-                    kind: "not_ready",
-                    reason: "The Epic branch moved while the integration gate ran; run it again.",
-                };
-            }
-            const repairDrafts = [];
-            for (const child of state.children.filter((child) => child.openRepairDraft)) {
-                const draft = await checkoutEpicDecomposition.observeRepairDraft(
-                    location.documentRoot,
-                    epicPlanName,
-                    child.name,
+            const updated = applyRoundFindings(ledger, review.outcome.findings, round).ledger;
+            const findings = [...(checks.finding ? [checks.finding] : []), ...reviewFindings(updated, review.outcome)];
+            if (!findings.length) {
+                const human = await runGateCodeReview(
+                    host,
+                    project.root,
+                    epic.name,
+                    epic.body,
+                    planTriage(epic),
+                    diffText,
+                    path,
+                    branch,
                 );
-                if (!draft) {
-                    return {
-                        kind: "not_ready",
-                        reason: `Repair child ${child.name} changed while the integration gate ran.`,
-                    };
-                }
-                repairDrafts.push(draft);
+                if (human.kind === "paused") return human;
+                if (human.kind === "changes_requested") findings.push(human.finding);
             }
-            repairDrafts.sort((a, b) =>
-                compareChildPlansByOrder({ name: a.name, attrs: a }, { name: b.name, attrs: b }),
-            );
-
-            ledger = applyRoundFindings(ledger, review.outcome.findings, round).ledger;
-            const reviewState: EpicIntegrationReviewState = { round, ledger, checkedCommit: head };
-            try {
-                await checkoutPlanUpdates.saveEpicIntegrationReview(location.documentRoot, epicPlanName, reviewState, {
-                    expectedPlanId: current.attrs.planId,
-                    expectedRevision: current.revision,
-                    expectedControllerRevision: integrationReview.revision,
-                });
-            } catch (error) {
-                if (!(error instanceof StaleControllerWriteError)) throw error;
+            const latest = await reconcileEpicDelivery(project.root, epic.id);
+            if (
+                !latest.gateReady ||
+                latest.state?.head !== head ||
+                JSON.stringify(latest.state.children) !== JSON.stringify(state.children)
+            )
                 return {
-                    kind: "not_ready",
-                    reason: "The Epic review state advanced while this review ran; reload it.",
+                    kind: "paused",
+                    reason: "The Epic branch or children changed during review. Run the gate again.",
                 };
-            }
-            const findings = [...(checks.finding ? [checks.finding] : []), ...reviewFindings(ledger, review.outcome)];
-            const artifacts = await workflowEpicArtifacts(location.documentRoot, epicPlanName);
-            const reportRelativePath = artifacts.integrationReportPath;
+            const checkpoint = JSON.stringify({ round, ledger: updated, checkedCommit: head });
+            current = await plans.saveValidationCheckpoint(writer, checkpoint, planRevision(current));
             if (findings.length) {
-                await artifacts.saveIntegrationReport(renderReport(epicPlanName, state, base, findings));
-                await checkoutPlanLifecycle.applyWorkflowEvent({
-                    cwd: location.documentRoot,
-                    planName: epicPlanName,
-                    event: "epic_integration_failed",
-                    currentStatus: "implemented",
-                    details: {
-                        triageMeta: current.attrs,
-                        failureReason: `The integration gate found ${findings.length} problem(s) on ${state.branch}.`,
-                        integrationReport: reportRelativePath,
+                const report = renderReport(epic.name, state, base, findings);
+                const repair = await plans.import({
+                    parentId: epic.id,
+                    name: "integration-repair-" + round,
+                    body: report,
+                    sourceKey: "epic-repair:" + epic.id + ":" + head + ":" + approvalHash(report),
+                    initialSettings: { targetBranch: branch },
+                });
+                return {
+                    kind: "findings",
+                    commit: head,
+                    reportPath: "plans/" + repair.id,
+                    repairChild: {
+                        kind: "plan",
+                        parentPlanName: epic.name,
+                        completedPlanName: epic.name,
+                        childPlanName: repair.name,
+                        childAttrs: planTriage(repair),
+                        childStatus: repair.state.status,
                     },
-                });
+                };
             }
-            let takeover = false;
-            if (findings.length && round >= SEMANTIC_REVIEW_CYCLES) {
-                const response = await port.requestInteraction({
-                    type: ValidationInteractionTypes.SELECT,
-                    prompt: `Integration review found ${findings.length} open finding(s) after ${round} gate reviews. What next?`,
-                    options: [
-                        { value: "repair", label: "Plan another repair" },
-                        ...(!checks.finding ? [{ value: "code_review", label: "Let me review the Epic" }] : []),
-                        { value: "stop", label: "Stop" },
-                    ],
-                });
-                takeover = response.outcome === "selected" && response.value === "code_review" && !checks.finding;
-                if (!takeover && !(response.outcome === "selected" && response.value === "repair")) {
-                    return {
-                        kind: "paused",
-                        reason: `Integration review needs your decision: ${findings.map((finding) => finding.id || finding.title).join(", ")}. Report: ${reportRelativePath}.`,
-                    };
-                }
-            }
-            // Normal Code Review follows an AI pass; takeover is explicitly the user's decision over open findings.
-            const codeReview =
-                !findings.length || takeover
-                    ? await runGateCodeReview(
-                          port,
-                          primaryRoot,
-                          epicPlanName,
-                          reviewEpic.markdown,
-                          reviewEpic.attrs,
-                          diffText,
-                          checkoutPath,
-                          state.branch,
-                          takeover,
-                      )
-                    : null;
-            if (codeReview?.kind === "paused") return codeReview;
-            // A human interaction can outlive the checked branch head too.
-            const latest = (await checkoutPlanLocations.resolve(location.documentRoot, epicPlanName)).plan;
-            if (
-                latest?.attrs.status !== "implemented" ||
-                JSON.stringify(latest.attrs.epicIntegrationReview) !== JSON.stringify(reviewState) ||
-                (await refCommit(primaryRoot, state.ref)) !== head
-            ) {
-                return { kind: "not_ready", reason: "The Epic changed while awaiting a decision; run the gate again." };
-            }
-            if (codeReview && codeReview.kind !== "changes_requested") {
-                const changedDraft = await checkoutEpicDecomposition.closeRepairDrafts(
-                    location.documentRoot,
-                    epicPlanName,
-                    repairDrafts,
-                    `The integration gate passed on ${state.branch} at ${head} after a retry; these findings no longer apply.`,
-                );
-                if (changedDraft) {
-                    return {
-                        kind: "not_ready",
-                        reason: `Repair child ${changedDraft} changed while awaiting a decision. Run the gate again.`,
-                    };
-                }
-                const beforePass = (await checkoutPlanLocations.resolve(location.documentRoot, epicPlanName)).plan;
-                if (
-                    beforePass?.attrs.planId !== latest.attrs.planId ||
-                    beforePass?.revision !== latest.revision ||
-                    JSON.stringify(beforePass?.attrs.epicIntegrationReview) !== JSON.stringify(reviewState) ||
-                    (await refCommit(primaryRoot, state.ref)) !== head
-                ) {
-                    return { kind: "not_ready", reason: "The Epic changed before completing the gate. Run it again." };
-                }
-                const reviewedAt = codeReview.kind === "approved" ? new Date().toISOString() : null;
-                let passRevision = latest.revision;
-                if (takeover) {
-                    reviewState.userTakeoverAt = reviewedAt;
-                    await checkoutPlanUpdates.saveEpicIntegrationReview(
-                        location.documentRoot,
-                        epicPlanName,
-                        reviewState,
-                        {
-                            expectedPlanId: latest.attrs.planId,
-                            expectedRevision: latest.revision,
-                        },
-                    );
-                    const accepted = (await checkoutPlanLocations.resolve(location.documentRoot, epicPlanName)).plan;
-                    if (
-                        !accepted ||
-                        accepted.attrs.planId !== latest.attrs.planId ||
-                        accepted.body !== latest.body ||
-                        JSON.stringify(accepted.attrs.epicIntegrationReview) !== JSON.stringify(reviewState)
-                    )
-                        return {
-                            kind: "not_ready",
-                            reason: "The Epic changed before completing the gate. Run it again.",
-                        };
-                    passRevision = accepted.revision;
-                }
-                await checkoutPlanLifecycle.applyWorkflowEvent({
-                    cwd: location.documentRoot,
-                    planName: epicPlanName,
-                    event: "epic_integration_passed",
-                    currentStatus: "implemented",
-                    expectedPlanId: latest.attrs.planId,
-                    expectedRevision: passRevision,
-                    details: {
-                        triageMeta: latest.attrs,
-                        integrationCommit: head,
-                        epicDeliveryTargetBranch:
-                            latest.attrs.epicDeliveryTargetBranch ||
-                            (await resolveEpicDeliveryTarget(primaryRoot, state.branch)),
-                        humanReviewMode: codeReview.mode,
-                        humanReviewDecision: codeReview.kind,
-                        humanReviewedAt: reviewedAt,
-                    },
-                });
-
-                port.emitStatus(
-                    takeover
-                        ? `${epicPlanName} is reviewed by your Code Review approval. The integration review did not approve; its findings remain in the ledger.`
-                        : `${epicPlanName} is reviewed: the integration gate passed on ${state.branch} at ${head.slice(0, 12)}. Merge the Epic branch or open a pull request when you are ready.`,
-                    "success",
-                );
-                port.emitStatus(
-                    "The Epic remains reviewed until its checked work reaches the final target branch. Its Work Record is generated after that delivery.",
-                    "info",
-                );
-                return { kind: "passed", commit: head };
-            }
-            if (codeReview?.kind === "changes_requested") {
-                findings.push(codeReview.finding);
-                await artifacts.saveIntegrationReport(renderReport(epicPlanName, state, base, findings));
-                await checkoutPlanLifecycle.applyWorkflowEvent({
-                    cwd: location.documentRoot,
-                    planName: epicPlanName,
-                    event: "epic_integration_failed",
-                    currentStatus: "implemented",
-                    details: {
-                        triageMeta: latest.attrs,
-                        failureReason: "Code Review requested changes.",
-                        integrationReport: reportRelativePath,
-                    },
-                });
-            }
-            const newestDraft = repairDrafts.at(-1);
-            const written = await checkoutEpicDecomposition.writeRepairDraft(location.documentRoot, epicPlanName, {
-                branch: state.branch,
-                commit: head,
-                reportPath: reportRelativePath,
-                findingCount: findings.length,
-                findingsMarkdown: renderFindings(findings),
-                existing: newestDraft,
-                observedChildren: state.children,
-            });
-            const repairChild: EpicContinuationResolution = {
-                kind: "plan",
-                completedPlanName: epicPlanName,
-                parentPlanName: epicPlanName,
-                childPlanName: written.name,
-                childStatus: written.attrs.status,
-                childSummary: written.attrs.summary,
-                childAttrs: written.attrs,
-            };
-            if (written.branch?.kind === "failed") port.emitStatus(written.branch.message, "warning");
-            port.emitStatus(
-                `The integration gate found ${findings.length} problem(s) in ${epicPlanName}. RunWield ${newestDraft ? "updated" : "added"} the repair child ${repairChild.childPlanName}; Planner starts from the findings.`,
-                "warning",
+            current = await plans.advance(
+                writer,
+                { type: "validation", outcome: { status: "passed" } },
+                planRevision(current),
             );
-            return { kind: "findings", commit: head, reportPath: reportRelativePath, repairChild };
-        },
-    );
-    if (result.kind === "paused") {
-        port.emitStatus(`The integration gate for ${epicPlanName} paused: ${result.reason}`, "warning");
+            await plans.advance(writer, { type: "review_epic", commit: head }, planRevision(current));
+            return { kind: "passed", commit: head };
+        });
+    } catch (error) {
+        return { kind: "paused", reason: error instanceof Error ? error.message : String(error) };
+    } finally {
+        await plans.unlock(writer);
     }
-    return result;
 }

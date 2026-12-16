@@ -1,14 +1,25 @@
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 /** Review decision transport for Workspace-hosted review surfaces. */
 
 import { toolRegistry } from "@runwield/tools";
-import { readPlanApprovalAction } from "@runwield/plans/plan-approval";
-import { normalizeCollaborationMode, normalizeExecutionAgent } from "@runwield/plans/format";
+import { readPlanApprovalAction } from "../../plan-approval.ts";
+import type {
+    CodeReviewAnnotation,
+    SequenceReviewDecision,
+    SequenceReviewPresentation,
+} from "@runwield/session-runtime/interactions";
+import type { TriageMeta } from "@runwield/workflow/state";
+import type { PlanQuestionAnswer } from "../../react/plan-questions.ts";
 
-import type { ReviewImageDecision, ReviewImageInput, ReviewAnnotationInput } from "@runwield/plans/lifecycle";
-import type { PlanQuestionAnswer } from "@runwield/plans/lifecycle";
-import type { PlanFrontMatter } from "@runwield/plans";
+interface ReviewImageInput {
+    path: string;
+    name: string;
+}
+
+interface ReviewImageDecision {
+    annotations?: CodeReviewAnnotation[];
+    images?: ReviewImageInput[];
+    globalAttachments?: ReviewImageInput[];
+}
 
 export interface ReviewExecutionPolicy {
     executionAgent?: "engineer" | "frontend-engineer";
@@ -39,6 +50,7 @@ export interface ReviewPlanSave {
 }
 
 export interface ReviewRequestFields {
+    approved?: boolean;
     executionAgent?: string;
     collaborationRecommendation?: string;
     reviewRevision?: number;
@@ -49,7 +61,7 @@ export interface ReviewRequestFields {
 
 export type ReviewRequestBody = Omit<
     ReviewDecision,
-    "executionAgent" | "collaborationRecommendation" | "approvalAction"
+    "executionAgent" | "collaborationRecommendation" | "approvalAction" | "approved"
 > &
     ReviewRequestFields;
 
@@ -57,7 +69,7 @@ export interface ReviewPayload {
     documentRevision?: string;
     reviewRevision?: number;
     classification?: string;
-    frontmatter?: Pick<PlanFrontMatter, "classification">;
+    frontmatter?: Pick<TriageMeta, "classification">;
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
 }
 
@@ -201,13 +213,14 @@ function collectImageAttachments(body: ReviewRequestBody) {
     });
 }
 
-function readAnnotationImageAttachments(annotation: ReviewAnnotationInput) {
+function readAnnotationImageAttachments(annotation: CodeReviewAnnotation) {
     return readImageAttachments(annotation?.images);
 }
 
-function readImageAttachments(value?: ReviewImageInput[]) {
+function readImageAttachments(value: CodeReviewAnnotation[string] | ReviewImageInput[]) {
     if (!Array.isArray(value)) return [];
     return value.flatMap((image) => {
+        if (!image || typeof image !== "object" || Array.isArray(image)) return [];
         const path = typeof image?.path === "string" ? image.path.trim() : "";
         if (!path) return [];
         const name = typeof image?.name === "string" && image.name.trim() ? image.name.trim() : "image";
@@ -256,7 +269,16 @@ async function resolveFromRequest(ctx: ReviewRequestContext, createDecision: Rev
     }
     const decision = createDecision(body || {});
     if (decision instanceof Response) return decision;
+    if (documentRevision) decision.documentRevision = documentRevision;
     if (ctx.state?.reviewPayload?.sequenceDocuments && !decision.exit) {
+        const expected = ctx.state.reviewPayload.sequenceDocuments;
+        if (
+            !Array.isArray(body.documents) ||
+            expected.length !== body.documents.length ||
+            expected.some((document, index) => body.documents?.[index]?.planId !== document.planId)
+        ) {
+            return jsonError("invalid_sequence_review", "The answer must include every displayed Plan in order.", 400);
+        }
         decision.documents = body.documents;
     }
 
@@ -305,8 +327,8 @@ function validateApprovedExecutionPolicy(
         );
     }
 
-    const executionAgent = normalizeExecutionAgent(body.executionAgent);
-    if (!executionAgent) {
+    const executionAgent = body.executionAgent;
+    if (executionAgent !== "engineer" && executionAgent !== "frontend-engineer") {
         return jsonError(
             "invalid_execution_agent",
             `Invalid executionAgent: ${String(
@@ -315,8 +337,8 @@ function validateApprovedExecutionPolicy(
             400,
         );
     }
-    const collaborationRecommendation = normalizeCollaborationMode(body.collaborationRecommendation);
-    if (!collaborationRecommendation) {
+    const collaborationRecommendation = body.collaborationRecommendation;
+    if (collaborationRecommendation !== "autonomous" && collaborationRecommendation !== "pair") {
         return jsonError(
             "invalid_collaboration_recommendation",
             `Invalid collaborationRecommendation: ${String(

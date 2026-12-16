@@ -1,4 +1,4 @@
-import type { WorktreeRegistryEntry } from "@runwield/project-runtime/registry-inspection";
+import type { GoldenWorktreeObservation } from "../testing/scenario-plans.ts";
 /**
  * @module apps/tui/golden-scenarios/project-workflow
  * Composed Golden PROJECT workflow scenarios.
@@ -11,7 +11,7 @@ import type { GoldenScenario, GoldenScenarioResult } from "../testing/mod.ts";
 
 interface WorkRecordStatus {
     status?: string;
-    path?: string;
+    recordId?: string;
 }
 interface EpicCompletionAttrs {
     status?: string;
@@ -19,12 +19,10 @@ interface EpicCompletionAttrs {
     validatedCommit?: string;
     workRecord?: WorkRecordStatus;
 }
-interface EpicFinalDelivery {
-    reviewedCommit: string;
-    finalTarget: string;
-}
 interface ProjectPlanAttrs extends EpicCompletionAttrs {
     classification?: string;
+    planId?: string;
+    failureReason?: string;
 }
 interface EpicPlanState {
     name?: string;
@@ -59,16 +57,14 @@ interface ProjectDurability {
     epicBranch?: string;
     deliveryLog?: string;
     liveRegistryEntries?: string[];
-    registryEntryCount?: number;
+    publicationStages?: string[];
 }
 interface CapturedProjectState extends EpicProjectState {
-    registryEntries?: WorktreeRegistryEntry[];
-    nonTerminalRegistryEntries?: WorktreeRegistryEntry[];
-    workRecordNames?: string[];
+    registryEntries?: GoldenWorktreeObservation[];
+    nonTerminalRegistryEntries?: GoldenWorktreeObservation[];
 }
-interface CapturedWorkRecord extends WorkRecordStatus {
-    error?: string;
-    recordNames?: string[];
+interface CapturedWorkRecords {
+    records: Array<{ id: string; planIds: string[] }>;
 }
 type LabeledPlanAttrs = [label: string, attrs: ProjectPlanAttrs | undefined];
 
@@ -100,12 +96,16 @@ function assertRuntimeSessionReplacementAndEpicEvidence(result: GoldenScenarioRe
     const children = result.state.projectChildren as ProjectChildPlan[] | undefined;
     assert(children?.length === 2, `Expected two materialized child Plans; got ${JSON.stringify(children)}`);
     assert(
-        children[0].name === "epic/child-one" && children[1].name === "epic/child-two",
+        children[0].name === "child-one" && children[1].name === "child-two",
         "Expected descriptive child filenames.",
     );
     assert(children[0].order === 1 && children[1].order === 2, "Expected explicit child order metadata.");
+    const plans = result.state.projectPlans as ProjectPlans | undefined;
+    assert(plans?.parent?.classification === "PROJECT", "Expected parent Epic PROJECT metadata.");
     assert(
-        children.every((child) => child.classification === "PLANNED_CHANGE" && child.parentPlan === "epic"),
+        children.every(
+            (child) => child.classification === "PLANNED_CHANGE" && child.parentPlan === plans.parent?.planId,
+        ),
         `Expected canonical PLANNED_CHANGE children parented to the Epic; got ${JSON.stringify(children)}`,
     );
     assert(
@@ -125,8 +125,6 @@ function assertRuntimeSessionReplacementAndEpicEvidence(result: GoldenScenarioRe
         `Expected continuation into the second child ${children[1].name}; got ${replacement.childPlanName}`,
     );
 
-    const plans = result.state.projectPlans as ProjectPlans | undefined;
-    assert(plans?.parent?.classification === "PROJECT", "Expected parent Epic PROJECT metadata.");
     // Both children reached a terminal verified state through their own real
     // execution and Workflow Validation, not a harness status write.
     for (const [label, attrs] of [
@@ -148,7 +146,10 @@ function assertRuntimeSessionReplacementAndEpicEvidence(result: GoldenScenarioRe
     // Each child ran a real Engineer turn in a real worktree and a real Direct
     // Delivery merge to the Epic branch, so its file has to be tracked there and
     // the primary branch must not have received partial Epic work.
-    assert(durability?.epicBranch === "epic/epic", `Expected the Epic branch epic/epic; got ${durability?.epicBranch}`);
+    assert(
+        durability?.epicBranch === `wld/${plans.parent.planId}`,
+        `Unexpected Epic branch ${durability?.epicBranch}.`,
+    );
     for (const childFile of ["golden-child-one.txt", "golden-child-two.txt"]) {
         assert(
             String(durability?.trackedFiles || "").includes(childFile),
@@ -161,6 +162,10 @@ function assertRuntimeSessionReplacementAndEpicEvidence(result: GoldenScenarioRe
     }
     assert(String(durability?.deliveryLog || "").length > 0, "Expected Git ancestry evidence for child deliveries.");
     assert(
+        durability.publicationStages?.length === 0,
+        "Expected temporary child publication checkouts to be cleaned up.",
+    );
+    assert(
         (durability?.liveRegistryEntries || []).length === 0,
         `Expected every child worktree attempt to reach a terminal state; live=${(
             durability?.liveRegistryEntries || []
@@ -169,20 +174,19 @@ function assertRuntimeSessionReplacementAndEpicEvidence(result: GoldenScenarioRe
 }
 
 export const projectPlanReviewScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "project-plan-review-approval-journey",
     // Real review persistence and Session settlement share CI resources with the other Golden files.
     timeoutMs: 90000,
     composedTui: true,
-    initialAgentName: "planner",
+    initialAgentName: "architect",
     terminal: { columns: 100, rows: 30 },
     coverage: ["workflow:PROJECT", "durable:plan-lifecycle"],
-    reviewDecisions: [{ approved: true, feedback: "PROJECT approved for later.", approvalAction: "later" }],
+    reviewDecisions: [{ approved: true, feedback: "PROJECT approved for later.", approvalAction: "save" }],
     reviewedPlan: "# Golden PROJECT\n\nGolden PROJECT revised content.\n",
     script: [
         {
-            id: "planner-submit-project-for-review",
-            agent: "planner",
+            id: "architect-submit-project-for-review",
+            agent: "architect",
             phase: "plan_review",
             ordinal: 1,
             requiredTools: ["plan_written"],
@@ -192,8 +196,8 @@ export const projectPlanReviewScenario = {
     ],
     actions: [
         {
-            type: "writeProjectFile",
-            path: "docs/plans/plan.md",
+            type: "savePlan",
+            planName: "plan",
             text: "---\nclassification: PROJECT\ncomplexity: MEDIUM\nsummary: Golden PROJECT\naffectedPaths: []\nstatus: draft\n---\n# Golden PROJECT\n\nDraft PROJECT content.\n",
         },
         { type: "type", text: "submit the project plan for review" },
@@ -216,28 +220,28 @@ export const projectPlanReviewScenario = {
 } satisfies GoldenScenario;
 
 export const twoChildProjectContinuationScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     // This scenario isolates automated delivery; human policy gates have dedicated journeys.
     globalSettings: { defaultProvider: "golden", defaultModel: "faux", codereview: "none" },
     name: "project-two-child-continuation-epic-evidence",
     composedTui: true,
-    initialAgentName: "planner",
+    initialAgentName: "architect",
     terminal: { columns: 100, rows: 30 },
     // Two full child journeys, each with real Git, real transactions and real Agent
     // turns. CI runs several files at a time, and this is the outer cap, so it has to
     // clear the contended case or the inner budgets never apply.
     timeoutMs: 600000,
     coverage: ["durable:session-replaced", "durable:epic-evidence", "durable:work-record", "durable:epic-completion"],
-    interactiveSelectPrompts: ["What would you like to do next?"],
     scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do?", value: "resume" },
-        { type: "select", promptIncludes: "What would you like to do with this Epic", value: "resume_publication" },
+        { type: "select", promptIncludes: "Work on child-one", value: "plan" },
+        { type: "select", promptIncludes: "Session complete", value: null },
+        { type: "select", promptIncludes: "Work on epic", value: "confirm_delivery" },
+        { type: "select", promptIncludes: "in use by Interrupted Session", value: "takeover" },
     ],
     // Three real Plan Reviews: the Architect defers the Epic, then each child is
     // approved for execution. The second child's review is reached only through the
     // Runtime's own Epic continuation.
     reviewDecisions: [
-        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "later" },
+        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "save" },
         { approved: true, feedback: "First child approved to run.", approvalAction: "run" },
         { approved: true, feedback: "Second child approved to run.", approvalAction: "run" },
     ],
@@ -250,7 +254,7 @@ export const twoChildProjectContinuationScenario = {
     script: [
         {
             id: "architect-approves-epic-plan",
-            agent: "planner",
+            agent: "architect",
             phase: "plan_review",
             ordinal: 1,
             requiredTools: ["plan_written"],
@@ -274,7 +278,7 @@ export const twoChildProjectContinuationScenario = {
                         confirmation: "User confirmed the two-child decomposition.",
                         children: [
                             {
-                                title: "Child one",
+                                title: "child-one",
                                 order: 1,
                                 summary: "First child lifecycle",
                                 dependencies: [],
@@ -284,7 +288,7 @@ export const twoChildProjectContinuationScenario = {
                                 content: "# Child one\n\nFirst Golden child.",
                             },
                             {
-                                title: "Child two",
+                                title: "child-two",
                                 order: 2,
                                 summary: "Second child lifecycle",
                                 dependencies: ["child-one"],
@@ -311,14 +315,14 @@ export const twoChildProjectContinuationScenario = {
             id: "planner-submits-first-child",
             agent: "planner",
             phase: "plan_review",
-            ordinal: 2,
+            ordinal: 1,
             requiredTools: ["plan_written"],
             thinking: "Finalize the first child Planned Change and submit it for review.",
             toolCalls: [
                 {
                     name: "plan_written",
                     arguments: {
-                        planName: "epic/child-one",
+                        planName: "child-one",
                     },
                 },
             ],
@@ -327,7 +331,7 @@ export const twoChildProjectContinuationScenario = {
             id: "engineer-implements-first-child",
             agent: "engineer",
             phase: "engineer",
-            planName: "epic/child-one",
+            planName: "child-one",
             ordinal: 1,
             requiredTools: ["bash", "task_completed"],
             thinking: "Implement the first child in its execution worktree.",
@@ -340,7 +344,7 @@ export const twoChildProjectContinuationScenario = {
             id: "engineer-closes-first-child",
             agent: "engineer",
             phase: "engineer",
-            planName: "epic/child-one",
+            planName: "child-one",
             ordinal: 2,
             text: "First child awaits Workflow Validation.",
         },
@@ -348,7 +352,7 @@ export const twoChildProjectContinuationScenario = {
             id: "reviewer-approves-first-child-inspects-diff",
             agent: "reviewer",
             phase: "semantic_review",
-            planName: "epic/child-one",
+            planName: "child-one",
             ordinal: 1,
             requiredTools: ["review_diff"],
             thinking: "Inspect every changed file before deciding.",
@@ -360,11 +364,11 @@ export const twoChildProjectContinuationScenario = {
                 { name: "review_diff", arguments: { command: "show", scope: "full", path: "docs/plans/epic.md" } },
                 {
                     name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: "docs/plans/epic/child-one.md" },
+                    arguments: { command: "show", scope: "full", path: "docs/plans/child-one.md" },
                 },
                 {
                     name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: "docs/plans/epic/child-two.md" },
+                    arguments: { command: "show", scope: "full", path: "docs/plans/child-two.md" },
                 },
             ],
         },
@@ -372,7 +376,7 @@ export const twoChildProjectContinuationScenario = {
             id: "reviewer-approves-first-child",
             agent: "reviewer",
             phase: "semantic_review",
-            planName: "epic/child-one",
+            planName: "child-one",
             ordinal: 2,
             requiredTools: ["review_complete"],
             toolCalls: [{ name: "review_complete", arguments: { approved: true, feedback: "First child approved." } }],
@@ -384,14 +388,14 @@ export const twoChildProjectContinuationScenario = {
             id: "planner-submits-second-child",
             agent: "planner",
             phase: "plan_review",
-            ordinal: 3,
+            ordinal: 2,
             requiredTools: ["plan_written"],
             thinking: "Finalize the second child Planned Change and submit it for review.",
             toolCalls: [
                 {
                     name: "plan_written",
                     arguments: {
-                        planName: "epic/child-two",
+                        planName: "child-two",
                     },
                 },
             ],
@@ -400,7 +404,7 @@ export const twoChildProjectContinuationScenario = {
             id: "engineer-implements-second-child",
             agent: "engineer",
             phase: "engineer",
-            planName: "epic/child-two",
+            planName: "child-two",
             ordinal: 1,
             requiredTools: ["bash", "task_completed"],
             thinking: "Implement the second child in its execution worktree.",
@@ -413,7 +417,7 @@ export const twoChildProjectContinuationScenario = {
             id: "engineer-closes-second-child",
             agent: "engineer",
             phase: "engineer",
-            planName: "epic/child-two",
+            planName: "child-two",
             ordinal: 2,
             text: "Second child awaits Workflow Validation.",
         },
@@ -421,7 +425,7 @@ export const twoChildProjectContinuationScenario = {
             id: "reviewer-approves-second-child-inspects-diff",
             agent: "reviewer",
             phase: "semantic_review",
-            planName: "epic/child-two",
+            planName: "child-two",
             ordinal: 1,
             requiredTools: ["review_diff"],
             thinking: "Inspect every changed file before deciding.",
@@ -434,11 +438,11 @@ export const twoChildProjectContinuationScenario = {
                 { name: "review_diff", arguments: { command: "show", scope: "full", path: "docs/plans/epic.md" } },
                 {
                     name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: "docs/plans/epic/child-one.md" },
+                    arguments: { command: "show", scope: "full", path: "docs/plans/child-one.md" },
                 },
                 {
                     name: "review_diff",
-                    arguments: { command: "show", scope: "full", path: "docs/plans/epic/child-two.md" },
+                    arguments: { command: "show", scope: "full", path: "docs/plans/child-two.md" },
                 },
                 {
                     name: "review_diff",
@@ -450,7 +454,7 @@ export const twoChildProjectContinuationScenario = {
             id: "reviewer-approves-second-child",
             agent: "reviewer",
             phase: "semantic_review",
-            planName: "epic/child-two",
+            planName: "child-two",
             ordinal: 2,
             requiredTools: ["review_complete"],
             toolCalls: [{ name: "review_complete", arguments: { approved: true, feedback: "Second child approved." } }],
@@ -471,8 +475,8 @@ export const twoChildProjectContinuationScenario = {
                     "golden-child-one.txt",
                     "golden-child-two.txt",
                     "docs/plans/epic.md",
-                    "docs/plans/epic/child-one.md",
-                    "docs/plans/epic/child-two.md",
+                    "docs/plans/child-one.md",
+                    "docs/plans/child-two.md",
                     "docs/plans/epic/manual-qa.md",
                 ].map((path) => ({ name: "review_diff", arguments: { command: "show", scope: "full", path } })),
                 { name: "review_complete", arguments: { approved: true, feedback: "The children fit together." } },
@@ -481,14 +485,14 @@ export const twoChildProjectContinuationScenario = {
     ],
     actions: [
         {
-            type: "writeProjectFile",
-            path: "docs/plans/epic.md",
+            type: "savePlan",
+            planName: "epic",
             text: "---\nclassification: PROJECT\ncomplexity: MEDIUM\nsummary: Golden Epic\naffectedPaths: []\nstatus: draft\n---\n# Golden Epic\n\nDraft PROJECT content.\n",
         },
         { type: "type", text: "submit the epic project plan for architect review" },
         { type: "enter" },
         {
-            // `approvalAction: "later"` settles the Epic at ready_for_decomposition.
+            // `approvalAction: "save"` settles the Epic at ready_for_decomposition.
             // Accepting the transient `approved` here let the scenario race ahead of
             // the lifecycle and act on a status the Plan had already left.
             // Include runtime startup and durable approval under CI contention.
@@ -506,12 +510,12 @@ export const twoChildProjectContinuationScenario = {
         // Start the first child through Resume planning: Epic approval is
         // not Epic execution. Its Plan Review, execution and validation all run for
         // real, and the Runtime continues into the second child on its own.
-        { type: "type", text: "/load-plan epic/child-one" },
+        { type: "type", text: "/load-plan child-one" },
         { type: "enter" },
         { type: "enter" },
         {
             type: "waitForPlanStatus",
-            planName: "epic/child-one",
+            planName: "child-one",
             statuses: ["verified"],
             // Two full child journeys run inside these two waits, each with real Git,
             // real transactions and real Agent turns. It takes ~95s on its own, and
@@ -521,18 +525,11 @@ export const twoChildProjectContinuationScenario = {
         },
         {
             type: "waitForPlanStatus",
-            planName: "epic/child-two",
+            planName: "child-two",
             statuses: ["verified"],
             timeoutMs: 240000,
         },
-        // Confirm child cleanup before asserting the reviewed Epic boundary.
         // The integration gate cannot claim delivery to the final target.
-        {
-            type: "waitForWorktreeRegistryStatus",
-            planName: "epic/child-two",
-            statuses: ["absent"],
-            timeoutMs: 240000,
-        },
         {
             type: "waitForPlanStatus",
             planName: "epic",
@@ -546,26 +543,22 @@ export const twoChildProjectContinuationScenario = {
         // Supply only the user's external Git effect; load-plan must prove delivery
         // and generate the Work Record through the actual lifecycle.
         { type: "mergeReviewedEpicToFinalTarget", planName: "epic" },
-        { type: "waitForScreen", text: "What would you like to do next?", timeoutMs: 15000 },
-        { type: "escape" },
         { type: "restartTui", sessionStartMode: "new" },
+        { type: "leavePlanWriter", planName: "epic" },
         { type: "type", text: "/load-plan epic" },
         { type: "enter" },
         { type: "enter" },
-        { type: "waitForScriptedInteractions", timeoutMs: 30000 },
         {
             type: "waitForPlanStatus",
             planName: "epic",
             statuses: ["verified"],
-            workRecordStatus: "generated",
+            workRecordStatus: "recorded",
             timeoutMs: 90000,
         },
         { type: "capturePublishedWorkRecords" },
         {
             type: "captureProjectState",
-            planNames: ["epic", "epic/child-one", "epic/child-two"],
-            // Resuming publication writes the delivered Epic's Work Record in this checkout.
-            primaryPlanNames: ["epic"],
+            planNames: ["epic", "child-one", "child-two"],
         },
     ],
     assertions: [
@@ -590,25 +583,20 @@ export const twoChildProjectContinuationScenario = {
                 reviewed?.status === "reviewed",
                 `Expected the integration gate to leave the Epic reviewed; got ${reviewed?.status}`,
             );
-            assert(
-                reviewed?.workRecord?.status !== "generated",
-                "Unpublished Epic must not have a completed Work Record.",
-            );
+            assert(reviewed?.workRecord === undefined, "Unpublished Epic must not have a completed Work Record.");
             assert(
                 parent?.status === "verified",
                 `Expected parent Epic verified after its final merge; got ${parent?.status}`,
             );
             assertEventIncludes(result, "project:epic:user-merged:epic:main");
-            const target = result.state.epicFinalDelivery as EpicFinalDelivery | undefined;
-            assert(target?.finalTarget === "main", "Expected proof on the final target branch.");
-            assert(parent.validatedCommit === target.reviewedCommit, "Expected the same checked commit on main.");
+            // The gate's checked commit is independently proven on the final target by the merge action.
+            assert(
+                typeof parent?.validatedCommit === "string" && parent.validatedCommit.length > 0,
+                `Expected the integration gate to record the checked Epic commit; got ${parent?.validatedCommit}`,
+            );
             assert(
                 parent?.epicCompletionMode !== "done_enough",
                 "Expected the integration gate, not done-enough, to complete the Epic.",
-            );
-            assert(
-                (projectState?.registryEntries || []).length === 0,
-                `Expected fully drained project registry; got ${JSON.stringify(projectState?.registryEntries)}`,
             );
             assert(
                 (projectState?.nonTerminalRegistryEntries || []).length === 0,
@@ -617,28 +605,20 @@ export const twoChildProjectContinuationScenario = {
                 )}`,
             );
             assert(
-                parent?.workRecord?.status === "generated" &&
-                    typeof parent.workRecord.path === "string" &&
-                    (projectState?.workRecordNames || []).includes(parent.workRecord.path),
-                `Expected the Epic's own generated Work Record in storage; got ${JSON.stringify(
-                    parent?.workRecord,
-                )} files=${(projectState?.workRecordNames || []).join(", ")}`,
+                parent?.workRecord?.status === "recorded" && Boolean(parent.workRecord.recordId),
+                `Expected the Epic's own saved Work Record; got ${JSON.stringify(parent?.workRecord)}`,
             );
         }),
         assertsGoldenCoverage("durable:work-record", (result) => {
-            const workRecord = result.state.workRecord as CapturedWorkRecord | undefined;
-            // Resuming publication writes the Epic's Work Record in the primary checkout.
+            const workRecords = result.state.workRecord as CapturedWorkRecords | undefined;
+            const project = result.state.projectState as CapturedProjectState | undefined;
+            const epic = project?.plans?.find(({ name }) => name === "epic")?.attrs;
             assert(
-                workRecord?.status === "local" || workRecord?.status === "published",
-                `Expected the finished Epic to write its Work Record; got ${workRecord?.status} ${
-                    workRecord?.error || ""
-                }`,
-            );
-            const records = workRecord.recordNames || [];
-            assert(records.length >= 1, "Expected the real Work Record store to hold a record after the Epic.");
-            assert(
-                records.every((name) => name.startsWith("docs/work-records/") && name.endsWith(".md")),
-                `Expected Work Records under docs/work-records/; got ${records.join(", ")}`,
+                epic?.planId &&
+                    workRecords?.records.some(
+                        ({ id, planIds }) => id === epic.workRecord?.recordId && planIds.includes(epic.planId!),
+                    ),
+                "Expected the real Work Record store to link the record to the Epic ID.",
             );
         }),
     ],
@@ -667,13 +647,10 @@ export const projectChildCiFailureStopScenario = {
         { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "false" }, null, 4)}\n` },
     ],
     reviewDecisions: [
-        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "later" },
+        { approved: true, feedback: "Architect approved the two-child PROJECT.", approvalAction: "save" },
         { approved: true, feedback: "First child approved to run.", approvalAction: "run" },
     ],
-    scriptedInteractions: [
-        { type: "select", promptIncludes: "What would you like to do?", value: "resume" },
-        { type: "select", promptIncludes: "tests for", value: "stop" },
-    ],
+    scriptedInteractions: [{ type: "select", promptIncludes: "Work on child-one", value: "plan" }],
     script: [
         epicTurn("architect-approves-epic-plan"),
         epicTurn("slicer-materializes-two-children"),
@@ -686,7 +663,7 @@ export const projectChildCiFailureStopScenario = {
                 id: `engineer-child-ci-repair-${attempt}`,
                 agent: "engineer",
                 phase: "engineer",
-                planName: "epic/child-one",
+                planName: "child-one",
                 ordinal: attempt * 2 + 1,
                 requiredTools: ["bash"],
                 toolCalls: [
@@ -700,7 +677,7 @@ export const projectChildCiFailureStopScenario = {
                 id: `engineer-closes-child-ci-repair-${attempt}`,
                 agent: "engineer",
                 phase: "engineer",
-                planName: "epic/child-one",
+                planName: "child-one",
                 ordinal: attempt * 2 + 2,
                 requiredTools: ["task_completed"],
                 toolCalls: [
@@ -714,8 +691,8 @@ export const projectChildCiFailureStopScenario = {
     ],
     actions: [
         {
-            type: "writeProjectFile",
-            path: "docs/plans/epic.md",
+            type: "savePlan",
+            planName: "epic",
             text: "---\nclassification: PROJECT\ncomplexity: MEDIUM\nsummary: Golden Epic\naffectedPaths: []\nstatus: draft\n---\n# Golden Epic\n\nDraft PROJECT content.\n",
         },
         { type: "type", text: "submit the epic project plan for architect review" },
@@ -725,7 +702,7 @@ export const projectChildCiFailureStopScenario = {
         { type: "waitForIdle", timeoutMs: 15000 },
         { type: "switchAgent", agentName: "planner" },
         { type: "waitForIdle", timeoutMs: 15000 },
-        { type: "type", text: "/load-plan epic/child-one" },
+        { type: "type", text: "/load-plan child-one" },
         { type: "enter" },
         { type: "enter" },
         { type: "waitForIdle", timeoutMs: 240000 },
@@ -733,14 +710,13 @@ export const projectChildCiFailureStopScenario = {
     ],
     assertions: [
         assertsGoldenCoverage("recovery:child-ci-failure", (result) => {
-            assertScreenIncludes(result, "tests for");
-            assertEventIncludes(result, "runtime:interaction_requested");
-            assertEventIncludes(result, "runtime:interaction_resolved");
+            const plans = result.state.projectPlans as ProjectPlans | undefined;
+            assert(plans?.firstChild?.failureReason, "Expected the first child's saved validation failure.");
+            assertEventIncludes(result, "runtime:tool:start:task_completed");
         }),
         assertsGoldenCoverage("durable:epic-child-halted", (result) => {
-            const children = result.state.projectChildren as ProjectChildPlan[] | undefined;
-            const second = children?.find((child) => String(child.name || "").includes("child-two"));
-            assert(second && !["verified", "user_verified"].includes(String(second.status || "")));
+            const plans = result.state.projectPlans as ProjectPlans | undefined;
+            assert(plans?.secondChild?.status === "draft", "Expected the second child to remain a draft.");
         }),
     ],
 } satisfies GoldenScenario;

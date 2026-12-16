@@ -1,11 +1,11 @@
 import { projects } from "@runwield/projects";
 import { lstat } from "node:fs/promises";
-import { withProjectRuntimeReadScope } from "@runwield/project-runtime/layout";
+
 import { currentRemoteDeliveryOwnsExecution, reconcileRemoteWorkflow } from "../workflow-context-recovery.ts";
 import { isRuntimeRootSessionManager } from "./support.ts";
 import { reasonForCandidate } from "../plan-session-lookup.ts";
 import { normalizeExecutionWorkflowSnapshot, restoreExecutionWorkflow } from "../execution-workflow-recovery.ts";
-import { observeExecutionWorkflow, readExecutionWorkflowSnapshot } from "../execution-workflow-snapshot.ts";
+import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { readPersistedTutorialContext } from "../tutorial-context-session.ts";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
@@ -113,7 +113,11 @@ export class RemoteSessionPersistence {
     }
 
     async create(session: HostedSession, name = ""): Promise<ManagedSessionMetadata> {
-        this.#admittedProjects.set(session, { cwd: session.cwd, contains: projects.checkout.bindPath(session.cwd) });
+        const project = await projects.open(session.cwd);
+        this.#admittedProjects.set(session, {
+            cwd: session.cwd,
+            contains: (path) => projects.inspect(path)?.id === project.id,
+        });
         const sessionId = crypto.randomUUID();
         const hydrated = await this.#hydrate(session, await this.control.create(sessionId, name));
         try {
@@ -196,7 +200,11 @@ export class RemoteSessionPersistence {
     }
 
     async resume(session: HostedSession, sessionId: string) {
-        this.#admittedProjects.set(session, { cwd: session.cwd, contains: projects.checkout.bindPath(session.cwd) });
+        const project = await projects.open(session.cwd);
+        this.#admittedProjects.set(session, {
+            cwd: session.cwd,
+            contains: (path) => projects.inspect(path)?.id === project.id,
+        });
         const hydrated = await this.#hydrate(session, await this.control.begin(sessionId));
         try {
             const entries = [hydrated.manager.getHeader()!, ...hydrated.manager.getEntries()];
@@ -206,7 +214,7 @@ export class RemoteSessionPersistence {
                 ...this.metadata(sessionId, entries, null, records.projectId),
                 remoteRecords: records,
             });
-            await withProjectRuntimeReadScope(() => restoreExecutionWorkflow(session, { persist: false }));
+            await restoreExecutionWorkflow(session, { persist: false });
             await this.control.checkpoint(hydrated.operation);
             session.dehydrateManagedSession();
             return (await this.synchronize(session, records)) || [];
@@ -309,11 +317,12 @@ export class RemoteSessionPersistence {
             recorded,
         );
         const released =
-            workflow &&
-            recorded?.triageMeta?.planId === workflow.triageMeta?.planId &&
-            recordedExecutionAttemptId(recorded) === recordedExecutionAttemptId(workflow) &&
-            (await currentRemoteDeliveryOwnsExecution(projectRoot, metadata.projectId, workflowContext, workflow));
-        return { workflowContext, workflow: released ? null : workflow };
+            recorded &&
+            (!workflow ||
+                (recorded.triageMeta?.planId === workflow.triageMeta?.planId &&
+                    recordedExecutionAttemptId(recorded) === recordedExecutionAttemptId(workflow))) &&
+            (await currentRemoteDeliveryOwnsExecution(projectRoot, metadata.projectId, workflowContext, recorded));
+        return { workflowContext, workflow: released ? null : workflow, released };
     }
 
     #rebindToAdmittedProject(session: HostedSession) {
@@ -325,20 +334,21 @@ export class RemoteSessionPersistence {
 
     /** Read delivery again under the newly hydrated Session owner before selecting an Agent or checkout. */
     async restoreWorkflowForOperation(session: HostedSession, metadata: ManagedSessionMetadata) {
-        const recorded = readExecutionWorkflowSnapshot(session.getRootSessionManager())?.workflow ?? null;
+        const manager = session.getRootSessionManager();
+        if (!isRuntimeRootSessionManager(manager)) return;
+        const header = manager.getHeader();
+        const { snapshot, clearsExecution } = header
+            ? observeCommittedExecution([header, ...manager.getEntries()])
+            : observeExecutionWorkflow(null);
         await restoreExecutionWorkflow(session);
         const active = session.getActiveExecutionWorkflow();
-        if (!active) {
-            if (observeExecutionWorkflow(session.getRootSessionManager()).clearsExecution)
-                return this.#rebindToAdmittedProject(session);
-            return;
-        }
-        const projected = await this.#projectWorkflow(active.projectRoot || session.cwd, metadata, active, recorded);
-        if (session.getActiveExecutionWorkflow() !== active) return;
+        const projectRoot = active?.projectRoot || this.#admittedProjects.get(session)?.cwd || session.cwd;
+        const projected = await this.#projectWorkflow(projectRoot, metadata, active, snapshot?.workflow ?? null);
+        if (session.getRootSessionManager() !== manager || session.getActiveExecutionWorkflow() !== active) return;
         let releasedProjectRoot: string | undefined;
-        if (!projected.workflow) {
+        if (projected.released || (!active && clearsExecution)) {
             releasedProjectRoot = this.#rebindToAdmittedProject(session);
-            session.restoreActiveExecutionWorkflow(null, null);
+            if (active) session.restoreActiveExecutionWorkflow(null, null);
         }
         session.replaceWorkflowContext(projected.workflowContext, { persist: false });
         return releasedProjectRoot;
@@ -373,8 +383,7 @@ export class RemoteSessionPersistence {
                       ? null
                       : previous;
             const releasedToProject = nextSegment && !active;
-            const projectRoot =
-                active?.projectRoot || (releasedToProject && this.#admittedProjects.get(session)?.cwd) || session.cwd;
+            const projectRoot = active?.projectRoot || this.#admittedProjects.get(session)?.cwd || session.cwd;
             const projected = await this.#projectWorkflow(projectRoot, metadata, active, snapshot?.workflow ?? null);
 
             // Normalization and delivery checks may finish after a newer clear or hydration.
@@ -386,7 +395,7 @@ export class RemoteSessionPersistence {
                 continue;
             }
             if (session.getActiveExecutionWorkflow() !== previous) break;
-            if (!projected.workflow && (releasedToProject || active || clearsExecution))
+            if (!projected.workflow && (projected.released || releasedToProject || clearsExecution))
                 this.#rebindToAdmittedProject(session);
             if (projected.workflow !== previous || (snapshot && !snapshot.workflow && savedGeneration > generation))
                 session.restoreActiveExecutionWorkflow(projected.workflow, null);

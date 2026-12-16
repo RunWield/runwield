@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assertEquals, assertStringIncludes } from "../../test-support/assertions.ts";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
-import { createWorkRecordMnemotecaFixture } from "../../test-support/integration/work-records/test-fixtures/mnemoteca-port.ts";
 import { resolveSelectedThemeJson } from "@runwield/terminal-theme";
 import { renderRunWieldThemeCss } from "@runwield/design-system/theme-bridge";
 import { createWorkspaceApp } from "./server.ts";
@@ -58,7 +57,6 @@ test("production and dev browser themes stay dark when a light TUI theme is sele
             const handler = createWorkspaceApp({
                 cwd: project,
                 token: "secret",
-                mnemotecaPort: createWorkRecordMnemotecaFixture(),
             }).handler();
             const production = await handler(new Request("http://localhost/theme.css"));
             const dev = GET();

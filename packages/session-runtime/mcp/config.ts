@@ -223,7 +223,7 @@ async function readConfigFile(
 
 /** Resolve project policy at the primary checkout even when the Session runs in a linked worktree. */
 export async function readProjectMcpConfig(cwd: string) {
-    const primaryRoot = projects.checkout.primaryRoot(cwd);
+    const primaryRoot = projects.primaryRoot(cwd);
     const filePath = join(primaryRoot, PROJECT_RELATIVE_MCP_PATH);
     const safety = await isSafeProjectMcpFile(primaryRoot, filePath);
     return safety.ok

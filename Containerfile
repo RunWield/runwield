@@ -22,8 +22,9 @@ COPY packages/design-system ./packages/design-system
 COPY packages/owner-coordination ./packages/owner-coordination
 COPY packages/parsing ./packages/parsing
 COPY packages/pi-ai ./packages/pi-ai
-COPY packages/plans ./packages/plans
-COPY packages/project-runtime ./packages/project-runtime
+COPY packages/plan-lifecycle ./packages/plan-lifecycle
+COPY packages/plan-server ./packages/plan-server
+COPY packages/plan-store ./packages/plan-store
 COPY packages/projects ./packages/projects
 COPY packages/resources ./packages/resources
 COPY packages/session-files ./packages/session-files

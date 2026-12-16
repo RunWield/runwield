@@ -1,5 +1,5 @@
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { projects } from "@runwield/projects";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
 /**
  * @module native-pi-hooks/re-anchor
  * Re-anchors the active agent on its durable artifact after context compaction.
@@ -16,10 +16,8 @@ import type { ContextEvent, ExtensionAPI, SessionCompactEvent } from "@earendil-
 import { workflowPrompts, type ReAnchorContext } from "@runwield/workflow/prompts";
 import { AGENTS } from "@runwield/agents/role-ids";
 
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { readRetainedExecutionAssociation } from "../execution-workflow-session.ts";
 import { normalizeWorkflowPlanName } from "../workflow-context-session.ts";
-import { normalizeLedger, renderOpenItems, recordedExecutionAttemptId } from "@runwield/workflow/state";
+import { normalizeLedger, renderOpenItems } from "@runwield/workflow/state";
 import type { HostedSession } from "../hosted-session.ts";
 
 interface ReAnchorOptions {
@@ -65,76 +63,19 @@ async function resolveReAnchorContext(options: ReAnchorOptions): Promise<ReAncho
 
     let planBody = "";
     if (planName && EXECUTION_AGENTS.has(options.agentName)) {
-        const executionCwd = activeWorkflow?.executionCwd || activeWorkflow?.projectRoot || hostedSession?.cwd || "";
-        if (executionCwd) {
-            const readBody = async () => {
-                const frozen = await checkoutWorkflowPreparation.readFrozenExecutionDocuments(
-                    planName,
-                    activeWorkflow?.packageInput,
-                );
-                if (frozen) return frozen.planBody;
-                // Old Sessions can predate import. A recorded attempt does not make the live package its input.
-                if (activeWorkflow && checkoutPlanAccess.requiresWorkflow(executionCwd)) return "";
-                const plan = await checkoutPlanDocuments.open(executionCwd).load(planName);
-                return plan ? workflowPrompts.engineerPlanBody(plan.markdown) : "";
-            };
-            const access = activeWorkflow?.packageSelection;
-            if (!access) {
-                if (!activeWorkflow) {
-                    planBody = await readBody();
-                } else {
-                    const approval =
-                        hostedSession &&
-                        readRetainedExecutionAssociation(
-                            hostedSession.getRootSessionManager(),
-                            activeWorkflow,
-                            hostedSession.getManagedMetadata()?.runwieldSessionId,
-                        );
-                    const recorded = recordedExecutionAttemptId(activeWorkflow);
-                    const id = recorded ?? approval?.reviewAttemptId;
-                    const planId = activeWorkflow.triageMeta.planId;
-                    if ((id || approval) && planId) {
-                        const { readCheckoutWorkflowProgress } = await import("@runwield/workflow/checkout-progress");
-                        const progress = await readCheckoutWorkflowProgress(
-                            { cwd: executionCwd, planName, planId },
-                            {
-                                attemptId: id,
-                                retainedReviewOperationId: recorded ? undefined : approval?.reviewOperationId,
-                            },
-                        );
-                        if (progress?.attemptId) planBody = await readBody();
-                    } else if (
-                        planId &&
-                        activeWorkflow.projectRoot &&
-                        !activeWorkflow.packageInput &&
-                        (activeWorkflow.nonGitInPlace || activeWorkflow.executionMode === "non_git_in_place")
-                    ) {
-                        const markdown = await checkoutPlanAccess.readRetainedInPlaceDocument(
-                            executionCwd,
-                            activeWorkflow.projectRoot,
-                            planName,
-                            planId,
-                            activeWorkflow.triageMeta.revision,
-                        );
-                        if (markdown) planBody = workflowPrompts.engineerPlanBody(markdown);
-                    }
-                }
-            } else {
-                const attemptId = activeWorkflow.packageAttemptId ?? activeWorkflow.worktreeId;
-                const ownerCwd = activeWorkflow?.projectRoot || hostedSession?.cwd || executionCwd;
-                if (attemptId && activeWorkflow?.packageInput) {
-                    planBody = await checkoutPlanAccess.withSavedExecutionInput(
-                        ownerCwd,
-                        access,
-                        attemptId,
-                        readBody,
-                        planName,
-                    );
-                } else if (!attemptId && !activeWorkflow.packageInput) {
-                    const markdown = await checkoutPlanAccess.readAdmittedDocument(ownerCwd, access, planName);
-                    planBody = workflowPrompts.engineerPlanBody(markdown);
-                }
-            }
+        const root = activeWorkflow?.projectRoot ?? hostedSession?.cwd;
+        const project = root && projects.inspect(root);
+        const id = activeWorkflow?.triageMeta.planId;
+        const executionId = activeWorkflow?.executionId;
+        if (project && id && executionId && (!activeWorkflow.project || activeWorkflow.project.id === project.id)) {
+            const plan = await openPlanStore(project).plans.get(id);
+            if (
+                plan.id === id &&
+                !plan.archived &&
+                plan.state.executionId === executionId &&
+                approvalHash(plan.body) === plan.state.approvedHash
+            )
+                planBody = plan.body;
         }
     }
 

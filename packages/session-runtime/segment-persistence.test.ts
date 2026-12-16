@@ -36,10 +36,10 @@ async function withCommittedSession(run: (fixture: CommittedSession) => Promise<
     const dir = await realpath(await mkdtemp(join(tmpdir(), "runwield-segment-persistence-")));
     const root = join(dir, "repo");
     const baseDir = join(dir, "sessions");
+    await mkdir(root);
     const sessionDir = sessionDirForRoot(baseDir, root);
     const store = openLocalFileSessionStore({ baseDir });
     try {
-        await mkdir(root);
         const project = store.ensureRuntimeProject({ root, now: () => "t0" });
         const manager = await createRootSessionManager("new", root, sessionDir);
         manager.appendMessage({ role: "user", timestamp: Date.now(), content: [{ type: "text", text: "before" }] });

@@ -4,23 +4,15 @@ status: accepted
 
 # Plan Lifecycle Transitions Are Centralized
 
-## Local home-store activation
-
-Ordinary local and manual-SSH Plan and Work Record access now uses the executing account's personal Project store
-under [ADR-019](019-home-project-state-and-launch-mode-ownership.md). Project catalog authority is separate from
-revision-checked execution admission. Imported and newly authored Plans use the same live package before and after
-execution. Import preserves original execution ownership until proven publication and cleanup or deliberate abandonment;
-opening or editing the Plan does not admit or replace the attempt.
-Session bundle authority and managed-remote personal ownership retain their existing contracts.
+[ADR-019](019-home-project-state-and-launch-mode-ownership.md) defines Project identity, personal storage
+and ownership across hosts.
 
 ## Product constraints
 
-[Core execution and recovery](../prd/runwield-core-prd.md#execution-validation-and-recovery)
-owns the completion contract: delivery concludes only with confirmed publication
-or deliberate user abandonment. Internal inconsistencies, failed attempts,
-locks, settings, storage, and synchronization are RunWield's responsibility to
-repair automatically. These constraints guide the architecture; they do not
-certify that every existing failure path already conforms.
+[Core execution and recovery](../prd/runwield-core-prd.md#execution-validation-and-recovery) requires
+confirmed delivery for automatic verification, or verification in place for a Project without Git.
+A user can also verify the work personally. RunWield must keep a failed attempt recoverable and preserve
+the distinction between passing checks and successful publication.
 
 ## Decision
 
@@ -37,16 +29,9 @@ repository facts before proceeding; never guess success, blindly replay
 uncertain Git operations, or claim a rollback that did not occur. A failed
 transition remains an intermediate workflow condition.
 
-Metadata transitions check the package generation and leave live Markdown unchanged. Edits that replace prose check
-the observed document revision. Compensation restores only owned metadata; it does not restore older prose. Details
-live in the [Plan lifecycle reference](../plan-lifecycle.md#plan-body-ownership-and-external-adoption).
-
-Definition and controller metadata commit together beside the documents. Immutable inputs preserve the version used
-by the action. The package owner takes catalog and sorted Plan-ID locks before repository and attempt locks. Deliberate
-preparation transfers the current verified legacy controller once under the original locks and records completion even
-for empty state. The package-wide binding prevents linked clones from starting competing attempts. The recorded
-execution registry still owns physical Git facts. Settlement cannot replace live prose; delivery proof follows
-[ADR-015](015-proof-bearing-publication-state-machine.md).
+The lifecycle decides whether an event can change a Plan. The Plan Store saves the result separately
+from the Markdown body. Recording progress cannot replace a user's edits. Replacing the body requires
+checking the text the writer saw. See [approval and editing](../plan-lifecycle.md#approval-and-editing).
 
 Diagnostics must inspect malformed stores without first requiring the invariants
 they diagnose. Retain per-item facts and corruption details; a migration must

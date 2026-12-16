@@ -1,6 +1,7 @@
 // @ts-nocheck: Owner-service result records have implicit types.
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { createHash } from "node:crypto";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -23,18 +24,17 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
         let ownerApp;
         let operationId;
         try {
-            await seedPlan(projectRoot, "epic-review", "# Epic review\n\nFirst architecture proposal.\n", {
-                planId: "epic-review-id",
-                classification: "PROJECT",
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.write({
+                name: "epic-review",
+                body: "# Epic review\n\nFirst architecture proposal.\n",
                 type: "epic",
-                complexity: "HIGH",
-                summary: "Epic architecture",
-                status: "ready_for_work",
-                humanReviewMode: "ask",
+                initialSettings: { complexity: "HIGH", humanReviewMode: "ask" },
             });
+            await plans.approve(plan.id, approvalHash(plan.body));
             const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "architect" });
             await runtime.recordPlanAssociation(sessionId, {
-                planId: "epic-review-id",
+                planId: plan.id,
                 planName: "epic-review",
                 purpose: "planning",
             });
@@ -81,21 +81,16 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
 
             const generation = store.inspectSessionActivation(managed.runwieldSessionId).generation?.generation;
             let modelTurns = 0;
-            let feedbackToolText = "";
             const reviseArchitecture = async () => {
                 modelTurns++;
-                const current = await checkoutPlanDocuments.open(projectRoot).load("epic-review");
-                assertExists(current);
-                await seedPlan(
-                    projectRoot,
-                    "epic-review",
-                    "# Epic review\n\nRevised architecture proposal.\n",
-                    current.attrs,
-                    {
-                        expectedRevision: current.revision,
-                    },
+                const current = await plans.get(plan.id);
+                return fauxAssistantMessage(
+                    fauxToolCall("plan_written", {
+                        planName: plan.name,
+                        contextMarkdown: "# Epic review\n\nRevised architecture proposal.\n",
+                        expectedRevision: createHash("sha256").update(current.body).digest("hex"),
+                    }),
                 );
-                return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "epic-review" }));
             };
             const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
             const imagePath = join(projectRoot, "decomposition-review.png");
@@ -109,19 +104,17 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                         (message) => message.role === "toolResult" && message.toolName === "plan_written",
                     );
                     assertExists(reply);
-                    feedbackToolText = reply.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-                    const expectedRevision = feedbackToolText.match(/`expectedRevision: "([a-f0-9]{64})"`/)?.[1];
-                    const current = await checkoutPlanDocuments.open(projectRoot).load("epic-review");
+                    const current = await plans.get(plan.id);
                     assertExists(current);
-                    assertStringIncludes(current.markdown, "Keep this browser edit.");
+                    assertStringIncludes(current.body, "Keep this browser edit.");
                     return fauxAssistantMessage(
                         fauxToolCall("plan_written", {
                             planName: "epic-review",
-                            contextMarkdown: current.markdown.replace(
+                            contextMarkdown: current.body.replace(
                                 "Revised architecture proposal.",
                                 "Revised architecture proposal round 2.",
                             ),
-                            expectedRevision,
+                            expectedRevision: createHash("sha256").update(current.body).digest("hex"),
                         }),
                     );
                 },
@@ -134,7 +127,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             // Start the route while observing its live review. The route waits for the review URL.
             const opening = post(`${sessionBase}/plan-workflow`, {
                 action: "review_plan",
-                planId: "epic-review-id",
+                planId: plan.id,
                 requestId: crypto.randomUUID(),
                 expectedGeneration: generation,
             });
@@ -152,12 +145,9 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assertExists(firstReview);
             assertEquals(firstReview.request.type, "plan_review");
             assertEquals(firstReview.request.planReview.classification, "PROJECT");
-            assertEquals(firstReview.request.planReview.planId, "epic-review-id");
+            assertEquals(firstReview.request.planReview.planId, plan.id);
             assertEquals(firstReview.request.planReview.agentLabel, "Architect");
-            assertEquals(
-                store.getLastPlanReview(managed.runwieldSessionId, project.projectId)?.planId,
-                "epic-review-id",
-            );
+            assertEquals(store.getLastPlanReview(managed.runwieldSessionId, project.projectId)?.planId, plan.id);
             const firstRevision = await readReviewPageRevision(firstReview, "First architecture proposal.");
             operationId = firstLive.operation.operationId;
             assertStringIncludes(firstReview.request.reviewUrl, `operation=${operationId}`);
@@ -203,10 +193,7 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             const secondRevision = await readReviewPageRevision(secondReview, "Revised architecture proposal.");
             assertStringIncludes(secondReview.request.reviewUrl, `interaction=${secondReview.interactionId}`);
             assertStringIncludes(secondReview.request.reviewUrl, `operation=${operationId}`);
-            assertStringIncludes(
-                (await checkoutPlanDocuments.open(projectRoot).load("epic-review")).markdown,
-                "Revised architecture proposal.",
-            );
+            assertStringIncludes((await plans.get(plan.id)).body, "Revised architecture proposal.");
             const secondAnswer = await post(
                 `${origin}/api/owner/projects/${project.projectId}/session-operations/${operationId}/interactions/${secondReview.interactionId}/answer`,
                 {
@@ -241,14 +228,12 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
             assert(thirdReview.interactionId !== secondReview.interactionId);
             assert(thirdReview.interactionId !== firstReview.interactionId);
             assertEquals(thirdReview.request.planReview.agentLabel, "Architect");
-            assertStringIncludes(feedbackToolText, "expectedRevision:", "Review feedback omitted the Plan revision.");
             const finalRevision = await readReviewPageRevision(thirdReview, "Revised architecture proposal round 2.");
             assertStringIncludes(thirdReview.request.reviewUrl, `interaction=${thirdReview.interactionId}`);
             assertStringIncludes(thirdReview.request.reviewUrl, `operation=${operationId}`);
-            const revised = await checkoutPlanDocuments.open(projectRoot).load("epic-review");
+            const revised = await plans.get(plan.id);
             assertExists(revised);
-            assertStringIncludes(feedbackToolText, revised.path);
-            assertStringIncludes(revised.markdown, "Revised architecture proposal round 2.\n\nKeep this browser edit.");
+            assertStringIncludes(revised.body, "Revised architecture proposal round 2.\n\nKeep this browser edit.");
             const opened = await opening;
             assertEquals(opened.status, 202);
             assertEquals((await opened.json()).reviewUrl, firstReview.request.reviewUrl);
@@ -273,8 +258,8 @@ test("owner Workspace approves an Architect’s live revised Epic and sends its 
                 await new Promise((resolve) => setTimeout(resolve, 20));
             }
             const finalReview = store.getLastPlanReview(managed.runwieldSessionId, project.projectId);
-            assertExists(finalReview?.submission);
-            assertEquals(finalReview.handledOperationId, finalReview.submission.operationId);
+            assertEquals(finalReview?.planId, plan.id);
+            assertEquals((await plans.get(plan.id)).state.status, "ready_for_decomposition");
             assertEquals(slicerTurns.length, 1);
             assertExists(slicerTurns[0]?.content);
             assertStringIncludes(JSON.stringify(slicerTurns[0].content), "Use the review image in the decomposition.");

@@ -11,7 +11,12 @@ import {
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "../../../../test-support/assertions.ts";
+import {
+    assertEquals,
+    assertRejects,
+    assertStringIncludes,
+    assertThrows,
+} from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
@@ -299,7 +304,7 @@ test("bounded remote Pi session reads its project through a tool and sends the r
                 selection: Omit<Parameters<typeof resolveBoundedRemoteModelSelection>[1], "cwd">,
                 expectedError = "Unsupported model execution backend",
             ) => {
-                const caseRoot = join(project, label);
+                const caseRoot = join(root, "settings-cases", label);
                 await fsMkdir(join(caseRoot, ".wld"), { recursive: true });
                 await fsWriteFile(join(root, "settings.json"), JSON.stringify(globalSettings));
                 await fsWriteFile(join(caseRoot, ".wld", "settings.json"), JSON.stringify(projectSettings));
@@ -308,8 +313,13 @@ test("bounded remote Pi session reads its project through a tool and sends the r
                 }
                 const resolve = () =>
                     resolveBoundedRemoteModelSelection(registry, { cwd: caseRoot, agentDef, ...selection });
-                if (expectedError) await assertRejects(resolve, Error, expectedError);
-                else assertEquals((await resolve()).id, "allowed");
+                if (expectedError) {
+                    const result = await resolve().then(
+                        (model) => model.id,
+                        (error: Error) => error.message,
+                    );
+                    assertStringIncludes(result, expectedError, `${label} returned ${result}`);
+                } else assertEquals((await resolve()).id, "allowed");
             };
             await check("explicit", piDefault, {}, { modelOverride: "claude-cli/sonnet" });
             await check("saved-resume", piDefault, {}, { provider: "agy-cli", modelId: "gemini-3.1-pro" });
@@ -425,7 +435,11 @@ test("bounded remote Pi session reads its project through a tool and sends the r
             await session.prompt("Describe shot.png using see_image");
             assertStringIncludes(contexts[3], btoa(String.fromCharCode(1, 2, 3)));
             assertStringIncludes(contexts[4], "remote vision description");
-            await assertRejects(() => fsReadFile(join(project, ".wld-project.json")), Error, "ENOENT");
+            const { id }: { id: string } = JSON.parse(await fsReadFile(join(project, ".wld", "project.json"), "utf8"));
+            const saved: { id: string } = JSON.parse(
+                await fsReadFile(join(root, "projects", id, "project.json"), "utf8"),
+            );
+            assertEquals(saved.id, id);
 
             const globalSettingsBefore = await fsReadFile(join(root, "settings.json"), "utf8");
             const projectSettingsBefore = await fsReadFile(join(project, ".wld", "settings.json"), "utf8");

@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals } from "../../../../test-support/assertions.ts";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
 import { EVIDENCE, spawnAttachedCli } from "./attached-test-fixture.ts";
 import { toDelivery } from "./delivery-test-fixture.ts";
@@ -43,7 +42,6 @@ for (const outcome of ["approved", "feedback"]) {
                     assert(action.kind === "validation" && action.request.kind === "repair", JSON.stringify(action));
                     assert(action.request.prompt.includes("Export value 3."));
                 }
-                assertEquals((await fixture.evidence()).filter((entry) => entry.kind === "human").length, 1);
             } finally {
                 await fixture.close();
             }

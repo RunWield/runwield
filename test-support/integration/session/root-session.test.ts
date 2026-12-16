@@ -30,6 +30,7 @@ import {
     openPersistedRootSession,
     readCatalogSafeRootSessionLocator,
     resolveCreatedRootSessionPath,
+    sessionDirForRoot,
 } from "@runwield/session-runtime/persistence/host";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 
@@ -54,10 +55,9 @@ test("root-session resolves a project symlink before considering registered ance
         }
         const nested = join(cwd, "nested");
         await fsMkdir(nested);
-        assertEquals(
-            (await classifyRootSessionLocator({ cwd: nested, ownerCoordinationStore: store })).kind,
-            "blocked",
-        );
+        const classified = await classifyRootSessionLocator({ cwd: nested, ownerCoordinationStore: store });
+        assertEquals(classified.kind, "managed");
+        assertEquals(classified.project?.projectId, project.projectId);
     } finally {
         store.close();
         await fsRm(root, { recursive: true });
@@ -80,7 +80,7 @@ test("Windows root Session paths use native canonical casing", { skip: process.p
     const root = await fsMkdtemp(join(tmpdir(), "runwield-root-alias-"));
     try {
         const canonicalRoot = await fsRealpath(root);
-        const expected = join(getRunWieldSessionsBaseDir(), projects.directory.sessionKey(canonicalRoot));
+        const expected = sessionDirForRoot(getRunWieldSessionsBaseDir(), canonicalRoot);
         assertEquals(getRunWieldSessionDir(root.toUpperCase()), expected);
         assertEquals(getRunWieldSessionDir(root.toLowerCase()), expected);
     } finally {
@@ -149,6 +149,7 @@ test("root-session opens a validated transcript stored under the Project session
             const worktreeRoot = join(home, `worktree`);
             await fsMkdir(projectRoot, { recursive: true });
             await fsMkdir(worktreeRoot, { recursive: true });
+            await projects.open(worktreeRoot);
             const projectSessionDir = getRunWieldSessionDir(projectRoot);
             manager = SessionManager.create(worktreeRoot, projectSessionDir, { id: "worktree-header" });
             manager.appendMessage({

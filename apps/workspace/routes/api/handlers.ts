@@ -1,5 +1,3 @@
-import { StalePlanBodyError } from "@runwield/plans/store";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import {
     applyWorkspaceLifecycleAction,
     loadBoard,
@@ -8,11 +6,12 @@ import {
     saveWorkspacePlanBody,
     serializePlanError,
     workspaceMetadata,
+    StaleWorkspacePlanBodyError,
+    type WorkspaceLifecycleRequest,
 } from "../../server/plan-adapter.ts";
 
 export interface WorkspaceApiState {
     cwd: string;
-    mnemotecaPort?: WorkRecordMnemotecaPort;
 }
 
 export interface WorkspaceApiContext {
@@ -21,27 +20,10 @@ export interface WorkspaceApiContext {
     params: Record<string, string>;
 }
 
-export interface WorkspaceLifecycleApiContext extends WorkspaceApiContext {
-    state: WorkspaceLifecycleApiState;
-}
-
-export interface WorkspaceLifecycleApiState extends WorkspaceApiState {
-    mnemotecaPort: WorkRecordMnemotecaPort;
-}
-
 export interface WorkspacePlanBodyPayload {
     body?: string;
     expectedBodyHash?: string;
     expectedRevision?: string;
-}
-
-export interface WorkspaceLifecyclePayload {
-    action?: string;
-    expectedRevision?: string;
-    targetStatus?: string;
-    acceptResumeWarnings?: boolean;
-    closedWithoutVerificationReason?: string;
-    userVerificationNote?: string;
 }
 
 function json<Data>(data: Data, status = 200) {
@@ -78,8 +60,8 @@ export async function planDetailApi(ctx: WorkspaceApiContext) {
     }
 }
 
-export async function lifecycleActionApi(ctx: WorkspaceLifecycleApiContext) {
-    let payload: WorkspaceLifecyclePayload | null;
+export async function lifecycleActionApi(ctx: WorkspaceApiContext) {
+    let payload: WorkspaceLifecycleRequest | null;
     try {
         payload = await ctx.req.json();
     } catch {
@@ -87,9 +69,7 @@ export async function lifecycleActionApi(ctx: WorkspaceLifecycleApiContext) {
     }
 
     try {
-        const result = await applyWorkspaceLifecycleAction(ctx.state.cwd, ctx.params.planId, payload, {
-            mnemotecaPort: ctx.state.mnemotecaPort,
-        });
+        const result = await applyWorkspaceLifecycleAction(ctx.state.cwd, ctx.params.planId, payload);
         if (result.blocked) return json(result.body, result.status || 409);
         return json(result.body);
     } catch (error) {
@@ -137,7 +117,7 @@ export async function planBodyApi(ctx: WorkspaceApiContext) {
         );
         return json({ plan, bodyHash: plan.bodyHash });
     } catch (error) {
-        if (error instanceof StalePlanBodyError) {
+        if (error instanceof StaleWorkspacePlanBodyError) {
             return json({ error: error.message, bodyHash: error.currentBodyHash }, 409);
         }
         const body = serializePlanError(error);

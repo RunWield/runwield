@@ -1,14 +1,13 @@
 import { agentRegistry } from "@runwield/agents";
 import { executionRoles } from "./execution-roles.ts";
 import { AGENTS } from "@runwield/agents/role-ids";
-import { parsePlanFrontMatter, renderApprovedPlanDeviations, type PlanFrontMatter } from "@runwield/plans/format";
 
 import type { TriageOutcomeInput } from "@runwield/tools";
 import type { ActiveExecutionWorkflow, TriageMeta } from "./state.ts";
 
 /** Routing facts supplied by Router or read from a saved Plan, including historical reports. */
 export interface TriageReportContext extends TriageOutcomeInput {
-    affectedPaths?: PlanFrontMatter["affectedPaths"];
+    affectedPaths?: TriageMeta["affectedPaths"];
 }
 
 /** Controls how the triage report fills in missing routing facts. */
@@ -19,7 +18,7 @@ export interface TriageReportOptions {
 
 /** Saved child Plan facts shown to Slicer before it proposes changes. */
 interface SlicerChildSummary extends Partial<
-    Pick<PlanFrontMatter, "order" | "status" | "summary" | "workKind" | "dependencies" | "affectedPaths" | "tickets">
+    Pick<TriageMeta, "order" | "status" | "summary" | "workKind" | "dependencies" | "affectedPaths" | "tickets">
 > {
     name: string;
 }
@@ -32,7 +31,7 @@ export interface SlicerRequest {
     epicBody?: string;
     epicAttrs?: Partial<
         Pick<
-            PlanFrontMatter,
+            TriageMeta,
             | "classification"
             | "status"
             | "summary"
@@ -57,7 +56,7 @@ interface ReAnchorArtifact {
 /** Artifact and repair context available after compaction. */
 export interface ReAnchorContext {
     agentName?: string;
-    /** Normalized Plan name: no docs/plans/ prefix or .md suffix. */
+    /** Saved Plan name. */
     planName?: string;
     /** Approved Plan body or source Markdown. Execution Agents receive only the projected body. */
     planBody?: string;
@@ -124,7 +123,7 @@ function slicerRequest(request: SlicerRequest): string {
         `## Slice Plan: ${planName}`,
         "",
         "## Epic Lifecycle State",
-        `- Plan: docs/plans/${planName}.md`,
+        `- Plan: ${planName}`,
         `- Classification: ${attrs.classification || "unknown"}`,
         `- Status: ${attrs.status || "unknown"}`,
     ];
@@ -253,7 +252,7 @@ function reAnchorMessage(context: ReAnchorContext = {}): string | null {
                   planBody,
               ]
             : [
-                  `Context was compacted. Your ${artifact.label} is \`docs/plans/${planName}.md\`.`,
+                  `Context was compacted. Your ${artifact.label} is \`${planName}\`.`,
                   `Reread it before continuing: ${artifact.sections}.`,
               ]),
     ];
@@ -331,12 +330,9 @@ function engineerRequest({
     return lines.join("\n");
 }
 
-/** Return the trimmed Plan body and rendered approved deviations for an execution Agent. */
+/** The store keeps metadata separately. Every line here belongs to the approved body. */
 function engineerPlanBody(planContent: string): string {
-    const parsed = parsePlanFrontMatter(planContent);
-    const body = parsed.body.trim();
-    const deviations = renderApprovedPlanDeviations(parsed.attrs.planDeviations);
-    return [body, deviations].filter(Boolean).join("\n\n");
+    return planContent.trim();
 }
 
 /** Display and request text for Workflow handoffs and resumed turns. */

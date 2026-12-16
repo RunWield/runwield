@@ -1,6 +1,6 @@
 /** Frames the worker's existing Session save and attachment requests. */
 import type { FileEntry } from "@earendil-works/pi-coding-agent";
-import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/session-files";
 import type { TranscriptEvidence } from "../persistence/file-session-store-types.ts";
 import { MAX_SESSION_BYTES } from "../persistence/session-jsonl.ts";
 export const MAX_SESSION_SNAPSHOT_BYTES = MAX_SESSION_BYTES * 6 + 4096;

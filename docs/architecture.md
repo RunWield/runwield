@@ -15,7 +15,7 @@ when appropriate, a durable Plan workflow. The central design goals are:
 - keep conversation and execution state scoped to an explicit project root;
 - make the session runtime independent of any one presentation protocol;
 - use accepted Workflow Tool Events as structured workflow signals;
-- keep Plan state in versionable Markdown rather than an opaque database;
+- keep Plans readable as Markdown with separate RunWield metadata;
 - isolate implementation work in Git worktrees when Git is available;
 - require explicit completion and validation signals before advancing durable state;
 - allow UIs and external protocols to translate core events and interactions without owning core state.
@@ -24,22 +24,8 @@ For entity relationships, durable identities, transient workflow objects, adapte
 see the companion [RunWield Entity Model](entity-model.md). This architecture map stays focused on control flow,
 dependency direction, runtime boundaries, and source guides.
 
-The CLI launches ordinary `wld` over SSH and mounts the personal Plan Store on the execution host. Plan
-reads, lifecycle transitions and Work Record writes use the same store and storage driver as local sessions.
-The CLI owns the SFTP connection and SSHFS mount lifetime. Callers open the store by stable Project ID.
-[Project Plan Store](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture.md#project-bound-plan-store)
-
-A file edit keeps its Plan requests on the connection selected at entry. For a mixed `multi_file_edit`, the tool
-retains the source edits and their file identities before the laptop Plan write. A validated success reply lets the
-tool finish those source edits locally after disconnect. An uncertain reply leaves the source files untouched. A
-deliberate retry in the same Project replays the retained Plan operation before settling the source files. Source-only
-edits can run without a live Plan connection or personal mount. Before writing a source file, the tool records its
-intent in the journal. It records a fingerprint of the verified bytes and the file generation after a short write and
-before truncation. A retry starts from the original bytes when there is no checkpoint. To resume a partial write, it
-checks the recorded offset, fingerprint, and file generation against the file. A missing or invalid checkpoint leaves
-partial bytes in place and stops the remaining edits with a conflict. If the same file already contains the full
-replacement, a retry can sync it and record completion without rewriting it. A retry checks that files with recorded
-completion still contain their replacement bytes.
+The [Project storage decision](adr/019-home-project-state-and-launch-mode-ownership.md) explains why the saved
+Project lives outside the checkout and which account supplies the store for each launch mode.
 
 ## System at a glance
 
@@ -94,7 +80,7 @@ flowchart TB
     Workflow --> Execution
     Execution --> Worktrees
     AgentFactory --> Configuration
-    PlanDomain --> Collaboration
+    Collaboration --> PlanDomain
 
     AgentFactory <--> Pi
     Configuration --> Files
@@ -107,20 +93,16 @@ flowchart TB
     AgentFactory <--> ModelAPI
 ```
 
-The session runtime is the application boundary for interactive conversations. Plan persistence and lifecycle form a
-second core boundary used by Session workflows and Workspace. Workflow binds a Plan attempt, accepts structured reports, and uses recorded evidence to decide the next action. Project Runtime prepares checkout storage and uses Workflow's saved publication format during inspection and migration. [Workflow interface](../packages/workflow/index.ts) · [Validation execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/workflow-validation.md#validation-execution) · [Publication ownership](adr/015-proof-bearing-publication-state-machine.md)
+The Session Runtime manages conversations. Sessions, Plans and Work Records share the saved Project
+folder and use separate persistence services. The [Plan domain](#plan-domain) describes how the
+packages depend on each other.
 
-Project Runtime supplies the Git subprocess port for branch reachability, tree snapshots and
-diffs. Workflow uses that evidence in validation and publication. [Git port](../packages/project-runtime/git-port.ts)
-
-Plans owns managed execution recovery evidence and checks the host's transition journals against the pinned Project
-and Plan. Project Runtime inspects the worktree registry and Git attachment. The SSH host authenticates requests
-and dispatches observations through the same native Plans entry used by local recreation.
-[Managed execution recovery evidence](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/managed-execution-recovery-evidence.md)
+[Workflow](../packages/workflow/index.ts) binds an execution attempt to a Plan and its writer. Validation and
+publication compare the [Git candidate](../packages/projects/review-git.ts) with the reviewed work.
 
 Workflow owns worktree setup and checks its saved settings, Plan, and Git evidence before execution can retry.
 Session Runtime presents optional command confirmation and status and registers setup with the Session's Stop action.
-[Worktree setup](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture.md#worktree-setup)
+[Execution start](../packages/workflow/execution-start.ts)
 
 ## Core boundary
 
@@ -131,10 +113,10 @@ Session Runtime presents optional command confirmation and status and registers 
 | Multi-session registry      | Adopt, find, list, and dispose hosted sessions                                                                          | `packages/session-runtime/host.ts`                                                                                                                                                                                                                                                                                     |
 | Pi integration              | Build configured `AgentSession` objects, assemble prompts, wire tools, translate Pi events, run prompts, reuse roots    | `packages/session-runtime/native-session.ts`                                                                                                                                                                                                                                                                           |
 | Workflow application logic  | Bind execution attempts, interpret tool outcomes, route requests, and advance validation and publication                | `packages/workflow/`, `packages/session-runtime/active-agent-handler.ts`, `packages/session-runtime/interactive-routing.ts`                                                                                                                                                                                            |
-| Plan domain                 | Canonical Markdown persistence, identities, hierarchy, lifecycle state machine, Plan Server transport and encryption    | `@runwield/plans/store`, `@runwield/plans/project-lifecycle`, `@runwield/plans/plan-server`                                                                                                                                                                                                                            |
-| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata                 | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/project-runtime/worktrees.ts`                                                                                                                                                                      |
-| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                       | `packages/agents/registry.ts`, `packages/plans/collaboration/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                                                                                                          |
-| Local platform services     | Git probing, worktree registry, metrics, collaboration locks and secret storage, runtime installation and helper checks | `packages/project-runtime/git-probe.ts`, `packages/project-runtime/registry-driver.ts`, `packages/workflow/metrics.ts`, `src/shared/collaboration/`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
+| Plan domain | Plan and Work Record storage, lifecycle, and optional sharing | `@runwield/plan-store`, `@runwield/plan-lifecycle`, `@runwield/plan-server` |
+| Execution domain            | Worktree preparation, Engineer completion gate, local validation, repair, merge-back, recovery metadata                 | `packages/session-runtime/interactive-workflow.ts`, `packages/session-runtime/interactive-validation.ts`, `packages/projects/git.ts`                                                                                                                                                                      |
+| Configuration and policy    | Layered agent definitions, settings, model resolution, protected tools, skills/prompts/extensions                       | `packages/agents/registry.ts`, `packages/pi-ai/settings.ts`, `src/shared/models/`, `packages/tools/registry.ts`                                                                                                                                                                                          |
+| Local platform services     | Project identity, Git probing, worktree registry, metrics, runtime installation and helper checks | `packages/projects/`, `packages/workflow/metrics.ts`, [Runtime helpers](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/runtime-helpers.md) |
 
 Presentation details, terminal widgets, ACP wire types, HTTP routes, Astro/React components, and browser review
 rendering are outside this boundary. They may call core services, subscribe to core events, or implement interaction
@@ -230,7 +212,8 @@ Opening a legacy Pi transcript creates that catalog record and its first segment
 identity used for this coordination is not Workspace registration: Workspace lists and authorizes only Projects the
 owner explicitly registered.
 
-Core persists this authority as an atomic Session manifest beside Pi JSONL transcripts under `~/.wld/sessions/`.
+Core persists the atomic Session manifest and Pi JSONL transcripts in the saved Project's
+`sessions/` directory.
 Transcript-adjacent recovery descriptors and embedded Pi lineage rebuild a missing or damaged manifest. An exclusive OS
 file lock permits one writable Runtime across TUI, ACP, and Workspace and is released automatically when a process
 exits. A busy sending surface keeps at most a few pending User Requests in its own memory and submits them FIFO after
@@ -444,9 +427,9 @@ Several identifiers coexist and must not be treated as interchangeable:
 | Identity                        | Purpose                                                                  | Lifetime                         |
 | ------------------------------- | ------------------------------------------------------------------------ | -------------------------------- |
 | `HostedSession.id`              | In-process runtime lookup and event routing                              | One live hosted instance         |
-| `SessionManager.getSessionId()` | Durable Pi transcript identity under `~/.wld/sessions/`                  | Persists across process restarts |
+| `SessionManager.getSessionId()` | Durable Pi transcript identity in the saved Project                     | Persists across process restarts |
 | ACP session id                  | Protocol-facing handle mapped by `AcpSessionMap`                         | ACP connection/session lifetime  |
-| Plan `planId`                   | Durable project-scoped resource identity for Workspace and collaboration | Stored in Plan front matter      |
+| Plan ID                         | Durable project-scoped resource identity for Workspace and collaboration | Stored in the Plan metadata file |
 
 Consumers receive only the opaque Runtime session ID returned by `SessionRuntime`. The private host stores that ID on
 the internal `HostedSession`; persistence retains its own Pi identity. ACP adds a protocol-facing mapping on top.
@@ -461,13 +444,13 @@ Consumers never infer identities or receive the host, hosted session, session ma
 | Explicit model choice                             | Session Runtime                          | Custom `runwield.manual_model` entry scoped to one root Agent activation                                                            |
 | Routing/complexity/Plan footer context            | Custom `runwield.workflow_context` entry | Session stream; execution start seeds it, and root segment swaps preserve/re-persist existing markers when the new stream lacks one |
 | Root `AgentSession` and subscribers               | `HostedSession`                          | Live memory only; rebuilt from persisted context                                                                                    |
-| Active execution workflow                         | `HostedSession`                          | Live memory and snapshot-only footer fallback; recovery evidence is separately stored in Plan front matter and worktree registry    |
+| Active execution workflow                         | `HostedSession`                          | Live context and footer fallback. Plan metadata and the Project registry retain recovery evidence. |
 | Interaction requests and cancellation controllers | `HostedSession`                          | Live memory only                                                                                                                    |
 | Runtime event listeners                           | `SessionRuntime`                         | Live memory only                                                                                                                    |
 
-Session loading is guarded by both id and project root. A supplied file path must remain inside the encoded session
-directory for that project, and the opened `SessionManager` must report the requested cwd. Replay converts the current
-persisted branch into semantic runtime events before the adapter takes over live streaming.
+Session loading checks the Session's ID and Project binding. The saved Project establishes the Session directory.
+Historical transcript segments can retain their original execution paths after a Project moves. Replay converts the
+current persisted branch into semantic runtime events before the adapter takes over live streaming.
 
 ### Persisted Agent and model selection
 
@@ -728,8 +711,7 @@ The six routing intents have distinct ceremony:
 - `INQUIRY` and `IDEATION` switch to a specialist and preserve that specialist as the root agent.
 - `OPERATION` is direct non-code work. It observes `task_completed` but performs no mechanical validation.
 - `QUICK_FIX` is direct code work with no Plan or worktree. `task_completed` gates Mechanical Validation.
-- `PLANNED_CHANGE` creates and reviews a Plan, then executes only after readiness. `FEATURE` is a Work Kind. The Plan
-  store reads or imports older Plan files with `classification: FEATURE` as `PLANNED_CHANGE`.
+- `PLANNED_CHANGE` creates and reviews a Plan, then executes only after readiness. `FEATURE` is a Work Kind.
 - `PROJECT` creates an Epic container. It is decomposed into child PLANNED_CHANGE Plans and is never executed directly.
 
 `workflow-results.ts` extracts structured outcomes. `decisions.ts` converts them into semantic actions such as
@@ -742,85 +724,71 @@ The [Project and artifact model](entity-model.md#project-and-artifact-model) and
 [Plan workflow model](entity-model.md#plan-workflow-model) describe Plan, Epic, child PLANNED_CHANGE Plan, Work Record,
 Ticket Reference, and lifecycle relationships without duplicating this section's persistence and state machine details.
 
-### Canonical Plan representation
+### Package responsibilities
 
-`docs/plans/**/*.md` is the source of truth. A Plan consists of a YAML front matter record plus a Markdown body. The
-store:
+| Component | Responsibility |
+| --- | --- |
+| [Projects](../packages/projects/index.ts) | Resolve the Project ID, current checkout root, and saved Project path. Also provide Git, worktree, and registry operations. |
+| [Session persistence](../packages/session-runtime/persistence/file-session-store.ts) | Save Session manifests, transcript segments, and attachments in the saved Project. The storage code can run independently of the Plan Store and agent execution. |
+| [Plan Lifecycle](../packages/plan-lifecycle/index.ts) | Evaluate Plan events from the current state and inputs. Own the rules for approval, readiness, dependencies, and completion. The state machine runs without storage, Git, or Sessions. |
+| [Plan Store](../packages/plan-store/index.ts) | Expose Plan and Work Record operations. Assign stable IDs, coordinate writers, and apply the lifecycle rules to saved Plans. |
+| [Storage adapter](../packages/plan-store/adapter.ts) | Read and write document bodies, metadata, and relationships. Provide archive locations, attachments, exclusive writes, and the writer records used for takeover. |
+| [Plan Server](../packages/plan-server/index.ts) | Use the public Plan Store for local Plan operations. Own the sharing protocol and encrypted reviews. Local Plan work can proceed offline. |
 
-- guards Plan names against absolute paths and `..` traversal;
-- normalizes known metadata while preserving supported Plan fields;
-- assigns durable `planId` values for resource lookup;
-- models Epic/child relationships and sibling dependencies;
-- supports active, archived, restored, local, external, and shared Plans;
-- enforces the remote-canonical collaboration lock before ordinary writes;
-- provides body-hash optimistic concurrency for Workspace body edits.
+Applications resolve a Project through `projects.open(folder)` or look up a saved Project by ID. They pass
+the Project to `openPlanStore(project)` to get `plans` and `workRecords` backed by the same adapter. Both
+interfaces provide `get`, `list`, `import`, and `write`. Omit the ID to create a document and supply it to
+update an existing document. Plan approval and execution use `plans`. Work Record search uses
+`workRecords`. A Work Record has its own ID and references source Plans by ID, so the record remains
+available when a Plan is renamed, archived, or deleted.
 
-Plan body optimistic concurrency is narrower than the whole store: lifecycle/front-matter operations and many workflow
-writes currently read and rewrite the Markdown file directly, while body edits by `planId` compare an expected SHA-256
-hash first.
+The filesystem adapter is the default. A caller can supply a different adapter when opening the store.
+A future PostgreSQL adapter would implement the same storage contract. Applications use the public
+operations and leave path construction and serialization to the adapter.
+
+### Project identity and portable storage
+
+Projects uses the checkout's `.wld/project.json` marker when present. With no marker, it looks for a
+saved Project with the same normalized Git URI. In the absence of a Git URI, it matches the last known
+absolute folder path. A single match reuses its ID. Several matches require the user to choose a saved
+Project or create a new one. With no match, opening the folder creates a new ID and marker. Linked Git
+worktrees share the primary checkout's identity.
+
+The [persistence map](#persistence-map) lists the directories in a saved Project. A copy carries Plans,
+Work Records, Sessions, attachments, and the files from worktrees and publication staging. The
+Project registry maps each Plan ID to its optional worktree and associated Session IDs. The Plan Store
+discovers Plans from its own documents. When opening a copy on another machine, an execution or
+publication that still depends on the original checkout can stay paused while the rest of the Project
+opens. The [Core PRD](prd/runwield-core-prd.md#projects-plans-and-work-records) covers the move and recovery
+scenarios.
+
+### Plan documents and writers
+
+The filesystem adapter keeps each Plan's Markdown in `body.md` and its metadata in
+`<plan-id>.json`. The JSON file records the stable ID, initial settings, dependencies, approval hash,
+Plan Deviations, execution progress, validation outcome, and publication outcome. An Epic or Sequence
+can contain one level of child Plans. Each child has its own directory and ID.
+
+A client acquires a writer for the individual Plan before starting work and holds it across saves.
+Read operations and work on other Plans can continue. The adapter combines a writer record with
+short file locks. An explicitly confirmed takeover replaces the writer token. The store checks the
+current token on writes so a former writer cannot overwrite newer work. Each child has an independent
+writer. Some operations, such as choosing a unique name, also take a short catalog lock.
+
+Users can edit `body.md` in an editor. RunWield manages the metadata files. Approval uses a hash of
+normalized Markdown. A material edit after approval requires a decision on the changed content.
+The store can retain the preceding body for a review diff during guided revision.
 
 ### Lifecycle state machine
 
-Review chat does not record a lifecycle event or write the Plan unless an owner edit is saved. Opening review preserves
-approval and readiness. A meaningful review revision returns an approved or ready Plan to draft; formatting-only
-changes preserve status. RunWield restores the same review after reply-only turns without another `plan_written` call.
-Legacy `feedback` and `in_review` normalize to `draft`. See [Plan Lifecycle](plan-lifecycle.md) for event details.
+Plan Lifecycle accepts the current state and a named event, then returns the next state or rejects the
+transition. The Plan Store applies and saves the result. Workflow coordinates Git effects and supplies
+the evidence for execution, validation, and publication. Validation and publication have separate
+outcomes in the Plan metadata. Both `verified` and `user_verified` satisfy dependencies. A passing
+validation with publication pending leaves dependencies blocked.
 
-```mermaid
-stateDiagram-v2
-    [*] --> draft
-
-    draft --> draft: review_feedback (no-chat fallback)
-    approved --> draft: review_feedback or meaningful review revision
-    draft --> approved: review_approved
-
-    approved --> ready_for_work: readiness_passed for PLANNED_CHANGE
-    approved --> ready_for_decomposition: epic_readiness_passed
-    ready_for_decomposition --> ready_for_work: decomposition_finalized
-
-    ready_for_work --> in_progress: execution_started
-    in_progress --> failed: execution_failed
-    failed --> ready_for_work: recovery_continue or recovery_reset
-    in_progress --> implemented: implementation_finished
-    implemented --> implemented: validation_failed or worktree_merge_failed
-    implemented --> ready_for_work: recovery_reset
-    implemented --> verified: validation_passed
-    ready_for_work --> verified: epic_done_enough
-
-    ready_for_work --> draft: review_reopened
-    in_progress --> draft: review_reopened
-    failed --> draft: review_reopened
-    implemented --> draft: review_reopened
-    verified --> draft: review_reopened
-
-    draft --> on_hold: plan_held
-    ready_for_work --> on_hold: plan_held
-    in_progress --> on_hold: plan_held
-    implemented --> on_hold: plan_held
-    on_hold --> draft: hold_reset_to_draft
-
-    note right of on_hold
-        hold_resumed restores heldFromStatus.
-        Generic board movement cannot bypass
-        failed or validation recovery paths.
-    end note
-
-    verified --> [*]
-    closed_without_verification --> [*]
-```
-
-This diagram shows primary and recovery paths. The complete allowed-from matrix lives in
-`packages/plans/lifecycle.ts`, including constrained manual board movement and manual closure without
-verification.
-
-The lifecycle module is the authority for status transitions. Callers emit a named Plan Event; the state machine checks
-the source status and builds all related metadata updates. Examples include timestamps, failure details, worktree
-identity, hold metadata, and human-review evidence. A verified child can automatically advance its parent Epic once all
-siblings are verified.
-
-Plan lifecycle persistence and collaboration locking are intentionally joined: `recordPlanEvent()` writes through the
-Plan store, and a remote-canonical shared Plan rejects an ordinary local status mutation with a collaboration-specific
-repair error.
+See [Plan Lifecycle](plan-lifecycle.md) and the [lifecycle implementation](../packages/plan-lifecycle/index.ts)
+for status and event details.
 
 ## Execution, validation, and worktrees
 
@@ -837,12 +805,12 @@ flowchart TD
     Worktree --> Baseline["Capture baseline tree and registry entry"]
     GitProbe -->|no, explicit consent| InPlace["Execute in primary checkout"]
 
-    Baseline --> Started["record execution_started"]
+    Baseline --> Started["Start Plan through Plan Store"]
     InPlace --> Started
     Started --> Engineer["Run Engineer in execution cwd"]
     Engineer --> Completed{"task_completed observed?"}
     Completed -->|no| Pause["Pause with Engineer active"]
-    Completed -->|yes| Implemented["record implementation_finished"]
+    Completed -->|yes| Implemented["Record implementation in Plan metadata"]
 
     Implemented --> CI["Run configured local CI"]
     CI -->|failure| Repair["Completion-gated Engineer repair"]
@@ -851,14 +819,12 @@ flowchart TD
     Semantic -->|feedback| Repair
     Semantic -->|approved| HumanGate["Optional human review adapter boundary"]
 
-    HumanGate -->|approved or not required| MergeChoice{"Execution worktree?"}
-    MergeChoice -->|yes| StageVerified["Stage validation_passed Plan in worktree"]
-    StageVerified --> Merge["Commit and merge execution branch"]
-    Merge --> VerifyMerge["Verify merge and update registry"]
-    VerifyMerge --> Cleanup["Optional worktree cleanup"]
-    MergeChoice -->|no| RecordVerified["record validation_passed in primary Plan"]
-    Cleanup --> Verified["Canonical Plan is verified"]
-    RecordVerified --> Verified
+    HumanGate -->|approved or not required| ValidationPassed["Record validation outcome in Plan Store"]
+    ValidationPassed --> MergeChoice{"Execution worktree?"}
+    MergeChoice -->|yes| Merge["Publish the reviewed Git candidate"]
+    Merge --> Published["Record publication outcome in Plan Store"]
+    MergeChoice -->|no| Published
+    Published --> Verified["Verify Plan after publication"]
 
     CI -->|canceled or exhausted| ValidationFailed["Keep recoverable implemented state"]
     Merge -->|conflict| MergeRepair["Preserve merge repair context"]
@@ -869,15 +835,15 @@ flowchart TD
 
 - Only a Plan in `ready_for_work` can start execution.
 - PROJECT Epics are containers and cannot execute.
-- The project root remains the owner of Plan metadata; file tools run in the execution cwd.
+- The Plan Store saves metadata in the saved Project. File tools use the execution cwd.
 - With Git, execution uses a registered worktree and a captured baseline tree.
 - Without Git, in-place execution requires remembered, scope-specific user consent.
 - Engineer output is not completion. The protected `task_completed` tool is the completion gate.
 - A blocker is not a completion. An execution Agent that cannot finish the work stops in plain text instead of calling
   `task_completed`, so RunWield pauses with the Agent active rather than validating work that never happened.
 - Workflow Validation begins from `implemented`, not directly from `in_progress`.
-- A Git-backed Plan becomes canonically `validated` before publication. The registry publication record then proves the
-  exact commits through integration, target update, verification, and cleanup without rewriting the Plan again.
+- A Git-backed Plan records passing validation before publication. Workflow checks the reviewed Git candidate and
+  landing target. The Plan Store saves the landing branch and commit when publication succeeds.
 - Merge and validation failures preserve worktree/Plan metadata for recovery instead of discarding the execution state.
 - CI, semantic-review, and merge repairs run in independent Agent sessions. Each repair receives a bounded packet with
   the repair checkout, Plan path, available worktree identity, and current feedback instead of the implementation
@@ -886,13 +852,12 @@ flowchart TD
 ### Worktree ownership
 
 Workflow prepares or reopens the execution checkout, verifies the baseline and target, and coordinates Plan
-lifecycle and registry updates through Plans and Project Runtime. Session Runtime presents progress and approvals,
-records the Session association, and stores the resulting active workflow. [Checkout execution preparation](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture.md#checkout-execution-preparation)
+lifecycle updates through the Plan Store. Session Runtime presents progress and approvals and stores the active
+workflow. Projects owns Git worktree operations and the registry for worktree and Session associations.
 
-Project Runtime owns branch resolution, worktree creation, dirty-path risk checks, commits, and cleanup. `isolated-publication.ts` assembles and publishes the target in a separate clone. `publication-machine.ts` owns
-the monotonic publication record and reconciles it with Git after restart. The worktree registry lock and
-compare-and-swap revision serialize its writes. Plan Front Matter does not own publication progress or merge-repair
-location.
+Workflow prepares and publishes the candidate from a separate staging worktree, then checks the landing ref
+before verification. [Isolated publication](../packages/workflow/isolated-publication.ts) and
+[publication recording](../packages/workflow/publication.ts) implement these steps.
 
 ### Validation modes
 
@@ -954,22 +919,27 @@ agent-construction failure, and invalid lifecycle/worktree gates are hard workfl
 
 ## Persistence map
 
-For a broader entity-by-entity authority table, see
-[Persistence and authority](entity-model.md#persistence-and-authority). This table remains the implementation location
-map for Core persistence.
+The filesystem adapter uses `~/.wld/projects/<project-id>/` for a saved Project in a local account.
+Paths under **Saved Project** are relative to that directory. See the [Project storage decision](adr/019-home-project-state-and-launch-mode-ownership.md)
+for launch-mode ownership and the [entity model](entity-model.md#persistence-and-authority) for data ownership.
 
-| Data                                      | Location                                                                                            | Authority and write behavior                         |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Session transcript                        | `~/.wld/sessions/<encoded-session-root>/`                                                           | Pi `SessionManager`; guarded load by cwd/id/path     |
-| Session image and memory-backup artifacts | Beside the persisted session                                                                        | Session-scoped file helpers                          |
-| Global settings, models, auth             | `~/.wld/`                                                                                           | RunWield settings/model services                     |
-| Project settings and overrides            | `<project>/.wld/`                                                                                   | Project-scoped settings/catalog services             |
-| Plans                                     | `<project>/docs/plans/**/*.md`                                                                      | Plan store and Plan lifecycle                        |
-| Archived Plans                            | `<project>/docs/plans/archived/`                                                                    | Plan store archive/restore operations                |
-| Worktree registry                         | `<primary-project>/.wld/internal/worktrees.json`                                                    | Worktree registry under a local lock file            |
-| Execution worktrees                       | `~/.wld/worktrees/<encoded-worktree-root>/` by default                                              | Git worktree service                                 |
-| Workflow metrics                          | `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl`                                                 | Optional, sanitized, fail-open append                |
-| Collaboration secrets                     | `~/.wld/collaboration-secrets.json` or `<primary-project>/.wld/internal/collaboration-secrets.json` | Atomic temp-file/rename with restrictive permissions |
+| Data | Location | Authority |
+| --- | --- | --- |
+| Checkout identity marker | `<checkout>/.wld/project.json` | Projects |
+| Project settings and overrides | `<checkout>/.wld/` | Project-scoped settings and catalog services |
+| Global settings, models, auth | `~/.wld/` | RunWield settings and model services |
+| Saved Project identity and last known checkout | Saved Project `project.json` | Projects |
+| Session transcripts, manifests, and attachments | Saved Project `sessions/` | Session persistence |
+| Active Plans | Saved Project `plans/<name>/` with `body.md` and `<plan-id>.json` | Plan Store |
+| Child Plans | Saved Project `plans/<parent>/children/<name>/` with the same two files | Plan Store |
+| Archived Plans | Saved Project `archive/plans/` | Plan Store |
+| Plan attachments | `attachments/` within the Plan directory | Plan Store |
+| Work Records | Saved Project `work-records/<name>/` with `body.md` and `<record-id>.json`. Archived records use `archive/work-records/`. | Plan Store |
+| Writer records, file locks, and temporary review data | Saved Project `.plan-store/` | Filesystem adapter |
+| Plan worktree and Session associations | Saved Project `registry.json`, guarded by `registry.lock` | Projects |
+| Execution worktrees and publication staging | Saved Project `worktrees/<plan-id>/` and `staging/<plan-id>/` | Projects and Workflow |
+| Sharing credentials and pending share operations | Saved Project `plan-server/` | Plan Server |
+| Workflow metrics | `~/.wld/workflow-metrics/<ProjectId>/metrics.jsonl` | Workflow |
 
 ## Adapters over Core
 
@@ -1057,9 +1027,9 @@ connection script, and icons. Personal Workspace owner pages register the worker
 `/api/owner/notifications/stream` for Session alerts. Plan Server Share pages leave the public assets available and
 render without registering the worker or subscribing to owner notifications.
 
-The Workspace is not currently a `SessionRuntime` client. Its server-only Plan adapter calls the Plan store, lifecycle,
-and worktree inspection services directly, then projects domain records into board/detail HTTP shapes. Lifecycle writes
-still pass through `recordPlanEvent()`, and body saves use Plan body hashes.
+The server-only Workspace Plan adapter calls the public Plan Store and worktree inspection services, then builds
+the board and detail responses. Body saves take a Plan writer and compare the expected body. Lifecycle actions
+go through Workflow and the Plan Store with the revision Workspace displayed.
 
 Plan and code review browser servers are launched by the consumer interaction implementation under `packages/browser-review/`. The
 launcher returns a URL, a decision promise, and a stop function. Core workflow code owns the semantic request and what
@@ -1076,10 +1046,9 @@ These remaining seams are operational characteristics, not exceptions to the ses
    it; `/new` is the explicit disposal boundary. Tests distinguish subscriber detachment, prompt cancellation, object
    disposal, and session-manager disposal.
 3. **Active workflow state is split across memory and durable recovery evidence.** `HostedSession` owns live execution
-   context; Plan front matter and the worktree registry retain enough evidence for later recovery.
-4. **Persistence concurrency differs by store.** Settings and the worktree registry use locks, collaboration secrets use
-   atomic rename, Workspace Plan body edits use optimistic hashes, and general Plan lifecycle/front-matter writes are
-   direct file rewrites.
+   context. Plan metadata preserves attempt state, and the Project registry links the worktree and Sessions.
+4. **Persistence concurrency differs by store.** The Project registry uses a local file lock. Plan writes check the
+   writer token when a writer is active. A client can also check that the body or revision still matches what it read.
 5. **Failure policy is deliberately mixed.** Runtime listener isolation, metrics, context markers, and selected cleanup
    paths fail open; preflight requirements, Plan transition guards, project-root checks, and worktree safety gates fail
    closed.
@@ -1097,7 +1066,7 @@ The current layout is:
 
 | Folder                                  | Role                                                        | Allowed dependency direction                                  |
 | --------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------- |
-| `src/shared/session/`                   | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
+| `packages/session-runtime/`            | Runtime boundary plus private session engine implementation | May depend on other Core modules; never consumers             |
 | `packages/workflow/`, `packages/tools/` | Consumer-neutral workflow and tool engine                   | Public package contracts only                                 |
 | `packages/workflow-presentation/`       | Shared workflow summaries and labels for TUI and Workspace  | Reads workflow facts and returns display data                 |
 | `apps/tui/`                             | TUI event/interaction consumer                              | Runtime public modules and UI code only; no session internals |
@@ -1109,9 +1078,12 @@ The current layout is:
 fails on consumer vocabulary/imports in Core, internal session imports in consumers, host/object escape hatches,
 consumer event publication, and removed compatibility files returning.
 
-The SSH launcher, laptop control service, and installation helpers live in `apps/cli/cmd/remote/`. They
-use the ordinary mounted Plan store and Session Runtime persistence contracts. ACP process handlers live in
-`apps/cli/cmd/acp/`, with wire adapters in `packages/acp/`.
+[`scripts/check-plan-store-boundary.ts`](../scripts/check-plan-store-boundary.ts) checks imports among
+Projects, Plan Lifecycle, Plan Store, and Plan Server.
+
+The SSH launcher and mount supervision live in [`apps/cli/cmd/remote/`](../apps/cli/cmd/remote/).
+The [Project storage decision](adr/019-home-project-state-and-launch-mode-ownership.md) covers store ownership
+and mount lifetime. ACP process handlers live in `apps/cli/cmd/acp/`, with wire adapters in `packages/acp/`.
 
 ## Verification map
 
@@ -1143,21 +1115,20 @@ Git behavior.
 | Runtime lifecycle            | `session-runtime.test.ts`, `root-session.test.ts`, `session-agent-selection.test.ts`, `workflow-context-session.test.ts`                                       | Create/load/replay, prompt serialization, handoffs, close/cancel, persisted markers             |
 | Agent/Pi bridge              | `session-prompt.test.ts`, `packages/session-runtime/native-session-events.test.ts`, `agent-switching.test.ts`, `session-catalog.test.ts`                       | Root reuse/rebuild, event translation, prompt assembly, project-root catalog isolation          |
 | Agent workflow handler       | `agent-handler.test.ts`, `orchestrator.test.ts`, `decisions.test.ts`, `workflow-results` coverage inside workflow tests                                        | Current-turn outcome extraction, routing, dispatch, completion gates, semantic decisions        |
-| Plan persistence and state   | `plan-store.test.ts`, `plan-lifecycle.test.ts`, `packages/browser-review/plan-review.test.ts`, `test-support/integration/tools/contracts/plan-written.test.ts` | Front matter, hierarchy, identity, locks, transition matrix, readiness and submission outcomes  |
-| Execution and validation     | `workflow.test.ts`, `validation.test.js`, `git-snapshot.test.ts`                                                                                               | Worktree setup, completion gate, CI/review/repair/merge paths, lifecycle evidence               |
-| Git worktrees                | `worktree.test.js`, `worktree-registry.test.ts`, `git.test.ts`                                                                                                 | Real/temp Git operations, branch targets, merge safety, recovery metadata, non-Git behavior     |
+| Plan persistence and state   | `packages/plan-store/` tests and `packages/plan-lifecycle/index.test.ts` | Filesystem and adapter behavior, identity, hierarchy, writer takeover, recovery, and transitions |
+| Execution and validation     | `packages/workflow/` tests | Worktree setup, completion gate, validation, repair, and publication |
+| Project identity and storage | `packages/projects/projects.test.ts` and `packages/session-runtime/persistence/file-session-storage.test.ts` | Matching, worktree registration, and portable Session storage |
 | Configuration and policy     | `settings.test.ts`, `model-registry.test.ts`, `model-validation.test.ts`, `runtime-preflight.test.ts`, `session-tools-policy.test.ts`                          | Layering, migration, locking, model discovery, protected-tool and binary policy                 |
-| Collaboration primitives     | Tests under `src/shared/collaboration/`                                                                                                                        | Crypto, capabilities, protocol normalization, locks, secrets, client behavior                   |
-| Adapter/boundary conformance | `scripts/check-package-boundaries.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests                                                              | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
+| Adapter/boundary conformance | `scripts/check-package-boundaries.test.ts`, `scripts/check-plan-store-boundary.test.ts`, ACP tests, TUI runtime-adapter tests, Workspace tests | Dependency direction, protocol mapping, single event consumption, interactions, Plan projection |
 
 The highest-value cross-boundary paths for later confidence analysis are visible in the diagrams above:
 
 - adapter request -> runtime turn ownership -> Pi prompt -> runtime event ordering -> adapter completion;
 - structured tool result -> workflow decision -> agent switch -> continued root context;
-- Plan Event -> Markdown write -> reload -> recovery decision;
+- Plan Event -> Plan Store metadata write -> reload -> recovery decision;
 - execution start -> worktree/baseline/registry/Plan metadata agreement;
 - cancellation or failure at every await boundary -> settled turn and recoverable durable state;
-- validation success -> staged Plan evidence -> merge-back -> canonical verified state.
+- validation success -> publication of the reviewed candidate -> recorded delivery -> verified state.
 
 ## Source guide
 
@@ -1178,10 +1149,11 @@ The highest-value cross-boundary paths for later confidence analysis are visible
 | Session transcript outcome parsing        | `packages/session-runtime/workflow-results.ts`                                                  |
 | Plan execution attempt                    | `packages/workflow/index.ts`                                                                    |
 | Validation and repair                     | `packages/session-runtime/interactive-validation.ts`                                            |
-| Plan lifecycle                            | `packages/plans/lifecycle.ts`                                                                   |
-| Plan persistence                          | `@runwield/plans/store`, `@runwield/plans/format`                                               |
-| Worktree operations and registry          | `packages/project-runtime/worktrees.ts`, `packages/project-runtime/registry-driver.ts`          |
-| Settings and models                       | `packages/plans/collaboration/settings.ts`, `src/shared/models/`                                |
+| Project identity                          | `packages/projects/index.ts` |
+| Plan lifecycle                            | `packages/plan-lifecycle/index.ts` |
+| Plan and Work Record persistence          | `packages/plan-store/index.ts`, `packages/plan-store/filesystem.ts` |
+| Worktree operations and registry          | `packages/projects/git.ts`, `packages/projects/registry.ts`          |
+| Settings and models                       | `packages/pi-ai/settings.ts`, `src/shared/models/`                                |
 | Tool inventory and Agent permissions      | `packages/tools/registry.ts`, `packages/agents/tool-policy.ts` and Agent definitions            |
 | TUI adapter                               | `apps/tui/chat-session.ts`, `apps/tui/runtime-adapter.ts`                                       |
 | ACP adapter                               | `packages/acp/server.ts`, `packages/acp/session-map.ts`, and the app in `apps/cli/cmd/acp/`     |

@@ -1,5 +1,4 @@
 import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
-import { formatPlannedWorkLabel } from "@runwield/plans/work-record-result-format";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { toolRegistry } from "@runwield/tools";
 import { join } from "node:path";
@@ -47,11 +46,10 @@ test("the installed asset catalog uses its own directory outside the repository"
     }
 });
 
-test("documentation Work Kind normalizes and labels planned documentation", () => {
+test("documentation is a recognized Work Kind", () => {
     assertEquals(toolRegistry.get("triage_report").normalizeWorkKind("DOCUMENTATION"), "DOCUMENTATION");
     assertEquals(toolRegistry.get("triage_report").normalizeWorkKind("DOCS"), undefined);
     assertEquals(toolRegistry.get("triage_report").normalizeWorkKind(null), undefined);
-    assertEquals(formatPlannedWorkLabel("DOCUMENTATION"), "Planned documentation");
 });
 
 test("home-derived paths follow a swapped HOME rather than a stale snapshot", async () => {

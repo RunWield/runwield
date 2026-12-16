@@ -1,3 +1,4 @@
+import type { GoldenAction } from "../testing/scenario-runner.ts";
 import {
     plannedChangeCiRepairReentryScenario,
     plannedChangeValidationExhaustedScenario,
@@ -24,7 +25,10 @@ function ciCancellationScenario(choice: "engineer_follow_up" | "retry" | "stop")
     return {
         ...plannedChangeValidationFailureRetryScenario,
         committedProjectFiles: [
-            { path: ".wld/settings.json", text: `${JSON.stringify({ verification_command: "sleep 30" }, null, 4)}\n` },
+            {
+                path: ".wld/settings.json",
+                text: `${JSON.stringify({ verification_command: "sleep 30" }, null, 4)}\n`,
+            },
         ],
         reviewDecisions: [
             {
@@ -34,7 +38,7 @@ function ciCancellationScenario(choice: "engineer_follow_up" | "retry" | "stop")
             },
         ],
         reviewedPlan: `# ${planName}\n\nGolden CI cancellation content.\n`,
-        scriptedInteractions: [{ type: "select", promptIncludes: "tests for", value: choice }],
+        scriptedInteractions: [],
         script: [
             {
                 id: `planner-submits-${planName}`,
@@ -57,8 +61,14 @@ function ciCancellationScenario(choice: "engineer_follow_up" | "retry" | "stop")
                 ordinal: 1,
                 requiredTools: ["bash", "task_completed"],
                 toolCalls: [
-                    { name: "bash", arguments: { command: "printf cancel > golden-ci-cancel.txt" } },
-                    { name: "task_completed", arguments: { message: "- Implemented CI cancellation fixture." } },
+                    {
+                        name: "bash",
+                        arguments: { command: "printf cancel > golden-ci-cancel.txt" },
+                    },
+                    {
+                        name: "task_completed",
+                        arguments: { message: "- Implemented CI cancellation fixture." },
+                    },
                 ],
             },
             {
@@ -78,25 +88,80 @@ function ciCancellationScenario(choice: "engineer_follow_up" | "retry" | "stop")
             },
             { type: "type", text: `submit ${planName} plan for review` },
             { type: "enter" },
-            { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 60000 },
-            { type: "waitForPlanStatus", planName, statuses: ["implemented"], timeoutMs: 90000 },
-            { type: "waitForEventCount", event: "runtime:tool:start:bash", count: 2, timeoutMs: 90000 },
-            { type: "sleep", ms: 1000 },
+            {
+                type: "waitForEvent",
+                event: "runtime:tool:start:task_completed",
+                timeoutMs: 60000,
+            },
+            {
+                type: "waitForPlanStatus",
+                planName,
+                statuses: ["implemented"],
+                timeoutMs: 90000,
+            },
+            {
+                type: "waitForEvent",
+                event: "runtime:validation-ci:started",
+                timeoutMs: 90000,
+            },
             { type: "escape" },
-            { type: "sleep", ms: 1000 },
+            { type: "waitForScreen", text: "Validation canceled.", timeoutMs: 90000 },
+            { type: "waitForIdle", timeoutMs: 90000 },
         ],
         assertions: [],
     };
 }
 
+const ciCancelRetry = ciCancellationScenario("retry");
+const ciCancelFollowUp = ciCancellationScenario("engineer_follow_up");
+
+function retryValidation(planName: string): GoldenAction[] {
+    return [
+        { type: "type", text: `/load-plan ${planName}` },
+        { type: "enter" },
+        { type: "enter" },
+        {
+            type: "waitForPlanStatus",
+            planName,
+            statuses: ["verified"],
+            timeoutMs: 90000,
+        },
+    ];
+}
+
 export const validationTreeCiCancelRetryScenario = withValidationBranches(
     {
-        ...ciCancellationScenario("retry"),
+        ...ciCancelRetry,
+        actions: [...ciCancelRetry.actions, ...retryValidation("ci-cancel-retry")],
+        script: [
+            ...ciCancelRetry.script,
+            {
+                id: "review-retried-canceled-ci",
+                agent: "reviewer",
+                phase: "semantic_review",
+                ordinal: 1,
+                toolCalls: [
+                    {
+                        name: "review_diff",
+                        arguments: { command: "show", path: "golden-ci-cancel.txt" },
+                    },
+                    {
+                        name: "review_diff",
+                        arguments: { command: "show", path: ".wld/settings.json" },
+                    },
+                    {
+                        name: "review_diff",
+                        arguments: { command: "show", path: ".gitignore" },
+                    },
+                    { name: "review_complete", arguments: { approved: true } },
+                ],
+            },
+        ],
         scriptedInteractions: [
             {
                 type: "select",
-                promptIncludes: "tests for",
-                value: "retry",
+                promptIncludes: "Work on",
+                value: "validate",
                 userFixesFirst: {
                     target: "execution",
                     planName: "ci-cancel-retry",
@@ -112,7 +177,31 @@ export const validationTreeCiCancelRetryScenario = withValidationBranches(
 );
 
 export const validationTreeCiCancelFollowUpScenario = withValidationBranches(
-    ciCancellationScenario("engineer_follow_up"),
+    {
+        ...ciCancelFollowUp,
+        script: [
+            ...ciCancelFollowUp.script,
+            {
+                id: "engineer-answers-ci-cancel-follow-up",
+                agent: "engineer",
+                phase: "engineer",
+                planName: "ci-cancel-follow-up",
+                ordinal: 3,
+                text: "The canceled verification is still pending.",
+            },
+        ],
+        actions: [
+            ...ciCancelFollowUp.actions,
+            { type: "switchAgent", agentName: "engineer" },
+            { type: "type", text: "What remains after I canceled validation?" },
+            { type: "enter" },
+            {
+                type: "waitForScreen",
+                text: "The canceled verification is still pending.",
+                timeoutMs: 90000,
+            },
+        ],
+    },
     "validation-tree-ci-cancel-follow-up",
     ["ci-cancel-follow-up"],
     ["mechanical:ci:cancel-follow-up"],
@@ -140,7 +229,9 @@ export const validationTreeCiRepairIncompleteScenario = withValidationBranches(
                 toolCalls: [
                     {
                         name: "bash",
-                        arguments: { command: "printf repaired > golden-validation-retry.txt" },
+                        arguments: {
+                            command: "printf repaired > golden-validation-retry.txt",
+                        },
                     },
                 ],
             },
@@ -161,8 +252,17 @@ export const validationTreeCiRepairIncompleteScenario = withValidationBranches(
             },
             { type: "type", text: "submit validation retry plan for review" },
             { type: "enter" },
-            { type: "waitForEvent", event: "runtime:tool:start:task_completed", timeoutMs: 60000 },
-            { type: "waitForPlanStatus", planName: "validation-retry", statuses: ["implemented"], timeoutMs: 90000 },
+            {
+                type: "waitForEvent",
+                event: "runtime:tool:start:task_completed",
+                timeoutMs: 60000,
+            },
+            {
+                type: "waitForPlanStatus",
+                planName: "validation-retry",
+                statuses: ["implemented"],
+                timeoutMs: 90000,
+            },
             { type: "sleep", ms: 1000 },
         ],
         assertions: [],
@@ -178,8 +278,8 @@ export const validationTreeValidationExhaustedRetryScenario = withValidationBran
         scriptedInteractions: [
             {
                 type: "select",
-                promptIncludes: "tests for",
-                value: "retry",
+                promptIncludes: "Work on",
+                value: "validate",
                 userFixesFirst: {
                     target: "execution",
                     planName: "validation-exhausted",
@@ -198,16 +298,37 @@ export const validationTreeValidationExhaustedRetryScenario = withValidationBran
                 ordinal: 1,
                 requiredTools: ["review_diff"],
                 toolCalls: [
-                    { name: "review_diff", arguments: { command: "list", scope: "full" } },
-                    { name: "review_diff", arguments: { command: "show", scope: "full", path: ".gitignore" } },
                     {
                         name: "review_diff",
-                        arguments: { command: "show", scope: "full", path: "golden-validation-exhausted.txt" },
+                        arguments: { command: "list", scope: "full" },
                     },
-                    { name: "review_diff", arguments: { command: "show", scope: "full", path: ".wld/settings.json" } },
                     {
                         name: "review_diff",
-                        arguments: { command: "show", scope: "full", path: "docs/plans/validation-exhausted.md" },
+                        arguments: { command: "show", scope: "full", path: ".gitignore" },
+                    },
+                    {
+                        name: "review_diff",
+                        arguments: {
+                            command: "show",
+                            scope: "full",
+                            path: "golden-validation-exhausted.txt",
+                        },
+                    },
+                    {
+                        name: "review_diff",
+                        arguments: {
+                            command: "show",
+                            scope: "full",
+                            path: ".wld/settings.json",
+                        },
+                    },
+                    {
+                        name: "review_diff",
+                        arguments: {
+                            command: "show",
+                            scope: "full",
+                            path: "docs/plans/validation-exhausted.md",
+                        },
                     },
                 ],
             },
@@ -219,7 +340,13 @@ export const validationTreeValidationExhaustedRetryScenario = withValidationBran
                 ordinal: 2,
                 requiredTools: ["review_complete"],
                 toolCalls: [
-                    { name: "review_complete", arguments: { approved: true, feedback: "Exhausted retry approved." } },
+                    {
+                        name: "review_complete",
+                        arguments: {
+                            approved: true,
+                            feedback: "Exhausted retry approved.",
+                        },
+                    },
                 ],
             },
         ],
@@ -227,7 +354,7 @@ export const validationTreeValidationExhaustedRetryScenario = withValidationBran
             ...(plannedChangeValidationExhaustedScenario.actions ?? []).filter(
                 (action: { type?: string }) => action.type !== "captureProjectState",
             ),
-            { type: "waitForPlanStatus", planName: "validation-exhausted", statuses: ["verified"], timeoutMs: 90000 },
+            ...retryValidation("validation-exhausted"),
         ],
         assertions: [],
     },
@@ -241,14 +368,7 @@ export const validationTreeValidationExhaustedFollowUpScenario = withValidationB
         ...plannedChangeValidationExhaustedScenario,
         // Keep the failure explanation visible beside the full log path and follow-up turn.
         terminal: { columns: 100, rows: 50 },
-        scriptedInteractions: [
-            { type: "select", promptIncludes: "tests for", value: "engineer_follow_up" },
-            {
-                type: "text",
-                promptIncludes: "Validation Repair Engineer",
-                value: "Inspect why the verification command still fails, then try the smallest safe repair.",
-            },
-        ],
+        scriptedInteractions: [],
         script: [
             ...(plannedChangeValidationExhaustedScenario.script ?? []),
             {
@@ -260,12 +380,21 @@ export const validationTreeValidationExhaustedFollowUpScenario = withValidationB
                 text: "I need more user guidance before changing the verification setup.",
             },
         ],
-        actions: (plannedChangeValidationExhaustedScenario.actions ?? []).map(
-            (action: { type?: string; event?: string }) =>
-                action.type === "waitForEventCount" && action.event === "runtime:interaction_resolved"
-                    ? { ...action, count: 3 }
-                    : action,
-        ),
+        actions: [
+            ...(plannedChangeValidationExhaustedScenario.actions ?? []),
+            { type: "switchAgent", agentName: "engineer" },
+            {
+                type: "type",
+                text: "Inspect why the verification command still fails.",
+            },
+            { type: "enter" },
+            {
+                type: "waitForScreen",
+                text: "I need more user guidance",
+                timeoutMs: 90000,
+            },
+        ],
+        assertions: [],
     },
     "validation-tree-validation-exhausted-follow-up",
     ["validation-exhausted"],

@@ -4,14 +4,12 @@ import { useState } from "react";
 import { RunWieldButton } from "@runwield/design-system/components/react/RunWieldPrimitives";
 import { lifecycleActionApiPath, PLAN_LIFECYCLE_ACTIONS } from "../constants.ts";
 
-import type { PlanFrontMatter } from "@runwield/plans/format";
 import type { PlanActionRequest } from "@runwield/workflow/plan-actions";
-import type { getPlanLifecycleActionMetadata } from "@runwield/plans/lifecycle";
-import type { ACTION_META, ResumeCheck } from "../server/plan-adapter.ts";
+import type { ACTION_META, ResumeCheck, WorkspacePlanMetadata, WorkspacePlanSummary } from "../server/plan-adapter.ts";
 
 export interface PlanLifecycleActionIntent
     extends
-        Pick<PlanActionRequest, "planId" | "action">,
+        Pick<PlanActionRequest, "planId">,
         Partial<
             Pick<
                 PlanActionRequest,
@@ -23,6 +21,7 @@ export interface PlanLifecycleActionIntent
                 | "expectedRevision"
             >
         > {
+    action: keyof typeof ACTION_META;
     fromStatus?: string;
 }
 
@@ -45,7 +44,7 @@ export interface UserVerifyIntentOptions extends Pick<MoveStatusIntentOptions, "
 }
 
 export type LifecycleActionMeta = Pick<(typeof ACTION_META)[PlanLifecycleActionIntent["action"]], "label">;
-type LifecycleActionAvailability = ReturnType<typeof getPlanLifecycleActionMetadata>;
+type LifecycleActionAvailability = NonNullable<WorkspacePlanSummary["actions"]>;
 
 export interface LifecycleTargetOption {
     status: string;
@@ -67,7 +66,7 @@ export interface LifecycleActions extends Partial<
 export interface PlanLifecycleActionPlan
     extends
         Pick<PlanLifecycleActionIntent, "planId">,
-        Pick<PlanFrontMatter, "holdReason" | "userVerificationNote" | "closedWithoutVerificationReason"> {
+        Pick<WorkspacePlanMetadata, "holdReason" | "userVerificationNote" | "closedWithoutVerificationReason"> {
     status: string;
     revision?: string;
     actions?: LifecycleActions | null;

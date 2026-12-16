@@ -98,8 +98,7 @@ for (const trigger of ["stdin EOF", "SIGTERM", "SIGINT"] as const) {
             throws(() => process.kill(pid, 0), { code: "ESRCH" });
             const canceled = await fixture.status();
             assertEquals(canceled.state, "validating");
-            assertEquals((await fixture.evidence()).filter((entry) => entry.kind === "ci").length, 0);
-            assertEquals((await fixture.metrics()).includes('"validation_attempt"'), false);
+            assertEquals((await fixture.plan()).state.validation.status, "pending");
             await workflowValidationCommand.save(fixture.cwd, "exit 0", "exact-project");
             await workflowValidationCommand.save(fixture.root, "exit 0", "exact-project");
             const current = await fixture.status();
@@ -116,9 +115,7 @@ for (const trigger of ["stdin EOF", "SIGTERM", "SIGINT"] as const) {
                     resumed.result.workflow.nextAction.request.kind === "reviewer",
                 JSON.stringify(resumed),
             );
-            const evidence = (await fixture.evidence()).filter((entry) => entry.kind === "ci");
-            assertEquals(evidence.length, 1);
-            assertEquals(JSON.stringify(evidence).includes("canceled"), false);
+            assertEquals((await fixture.plan()).state.status, "implemented");
         } finally {
             clearTimeout(timer);
             await writer.close().catch(() => {});

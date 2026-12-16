@@ -43,12 +43,11 @@ function resumeState(result: GoldenResult): ResumeState {
 }
 
 const persistedPlan = {
-    path: "docs/plans/resumed-plan.md",
+    planName: "resumed-plan",
     text: "---\nclassification: PLANNED_CHANGE\ncomplexity: MEDIUM\nsummary: Persisted resume Plan\naffectedPaths: []\nstatus: ready_for_work\n---\n# Persisted Resume Plan\n\nThe resumed Session must retain this Plan pointer.\n",
 };
 
 export const resumePersistedSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-restores-history-agent-model-plan-and-continues",
     composedTui: true,
     initialAgentName: "guide",
@@ -58,7 +57,7 @@ export const resumePersistedSessionScenario = {
         { id: "faux", name: "Golden Faux Model" },
         { id: "resume-model", name: "Golden Resume Model" },
     ],
-    initialProjectFiles: [persistedPlan],
+    initialPlans: [persistedPlan],
     priorSession: {
         userText: "remember the persisted resume history",
         assistantText: "Persisted Operator answer before restart.",
@@ -133,7 +132,6 @@ export const resumePersistedSessionScenario = {
 };
 
 export const resumeQuickFixSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-retains-quick-fix-engineer-context",
     composedTui: true,
     initialAgentName: "guide",
@@ -192,7 +190,6 @@ export const resumeQuickFixSessionScenario = {
 };
 
 export const resumeCorruptSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-ignores-corrupt-session-and-keeps-shell-usable",
     composedTui: true,
     corruptSession: true,
@@ -228,7 +225,6 @@ export const resumeCorruptSessionScenario = {
 };
 
 export const resumeInterruptedSessionScenario = {
-    retainedCheckoutInput: true, // Explicit historical checkout-document workflow fixture.
     name: "slash-resume-recovers-interrupted-session-and-continues",
     composedTui: true,
     initialAgentName: "guide",

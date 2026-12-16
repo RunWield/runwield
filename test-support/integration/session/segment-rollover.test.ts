@@ -35,7 +35,7 @@ async function createManagedFixture(
     const root = join(dir, "repo");
     await fsMkdir(root);
     const store = ownerStore ?? openOwnerCoordinationStore({ dbPath: join(dir, "owner.sqlite3") });
-    const project = store.projects.register({ root, now: () => "t0" });
+    const project = store.projects.register({ root });
     const manager = await createRootSessionManager("new", root);
     manager.appendMessage({ role: "user", timestamp: Date.now(), content: [{ type: "text", text: "before" }] });
     const piSessionId = manager.getSessionId();

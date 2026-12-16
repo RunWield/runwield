@@ -11,10 +11,10 @@ import {
     normalizeCreateSharedSpacePayload,
     normalizeSharedSpaceLifecyclePayload,
     SHARED_SPACE_IDEMPOTENCY_HEADER,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 import { RemoteWorkspaceError } from "../server/remote-adapter.ts";
 
-import type { CapabilityScope } from "@runwield/plans/plan-server";
+import type { CapabilityScope } from "@runwield/plan-server/transport";
 import type { RemoteWorkspaceAdapter } from "../server/remote-adapter.ts";
 
 export interface RemoteApiRouterOptions {

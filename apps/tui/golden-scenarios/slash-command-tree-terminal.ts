@@ -25,12 +25,12 @@ export const slashLoadPlanScenario = {
         { type: "waitForScreen", text: "? help" },
         { type: "type", text: "/load-plan" },
         { type: "enter" },
-        { type: "waitForScreen", text: "No plans available" },
+        { type: "waitForScreen", text: "There are no saved Plans in this Project." },
         { type: "waitForIdle" },
     ],
     assertions: [
         (result: GoldenResult) => assertEventIncludes(result, "terminal:type:/load-plan"),
-        (result: GoldenResult) => assertScreenIncludes(result, "No plans available"),
+        (result: GoldenResult) => assertScreenIncludes(result, "There are no saved Plans in this Project."),
     ],
 };
 

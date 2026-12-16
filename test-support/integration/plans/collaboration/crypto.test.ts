@@ -8,7 +8,7 @@ import {
     importContentKey,
     decodeBase64Url,
     encodeBase64Url,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 
 test("content encryption keys export, import, and round trip JSON payloads", async () => {
     const key = await generateContentKey();

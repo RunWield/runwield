@@ -1,4 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore, planRevision } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -138,7 +139,10 @@ for (const host of ["claude-code", "codex"] as const) {
                         }),
                         null,
                     );
-                    assert.equal(await git(root, ["status", "--porcelain", "--ignored"]), "");
+                    assert.equal(
+                        await git(root, ["status", "--porcelain", "--untracked-files=all"]),
+                        "?? .wld/project.json",
+                    );
 
                     const activated = await call("activate", activateInput());
                     assert(activated.ok && activated.workflow?.nextAction.kind === "triage");
@@ -191,7 +195,10 @@ for (const host of ["claude-code", "codex"] as const) {
                         ).length,
                         1,
                     );
-                    assert.equal(await git(root, ["status", "--porcelain", "--ignored"]), "");
+                    assert.equal(
+                        await git(root, ["status", "--porcelain", "--untracked-files=all"]),
+                        "?? .wld/project.json",
+                    );
                     const stale = await call("triage_report", { ...input, operationId: "new-stale-op" });
                     assert(!stale.ok);
                     assert.equal(stale.rejection.code, "revision_conflict");
@@ -259,7 +266,8 @@ test("conversation handoffs and direct reads preserve an older open delivery and
     await withHome(async (root) => {
         const older = await submitReview(root);
         const olderBytes = await readRecordBytes(root, older.workflowId);
-        const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
+        const { plans } = openPlanStore(await projects.open(root));
+        const plan = await plans.get("dark-mode-toggle");
         assert.ok(plan);
         for (const role of ["guide", "ideator"] as const) {
             const activated = await runOperation("activate", root, {
@@ -294,7 +302,7 @@ test("conversation handoffs and direct reads preserve an older open delivery and
             assert.deepEqual(status.workflow.nextAction, older.nextAction);
             assert.equal(status.workflow.revision, older.revision);
             assert.equal(await readRecordBytes(root, older.workflowId), olderBytes);
-            assert.equal((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.revision, plan.revision);
+            assert.equal(planRevision(await plans.get(plan.id)), planRevision(plan));
         }
     });
 });
@@ -385,7 +393,7 @@ test("invalid stateless calls are inert with and without existing work", async (
                 await Promise.all(files.map((name) => readFile(join(location.workflowsDir, name), "utf8"))),
                 before,
             );
-            assert.equal(await git(root, ["status", "--porcelain", "--ignored"]), "");
+            assert.equal(await git(root, ["status", "--porcelain", "--untracked-files=all"]), "?? .wld/project.json");
         }
     });
 });
@@ -425,7 +433,10 @@ for (const host of ["claude-code", "codex"] as const) {
                     }),
                     null,
                 );
-                assert.equal(await git(root, ["status", "--porcelain", "--ignored"]), "");
+                assert.equal(
+                    await git(root, ["status", "--porcelain", "--untracked-files=all"]),
+                    "?? .wld/project.json",
+                );
             } finally {
                 await client.close().catch(() => undefined);
                 await transport.close().catch(() => undefined);

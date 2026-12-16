@@ -1,6 +1,6 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { inspectWorkRecordIndex } from "@runwield/plans/testing/work-record-index";
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { git } from "../../../../test-support/git-test-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
@@ -11,10 +11,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { prepareIndexRuntime } from "./delivery-test-fixture.ts";
 import { CLI_PATH, EVIDENCE, readRecordBytes, withProject } from "./attached-test-fixture.ts";
-import { listWorkRecords } from "@runwield/plans/work-record-store";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { conversation, reviewApi, sendChat } from "./review-chat-test-fixture.ts";
 
 import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
@@ -75,7 +72,6 @@ plugin({ name: "guard-cold-attached-imports", setup(build) {
 });
 
 test("whole Attached delivery starts zero Core model sessions and excludes private host text from durable outcomes", async () => {
-    await prepareIndexRuntime();
     const fixture = await attachedValidationFixture({ attrs: { workKind: "FEATURE", humanReviewMode: "always" } });
     const privateHostConversation = "PRIVATE_CLAUDE_CONVERSATION_8d25aacd";
     const client = new Client({ name: EVIDENCE.host, version: EVIDENCE.hostVersion });
@@ -208,14 +204,14 @@ plugin({ name: "count-core-model-sessions", setup(build) {
             },
         });
         assert(planResult.ok && planResult.workflow.nextAction.kind === "plan");
-        await seedPlan(fixture.root, "chat-plan", "# Selector\n\nAdd a selector.\n", {
-            classification: "PLANNED_CHANGE",
-            executionAgent: "engineer",
-            collaborationRecommendation: "autonomous",
+        planResult = await call("start_planning", planResult.workflow, {
+            actionId: planResult.workflow.nextAction.actionId,
         });
+        assert(planResult.ok && planResult.workflow.nextAction.kind === "plan");
         planResult = await call("plan_written", planResult.workflow, {
             actionId: planResult.workflow.nextAction.actionId,
             planName: "chat-plan",
+            contextMarkdown: "# Selector\n\nAdd a selector.",
         });
         assert(planResult.ok && planResult.review);
         const planPage = planResult.review.url;
@@ -282,7 +278,7 @@ plugin({ name: "count-core-model-sessions", setup(build) {
         assert(result.ok && result.workflow.nextAction.kind === "code_review");
         assertStringIncludes((await conversation(codePage)).events[0].delta, privateHostConversation);
         assertEquals((await fixture.checkpointBytes()).includes(privateHostConversation), false);
-        assertEquals(JSON.stringify((await fixture.plan()).attrs).includes(privateHostConversation), false);
+        assertEquals(JSON.stringify(await fixture.plan()).includes(privateHostConversation), false);
         result = await call("validation_decision", result.workflow, {
             actionId: result.workflow.nextAction.actionId,
             answer: { outcome: "feedback", message: "Export value 3." },
@@ -314,10 +310,12 @@ plugin({ name: "count-core-model-sessions", setup(build) {
             JSON.stringify(recorderResponse.structuredContent),
         );
         assert(recorder.ok);
+        const publication = (await fixture.plan()).state.publication;
+        assert(publication.status === "published");
         const recorderInput =
             recorder.instructions.text +
             "\n" +
-            (await readFile(join(result.workflow.nextAction.request.cwd, "implementation.ts"), "utf8"));
+            (await git(fixture.root, ["show", `${publication.commit}:implementation.ts`]));
         assertStringIncludes(recorderInput, "value = 3");
         assertEquals(recorderInput.includes(privateHostConversation), false);
         const recorderSummary = recorderInput.includes(privateHostConversation)
@@ -334,25 +332,17 @@ plugin({ name: "count-core-model-sessions", setup(build) {
         assertEquals(result.workflow.nextAction.completionMode, delivered.nextAction.completionMode);
         assertEquals(result.workflow.nextAction.workRecord, delivered.nextAction.workRecord);
         assertEquals(await readFile(marker, "utf8"), "");
-        const records = await listWorkRecords(fixture.root);
+        const { plans, workRecords } = openPlanStore(await projects.open(fixture.root));
+        const records = await workRecords.list();
         assertEquals(records.length, 1);
-        const options = { mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT };
-        const indexed = await inspectWorkRecordIndex.documentIds(fixture.root, records[0].attrs.recordId, options);
-        assertEquals(indexed.length, 1);
-        const exportPath = join(fixture.parent, "index.jsonl");
-        await inspectWorkRecordIndex.exportTo(fixture.root, exportPath, options);
-        const indexText = await readFile(exportPath, "utf8");
-        assertStringIncludes(indexText, "value 3");
         assertStringIncludes(records[0].body, "value 3");
         for (const artifact of [
-            records[0].markdown,
+            records[0].body,
             await readRecordBytes(fixture.root, fixture.workflowId),
             await readRecordBytes(fixture.root, planWorkflowId),
-            (await checkoutPlanDocuments.open(fixture.root).load("chat-plan"))?.markdown || "",
-            indexText,
-            JSON.stringify(await fixture.evidence()),
+            (await plans.get("chat-plan")).body,
             await fixture.metrics(),
-            (await checkoutPlanDocuments.open(fixture.root).load("p"))?.markdown || "",
+            JSON.stringify(await fixture.plan()),
         ])
             assertEquals(artifact.includes(privateHostConversation), false);
     } finally {

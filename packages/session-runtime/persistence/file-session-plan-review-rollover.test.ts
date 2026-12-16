@@ -1,10 +1,10 @@
-import { projects } from "@runwield/projects";
+import { openRegistry, projects } from "@runwield/projects";
+import { getRunWieldSessionDir } from "./local-root-session.ts";
 import { assertEquals } from "../../../test-support/assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
-    realpath as fsRealpath,
     rm as fsRm,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -30,7 +30,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
     const projectRoot = join(root, "project");
     const baseDir = join(root, "sessions");
     await fsMkdir(projectRoot);
-    const sessionDir = join(baseDir, projects.directory.sessionKey(await fsRealpath(projectRoot)));
+    const sessionDir = getRunWieldSessionDir(projectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const firstPath = join(sessionDir, "2026-01-01T00-00-00-000Z_first.jsonl");
     const nextPath = join(sessionDir, "2026-01-01T00-01-00-000Z_second.jsonl");
@@ -67,6 +67,16 @@ test("the latest Plan review reference survives segment rollover and descriptor 
             planName: "reviewed-plan",
             planningAgentName: "architect",
         });
+        const registry = openRegistry(projects.openSync(projectRoot));
+        store.stagePlanAssociation(proof, {
+            planId: reference.planId,
+            planName: reference.planName,
+            purpose: "review",
+            segmentId: segment.segmentId,
+            segmentKind: segment.kind,
+            recordedAt: reference.requestedAt,
+        });
+        assertEquals(await registry.get(reference.planId), undefined);
         proof = store.changeSessionActivationPhase(proof, "hydrated");
         proof = store.changeSessionActivationPhase(proof, "checkpointing");
         await fsWriteFile(
@@ -86,7 +96,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
             transcriptPath: nextPath,
             transcriptCwd: projectRoot,
         });
-        const rollover = store.commitSegmentRolloverAndPublish(proof, {
+        const rollover = await store.commitLocalSegmentRollover(proof, {
             predecessorSegmentId: segment.segmentId,
             predecessorEvidence: await evidence(firstPath),
             successor: {
@@ -102,6 +112,7 @@ test("the latest Plan review reference survives segment rollover and descriptor 
             generationEvidence: { generation: 0, currentSegmentId: "next-segment", ...(await evidence(nextPath)) },
         });
         assertEquals(rollover.successor.segmentId, "next-segment");
+        assertEquals(await registry.get(reference.planId), { sessions: [session.runwieldSessionId] });
         assertEquals(store.getLastPlanReview(session.runwieldSessionId, project.projectId), reference);
         store.close();
         const resumed = openLocalFileSessionStore({ baseDir });

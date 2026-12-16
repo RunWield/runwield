@@ -1,113 +1,20 @@
-import { importPlans } from "@runwield/plans/plan-import";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { realpath } from "node:fs/promises";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import {
-    cpSync,
-    renameSync,
-    mkdtempSync,
-    readdirSync,
-    rmSync,
-    mkdirSync,
-    symlinkSync,
-    readFileSync,
-    writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, symlinkSync, readFileSync, writeFileSync } from "node:fs";
 
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { runLoadPlanCommand } from "../load-plan/index.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
-import { addEntry } from "@runwield/project-runtime/test-fixtures";
 
-const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
 const moduleUrl = (path: string) => new URL(path, import.meta.url).href;
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const fixture = defineCommittedGitFixture();
-
-async function attachHomeWorktree(project: string, home: string, branch: string) {
-    const savedHome = `${home}-saved`;
-    renameSync(home, savedHome);
-    try {
-        await git(project, ["worktree", "add", "-b", branch, home]);
-    } finally {
-        cpSync(savedHome, home, { recursive: true });
-        rmSync(savedHome, { recursive: true });
-    }
-}
-
-async function importSelectedPlan(project: string, path: string) {
-    assertEquals((await importPlans(project, await realpath(path))).kind, "committed");
-}
-
-for (const allow of [false, true]) {
-    test(`load-plan refuses an explicit home source before import${allow ? " even with cwd acknowledgement" : ""}`, async () => {
-        await withRuntimeCommandFixture("selected-plan-directory-", async ({ homeDir: home }) => {
-            const project = await realpath(await fixture.checkout());
-            try {
-                const path = join(home, "selected.md");
-                const text = "---\nplanId: selected-id\nstatus: ready_for_review\n---\n# Selected\n";
-                writeText(path, text);
-                const output = await collectOutput(
-                    Bun.spawn({
-                        cmd: [
-                            process.execPath,
-                            "--no-env-file",
-                            "--no-install",
-                            cli,
-                            ...(allow ? ["--allow-system-directory"] : []),
-                            "load-plan",
-                            path,
-                        ],
-                        cwd: project,
-                        env: { ...process.env, HOME: home, WLD_TEST_SANDBOX_HOME: home },
-                        stdin: "ignore",
-                        stdout: "pipe",
-                        stderr: "pipe",
-                    }),
-                );
-                assertEquals(output.code, 1);
-                assertStringIncludes(decode(output.stderr), "--allow-system-directory");
-                assertEquals(readText(path), text);
-                assertEquals(await checkoutPlanDocuments.open(project).load("selected"), null);
-            } finally {
-                rmSync(project, { recursive: true });
-            }
-        });
-    });
-}
-
-test("plans archive uses the saved Plan without entering its original home source", async () => {
-    await withRuntimeCommandFixture("archive-home-source-", async ({ homeDir: home }) => {
-        const project = await realpath(await fixture.checkout());
-        try {
-            const path = join(home, "selected.md");
-            const text =
-                "---\nplanId: selected-id\nclassification: PLANNED_CHANGE\nstatus: verified\n---\n# Selected\n";
-            writeText(path, text);
-            await importSelectedPlan(project, path);
-            const output = await collectOutput(
-                Bun.spawn({
-                    cmd: [process.execPath, "--no-env-file", "--no-install", cli, "plans", "archive", "selected"],
-                    cwd: project,
-                    env: { ...process.env, HOME: home, WLD_TEST_SANDBOX_HOME: home },
-                    stdin: "ignore",
-                    stdout: "pipe",
-                    stderr: "pipe",
-                }),
-            );
-            assertEquals(output.code, 0, decode(output.stderr));
-            assertEquals(readText(path), text);
-            assertEquals((await checkoutPlanDocuments.open(project).archived("selected"))?.attrs.planId, "selected-id");
-        } finally {
-            rmSync(project, { recursive: true });
-        }
-    });
-});
 
 test("direct chat startup checks the primary checkout before runtime writers", async () => {
     const home = await realpath(await fixture.checkout());
@@ -203,27 +110,15 @@ console.log("CANCELED");
     }
 });
 
-test("ACP Load Plan at a home checkout keeps protocol behavior without a terminal gate", async () => {
-    await withRuntimeCommandFixture("acp-selected-directory-", async ({ homeDir, projectRoot }) => {
+test("ACP reads the saved Project Plan without a terminal directory prompt", async () => {
+    await withRuntimeCommandFixture("acp-selected-directory-", async ({ homeDir }) => {
+        const projectRoot = homeDir;
         const runtime = createSessionRuntime();
         const messages: string[] = [];
         try {
-            await git(homeDir, ["init", "-b", "main"]);
-            await git(homeDir, [
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.test",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "home authority",
-            ]);
-            await git(homeDir, ["worktree", "add", "-b", "acp-project", projectRoot]);
-            const source = join(homeDir, "acp.md");
-            writeText(source, "---\nplanId: acp-plan\nclassification: PLANNED_CHANGE\nstatus: on_hold\n---\n# ACP\n");
-            await importSelectedPlan(projectRoot, source);
-            const { sessionId } = await runtime.createSession({ cwd: homeDir, agentName: "router" });
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.write({ name: "acp", body: "# ACP test document" });
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "router" });
             await runLoadPlanCommand(["acp"], {
                 slashSurface: "acp",
                 sessionRuntime: runtime,
@@ -233,13 +128,12 @@ test("ACP Load Plan at a home checkout keeps protocol behavior without a termina
                     appendSystemMessage: (message) => messages.push(message),
                     appendAgentMessageStart: () => ({ appendText: () => {} }),
                     requestRender: () => {},
-                    promptSelect: () => Promise.resolve(null),
+                    promptSelect: () => Promise.resolve("view"),
                     promptText: () => Promise.resolve(null),
                     showModelSelector: () => {},
                 },
             });
-            assertStringIncludes(messages.join("\n"), "Plan loaded: acp");
-            assertStringIncludes(messages.join("\n"), "Status: on_hold");
+            assertStringIncludes(messages.join("\n"), plan.body);
             assertEquals(messages.join("\n").includes("System or home folder"), false);
         } finally {
             await runtime.closeAllSessionsWhenIdle();
@@ -285,77 +179,16 @@ try {
     }
 });
 
-for (const allow of [false, true]) {
-    test(`plans doctor refuses a registered home root before repair${allow ? " even with cwd acknowledgement" : ""}`, async () => {
-        await withRuntimeCommandFixture("doctor-selected-directory-", async ({ homeDir: home }) => {
-            const project = await realpath(await fixture.checkout());
-            try {
-                await attachHomeWorktree(project, home, "selected");
-                mkdirSync(join(home, "docs/plans"), { recursive: true });
-                const path = join(home, "docs/plans/selected.md");
-                const text = "---\nstatus: draft\n---\n# Selected\n";
-                writeText(path, text);
-                await addEntry(project, {
-                    id: "doctor-home-tree",
-                    planId: "doctor-home-plan",
-                    planName: "selected",
-                    path: home,
-                    branch: "selected",
-                    baseBranch: "main",
-                    baseRef: "main",
-                    baseCommit: await git(project, ["rev-parse", "HEAD"]),
-                    status: "planning",
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                });
-                await importSelectedPlan(project, path);
-                const output = await collectOutput(
-                    Bun.spawn({
-                        cmd: [
-                            process.execPath,
-                            "--no-env-file",
-                            "--no-install",
-                            cli,
-                            ...(allow ? ["--allow-system-directory"] : []),
-                            "plans",
-                            "doctor",
-                        ],
-                        cwd: project,
-                        env: { ...process.env, HOME: home, WLD_TEST_SANDBOX_HOME: home },
-                        stdin: "ignore",
-                        stdout: "pipe",
-                        stderr: "pipe",
-                    }),
-                );
-                assertEquals(output.code, 1);
-                assertStringIncludes(decode(output.stderr), "--allow-system-directory");
-                assertEquals(readText(path), text);
-                assertEquals(
-                    [...readdirSync(home, { withFileTypes: true })].some((entry) => entry.name === ".gitignore"),
-                    false,
-                );
-            } finally {
-                rmSync(project, { recursive: true });
-            }
-        });
-    });
-}
-
 async function collectOutput(
     child: Bun.Subprocess<"pipe" | "ignore" | "inherit", "pipe", "pipe">,
     outputStream = child.stdout,
 ) {
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 20_000);
-    try {
-        const [code, stdout, stderr] = await Promise.all([
-            child.exited,
-            new Response(outputStream).bytes(),
-            new Response(child.stderr).bytes(),
-        ]);
-        return { code, stdout, stderr };
-    } finally {
-        clearTimeout(timeout);
-    }
+    const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(outputStream).bytes(),
+        new Response(child.stderr).bytes(),
+    ]);
+    return { code, stdout, stderr };
 }
 
 function readText(path: string): string {

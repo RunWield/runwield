@@ -13,12 +13,10 @@ import { parseArgs } from "../../args.ts";
 import { dirname } from "node:path";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { agentRegistry } from "@runwield/agents";
+import { projects } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
 import { COMMAND_NAMES } from "../registry.ts";
-import {
-    EMPTY_PROJECT_DIRECTORY_INIT_NOOP_BODY,
-    isEmptyProjectDirectory,
-} from "@runwield/project-runtime/empty-project";
+import { EMPTY_PROJECT_DIRECTORY_INIT_NOOP_BODY, isEmptyProjectDirectory } from "../../../tui/empty-project.ts";
 import { bundledSkills } from "@runwield/session-runtime/native-commands";
 import { modelPreferences } from "@runwield/pi-ai/model-presets";
 import {
@@ -32,9 +30,7 @@ import { recordInitDone, recordInitOffered } from "./init-state.ts";
 import { isProjectInitComplete, requireProjectInitArtifact } from "./init-completion.ts";
 import { createInitVerificationCommandOperation } from "./verification-command.ts";
 import type { InteractiveSessionPort } from "../../../tui/interactive-session-port.ts";
-import { enter } from "@runwield/project-runtime";
 import { confirmInitFiles, INIT_DECLINED_MESSAGE } from "./init-consent.ts";
-import { recordInitializedProjectContext } from "@runwield/project-runtime/worktree-project-context";
 
 interface InitCommandBaseOptions {
     uiAPI?: Pick<import("../../../tui/api.ts").UiAPI, "appendSystemMessage"> &
@@ -84,7 +80,7 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         return;
     }
 
-    const projectRoot = options.projectRoot || getCwd();
+    const projectRoot = projects.primaryRoot(options.projectRoot ?? getCwd());
 
     if (await isEmptyProjectDirectory(projectRoot)) {
         if (options.uiAPI) {
@@ -131,9 +127,7 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         else console.warn(INIT_DECLINED_MESSAGE);
         return;
     }
-    const checkout = await admitProjectWithIdentityChoice(projectRoot);
-    if (!checkout) return;
-    await enter(checkout);
+    if (!(await admitProjectWithIdentityChoice(projectRoot))) return;
 
     // ── Load init subagent definition ──────
     // The registry maps this prompt to the canonical "init" runtime identifier
@@ -173,7 +167,6 @@ export async function runInitCommand(argv: string[], options: InitCommandOptions
         }
         await requireProjectInitArtifact(projectRoot);
 
-        await recordInitializedProjectContext(projectRoot);
         await recordInitDone(projectRoot);
 
         if (options.uiAPI) {

@@ -260,7 +260,7 @@ export const planReviewTransactionContractScenario = {
     terminal: { columns: 100, rows: 30 },
     reviewDecisions: [
         { approved: false, feedback: "Needs narrower scope." },
-        { approved: true, feedback: "Approved.", approvalAction: "later" },
+        { approved: true, feedback: "Approved.", approvalAction: "save" },
     ],
     reviewedPlan: "# Plan\n\nReviewed content persisted.\n",
     script: [
@@ -315,7 +315,7 @@ function assertReplyOnlyReviewApproval(result: GoldenScenarioResult) {
         "The reply-only turn must not call plan_written again.",
     );
     const review = result.state.planReview as PlanReviewEvidence;
-    assert(review.attrs.status === "ready_for_work", "Approval through the re-armed review must pass readiness.");
+    assert(review.attrs.status === "approved", "Approval through the re-armed review must save the Plan as approved.");
     assert(review.consumed.length === 2, "The same live page must accept chat then approval.");
     assert(
         review.conversationDocuments.length === 1 &&
@@ -333,7 +333,7 @@ export const planReviewReplyOnlyConversationScenario = {
     terminal: { columns: 100, rows: 30 },
     reviewDecisions: [
         { approved: false, conversationTurn: true, feedback: "Why this scope?" },
-        { approved: true, approvalAction: "later" },
+        { approved: true, approvalAction: "save" },
     ],
     script: [
         {

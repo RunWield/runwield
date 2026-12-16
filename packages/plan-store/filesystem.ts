@@ -1,0 +1,361 @@
+import { requestWorkspaceSearchRefresh } from "@runwield/resources/workspace-search-refresh";
+import type { Project } from "@runwield/projects";
+import { createHash } from "node:crypto";
+import type { Dirent } from "node:fs";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { basename, extname, dirname, join, resolve } from "node:path";
+import {
+    assertContainedPath,
+    atomicWriteTextFile,
+    openNativeFileLock,
+    syncDirectory,
+    writeTextAtomically,
+} from "@runwield/resources/fs";
+import { getCwd } from "@runwield/resources/home";
+import type { DocumentKind, Entry, Plan, PlanWriter, StorageAdapter, StoredDocument, WorkRecord } from "./adapter.ts";
+
+type Metadata = Omit<Plan, "body"> | Omit<WorkRecord, "body">;
+
+const BODY_FILE = "body.md";
+const CHILDREN_DIR = "children";
+
+function missing(error: Error & { code?: string }): boolean {
+    return error.code === "ENOENT";
+}
+
+function validId(id: string): boolean {
+    return /^[a-z\d][a-z\d_-]{0,127}$/i.test(id) && !reservedDeviceName(id);
+}
+
+function reservedDeviceName(name: string): boolean {
+    return /^(con|nul|prn|aux|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
+}
+
+function checkedId(id: string): string {
+    if (!validId(id)) throw new Error(`Invalid document ID: ${id}`);
+    return id;
+}
+
+function checkedName(name: string): string {
+    if (
+        !name ||
+        name.endsWith(".") ||
+        name.endsWith(" ") ||
+        /[<>:"/\\|?*]/.test(name) ||
+        Array.from(name).some((char) => char.charCodeAt(0) < 32) ||
+        reservedDeviceName(name)
+    ) {
+        throw new Error(`Invalid document name: ${name}`);
+    }
+    return name;
+}
+
+async function entriesAt(path: string): Promise<Dirent[]> {
+    try {
+        return await readdir(path, { withFileTypes: true });
+    } catch (error) {
+        if (error instanceof Error && missing(error)) return [];
+        throw error;
+    }
+}
+
+async function optionalText(path: string): Promise<string | undefined> {
+    try {
+        return await readFile(path, "utf8");
+    } catch (error) {
+        if (error instanceof Error && missing(error)) return undefined;
+        throw error;
+    }
+}
+
+async function listFolder(path: string, kind: DocumentKind, archived: boolean, parentId?: string): Promise<Entry[]> {
+    const entries: Entry[] = [];
+    for (const folder of await entriesAt(path)) {
+        if (!folder.isDirectory()) continue;
+        const files = await entriesAt(join(path, folder.name));
+        const ids = files
+            .filter((file) => file.isFile() && file.name.endsWith(".json"))
+            .map((file) => file.name.slice(0, -".json".length))
+            .filter(validId);
+        for (const id of ids) {
+            const entry = { id, name: folder.name, kind, archived };
+            entries.push(parentId ? { ...entry, parentId } : entry);
+        }
+        const [id] = ids;
+        if (
+            kind === "plan" &&
+            !parentId &&
+            id &&
+            ids.length === 1 &&
+            files.some((file) => file.name === CHILDREN_DIR && file.isDirectory())
+        ) {
+            entries.push(...(await listFolder(join(path, folder.name, CHILDREN_DIR), kind, archived, id)));
+        }
+    }
+    return entries;
+}
+
+// For a combined edit, persist the next metadata before replacing the body. The body
+// selects which metadata applies if the writer stops between the two replacements.
+interface PendingEdit {
+    digest: string;
+    next: Metadata;
+}
+function bodyDigest(body: string) {
+    return createHash("sha256").update(body).digest("hex");
+}
+
+function readMetadata(text: string, body: string): Metadata {
+    const { pendingEdit, ...saved }: Metadata & { pendingEdit?: PendingEdit } = JSON.parse(text);
+    return pendingEdit && pendingEdit.digest === bodyDigest(body) ? pendingEdit.next : saved;
+}
+
+function serializeMetadata(document: StoredDocument): string {
+    const { body: _body, ...metadata } = document;
+    return `${JSON.stringify(metadata, null, 2)}\n`;
+}
+
+async function isFile(path: string): Promise<boolean> {
+    try {
+        return (await lstat(path)).isFile();
+    } catch (error) {
+        if (error instanceof Error && missing(error)) return false;
+        throw error;
+    }
+}
+
+async function updateFile(path: string, text: string, previousText?: string): Promise<void> {
+    const parent = await lstat(dirname(path), { bigint: true });
+    const file = await lstat(path, { bigint: true });
+    if (!parent.isDirectory() || !file.isFile()) throw new Error(`Expected a document file at ${path}`);
+    const currentText = await readFile(path, "utf8");
+    if (previousText !== undefined && currentText !== previousText) {
+        throw new Error(`The document changed before saving: ${path}`);
+    }
+    if (currentText === text) return;
+    await atomicWriteTextFile(path, text, { parent, file });
+}
+
+async function checkMoveTarget(source: string, target: string): Promise<void> {
+    try {
+        const destination = await lstat(target, { bigint: true });
+        if (destination.isDirectory() && source.toLowerCase() === target.toLowerCase()) {
+            const origin = await lstat(source, { bigint: true });
+            if (origin.dev === destination.dev && origin.ino === destination.ino) return;
+        }
+        throw new Error(`A document already exists at ${target}`);
+    } catch (error) {
+        if (!(error instanceof Error && missing(error))) throw error;
+    }
+}
+
+async function moveDirectory(source: string, target: string): Promise<void> {
+    await checkMoveTarget(source, target);
+    await rename(source, target);
+    await syncDirectory(dirname(source));
+    if (dirname(source) !== dirname(target)) await syncDirectory(dirname(target));
+}
+
+export function filesystemStorage(
+    project: Pick<Project, "path" | "id"> & Partial<Pick<Project, "root">>,
+): StorageAdapter {
+    const root = resolve(getCwd(), project.path);
+    const controlPath = join(root, ".plan-store");
+    const refresh = () => (project.root ? requestWorkspaceSearchRefresh(project.root) : undefined);
+    const stagesPath = join(controlPath, "stages");
+
+    function documentRoot(kind: DocumentKind, archived: boolean): string {
+        if (kind === "work-record")
+            return archived ? join(root, "archive", "work-records") : join(root, "work-records");
+        return archived ? join(root, "archive", "plans") : join(root, "plans");
+    }
+
+    async function directoryFor(entry: Entry): Promise<string> {
+        checkedId(entry.id);
+        const name = checkedName(entry.name);
+        const base = documentRoot(entry.kind, entry.archived);
+        if (!entry.parentId) return join(base, name);
+        checkedId(entry.parentId);
+        for (const folder of await entriesAt(base)) {
+            if (folder.isDirectory() && (await isFile(join(base, folder.name, `${entry.parentId}.json`)))) {
+                return join(base, checkedName(folder.name), CHILDREN_DIR, name);
+            }
+        }
+        throw new Error(`Cannot find parent Plan ${entry.parentId}`);
+    }
+
+    async function stageDirectory(): Promise<string> {
+        await mkdir(stagesPath, { recursive: true });
+        return mkdtemp(join(stagesPath, "document-"));
+    }
+
+    return {
+        async list(kind, archived) {
+            const path = documentRoot(kind, archived);
+            await assertContainedPath(root, path);
+            return listFolder(path, kind, archived);
+        },
+        async read(entry) {
+            const directory = await directoryFor(entry);
+            try {
+                await assertContainedPath(root, join(directory, BODY_FILE));
+                const body = await readFile(join(directory, BODY_FILE), "utf8");
+                const metadataPath = join(directory, `${entry.id}.json`);
+                const metadata = readMetadata(await readFile(metadataPath, "utf8"), body);
+                if (body !== (await readFile(join(directory, BODY_FILE), "utf8"))) {
+                    throw new Error("The document changed while opening. Retry.");
+                }
+                if (metadata?.id !== entry.id || metadata.kind !== entry.kind) {
+                    throw new Error("Metadata ID or document kind does not match the directory listing");
+                }
+                const { id, name, parentId, archived } = entry;
+                if (!archived) delete metadata.archivedAt;
+                return { ...metadata, id, name, ...(parentId && { parentId }), archived, body };
+            } catch (error) {
+                throw new Error(`Cannot read ${entry.kind} ${entry.id} in ${directory}`, { cause: error });
+            }
+        },
+        async save(document, previous) {
+            if (document.kind === "work-record" && document.parentId) {
+                throw new Error("Work Records cannot be nested");
+            }
+            if (document.parentId && previous && document.archived !== previous.archived) {
+                throw new Error("Archive the parent Plan to archive its children");
+            }
+            const target = await directoryFor(document);
+            const metadataName = `${document.id}.json`;
+            const metadataText = serializeMetadata(document);
+            if (previous) {
+                if (previous.id !== document.id || previous.kind !== document.kind) {
+                    throw new Error("A document update must preserve its ID and kind");
+                }
+                const source = await directoryFor(previous);
+                const metadataPath = join(source, metadataName);
+                if (!(await isFile(metadataPath))) {
+                    throw new Error(`Cannot find ${previous.kind} ${previous.id} in ${source}`);
+                }
+                if (source !== target) await checkMoveTarget(source, target);
+                const previousBody =
+                    "body" in previous && typeof previous.body === "string" ? previous.body : undefined;
+                const bodyPath = join(source, BODY_FILE);
+                if (previousBody !== undefined && previousBody !== document.body) {
+                    if ((await readFile(bodyPath, "utf8")) !== previousBody)
+                        throw new Error("The document changed before saving.");
+                    const currentText = await readFile(metadataPath, "utf8");
+                    if (currentText !== metadataText) {
+                        const pendingEdit: PendingEdit = {
+                            digest: bodyDigest(document.body),
+                            next: JSON.parse(metadataText),
+                        };
+                        const before = readMetadata(currentText, previousBody);
+                        await updateFile(metadataPath, JSON.stringify({ ...before, pendingEdit }), currentText);
+                    }
+                }
+                await updateFile(bodyPath, document.body, previousBody);
+                // Store the archive date before the move so pruning can recover after an interruption.
+                if (source === target || document.archived) await updateFile(metadataPath, metadataText);
+                if (source !== target) {
+                    await mkdir(dirname(target), { recursive: true });
+                    await moveDirectory(source, target);
+                    if (!document.archived) await updateFile(join(target, metadataName), metadataText);
+                }
+                return refresh();
+            }
+            const stage = await stageDirectory();
+            try {
+                await atomicWriteTextFile(join(stage, BODY_FILE), document.body);
+                await atomicWriteTextFile(join(stage, metadataName), metadataText);
+                await mkdir(dirname(target), { recursive: true });
+                await moveDirectory(stage, target);
+            } finally {
+                await rm(stage, { recursive: true, force: true });
+            }
+            await refresh();
+        },
+        async putAttachment(entry, digest, bytes) {
+            writeTextAtomically(join(await directoryFor(entry), "attachments", checkedId(digest)), bytes);
+        },
+        async readAttachment(entry, digest) {
+            return readFile(join(await directoryFor(entry), "attachments", checkedId(digest)));
+        },
+        async remove(entry) {
+            const directory = await directoryFor(entry);
+            if (!(await isFile(join(directory, `${entry.id}.json`)))) {
+                throw new Error(`Cannot find ${entry.kind} ${entry.id} in ${directory}`);
+            }
+            const stage = await stageDirectory();
+            try {
+                await moveDirectory(directory, join(stage, "removed"));
+            } finally {
+                await rm(stage, { recursive: true, force: true });
+            }
+            await refresh();
+        },
+        previousBody(id) {
+            return optionalText(join(controlPath, "review", `${checkedId(id)}.json`));
+        },
+        async setPreviousBody(id, body) {
+            const path = join(controlPath, "review", `${checkedId(id)}.json`);
+            if (body === undefined) await rm(path, { force: true });
+            else await atomicWriteTextFile(path, body);
+        },
+        async writer(id) {
+            const text = await optionalText(join(controlPath, "writers", `${checkedId(id)}.json`));
+            if (text === undefined) return undefined;
+            const writer: PlanWriter = JSON.parse(text);
+            if (writer?.id !== id || typeof writer.owner !== "string" || typeof writer.token !== "string") {
+                throw new Error(`Invalid writer file for Plan ${id}`);
+            }
+            return writer;
+        },
+        async setWriter(id, writer) {
+            const path = join(controlPath, "writers", `${checkedId(id)}.json`);
+            if (!writer) {
+                await rm(path, { force: true });
+                await syncDirectory(dirname(path));
+                return;
+            }
+            if (writer.id !== id) throw new Error(`Writer ID does not match Plan ${id}`);
+            await atomicWriteTextFile(path, `${JSON.stringify(writer)}\n`);
+        },
+        async runExclusive(key, operation) {
+            const locks = join(controlPath, "locks");
+            await mkdir(locks, { recursive: true });
+            const lock = openNativeFileLock(join(locks, `${createHash("sha256").update(key).digest("hex")}.lock`));
+            try {
+                await lock.lock(true);
+                return await operation();
+            } finally {
+                lock.close();
+            }
+        },
+    };
+}
+
+/** Read an explicit import source without inferring a store from its parent folders. */
+export async function readWorkRecordSource(path: string) {
+    const directory = (await lstat(path)).isDirectory();
+    const folder = directory ? path : dirname(path);
+    const body = await readFile(directory ? join(path, BODY_FILE) : path, "utf8");
+    if (directory || basename(path) === BODY_FILE) {
+        const files = (await readdir(folder)).filter((file) => file.endsWith(".json") && validId(file.slice(0, -5)));
+        if (files.length > 1) throw new Error("Choose a folder containing one Work Record.");
+        if (files.length) {
+            const meta = readMetadata(await readFile(join(folder, files[0]), "utf8"), body);
+            if (
+                meta.kind !== "work-record" ||
+                files[0] !== meta.id + ".json" ||
+                !Array.isArray(meta.planIds) ||
+                !meta.planIds.every((id) => typeof id === "string" && validId(id)) ||
+                typeof meta.archived !== "boolean" ||
+                !Number.isFinite(Date.parse(meta.createdAt))
+            ) {
+                throw new Error("Invalid Work Record metadata.");
+            }
+            return { ...meta, body };
+        }
+    }
+    const name = directory ? basename(folder) : basename(path, extname(path));
+    const sourceKey = "markdown:" + createHash("sha256").update(name).update("\0").update(body).digest("hex");
+    return { name, body, sourceKey };
+}

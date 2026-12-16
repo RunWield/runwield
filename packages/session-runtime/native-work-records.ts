@@ -1,26 +1,23 @@
-import {
-    confirmWorkRecordSupersessionProposal,
-    rejectWorkRecordSupersessionProposal,
-} from "@runwield/plans/work-record-supersession";
-import type { WorkRecordSupersessionCandidate } from "@runwield/plans/work-records";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-import { bindNativeWorkRecordRecorder } from "@runwield/session-runtime/work-record-recorder";
-import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
+import { openPlanStore, type PlanStore, type WorkRecordProposal } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { openWorkRecordRecording, type WorkRecordRecorder } from "@runwield/workflow/work-record-recording";
 
-const runRecorder = bindNativeWorkRecordRecorder({
-    async runIsolatedAgentSession(options) {
-        const { runIsolatedAgentSession } = await import("@runwield/session-runtime/host/native-agent-turns");
-        return runIsolatedAgentSession(options);
-    },
-});
+const runRecorder: WorkRecordRecorder = async (task, signal) => {
+    const [{ bindNativeWorkRecordRecorder }, { runIsolatedAgentSession }] = await Promise.all([
+        import("./work-record-recorder.ts"),
+        import("@runwield/session-runtime/host/native-agent-turns"),
+    ]);
+    return bindNativeWorkRecordRecorder({ runIsolatedAgentSession })(task, signal);
+};
 
-/** Compose the headless native Recorder with the Session Runtime's isolated Agent turn. */
-export function openNativeWorkRecordRecording(
-    checkout: string,
-    localIndexProcess?: WorkRecordMnemotecaPort,
-    signal?: AbortSignal,
-) {
-    return openWorkRecordRecording(checkout, { runRecorder, localIndexProcess, signal });
+interface NativeWorkRecordOptions {
+    signal?: AbortSignal;
+    store?: PlanStore;
+}
+
+/** Compose recording with the Session Runtime's isolated Recorder turn. */
+export function openNativeWorkRecordRecording(checkout: string, options?: NativeWorkRecordOptions) {
+    return openWorkRecordRecording(checkout, { runRecorder, ...options });
 }
 
 export type WorkRecordSupersessionDecision = "confirm" | "reject" | "later";
@@ -28,43 +25,31 @@ export type WorkRecordSupersessionDecision = "confirm" | "reject" | "later";
 export interface ResolveWorkRecordSupersessionProposalsOptions {
     projectRoot: string;
     successorRecordId: string;
-    proposals: WorkRecordSupersessionCandidate[];
-    mnemotecaPort: WorkRecordMnemotecaPort;
-    choose: (proposal: WorkRecordSupersessionCandidate) => Promise<WorkRecordSupersessionDecision | null>;
+    proposals: WorkRecordProposal[];
+    store?: PlanStore;
+    choose: (proposal: WorkRecordProposal) => Promise<WorkRecordSupersessionDecision | null>;
     notify: (message: string, warning?: boolean) => void;
 }
 
-/** Prompt for and apply decisions without making a completed workflow non-terminal. */
+/** Prompt for decisions while keeping the completed workflow terminal. */
 export async function resolveWorkRecordSupersessionProposals({
     projectRoot,
     successorRecordId,
     proposals,
-    mnemotecaPort,
+    store,
     choose,
     notify,
 }: ResolveWorkRecordSupersessionProposalsOptions): Promise<void> {
+    const project = store ? undefined : projects.inspect(projectRoot);
+    const workRecords = (store ?? (project && openPlanStore(project)))?.workRecords;
     for (const proposal of proposals) {
-        let decision: WorkRecordSupersessionDecision | null = null;
         try {
-            decision = await choose(proposal);
-            if (decision === "confirm") {
-                const result = await confirmWorkRecordSupersessionProposal(projectRoot, {
-                    successorRecordId,
-                    predecessorRecordId: proposal.recordId,
-                    mnemotecaPort,
-                });
-                notify(`Confirmed Work Record supersession: ${proposal.recordId} -> ${successorRecordId}.`);
-                if (result.indexWarning) notify(result.indexWarning, true);
-                continue;
-            }
-            if (decision === "reject") {
-                const result = await rejectWorkRecordSupersessionProposal(projectRoot, {
-                    successorRecordId,
-                    predecessorRecordId: proposal.recordId,
-                    mnemotecaPort,
-                });
-                notify(`Rejected Work Record supersession proposal: ${proposal.recordId} -> ${successorRecordId}.`);
-                if (result.indexWarning) notify(result.indexWarning, true);
+            const decision = await choose(proposal);
+            if (decision === "confirm" || decision === "reject") {
+                if (!workRecords) throw new Error("No saved Project for this folder.");
+                await workRecords.decide(successorRecordId, proposal.recordId, decision);
+                const action = decision === "confirm" ? "Confirmed" : "Rejected";
+                notify(`${action} Work Record supersession: ${proposal.recordId} -> ${successorRecordId}.`);
                 continue;
             }
         } catch (error) {

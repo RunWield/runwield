@@ -47,7 +47,8 @@ export class RuntimeManagedSync {
         }
         let managed = initialManaged;
         if (hostedSession.getRootSessionManager()) return { ok: true, managed: true, dormant: false, events: [] };
-        if (!this.services.sessionStore) throw new Error("Session coordination is unavailable");
+        const store = this.services.sessionStore;
+        if (!store) throw new Error("Session coordination is unavailable");
         const active = hostedSession.getActiveExecutionWorkflow();
         const publishedProjectRoot = await readPublishedSessionProjectRoot(hostedSession, this.services.sessionStore);
         if (!hostedSession.getRootSessionManager() && hostedSession.getActiveExecutionWorkflow() === active)
@@ -96,18 +97,22 @@ export class RuntimeManagedSync {
                 activeElsewhere ||
                 !savedContext?.planId ||
                 savedContext.validationProgress ||
-                savedContext.status === "verified"
+                savedContext.status === "verified" ||
+                savedContext.status === "user_verified"
             )
                 return savedContext;
-            const store = this.services.sessionStore!;
             const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
             if (!manifest?.generation || manifest.generation.generation !== latestGeneration) return savedContext;
             const segment = manifest.segments.find(
                 ({ segmentId }) => segmentId === manifest.generation?.currentSegmentId,
             );
             if (!segment) return savedContext;
-            const workflow = await readCommittedExecutionWorkflow(manifest, segment).catch(() => undefined);
-            return await reconcileLegacyCompletion(hostedSession.cwd, manifest.projectId, savedContext, workflow);
+            try {
+                const workflow = await readCommittedExecutionWorkflow(manifest, segment);
+                return await reconcileLegacyCompletion(hostedSession.cwd, manifest.projectId, savedContext, workflow);
+            } catch {
+                return savedContext;
+            }
         };
         if (!activeElsewhere && latestGeneration === currentLocalGeneration) {
             const savedContext = managed.workflowContext ?? null;
@@ -287,7 +292,7 @@ export class RuntimeManagedSync {
             transcriptCwd: segment.transcriptCwd,
         });
         if (needsRecovery) {
-            return this.services.sessionStore.recoverSessionControl({
+            return this.services.sessionStore.recoverLocalSessionControl({
                 runwieldSessionId,
                 projectId: session.projectId,
                 expectedFence: state.activation?.fence ?? 0,
@@ -317,7 +322,7 @@ export class RuntimeManagedSync {
         });
         try {
             proof = this.services.sessionStore.changeSessionActivationPhase(proof, "checkpointing");
-            return this.services.sessionStore.publishGenerationAndRelease(proof, {
+            return await this.services.sessionStore.publishLocalSessionGeneration(proof, {
                 generation: 0,
                 byteLength: evidence.byteLength,
                 terminalEntryId: evidence.terminalEntryId,
@@ -325,9 +330,13 @@ export class RuntimeManagedSync {
                 currentSegmentId: segment.segmentId,
             });
         } catch (error) {
-            this.services.sessionStore.markSessionReconcileRequiredWithProof(proof, {
-                reason: error instanceof Error ? error.message : String(error),
-            });
+            try {
+                this.services.sessionStore.markSessionReconcileRequiredWithProof(proof, {
+                    reason: error instanceof Error ? error.message : String(error),
+                });
+            } catch {
+                // A failed publication may already have released the writer.
+            }
             throw error;
         }
     }

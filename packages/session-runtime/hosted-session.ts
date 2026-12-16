@@ -1,11 +1,14 @@
 /** Per-conversation runtime state owned by a Session Host entry. */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
     WorkflowOutcomeAttribution,
     WorkflowOutcomeScope,
     WorkflowValidationResult,
 } from "@runwield/workflow/host-contract";
 import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
+import type { Project } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import type {
     WorkflowEventJournalReader,
     WorkflowEventJournalRecord,
@@ -32,6 +35,7 @@ import type { WorkflowContextInput, WorkflowTriageContextDetails } from "./workf
 import type { TutorialContext, TutorialContextUpdate } from "./tutorial-context-session.ts";
 import type { ManagedOperationCapability } from "./managed-operation.ts";
 import type { McpRequestServer } from "./mcp/host.ts";
+import type { PlanningPlanWriter } from "./runtime/workflow-options.ts";
 import type { McpIntegration } from "@runwield/pi-ai/mcp";
 import type { ManifestPlanAssociation, PlanAssociation } from "./plan-association.ts";
 import type { RuntimeExecutePlanOptions } from "./runtime/workflow-options.ts";
@@ -282,9 +286,12 @@ export class HostedSession implements HostedInteractionSession {
     #eventSink: HostedSessionOptions["eventSink"];
     readonly #eventObservers = new Set<(event: HostedRuntimeEventObservation) => void>();
     declare readonly planReviewConversations: PlanReviewConversationOwner;
+    #openDraft?: { project: Project; writer: PlanningPlanWriter["writer"] };
+    readonly #planningWriter = new AsyncLocalStorage<PlanningPlanWriter>();
     #disposal?: Promise<void>;
     declare interactionAdapter: RuntimeInteractionAdapter | null;
     declare activeInteractions: Map<string, ActiveInteractionRecord>;
+    #operationStop = new AbortController();
     declare liveCodeReviewUrl: string;
     readonly #rootAgent = new RootAgentState();
     declare rootAgentName: string | null;
@@ -509,6 +516,35 @@ export class HostedSession implements HostedInteractionSession {
     /** Read the capability held by the current managed operation. */
     getManagedOperationCapability() {
         return this.managedOperationCapability;
+    }
+
+    withPlanningWriter<T>(writer: PlanningPlanWriter, operation: () => Promise<T>): Promise<T> {
+        return this.#planningWriter.run(writer, operation);
+    }
+
+    async keepDraftOpen(project: Project, lease: PlanningPlanWriter) {
+        if (this.#openDraft?.writer.token !== lease.writer.token) await this.leaveDraft();
+        this.assertActive();
+        this.#openDraft = { project, writer: lease.writer };
+        lease.retain();
+    }
+
+    async leaveDraft() {
+        const draft = this.#openDraft;
+        if (!draft) return;
+        this.#openDraft = undefined;
+        await openPlanStore(draft.project)
+            .plans.unlock(draft.writer)
+            .catch((error: Error) => {
+                if (error.message !== "Plan lock lost") throw error;
+            });
+    }
+
+    getPlanningWriter(projectId: string, planId: string) {
+        const current = this.#planningWriter.getStore();
+        if (current?.projectId === projectId && current.writer.id === planId) return current.writer;
+        const draft = this.#openDraft;
+        if (draft?.project.id === projectId && draft.writer.id === planId) return draft.writer;
     }
 
     #assertManagedWritableCapability(capability: ManagedOperationCapability | null) {
@@ -771,6 +807,17 @@ export class HostedSession implements HostedInteractionSession {
     /** Read a snapshot of the pending interaction registry. */
     getActiveInteractions() {
         return new Map(this.activeInteractions);
+    }
+
+    /** Capture before asking a question so Stop also covers follow-up questions in the same run. */
+    get operationStopSignal() {
+        return this.#operationStop.signal;
+    }
+
+    signalOperationStop() {
+        const current = this.#operationStop;
+        this.#operationStop = new AbortController();
+        current.abort();
     }
 
     /** Set the review URL displayed across related interactions. */
@@ -1394,6 +1441,20 @@ export class HostedSession implements HostedInteractionSession {
         this.pendingTaskCompletion = null;
     }
 
+    async leaveActiveExecutionWorkflow(): Promise<void> {
+        const workflow = this.activeExecutionWorkflow;
+        this.clearActiveExecutionWorkflow();
+        await this.releasePlanWriter(workflow);
+    }
+
+    private async releasePlanWriter(workflow: ActiveExecutionWorkflow | null): Promise<void> {
+        if (!workflow?.project || !workflow.writer) return;
+        const { plans } = openPlanStore(workflow.project);
+        await plans.unlock(workflow.writer).catch((error: Error) => {
+            if (error.message !== "Plan lock lost") throw error;
+        });
+    }
+
     /** Claim the active turn slot if no turn currently owns it. */
     beginTurn(turnId: string) {
         this.assertActive();
@@ -1452,6 +1513,7 @@ export class HostedSession implements HostedInteractionSession {
         this.projectStateContext = "";
         this.workflowContext = null;
         this.liveCodeReviewUrl = "";
+        const workflow = this.activeExecutionWorkflow;
         this.activeExecutionWorkflow = null;
         this.pendingTaskCompletion = null;
         this.activeTurnId = null;
@@ -1462,9 +1524,13 @@ export class HostedSession implements HostedInteractionSession {
         for (const resolve of this.agentSteeringPreparationWaiters) resolve();
         this.agentSteeringPreparationWaiters.clear();
         this.disposed = true;
-        await Promise.all(pendingDisposals);
-        await this.closeMcpIntegration();
-        this.mcpRequestServers = [];
-        this.managed = null;
+        try {
+            await Promise.all(pendingDisposals);
+            await this.closeMcpIntegration();
+        } finally {
+            this.mcpRequestServers = [];
+            this.managed = null;
+            await Promise.all([this.releasePlanWriter(workflow), this.leaveDraft()]);
+        }
     }
 }

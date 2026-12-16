@@ -105,7 +105,7 @@ export class UsageSettingsError extends Error {
 }
 
 function canonicalRoot(root: string) {
-    const primary = projects.checkout.primaryRoot(root);
+    const primary = projects.primaryRoot(root);
     try {
         return realpathSync(primary);
     } catch {

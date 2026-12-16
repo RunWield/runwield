@@ -1,5 +1,5 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -46,12 +46,11 @@ test("two project roots keep local catalogs settings and Plans isolated", async 
                 `---\nname: "${marker} Agent"\ndescription: "${marker}"\ntools: []\n---\n${marker} agent body`,
             );
             await fsWriteFile(join(root, ".wld", "settings.json"), JSON.stringify({ marker }));
-            await seedPlan(root, "same-plan", `# ${marker} plan`, {
-                classification: "PLANNED_CHANGE",
-                complexity: "LOW",
-                summary: `${marker} plan`,
-                affectedPaths: [],
-                status: "approved",
+            const { plans } = openPlanStore(await projects.open(root));
+            await plans.write({
+                name: "same-plan",
+                body: `# ${marker} plan`,
+                initialSettings: { summary: `${marker} plan` },
             });
         }
 
@@ -80,8 +79,14 @@ test("two project roots keep local catalogs settings and Plans isolated", async 
         assertEquals(agentRegistry.displayName("local-agent", beta), "beta Agent");
         assertEquals(getCustomSetting("marker", "project", alpha), "alpha");
         assertEquals(getCustomSetting("marker", "project", beta), "beta");
-        assertEquals((await checkoutPlanDocuments.open(alpha).load("same-plan"))?.attrs.summary, "alpha plan");
-        assertEquals((await checkoutPlanDocuments.open(beta).load("same-plan"))?.attrs.summary, "beta plan");
+        assertEquals(
+            (await openPlanStore(await projects.open(alpha)).plans.get("same-plan")).initialSettings.summary,
+            "alpha plan",
+        );
+        assertEquals(
+            (await openPlanStore(await projects.open(beta)).plans.get("same-plan")).initialSettings.summary,
+            "beta plan",
+        );
     } finally {
         await fsRm(alpha, { recursive: true });
         await fsRm(beta, { recursive: true });

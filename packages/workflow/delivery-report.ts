@@ -1,7 +1,5 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
-import type { PlanFrontMatter } from "@runwield/plans";
 import type { ArtifactKind } from "@runwield/resources/artifact-kind";
-import type { PublicationAttempt } from "./publication.ts";
 import type { GuidedReviewMode } from "./guided-review.ts";
 
 export type DeliveryEvidenceKind = "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
@@ -44,13 +42,35 @@ export interface DeliveryReport {
     settings: string;
     workRecordFailed: boolean;
 }
+interface DeliveryReportAttributes {
+    planId?: string;
+    targetBranch?: string;
+    deliveryBranch?: string;
+    parentPlan?: string;
+    executionMode?: "worktree" | "non_git_in_place";
+    validatedCommit?: string;
+    humanReviewMode?: string;
+    humanReviewDecision?: string;
+    humanReviewedAt?: string;
+    userVerifiedAt?: string;
+    userVerificationNote?: string;
+    workRecord?: { status: string; path?: string };
+}
+
+interface DeliveryReportPublication {
+    landingBranch: string;
+    publishedCommit: string;
+    validatedCommit?: string;
+    verifiedAt: string;
+}
+
 export interface DeliveryReportInput {
     planName: string;
-    attrs: Partial<PlanFrontMatter>;
+    attrs: DeliveryReportAttributes;
     planPath?: string;
-    publication?: PublicationAttempt;
+    publication?: DeliveryReportPublication;
     guidedReview: GuidedReviewMode;
-    codeReview: NonNullable<PlanFrontMatter["humanReviewMode"]>;
+    codeReview: string;
     workRecordFailed: boolean;
     semanticRequired: boolean;
     evidence?: DeliveryEvidenceSummary;
@@ -59,7 +79,7 @@ export interface DeliveryReportInput {
 export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport {
     const { attrs, publication } = input;
     const confirmed = Boolean(publication?.verifiedAt && publication.publishedCommit);
-    const landingBranch = publication?.targetBranch || attrs.deliveryBranch || attrs.targetBranch;
+    const landingBranch = publication?.landingBranch || attrs.deliveryBranch || attrs.targetBranch;
     const intendedTarget = attrs.targetBranch?.trim();
     const readyForMerge =
         confirmed &&

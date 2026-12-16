@@ -67,8 +67,9 @@ ideate or inquire
 - **Approval and execution are separate choices.** The owner approves and runs now, or approves for later.
 - **Artifacts outrank transcripts.** Plans, PRDs, ADRs, and Work Records are durable knowledge. Session Transcripts are
   owner-private history.
-- **Workspace uses Core storage.** The browser, CLI, TUI, and ACP share the personal Plan and Work Record store.
-  Repository documents such as PRDs and ADRs stay in the repository. Local TUI and ACP work without Workspace.
+- **Saved work is available across clients.** The browser, CLI, TUI, and ACP show the same saved Plans and Work
+  Records for a Project. Repository documents such as PRDs and ADRs stay in the repository. Local TUI and ACP work
+  without Workspace.
 - **Work continues without the browser.** Running work stops only at completion, cancellation, failure, or the next
   required human decision.
 - **Continuity is ordinary.** Opening, refreshing, or changing screens keeps the conversation and unsent drafts. TUI and
@@ -102,7 +103,7 @@ Durable artifacts:
 - **Work Record:** a retrospective account of completed planned work and its lessons.
 - **Session Transcript:** owner-private raw history for resume and navigation.
 
-Workspace indexes saved Plans and Work Records through Core and reads repository documents from their own files.
+Workspace lets users find saved Plans, Work Records, and repository documents from the Project.
 
 ## Audience
 
@@ -274,43 +275,35 @@ components, without restyling each surface. See the [RunWield Design System](../
 
 ### Local Plan management
 
-**Local package authority:** A registered Project can display Core-owned home Plans and separate context,
-validation, manual-QA and integration-report documents. Document saves compare the complete Core revision, preserve
-controller metadata, and retain rejected local drafts. The built owner server and ordinary Core browser review use the
-same admitted authority across requests; healthy packages remain visible beside catalog diagnostics. Search and Work
-Record browsing read the canonical personal record, including when repository delivery copies are stale or absent.
-Passive views do not import Plans. Ordinary local requests reconstruct Project authority independently of a selected Plan. An empty personal store remains empty even when checkout copies exist. Where managed SSH access is admitted, the initiating account remains the store owner.
+**Find current work in the registered Project.** Workspace shows the same saved Plans and Work Records as
+other RunWield clients, even if a repository copy is stale or absent. Browsing leaves unimported files in the
+checkout and shows an empty board when the Project has no saved Plans. Each Project shows its own saved work.
 
-**Acceptance:** Edit a document from a second surface, reject the first revision's save or review decision, refresh,
-and review the current input. Restoring the rejected draft retains its original revision and cannot overwrite the newer
-content. Nested Plan links, evidence-document fragments and repository-relative links resolve from the displayed
-Plan; repository reads retain containment checks. Package document selection retains Sequence child tabs and grouped
-decisions; evidence links use the same authorized document context as the review. A different registered Project must not inherit the first Project's package authority.
+A user who tries to save or approve a Plan changed in another client sees a conflict. The browser keeps
+any unsaved draft and lets the user refresh and review the current text. Restoring the draft still requires
+resolving the conflict before saving. A Sequence keeps its child tabs and group decisions when the user
+opens a related document.
 
 **Scope and maturity:** Current local browser baseline.
 
-**Requirement: Edit and navigate Plans safely.** `wld plans ui` opens a local browser board for the current checkout.
-It shows Plans by stage, separates active, held, and finished work, and presents Epics as top-level cards with child
-progress. Opening a Plan is read-first; editing has a clear action and saves explicitly. Refresh recovers an unsaved
-draft. Body edits keep Markdown usable from the CLI and keep lifecycle fields as they were.
-Imported Plans use the same package documents and revision checks as new Plans. Opening or editing the body
-does not need the original execution checkout. Execution actions check the attempt separately. See [Core execution and recovery](runwield-core-prd.md#execution-validation-and-recovery).
+**Requirement: Edit and navigate Plans safely.** `wld plans ui` opens a local browser board for the current Project.
+The board shows Plans by stage, separates active, held, and finished work, and presents Epics as top-level cards with
+child progress. A Plan opens for reading. A separate edit action lets the user make changes and save explicitly.
+Refresh recovers an unsaved draft. Body edits keep Markdown usable from the CLI and preserve lifecycle status.
+Users open and edit imported drafts like new drafts. A saved Plan remains editable if its execution checkout is lost.
+[Core execution and recovery](runwield-core-prd.md#execution-validation-and-recovery) governs whether work can resume.
 
 Manual board moves record the owner's choices without claiming automated review or verification. Users can reflect
 externally started or completed work, close without verification, or hold work. Failure and hold offer recovery or
-resume. Plan, Epic, and filtered-view links survive renaming; local links need a running Workspace, and sharing access
-stays explicit. Lifecycle rules follow [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle). Plan naming and child
-ordering follow [Core Plan authoring](runwield-core-prd.md#plan-authoring-and-external-adoption): child navigation uses
-the saved `order` field, independent of filenames. Status columns remain separate and preserve child order within each column.
+resume. Plan, Epic, and filtered-view links survive renaming. Local links need a running Workspace, and sharing access
+stays explicit. Lifecycle rules follow [Core Plan lifecycle](runwield-core-prd.md#plan-lifecycle). Child
+navigation and cards within each status column keep the saved child order through filename changes.
 Top-level board and sidebar priorities and dashboard activity-date sorting remain unchanged.
 
-**Requirement: Browse without hidden Project changes.** Board and detail reads follow
-[Core passive Plan inspection](runwield-core-prd.md#plan-authoring-and-external-adoption). Saved documents remain
-available when code execution evidence is pending. A notice reports workflow availability separately from lifecycle
-status. A deliberate workflow action prepares and rechecks execution evidence; opening or saving Plan prose does
-not. A malformed package does not remove healthy Board content. The Board names each unreadable document and
-shows the reason. An incomplete catalog display cannot authorize an edit; selected reads and saves still check the
-package identity and revision.
+**Requirement: Browse without hidden Project changes.** Opening the board or a Plan leaves saved work intact
+and never starts execution. Saved Plans stay readable when execution cannot continue. A notice explains the
+problem separately from the Plan's status. The board keeps healthy Plans visible, names each unreadable
+document, and shows the reason. See [Core Plan authoring](runwield-core-prd.md#plan-authoring-and-external-adoption).
 
 **Requirement: A clean board layout.** The local board shows its W. logo and heading; the board embedded in a Project
 shows only the board. View tabs and search share the header row, with search after the tabs. Columns use separators,
@@ -322,28 +315,23 @@ and an empty column shows one consistent empty message. Drag-and-drop feedback a
   parse explanation. Correcting or deleting a document clears its warning on refresh without repairing files during a read.
 - Given a Plan opened from the board, when the owner edits its body and saves, the Markdown stays usable from the CLI
   and lifecycle fields are unchanged.
-- Given an unfinished imported Plan whose execution checkout is gone, the browser opens and saves its package.
-  If the displayed revision becomes stale before save, the browser reports the conflict and keeps the draft.
+- After importing a Markdown draft and removing its original file, the owner can still open and edit the saved
+  Plan. A stale edit reports a conflict and keeps the draft.
 - When the owner moves or manually closes work, the board records that choice without claiming verification; failure
   and hold offer recovery or resume.
 - When a Plan or Epic is renamed, its existing links resolve and child progress stays visible.
-- Given children with mixed legacy numbered and descriptive names, changing only their `order` fields changes child
-  navigation order without changing their links or status columns.
-- Given unimported Markdown or pending execution preparation, repeated board and detail reads leave Project files,
-  locks, refs, and worktrees unchanged. Unimported Markdown does not appear on the board.
-- Given pending workflow details, the board and detail show a notice without a new lifecycle column or enabled
-  workflow controls. The detail notice remains visible in the document pane when the workflow sidebar is closed. A
-  deliberate workflow action checks the attempt; refresh can show the resulting evidence.
+- Changing the saved order of children with numbered and descriptive names updates their navigation order and
+  preserves their links and status columns.
+- Repeated board and detail reads leave the Project and worktrees unchanged. Unimported Markdown does not appear.
+- If execution cannot continue, the board and detail show the reason without adding a status column. The notice
+  stays visible when the workflow sidebar is closed. After the user resolves the problem, a refresh shows the
+  current state.
 
 ### Shared Plan collaboration
 
-**Local package authority:** Existing share, pull and push transport keeps remote revision authority and
-capability-owned secrets. The local home package remains read-only while shared, and synchronization preserves local
-controller metadata. A stale remote revision refuses push without changing local content or metadata. This internal
-adaptation does not activate home-store admission for public entrypoints.
-
-**Acceptance:** Share a home Plan, reject an independent local document edit, push and pull an authorized maintainer
-revision, then reject push after another remote revision while retaining local controller evidence.
+**Protect shared work from stale updates.** A shared Plan stays locked against independent edits.
+Maintainers can pull the shared revision, revise the Plan, and publish an update. If another maintainer publishes
+first, RunWield rejects the stale push and keeps the user's saved edits.
 
 **Scope and maturity:** Current self-hosted collaboration protocol. The container definitions are for testing; runtime
 isolation for production hosting is deferred.
@@ -620,7 +608,7 @@ Records, Session history, branches, and RunWield worktrees stay as they are.
 can relink, change the status, or remove a Project whose root is missing or inactive. A new registration returns
 the canonical Project ID and starts active. Its status is either active or inactive, independently of directory
 health. Owners can reactivate an inactive Project. Removal deletes the Workspace registration and returns to
-Projects. Adding the same admitted checkout again recovers its Project ID, Sessions and artifacts. Workspace
+Projects. Adding the same checkout again recovers its Project ID, Sessions, and artifacts. Workspace
 opens repository content when the Project is active and its root is available.
 Project settings requests preserve caller-supplied HTTP headers in every standard browser header format, together with the
 default JSON content type and owner CSRF token unless explicitly overridden by the caller.
@@ -953,8 +941,6 @@ the existing baseline until implementation reconciles it with that proposal.
 
 ### Browser Plan review and workflow
 
-**Home-store acceptance:** Ordinary local review reads and edits the same canonical documents as CLI and Connect. Each request revalidates ownership and revision; body saves preserve Core metadata and stale saves retain the user’s draft. An unrelated Project cannot inherit a previous request’s authority.
-
 **Scope and maturity:** Current. Shared rules come from [Core Plan review](runwield-core-prd.md#plan-review),
 [Plan lifecycle](runwield-core-prd.md#plan-lifecycle), and
 [execution, validation, and recovery](runwield-core-prd.md#execution-validation-and-recovery).
@@ -966,8 +952,8 @@ feedback, approves for later, or approves and runs the current Plan:
   Workflow Validation.
 - **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
 
-Only Approve & Run authorizes execution, and only for the current Session; approval gives no other Session permission
-to run the Plan. Refreshing a live Plan review loads the current saved text from the admitted Plan package. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
+Only Approve & Run authorizes execution for the current Session. Refreshing a live Plan review loads the current
+saved text. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
 original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
 the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
 for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its
@@ -994,11 +980,9 @@ workbench below the header, and opening one closes the other. The compact Plan R
 and the View, Edit, and Changes controls, with execution and annotation tools in menus. On a phone, the Plan fits the
 screen with its actions reachable, and the Code Review diff stays readable below its file list.
 
-**Requirement: Plan content comes before front matter.** Plan Review uses Wide when no valid width preference is saved.
-Saved width choices remain available in standalone review; Workspace review uses the full document width. View mode
-starts with the front matter card hidden. Show front matter reveals it, and Hide front matter hides it again. Edit mode
-keeps the full Markdown, including editable front matter, regardless of the card's visibility. On phones, document
-actions sit above the title, not beside its first lines.
+**Plan content comes first.** Plan Review uses Wide when no valid width preference is saved. Standalone review
+keeps saved width choices. Workspace review uses the full document width. View starts with Plan details collapsed.
+Users can show or hide the details and edit the full Markdown body. On phones, document actions sit above the title.
 
 **Requirement: Plan-relative links.** Plan Review resolves relative document links from the reviewed Plan's directory,
 including nested child Plans and each Sequence tab. In a live Sequence review, a tab's context link reopens the
@@ -1122,12 +1106,9 @@ Workspace preserves the draft and shows the current review.
 
 **Acceptance scenarios:**
 
-- Given a Plan Review with no saved width choice, it opens Wide and its front matter card is hidden. Show front matter
-  reveals the card; Hide front matter removes it without changing the Plan.
-- Given hidden front matter, Edit still shows its YAML. After the owner changes a field and saves, Show front matter
-  shows the changed value.
+- Given a Plan Review with no saved width choice, it opens Wide with Plan details collapsed. The owner can
+  show or hide the details without changing the Plan, and Edit opens the full Markdown body.
 - Given a saved Compact or Default width, standalone Plan Review keeps that choice.
-- Given a Plan with no front matter, View has no front matter toggle.
 - Given a Plan with a Plan Question in a section, the owner answers it there and reloads; the same answer is restored.
 - Given annotations and question answers, chat is selected and each type has an included queue chip. X on annotations
   excludes only those notes from the next send and keeps them on the Plan; answers still go to the Agent.
@@ -1172,8 +1153,8 @@ Workspace preserves the draft and shows the current review.
   answer, Workspace asks the user to reopen review and leaves the Plans as saved.
 - Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
   the current diff. An earlier tab cannot approve the changed diff.
-- Given a child Plan in `docs/plans/external-plan-store/` with a `../external-plan-store.md` link, Plan Review opens
-  `docs/plans/external-plan-store.md` in standalone and Workspace review without changing the pending review.
+- Given a nested child Plan with a relative link to a saved document, the link opens the document in standalone
+  and Workspace review without changing the pending review.
 - Given an inside-Project working file, Code Review returns its content. A static outside-Project symlink is rejected.
 - Given concurrent directory changes during a working-file read, Code Review returns only contained content or refuses
   the read; outside files stay unchanged.
@@ -1278,7 +1259,7 @@ authorizes each browser:
 - non-loopback access uses TLS, through RunWield or a documented trusted terminator;
 - a paired device reaches registered Projects only;
 - consequential execution, terminal, filesystem, and destructive actions are explicit and auditable;
-- secrets and bearer credentials stay out of Plan front matter, Session Transcripts, repository artifacts, and URLs
+- secrets and bearer credentials stay out of Plans, Session Transcripts, repository artifacts, and URLs
   beyond the bootstrap step.
 
 Shared Plan links and Workspace device pairing are separate permissions: each grants only its own access.

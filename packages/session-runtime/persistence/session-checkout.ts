@@ -1,5 +1,11 @@
-import { projects, type ProjectSessionStorageBinding } from "@runwield/projects";
-import { requireStoredSessionProjectRoot } from "./file-session-storage.ts";
+import { projects, type Project } from "@runwield/projects";
+import { sessionStoragePath } from "@runwield/session-files";
+import {
+    isCatalogedPlanningTranscript,
+    projectSessionDirectory,
+    readStoredProject,
+    requireStoredSessionProjectRoot,
+} from "./file-session-storage.ts";
 import type { FileSessionManifest, SessionTranscriptSegment } from "./file-session-store-types.ts";
 import { isPathInside } from "./local-root-session.ts";
 
@@ -7,68 +13,66 @@ export const SESSION_CHECKOUT_UNAVAILABLE = "The selected Session's checkout is 
 
 type TranscriptLocation = Pick<SessionTranscriptSegment, "projectId" | "transcriptPath">;
 
-/** Resolve the admitted checkout. Null means it is unavailable, and undefined means there is no proven binding. */
+function projectAt(cwd: string) {
+    try {
+        return projects.inspect(cwd);
+    } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+        throw error;
+    }
+}
+
+function ownsTranscript(project: Project, transcriptPath: string) {
+    if (!transcriptPath) return false;
+    const directory = projectSessionDirectory(project);
+    return isPathInside(sessionStoragePath(transcriptPath, directory), directory);
+}
+
+/** Resolve a known local Session against the Project opened by the launcher. */
 export function admittedTranscriptCheckout(launcherCwd: string, transcriptPath: string, transcriptCwd: string) {
-    const binding = projects.storage
-        .inspect(launcherCwd)
-        .find(
-            (candidate) =>
-                isPathInside(transcriptPath, candidate.sessionDirectory) &&
-                (candidate.historicalRoots ?? [candidate.root]).includes(transcriptCwd),
-        );
-    return binding ? (projects.storage.currentCheckout(binding) ?? null) : undefined;
+    const project = projectAt(launcherCwd);
+    if (!project || !ownsTranscript(project, transcriptPath)) return undefined;
+    if (projectAt(transcriptCwd)?.id === project.id) return transcriptCwd;
+
+    const directory = projectSessionDirectory(project);
+    const saved = readStoredProject(directory, directory);
+    if (
+        saved?.registeredRoot === transcriptCwd ||
+        isCatalogedPlanningTranscript(directory, project.id, transcriptPath, transcriptCwd)
+    )
+        return project.root;
+    return undefined;
 }
 
-/** Find the Project storage locator that owns the selected transcript. */
+/** Find the Project whose saved folder contains the selected transcript. */
 export function catalogedTranscriptStorageBinding(projectId: string, transcriptPath: string) {
-    return projects.storage
-        .sessionBindings()
-        .find(
-            (candidate) =>
-                (candidate.projectId === projectId || candidate.sessionProjectId === projectId) &&
-                isPathInside(transcriptPath, candidate.sessionDirectory),
-        );
+    const project = projects.byIdSync(projectId);
+    return project && ownsTranscript(project, transcriptPath) ? project : undefined;
 }
 
-/** Read current and historical roots for the exact selected storage binding. */
-export function currentTranscriptStorageCheckout(binding: ProjectSessionStorageBinding) {
-    const cwd = projects.storage.currentCheckout(binding);
-    if (!cwd) return undefined;
-    const admitted = projects.storage
-        .inspect(cwd)
-        .find(
-            (candidate) =>
-                candidate.sessionDirectory === binding.sessionDirectory && candidate.checkoutId === binding.checkoutId,
-        );
-    return { cwd, historicalRoots: admitted?.historicalRoots ?? [binding.root] };
+/** Return the current checkout when it still resolves to the Session's Project. */
+export function currentTranscriptStorageCheckout(project: Project) {
+    const current = projects.byIdSync(project.id);
+    if (!current || projectAt(current.root)?.id !== project.id) return undefined;
+    const directory = projectSessionDirectory(current);
+    const saved = readStoredProject(directory, directory);
+    const historicalRoots = [current.root];
+    if (saved && saved.registeredRoot !== current.root) historicalRoots.push(saved.registeredRoot);
+    return { cwd: current.root, historicalRoots };
 }
 
-/** A writer's transcript location authorizes its own clone, even when clones share a Project ID. */
 export function requireTranscriptProjectRoot(baseDir: string, location: TranscriptLocation): string {
-    const binding = catalogedTranscriptStorageBinding(location.projectId, location.transcriptPath);
-    if (!binding) return requireStoredSessionProjectRoot(baseDir, location.projectId);
-    const current = projects.storage.currentCheckout(binding);
+    const project = catalogedTranscriptStorageBinding(location.projectId, location.transcriptPath);
+    if (!project) return requireStoredSessionProjectRoot(baseDir, location.projectId);
+    const current = currentTranscriptStorageCheckout(project);
     if (!current) throw new Error("The Session checkout no longer belongs to this Project.");
-    return current;
+    return current.cwd;
 }
 
-/** Resume opens or recovers the active manifest segment. */
 export function currentResumeSegment(manifest: FileSessionManifest) {
     return manifest.segments.find((segment) => segment.segmentId === manifest.currentSegmentId);
 }
 
-/** Resolve the primary checkout of this storage binding's clone. */
-export function registeredExecutionProjectRoot(binding: ProjectSessionStorageBinding) {
-    const primary =
-        binding.root === binding.attachedRoot
-            ? binding
-            : projects.storage
-                  .sessionBindings()
-                  .find(
-                      (candidate) =>
-                          candidate.projectId === binding.projectId &&
-                          candidate.repositoryId === binding.repositoryId &&
-                          candidate.root === binding.attachedRoot,
-                  );
-    return primary && projects.storage.currentCheckout(primary);
+export function registeredExecutionProjectRoot(project: Project) {
+    return currentTranscriptStorageCheckout(project)?.cwd;
 }

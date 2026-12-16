@@ -13,9 +13,9 @@ test("a configured validation command runs unchanged without a command question"
     try {
         await writeFile(join(fixture.cwd, "marker"), "pass");
         const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok && started.workflow.nextAction.kind === "validation");
+        assert(started.ok && started.workflow.nextAction.kind === "validation", JSON.stringify(started));
         equal(started.workflow.nextAction.request.kind, "reviewer");
-        equal(await workflowValidationCommand.resolve(fixture.cwd, "exact-project"), command);
+        equal(await workflowValidationCommand.resolve(fixture.root, "exact-project"), command);
         equal(await readFile(join(fixture.cwd, "chosen-command"), "utf8"), "supplied");
         equal(await fixture.ciCount(), 1);
     } finally {
@@ -27,7 +27,7 @@ test("a missing command exposes the exact durable question and runs nothing unti
     const fixture = await attachedValidationFixture({ command: null });
     try {
         const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok && started.workflow.nextAction.kind === "validation");
+        assert(started.ok && started.workflow.nextAction.kind === "validation", JSON.stringify(started));
         const action = started.workflow.nextAction;
         assert(action.request.kind === "decision");
         equal(action.request.interaction.type, "text");
@@ -48,14 +48,16 @@ test("a missing command exposes the exact durable question and runs nothing unti
             actionId: action.actionId,
             answer: { outcome: "text", value: "   " },
         });
-        assert(!invalid.ok);
-        equal(await workflowValidationCommand.resolve(fixture.cwd, "exact-project"), "");
+        assert(invalid.ok);
+        equal(await workflowValidationCommand.resolve(fixture.root, "exact-project"), "");
         equal(await fixture.ciCount(), 0);
         const waiting = await fixture.status();
         equal(waiting.nextAction.kind, "validation_recovery");
         const recovered = await fixture.call("start_validation", waiting);
         assert(recovered.ok && recovered.workflow.nextAction.kind === "validation");
-        deepStrictEqual(recovered.workflow.nextAction.request, action.request);
+        assert(recovered.workflow.nextAction.request.kind === "decision");
+        deepStrictEqual(recovered.workflow.nextAction.request.interaction, action.request.interaction);
+        equal(recovered.workflow.nextAction.request.identity.attemptId, action.request.identity.attemptId);
         equal(await fixture.ciCount(), 0);
     } finally {
         await fixture.close();
@@ -71,16 +73,16 @@ test("an explicit Plan command can answer Core's question and remains the exact 
     try {
         await writeFile(join(fixture.cwd, "marker"), "pass");
         const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok && started.workflow.nextAction.kind === "validation");
+        assert(started.ok && started.workflow.nextAction.kind === "validation", JSON.stringify(started));
         assert(started.workflow.nextAction.request.kind === "decision");
         equal(await fixture.ciCount(), 0);
         const answered = await fixture.call("validation_decision", started.workflow, {
             actionId: started.workflow.nextAction.actionId,
             answer: { outcome: "text", value: command },
         });
-        assert(answered.ok && answered.workflow.nextAction.kind === "validation");
+        assert(answered.ok && answered.workflow.nextAction.kind === "validation", JSON.stringify(answered));
         equal(answered.workflow.nextAction.request.kind, "reviewer");
-        equal(await workflowValidationCommand.resolve(fixture.cwd, "exact-project"), command);
+        equal(await workflowValidationCommand.resolve(fixture.root, "exact-project"), command);
         equal(await readFile(join(fixture.cwd, "chosen-command"), "utf8"), "plan");
         equal(await fixture.ciCount(), 1);
         const restored = await fixture.call("start_validation", await fixture.status());

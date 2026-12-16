@@ -2,7 +2,6 @@
  * @module workflow/validation-types
  * Inputs and results shared by the validation attempt and its phases. */
 
-import type { ResolvedValidationContext } from "./validation-execution-context.ts";
 import type {
     ValidationInteractionRequestMetadata,
     ValidationPhaseInput,
@@ -10,7 +9,8 @@ import type {
     WorkflowValidationResult,
 } from "./host-contract.ts";
 import type { ValidationWorkflowState } from "./state.ts";
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { PlanWriter } from "@runwield/plan-store";
+import type { TriageMeta } from "./state.ts";
 import type { GuidedReviewPolicy } from "./review.ts";
 
 export type ValidationPhaseResult = WorkflowValidationResult & {
@@ -24,8 +24,9 @@ export type PlanStatus = "implemented" | "validated_ci" | "reviewed" | "validate
 /** The live Code Review surface enriches the workflow's decision request. */
 export interface LiveValidationInteractionMetadata extends ValidationInteractionRequestMetadata {
     planTitle?: string;
-    planAttrs?: Partial<PlanFrontMatter>;
+    planAttrs?: TriageMeta;
     executionCwd?: string;
+    readCodeReviewPatch?(): Promise<string>;
     reviewConversation?: CodeReviewConversation;
     guidedReview?: ValidationGuidedReview;
     agentLabel?: string;
@@ -68,30 +69,23 @@ export interface CodeReviewConversationState {
  * and locks stay direct imports per the ownership heuristic.
  */
 export interface ValidationLoopArgs extends ValidationPhaseInput<LiveValidationInteractionMetadata> {
-    /** Verified input for an imported attempt. Phase reloads update metadata only. */
-    frozenImportedPlan?: string;
     /** Presentation continuity across repair and CI; never validation authority. */
     codeReviewConversation?: CodeReviewConversationState;
     finalAgentName?: string;
+    writer?: PlanWriter;
+    expectedExecutionId?: string;
 }
 
 /** Operations supplied by the host after Workflow selects the canonical Plan. */
 export type ValidationLoopPorts = Omit<
     ValidationLoopArgs,
-    | "planName"
-    | "planContent"
-    | "triageMeta"
-    | "continuationPhase"
-    | "validationCheckpoint"
-    | "hostTurn"
-    | "frozenImportedPlan"
+    "planName" | "planContent" | "triageMeta" | "continuationPhase" | "validationCheckpoint" | "hostTurn"
 >;
 
 /** The resolved execution facts a phase runs against. */
 export type PhaseContext = {
     args: ValidationLoopArgs;
     projectRoot: string;
-    executionContext: ResolvedValidationContext;
     baselineTree?: string;
     executionCwd: string;
     executionAgent: "engineer" | "frontend-engineer";
@@ -99,7 +93,7 @@ export type PhaseContext = {
     worktreeBranch?: string;
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
-    nonGitInPlace: boolean;
+    nonGitInPlace?: boolean;
     workflowBase: ValidationWorkflowState;
 };
 

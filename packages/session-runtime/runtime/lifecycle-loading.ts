@@ -1,4 +1,5 @@
 import { catalogedTranscriptCheckout } from "./cataloged-checkout.ts";
+import { approvalHash, openPlanStore, planRevision, type PlanWriter } from "@runwield/plan-store";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { findLatestSavedSession } from "../persistence/local-root-session.ts";
 import { currentResumeSegment, SESSION_CHECKOUT_UNAVAILABLE } from "../persistence/session-checkout.ts";
@@ -26,7 +27,7 @@ import { recordHostedPlanReviewSubmission, requestHostedSessionInteraction } fro
 import { recordSegmentLineageEvidence } from "../workflow-context-session.ts";
 import { isAbsolute } from "node:path";
 
-import { enterGitProjectRuntime, isRuntimeRootSessionManager } from "./support.ts";
+import { isRuntimeRootSessionManager } from "./support.ts";
 import type { ResumeSessionOptions } from "./types.ts";
 
 import type { HostedSession } from "../host.ts";
@@ -66,6 +67,11 @@ type RuntimeManagedSyncDependency = Pick<
 type RuntimeWorkflowsDependency = Pick<RuntimeWorkflows, "recordPlanAssociation" | "recoverAcceptedPlanReview">;
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment">;
 
+interface ExecutionFollowUpOptions {
+    expectedRevision: string;
+    confirmTakeover(owner: string): Promise<boolean>;
+}
+
 export class RuntimeLifecycleLoading {
     private readonly resumedSessions = new Set<string>();
     private events!: RuntimeEventsDependency;
@@ -101,6 +107,7 @@ export class RuntimeLifecycleLoading {
     async replaceSessionForExecutionFollowUp(
         oldSessionId: string,
         workflow: import("@runwield/workflow/state").ActiveExecutionWorkflow,
+        options?: ExecutionFollowUpOptions,
     ) {
         const oldSession = this.services.sessionHost.getSession(oldSessionId);
         if (!oldSession) throw new Error("SessionRuntime.replaceSessionForExecutionFollowUp: old session not found");
@@ -115,7 +122,40 @@ export class RuntimeLifecycleLoading {
         const originalCwd = oldSession.cwd;
         const originalAgent = this.reads.getRuntimeActiveAgentName(oldSession.id);
         const originalWorkflow = oldSession.getActiveExecutionWorkflow?.() || null;
+        const {
+            project,
+            executionId,
+            triageMeta: { planId },
+        } = workflow;
+        const plans = project && planId && executionId ? openPlanStore(project).plans : undefined;
+        const originalWriter = originalWorkflow?.writer;
+        let claimedWriter: PlanWriter | undefined;
+        let switchingAgent = false;
+        let adopted = false;
         try {
+            if (plans && planId) {
+                let writer =
+                    originalWriter?.id === planId && originalWorkflow?.project?.id === project?.id
+                        ? originalWriter
+                        : undefined;
+                let current =
+                    writer &&
+                    (await plans.checkWriter(writer).catch((error: Error) => {
+                        if (error.message !== "Plan lock lost") throw error;
+                    }));
+                if (!writer || !current) {
+                    writer = claimedWriter = await plans.lock(planId, "execution follow-up", options?.confirmTakeover);
+                    current = await plans.checkWriter(writer);
+                }
+                if (
+                    current.state.executionId !== executionId ||
+                    approvalHash(current.body) !== current.state.approvedHash ||
+                    (options && planRevision(current) !== options.expectedRevision)
+                )
+                    throw new Error("The saved Plan changed. Reopen it before continuing with Engineer.");
+                workflow = { ...workflow, writer };
+            }
+            switchingAgent = true;
             const switched = await this.settings.switchAgent(oldSession.id, {
                 agentName: executionAgent,
                 cwd: executionCwd,
@@ -137,7 +177,6 @@ export class RuntimeLifecycleLoading {
                     expectedGeneration: managed.generation,
                 });
             }
-            const planId = typeof workflow?.triageMeta?.planId === "string" ? workflow.triageMeta.planId : "";
             const planName = typeof workflow?.planName === "string" ? workflow.planName : "";
             if (planId && planName) {
                 const recorded = await this.workflows.recordPlanAssociation(oldSession.id, {
@@ -155,8 +194,10 @@ export class RuntimeLifecycleLoading {
                 reason: "execution_follow_up",
                 planName: workflow.planName || "Plan follow-up",
             });
+            adopted = true;
             return oldSession.id;
         } catch (error) {
+            if (!switchingAgent) throw error;
             oldSession.rebindProjectRoot(originalCwd);
             oldSession.setActiveExecutionWorkflow(originalWorkflow);
             if (originalAgent && originalAgent !== this.reads.getRuntimeActiveAgentName(oldSession.id)) {
@@ -185,6 +226,19 @@ export class RuntimeLifecycleLoading {
                 }
             }
             throw error;
+        } finally {
+            const release =
+                adopted &&
+                originalWorkflow?.project &&
+                originalWriter &&
+                originalWriter.token !== workflow.writer?.token
+                    ? { plans: openPlanStore(originalWorkflow.project).plans, writer: originalWriter }
+                    : !adopted && plans && claimedWriter
+                      ? { plans, writer: claimedWriter }
+                      : undefined;
+            await release?.plans.unlock(release.writer).catch((error: Error) => {
+                if (error.message !== "Plan lock lost") throw error;
+            });
         }
     }
 
@@ -201,7 +255,6 @@ export class RuntimeLifecycleLoading {
             throw new Error("SessionRuntime.resumeSession requires a session id when given a session path");
         }
         if (this.services.remotePersistence) {
-            await enterGitProjectRuntime(cwd);
             sessionId ??= (await this.services.remotePersistence.control.list())[0]?.id;
             if (!sessionId) return null;
             const hostedSession = this.services.sessionHost.createSession({
@@ -311,7 +364,6 @@ export class RuntimeLifecycleLoading {
                 : undefined;
         if (admitted === null) throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
         const executionCheckout = admitted?.kind === "execution" ? admitted.cwd : undefined;
-        await enterGitProjectRuntime(executionCheckout ?? cwd);
         let inspected = ownerCoordinationStore.inspectSessionActivation(managedSession.runwieldSessionId);
         if (
             ["uncertain", "reconcile_required"].includes(inspected.activation?.state || "") ||
@@ -513,7 +565,7 @@ export class RuntimeLifecycleLoading {
     recordPlanReviewSubmission(
         sessionId: string,
         interactionId: string,
-        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
+        submission: import("@runwield/plan-lifecycle").ReviewAnswerReference,
         action?: "record" | "release",
         approvalImages?: import("@runwield/session-runtime/persistence").PlanReviewImages,
     ) {

@@ -2,7 +2,7 @@
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
+import type { ValidationRecoveryResult } from "./validation-checkpoint.ts";
 import type { ValidationSessionPort } from "./host-contract.ts";
 import {
     classifyValidationOperationalError,
@@ -40,7 +40,7 @@ const DEFAULT_VALIDATION_RETRY_POLICY: ValidationRetryPolicy = Object.freeze({
     maxDelayMs: 60_000,
 });
 
-const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
+export const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
 
 /** Describe a paused validation phase the host can try again. */
 function retryValidationLater(
@@ -266,13 +266,6 @@ async function waitForValidationRetryWithSessionCancellation(
     }
 }
 
-function importedInputMissing(): ValidationRecoveryResult {
-    return retryValidationLater(
-        "imported_validation_input_missing",
-        "Validation paused because the original attempt's Plan input could not be verified. The saved checkpoint is unchanged.",
-    );
-}
-
 /** Apply native validation's operational recovery policy. */
 export const validationRecovery = {
     /** Translate a typed operational error into a bounded failure report. */
@@ -285,7 +278,6 @@ export const validationRecovery = {
     decide: decideValidationRecovery,
     /** Describe a paused phase the host can try again. */
     retryLater: retryValidationLater,
-    importedInputMissing,
     /** Wait for a live retry with cancellation through the validation host. */
     waitForRetry: waitForValidationRetryWithSessionCancellation,
 } as const;

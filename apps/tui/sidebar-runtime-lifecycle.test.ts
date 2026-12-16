@@ -1,3 +1,8 @@
+import { openPlanStore, planRevision } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import type { ValidationAttemptCheckpoint } from "@runwield/workflow/validation-attempt";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { writeSavedTuiPlan } from "./testing/saved-plan-fixture.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -190,21 +195,31 @@ for (const legacy of [false, true]) {
 
 test("runtime resumes saved Code Review from its name without stale Plan content", async () => {
     await withSessionViewFixture(async ({ runtime, sessionId, session, projectRoot }) => {
-        const { makeValidationProjectRoot } =
-            await import("../../test-support/integration/workflow/validation-test-helpers.ts");
-        await makeValidationProjectRoot(
-            "resume-review",
-            {
-                classification: "PLANNED_CHANGE",
-                status: "reviewed",
-                humanReviewMode: "always",
-                humanReviewDecision: null,
-                executionMode: "non_git_in_place",
-                affectedPaths: [],
-            },
-            "# Saved Code Review",
-            projectRoot,
-        );
+        const plan = await writeSavedTuiPlan(projectRoot, "resume-review", "# Saved Code Review", "reviewed");
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const writer = await plans.lock(plan.id, "saved Code Review fixture");
+        try {
+            const { executionId, approvedHash } = plan.state;
+            if (!executionId || !approvedHash) throw new Error("Expected an approved and reviewed Plan.");
+            const checkpoint: ValidationAttemptCheckpoint = {
+                version: 1,
+                attemptId: executionId,
+                approval: approvedHash,
+                generation: crypto.randomUUID(),
+                step: "human",
+                nextPhase: "delivery",
+                state: "ready",
+                expectedStatus: "reviewed",
+                updatedAt: new Date().toISOString(),
+                rounds: 1,
+                repairs: 0,
+                ledger: { items: [], sequence: 0 },
+            };
+            await plans.saveValidationCheckpoint(writer, JSON.stringify(checkpoint), planRevision(plan));
+        } finally {
+            await plans.unlock(writer);
+        }
+        setExactProjectCustomSetting("codereview", "always", projectRoot);
         session.setWorkflowExecutionContext({ planName: "resume-review", triageMeta: { status: "reviewed" } });
         let reviews = 0;
         runtime.setInteractionAdapter(sessionId, {

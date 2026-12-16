@@ -1,4 +1,4 @@
-import { projects } from "@runwield/projects";
+import { sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 import { getCwd } from "@runwield/resources/home";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -50,7 +50,7 @@ test("committed projection verifies exact prefix and ignores later tail", async 
     await withHome(async (home) => {
         const cwd = `${home}/project`;
         await fsMkdir(cwd, { recursive: true });
-        const sessionDir = join(home, ".wld", "sessions", projects.directory.sessionKey(cwd));
+        const sessionDir = sessionDirForRoot(join(home, ".wld", "sessions"), cwd);
         await fsMkdir(sessionDir, { recursive: true });
         const sessionPath = join(sessionDir, "2026-01-01T00-00-00-000Z_pi-1.jsonl");
         const committed =
@@ -203,7 +203,7 @@ test("committed projection replays CLI backend final messages as ordinary transc
     await withHome(async (home) => {
         const cwd = `${home}/project`;
         await fsMkdir(cwd, { recursive: true });
-        const sessionDir = join(home, ".wld", "sessions", projects.directory.sessionKey(cwd));
+        const sessionDir = sessionDirForRoot(join(home, ".wld", "sessions"), cwd);
         await fsMkdir(sessionDir, { recursive: true });
         const sessionPath = join(sessionDir, "2026-01-01T00-00-00-000Z_claude.jsonl");
         const committed =
@@ -282,7 +282,7 @@ test("committed projection rejects mismatched evidence", async () => {
     await withHome(async (home) => {
         const cwd = `${home}/project`;
         await fsMkdir(cwd, { recursive: true });
-        const sessionDir = join(home, ".wld", "sessions", projects.directory.sessionKey(cwd));
+        const sessionDir = sessionDirForRoot(join(home, ".wld", "sessions"), cwd);
         await fsMkdir(sessionDir, { recursive: true });
         const sessionPath = join(sessionDir, "2026-01-01T00-00-00-000Z_pi-1.jsonl");
         const content =

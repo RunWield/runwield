@@ -1,4 +1,5 @@
-import { projects } from "@runwield/projects";
+import { projectGit, projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import {
     mkdir as fsMkdir,
     readFile as fsReadFile,
@@ -19,7 +20,6 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { listPersistedRootSessions } from "@runwield/session-runtime/persistence/host";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { git } from "../../test-support/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { ownerSessionOptionsApi } from "./routes/owner-session-api.ts";
 import { Container, TuiMainScreen } from "@earendil-works/pi-tui";
@@ -561,13 +561,11 @@ test("Workspace lists and invokes the active execution checkout's commands", asy
                 "Start project",
             ]);
             const executionRoot = join(projectRoot, "..", "execution");
-            const heldPlanId = "11111111-1111-4111-8111-111111111111";
-            const heldAttempt = await createTestWorktreeAttempt({
-                projectRoot,
-                planName: "checkout-command-fixture",
-                planId: heldPlanId,
-                worktreeRoot: join(projectRoot, "..", "held-worktrees"),
-            });
+            const saved = await projects.open(projectRoot);
+            const { plans } = openPlanStore(saved);
+            const heldPlan = await plans.write({ name: "checkout-command-fixture", body: "# Command catalog" });
+            const heldPlanId = heldPlan.id;
+            const heldAttempt = await projectGit.prepareWorktree(saved, heldPlanId, "main");
             const heldCheckout = heldAttempt.path;
             const alternateCheckout = join(projectRoot, "..", "same-segment");
             const alternateRoot = join(alternateCheckout, "selected-directory");
@@ -786,7 +784,14 @@ test("Workspace lists and invokes the active execution checkout's commands", asy
                     }
                     await git(projectRoot, ["worktree", "move", heldCheckout, parked]);
                     await git(parked, ["checkout", "--detach"]);
-                    await git(projectRoot, ["worktree", "add", heldCheckout, heldAttempt.branch]);
+                    await git(projectRoot, [
+                        "worktree",
+                        "add",
+                        "-b",
+                        "wrong-worktree",
+                        heldCheckout,
+                        heldAttempt.branch,
+                    ]);
                     try {
                         assertEquals((await requestOptions(session.runwieldSessionId)).status, 400);
                         assertEquals((await requestOptions(session.runwieldSessionId, true)).status, 409);
@@ -1066,7 +1071,7 @@ test("Workspace follows a conflicting template into its new Session and keeps pl
     );
 });
 
-test("Workspace keeps dormant command catalogs with their linked clone and its execution worktree", async () => {
+test("Workspace keeps dormant command catalogs with their original clone and its execution worktree", async () => {
     await withRuntimeCommandFixture(
         "workspace-clone-command-catalog-",
         async ({ projectRoot: first, alternateRoot: second, setModelResponseFactories }) => {
@@ -1089,15 +1094,11 @@ test("Workspace keeps dormant command catalogs with their linked clone and its e
             const service = new WorkspaceSessionContinuationService({ store });
             const execution = join(second, "..", "second-execution");
             try {
-                const project = store.projects.register({ root: first });
-                const pending = projects.checkout.inspect(second);
-                assert(pending.kind === "pending");
-                const linked = await projects.checkout.admit(second, {
-                    choice: { kind: "link", projectId: project.projectId, candidates: pending.candidates },
-                });
-                assert(linked.kind === "existing");
-                assertEquals(linked.identity.projectId, project.projectId);
-                store.projects.register({ root: second });
+                const firstProject = store.projects.register({ root: first });
+                const secondProject = store.projects.register({ root: second });
+                assertEquals((await projects.open(first)).id, firstProject.projectId);
+                assertEquals((await projects.open(second)).id, secondProject.projectId);
+                assertEquals(firstProject.projectId, secondProject.projectId);
                 await git(second, ["worktree", "add", "-b", "second-execution", execution]);
                 for (const [cwd, text] of [
                     [first, "First clone"],
@@ -1133,25 +1134,28 @@ test("Workspace keeps dormant command catalogs with their linked clone and its e
                 const firstSession = await save(first);
                 const secondSession = await save(second);
                 const executionSession = await save(second, execution);
-                const foreignSession = await save(second, first);
+                const outside = join(second, "..", "other-project");
+                await fsMkdir(outside);
+                await projects.open(outside);
+                const foreignSession = await save(second, outside);
                 await service.runtime.closeAllSessions();
-                const options = (session: string) =>
+                const options = (projectId: string, session: string) =>
                     ownerSessionOptionsApi({
                         url: new URL(`http://owner.test/session-options?session=${session}`),
-                        params: { projectId: project.projectId },
+                        params: { projectId },
                         state: { store, sessionContinuation: service },
                     });
-                for (const [id, expected] of [
-                    [firstSession, "First clone"],
-                    [secondSession, "Second clone"],
-                    [executionSession, "Second execution"],
+                for (const [projectId, id, expected] of [
+                    [firstProject.projectId, firstSession, "First clone"],
+                    [secondProject.projectId, secondSession, "Second clone"],
+                    [secondProject.projectId, executionSession, "Second execution"],
                 ]) {
-                    const response = await options(id);
+                    const response = await options(projectId, id);
                     const body = (await response.json()) as CommandOptionsResponse;
                     assertEquals(response.status, 200, JSON.stringify(body));
                     assertEquals(body.commands.find(({ name }) => name === "deploy")?.description, expected);
                 }
-                const foreign = await options(foreignSession);
+                const foreign = await options(secondProject.projectId, foreignSession);
                 assertEquals(foreign.status, 400);
                 assertStringIncludes(await foreign.text(), "checkout no longer belongs to this Project");
             } finally {

@@ -1,8 +1,9 @@
-import { projects, type ProjectLaunchContext } from "@runwield/projects";
+import { projects, ProjectChoiceRequiredError } from "@runwield/projects";
 import { test } from "node:test";
-import { equal, match, notEqual, ok } from "node:assert/strict";
+import { equal, notEqual, ok, rejects, throws } from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { getHomeDir } from "@runwield/resources/home";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -19,16 +20,7 @@ interface InteractiveResult {
     output: string;
     sawPrompt: boolean;
 }
-interface InteractiveOptions {
-    env?: NodeJS.ProcessEnv;
-    expectedExitCode?: number;
-}
-async function runInteractive(
-    root: string,
-    home: string,
-    keys: string,
-    options: InteractiveOptions = {},
-): Promise<InteractiveResult> {
+async function runInteractive(root: string, home: string, keys: string): Promise<InteractiveResult> {
     let output = "";
     let sawPrompt = false;
     const terminal = new Terminal({
@@ -47,7 +39,7 @@ async function runInteractive(
         },
     });
     const cli = fileURLToPath(new URL("../../../apps/cli/cli.ts", import.meta.url));
-    const command = [process.execPath, "--no-env-file", "--no-install", cli, "plans", "doctor"];
+    const command = [process.execPath, "--no-env-file", "--no-install", cli, "plans", "list"];
     const child = spawnPty(command, {
         cwd: root,
         terminal,
@@ -56,7 +48,6 @@ async function runInteractive(
             HOME: home,
             WLD_TEST_SANDBOX_HOME: home,
             BUN_FEATURE_FLAG_NO_ORPHANS: "0",
-            ...options.env,
         },
     });
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -70,7 +61,7 @@ async function runInteractive(
                 );
             }),
         ]);
-        equal(code, options.expectedExitCode ?? 0, output);
+        equal(code, 0, output);
         return { output, sawPrompt };
     } finally {
         clearTimeout(deadline);
@@ -86,81 +77,60 @@ test(
         timeout: 40000,
     },
     async () => {
-        const home = await mkdtemp(join(tmpdir(), "identity-interactive-"));
+        const home = getHomeDir();
         const source = await fixture.checkout();
-        const context: ProjectLaunchContext = {
-            executionAccountHome: home,
-            personalOwner: { kind: "execution-account", identity: home },
-        };
+        const [known, other, linked, separate, canceled] = ["known", "other", "linked", "separate", "canceled"].map(
+            (name) => join(home, name),
+        );
         try {
-            const roots = ["known", "linked", "separate", "canceled"].map((name) => join(home, name));
-            for (const root of roots) await git(source, ["clone", source, root]);
-            const original = await projects.checkout.admit(roots[0], { context });
-            if (original.kind !== "existing") throw new Error(JSON.stringify(original));
-            ok((await runInteractive(roots[1], home, "\x1b[B\x1b[B\r")).sawPrompt);
-            const linked = projects.checkout.inspect(roots[1], { context });
-            if (linked.kind !== "existing") throw new Error(JSON.stringify(linked));
-            equal(linked.identity.projectId, original.identity.projectId);
-            notEqual(linked.identity.repositoryId, original.identity.repositoryId);
-            ok((await runInteractive(roots[2], home, "\x1b[B\r")).sawPrompt);
-            const separate = projects.checkout.inspect(roots[2], { context });
-            if (separate.kind !== "existing") throw new Error(JSON.stringify(separate));
-            notEqual(separate.identity.projectId, original.identity.projectId);
-            ok((await runInteractive(roots[3], home, "\r")).sawPrompt);
-            equal(projects.checkout.inspect(roots[3], { context }).kind, "pending");
-            equal((await runInteractive(roots[1], home, "\r")).sawPrompt, false);
-            equal((await runInteractive(roots[2], home, "\r")).sawPrompt, false);
+            for (const root of [known, other, linked, separate, canceled]) await git(source, ["clone", source, root]);
+            const choices = await ambiguousProjects(known, other, linked, separate, canceled);
+            ok((await runInteractive(linked, home, "\x1b[B\x1b[B\r")).sawPrompt);
+            const selected = projects.inspect(linked);
+            ok(selected);
+            ok(choices.includes(selected.id));
+            ok((await runInteractive(separate, home, "\x1b[B\r")).sawPrompt);
+            const fresh = projects.inspect(separate);
+            ok(fresh);
+            ok(!choices.includes(fresh.id));
+            notEqual(fresh.id, selected.id);
+            ok((await runInteractive(canceled, home, "\r")).sawPrompt);
+            throws(() => projects.inspect(canceled), ProjectChoiceRequiredError);
+            await rejects(readFile(join(canceled, ".wld", "project.json")), { code: "ENOENT" });
+            for (const root of [linked, separate]) equal((await runInteractive(root, home, "\r")).sawPrompt, false);
         } finally {
-            await rm(home, { recursive: true, force: true });
             await rm(source, { recursive: true, force: true });
         }
     },
 );
 
-test(
-    "a manual SSH Plan selector uses its mount even when the execution account has a matching Project",
-    { skip: process.platform !== "linux" },
-    async () => {
-        const remote = await mkdtemp(join(tmpdir(), "identity-shell-mount-"));
-        const source = await fixture.checkout();
-        const remoteContext: ProjectLaunchContext = {
-            executionAccountHome: remote,
-            personalOwner: { kind: "execution-account", identity: remote },
-        };
-        try {
-            const known = join(remote, "known");
-            const pending = join(remote, "pending");
-            for (const root of [known, pending]) await git(source, ["clone", source, root]);
-            const local = await projects.checkout.admit(known, { context: remoteContext });
-            ok(local.kind === "existing");
-            equal(projects.checkout.inspect(pending, { context: remoteContext }).kind, "pending");
-            const result = await runInteractive(pending, remote, "\r", {
-                env: { WLD_PERSONAL_STORE_ROOT: "/proc", WLD_PERSONAL_STORE_OWNER: "/laptop/account" },
-                expectedExitCode: 1,
-            });
-            equal(result.sawPrompt, false, result.output);
-            match(result.output, /\/proc\/projects/);
-            equal(projects.storage.inspect(pending, { context: remoteContext }).length, 0);
-        } finally {
-            await rm(remote, { recursive: true, force: true });
-            await rm(source, { recursive: true, force: true });
-        }
-    },
-);
+async function ambiguousProjects(known: string, other: string, ...clones: string[]) {
+    const uri = "https://example.org/project/" + crypto.randomUUID();
+    const ids: string[] = [];
+    for (const root of [known, other]) {
+        await git(root, ["remote", "remove", "origin"]);
+        ids.push((await projects.open(root)).id);
+        await git(root, ["remote", "add", "origin", uri]);
+        await projects.open(root);
+    }
+    for (const root of clones) await git(root, ["remote", "set-url", "origin", uri]);
+    return ids;
+}
 
 test("canceling clone admission inside an open TUI restores editor focus without writing a decision", async () => {
     await withProcessGlobalTestLock(async () => {
         const home = await mkdtemp(join(tmpdir(), "identity-tui-focus-"));
         const source = await fixture.checkout();
-        const priorHome = process.env.HOME;
+        const priorHome = getHomeDir();
         const priorSandboxHome = process.env.WLD_TEST_SANDBOX_HOME;
         try {
             process.env.HOME = home;
             process.env.WLD_TEST_SANDBOX_HOME = home;
             const known = join(home, "known");
             const pending = join(home, "pending");
-            for (const root of [known, pending]) await git(source, ["clone", source, root]);
-            equal((await projects.checkout.admit(known)).kind, "existing");
+            const other = join(home, "other");
+            for (const root of [known, other, pending]) await git(source, ["clone", source, root]);
+            await ambiguousProjects(known, other, pending);
             const before = await readFile(join(pending, ".git", "config"), "utf8");
             const terminal = new VirtualTerminal({ columns: 120, rows: 30 });
             const tui = new RunWieldTui(terminal);
@@ -178,7 +148,7 @@ test("canceling clone admission inside an open TUI restores editor focus without
             terminal.input("\x1b");
             equal(await admission, false);
             equal(tui.getFocusedComponent(), editor);
-            equal(projects.checkout.inspect(pending).kind, "pending");
+            throws(() => projects.inspect(pending), ProjectChoiceRequiredError);
             equal(await readFile(join(pending, ".git", "config"), "utf8"), before);
         } finally {
             stopTUI();

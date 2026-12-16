@@ -36,6 +36,9 @@ export function withValidationBranches(
         name,
         coverage: [],
         validationBranches: branches,
+        interactiveSelectPrompts: [
+            ...new Set([...(base.interactiveSelectPrompts || []), "What would you like to do next?"]),
+        ],
         timeoutMs: Math.max(base.timeoutMs || 120000, 180000),
         actions: [...(base.actions || []), capturePlanStateAction(planNames)],
         assertions: [...(base.assertions || []), ...branches.map((id) => validationEvidenceAssertion(id))],

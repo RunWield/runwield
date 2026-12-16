@@ -1,18 +1,19 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import { rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import { captureReviewCandidate } from "@runwield/projects";
+import type { ValidationAttemptCheckpoint } from "@runwield/workflow/validation-attempt";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
 import { test } from "node:test";
 import type { RuntimeInteractionRequest } from "@runwield/session-runtime/interactions";
 import type { OwnerPlanProgress } from "./server/owner-plan-progress.ts";
 import type { WorkspacePlanReviewStarted } from "./server/session-continuation.ts";
-import { tmpdir } from "node:os";
 import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
 
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { createTestWorktreeAttempt } from "../../test-support/integration/project-runtime/testing/worktree-test-helpers.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
@@ -43,7 +44,6 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
     test(`Workspace continuation routes ${status} to its interactive workflow`, async () => {
         await withRuntimeCommandFixture("workspace-gates-", async ({ setModelResponseFactory }) => {
             const root = await repository.checkout();
-            const worktreeRoot = await fsMkdtemp(join(tmpdir(), "workspace-gate-tree-"));
             const store = openOwnerCoordinationStore();
             const project = store.projects.register({ root });
             const runtime = createSessionRuntime({ sessionStore: store });
@@ -51,53 +51,69 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
             try {
                 const epic = status === "ready_for_decomposition";
                 const name = epic ? "epic-plan" : "review-plan";
-                const planId = `${name}-id`;
+                const saved = await projects.open(root);
+                const { plans } = openPlanStore(saved);
                 const body = `# ${name}\n\nImplement the requested change.\n`;
-                await seedPlan(root, name, body, {
-                    planId,
-                    status,
-                    classification: epic ? "PROJECT" : "PLANNED_CHANGE",
-                    ...(epic ? {} : { executionAgent: "engineer" }),
-                    targetBranch: "main",
-                    humanReviewMode: "ask",
+                const plan = await plans.write({
+                    name,
+                    type: epic ? "epic" : "change",
+                    body,
+                    initialSettings: { executionAgent: "engineer", targetBranch: "main", humanReviewMode: "ask" },
                 });
-                await seedPlan(root, "earlier-plan", "# Earlier Plan\n", {
-                    planId: "earlier-plan-id",
-                    status: "ready_for_work",
-                    classification: "PLANNED_CHANGE",
-                    executionAgent: "engineer",
-                });
-                await git(root, ["add", "."]);
-                await git(root, ["commit", "-m", "Plan"]);
-                if (!epic) {
-                    const baseline = await git(root, ["rev-parse", "HEAD^{tree}"]);
-                    const tree = await createTestWorktreeAttempt({
-                        projectRoot: root,
-                        planName: name,
-                        planId,
-                        worktreeRoot,
-                    });
-                    await fsWriteFile(join(tree.path, "implementation.txt"), "implemented\n");
-                    const plan = await checkoutPlanDocuments.open(tree.path).load(name);
-                    await seedPlan(
-                        tree.path,
-                        name,
-                        body,
-                        {
-                            ...plan.attrs,
-                            executionMode: "worktree",
-                            executionBaselineTree: baseline,
-                            worktreeId: tree.id,
-                            worktreePath: tree.path,
-                            worktreeBranch: tree.branch,
-                            worktreeBaseBranch: "main",
-                        },
-                        { expectedRevision: plan.revision },
-                    );
+                const planId = plan.id;
+                await plans.approve(planId, approvalHash(plan.body));
+                const earlier = await plans.write({ name: "earlier-plan", body: "# Earlier Plan\n" });
+                await plans.approve(earlier.id, approvalHash(earlier.body));
+                if (epic) {
+                    const writer = await plans.lock(planId, "Workspace gate setup");
+                    try {
+                        await plans.advance(writer, { type: "set_status", status: "ready_for_decomposition" });
+                    } finally {
+                        await plans.unlock(writer);
+                    }
+                } else {
+                    const workflow = await startActiveExecutionWorkflow({ project: saved, planId });
+                    const { executionCwd, writer } = workflow;
+                    assertExists(writer);
+                    try {
+                        await fsWriteFile(join(executionCwd, "implementation.txt"), "implemented\n");
+                        await git(executionCwd, ["add", "implementation.txt"]);
+                        await git(executionCwd, ["commit", "-m", "Implement the Plan"]);
+                        const commit = await git(executionCwd, ["rev-parse", "HEAD"]);
+                        await plans.advance(writer, { type: "implement", commit });
+                        const reviewed = await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                        const { tree, head, ancestor } = await captureReviewCandidate(executionCwd, {
+                            baseRef: "refs/heads/main",
+                            head: { kind: "worktree" },
+                        });
+                        const checkpoint: ValidationAttemptCheckpoint = {
+                            version: 1,
+                            attemptId: reviewed.state.executionId!,
+                            approval: reviewed.state.approvedHash!,
+                            generation: crypto.randomUUID(),
+                            step: "offer",
+                            state: "ready",
+                            expectedStatus: "reviewed",
+                            updatedAt: new Date().toISOString(),
+                            rounds: 1,
+                            repairs: 0,
+                            tree,
+                            head,
+                            ancestor,
+                            ledger: { items: [], sequence: 0 },
+                        };
+                        await plans.saveValidationCheckpoint(
+                            writer,
+                            JSON.stringify(checkpoint),
+                            planRevision(reviewed),
+                        );
+                    } finally {
+                        await plans.unlock(writer);
+                    }
                 }
                 const { sessionId } = await runtime.createSession({ cwd: root, agentName: "engineer" });
                 await runtime.recordPlanAssociation(sessionId, {
-                    planId: "earlier-plan-id",
+                    planId: earlier.id,
                     planName: "earlier-plan",
                     purpose: "planning",
                 });
@@ -170,7 +186,7 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                                 req: new Request(
                                     `http://workspace.local/progress?session=${managed.runwieldSessionId}`,
                                 ),
-                                params: { projectId: project.projectId, planId: "earlier-plan-id" },
+                                params: { projectId: project.projectId, planId: earlier.id },
                                 state: { store, sessionContinuation: service },
                             })
                         ).json();
@@ -194,20 +210,31 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                         "Historical Plans do not own another Plan review",
                     );
                     assertEquals(turns, 0);
-                    await service.cancelOperation({ operationId: started.operationId });
-                    const canceledReview = await interaction("select");
-                    assertStringIncludes(canceledReview.request.prompt, "Approval is still pending");
                     await service.answerInteraction({
                         projectId: project.projectId,
                         operationId: started.operationId,
-                        interactionId: canceledReview.interactionId,
+                        interactionId: review.interactionId,
                         requestId: crypto.randomUUID(),
-                        response: { outcome: "selected", value: "stop" },
+                        response: { outcome: "canceled" },
                     });
+                    const retry = await interaction("select");
+                    assertStringIncludes(retry.request.prompt, "Pick Retry");
+                    await service.answerInteraction({
+                        projectId: project.projectId,
+                        operationId: started.operationId,
+                        interactionId: retry.interactionId,
+                        requestId: crypto.randomUUID(),
+                        response: { outcome: "selected", value: "retry" },
+                    });
+                    const reopened = await interaction("code_review");
+                    assertEquals(reopened.interactionId === review.interactionId, false);
+                    const stopped = await service.cancelOperation({ operationId: started.operationId });
+                    assertEquals(stopped.ok && stopped.aborted, true);
                     for (let i = 0; i < 500 && service.getOperation(started.operationId).status === "running"; i++) {
                         await new Promise((resolve) => setTimeout(resolve, 20));
                     }
                     assertEquals(service.getOperation(started.operationId).status, "completed");
+                    assertEquals((await plans.get(planId)).state.status, "reviewed");
                     assertEquals(turns, 0, "Canceling Code Review must not start a repair turn");
                 }
             } finally {
@@ -215,7 +242,6 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                 service.close();
                 await runtime.closeAllSessionsWhenIdle();
                 store.close();
-                await fsRm(worktreeRoot, { recursive: true });
                 await fsRm(root, { recursive: true });
             }
         });

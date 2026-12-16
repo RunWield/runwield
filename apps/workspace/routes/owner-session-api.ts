@@ -20,7 +20,7 @@ import {
     type ProjectParams,
 } from "./owner-api.ts";
 import { ownerSecurityHeaders } from "../server/owner-origin.ts";
-import { openRegisteredPlanDocuments } from "@runwield/plans/registered-documents";
+import { loadRegisteredWorkspaceDetail } from "../server/plan-adapter.ts";
 import { requireOwnerProjectRoot, sessionBelongsToOwnerProject } from "../server/owner-projects.ts";
 import { getSlashCommandDefinition } from "../../cli/cmd/registry.ts";
 
@@ -484,11 +484,10 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
                 req: new Request(ctx.req.url, { method: "POST", body: JSON.stringify(body) }),
             });
         }
-        const documents = openRegisteredPlanDocuments(ctx.params.projectId, ctx.state.store.projects);
-        const recording = body.action === "retry_work_record" ? await documents.recordingContinuation(planId) : null;
-        const plan = recording
-            ? { ...recording, attrs: { planId }, body: "" }
-            : await documents.workflowContinuation(planId);
+        const plan = await loadRegisteredWorkspaceDetail(ctx.params.projectId, ctx.state.store.projects, planId);
+        if (body.action === "retry_work_record" && plan.status !== "verified" && plan.status !== "user_verified") {
+            throw new Error("Work Record recording requires a completed Plan.");
+        }
         const result: WorkflowHandoffResult = await ctx.state.sessionContinuation.startPlanWorkflowHandoff({
             requestId: readOptionalBoundedString(body, "requestId", 128) || crypto.randomUUID(),
             deviceId: ctx.state.ownerDevice?.deviceId || null,
@@ -498,7 +497,7 @@ export async function ownerSessionPlanWorkflowApi(ctx: OwnerRouteContext<OwnerSe
             expectedGeneration: requireExpectedGeneration(body.expectedGeneration),
             planName: plan.planName,
             planContent: plan.body,
-            triageMeta: { ...plan.attrs, planId: plan.planId },
+            triageMeta: { planId: plan.planId, status: plan.status },
         });
         if (result?.error) return ownerJson({ error: result.error }, 409);
         return ownerJson(result, 202);
@@ -565,7 +564,10 @@ export async function ownerSessionInteractionAnswerApi(ctx: OwnerRouteContext<Ow
             response: body.response,
             requirePlanDocumentRevision: true,
         });
-        return ownerJson(result, result?.status === "recovery_required" ? 409 : 202);
+        return ownerJson(
+            result,
+            result?.status === "review_changed" || result?.status === "recovery_required" ? 409 : 202,
+        );
     } catch (error) {
         return ownerErrorJson(error, 409);
     }

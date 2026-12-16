@@ -1,16 +1,34 @@
+import { canonicalJson } from "@runwield/resources/canonical-json";
 import { compactResult } from "../../../../apps/cli/cmd/attached/presentation.ts";
 import type { AttachedOperationResult } from "@runwield/workflow/attached-operations";
 import { createHash } from "node:crypto";
-import { PHASES, REQUIRED_HOST_RUNS, field, type AcceptanceEvidence, type JsonMap, type Snapshot } from "./evidence.ts";
+import {
+    PHASES,
+    REQUIRED_HOST_RUNS,
+    field,
+    jsonMap,
+    type AcceptanceEvidence,
+    type JsonMap,
+    type Snapshot,
+} from "./evidence.ts";
 
-export const RECORD = "runwield-home/.wld/attached/project/workflows/workflow.json";
 export const PROJECT_HOME = "runwield-home/.wld/projects/project";
-export const EXECUTION =
-    PROJECT_HOME + "/execution/repo/" + createHash("sha256").update("execution-account\0/home/fixture").digest("hex");
-export const METADATA_FILE = PROJECT_HOME + "/plans/feature/plan.wld.json";
-export const CONTROLLER = PROJECT_HOME + "/internal/plan-packages/controller-evidence/generation.json";
-export const PLAN = PROJECT_HOME + "/plans/feature/context.md";
-export const WORK_RECORD = PROJECT_HOME + "/work-records/feature.md";
+export const RECORD = PROJECT_HOME + "/attached/workflows/workflow.json";
+export const REGISTRY = PROJECT_HOME + "/registry.json";
+export const METADATA_FILE = PROJECT_HOME + "/plans/feature/plan-id.json";
+export const PLAN = PROJECT_HOME + "/plans/feature/body.md";
+export const WORK_RECORD = PROJECT_HOME + "/work-records/feature/record-1.json";
+const approval = "fixture-approval";
+const executionId = "execution-1";
+const executionCwd = "/" + PROJECT_HOME + "/worktrees/plan-id";
+
+export function editCheckpoint(snapshot: Snapshot, edit: (checkpoint: JsonMap) => void) {
+    editJson(snapshot, METADATA_FILE, (plan) => {
+        const checkpoint: JsonMap = JSON.parse(String(plan.validationCheckpoint));
+        edit(checkpoint);
+        plan.validationCheckpoint = JSON.stringify(checkpoint);
+    });
+}
 export const INITIAL_COMMIT = "a".repeat(40);
 export const PUBLISHED_COMMIT = "b".repeat(40);
 export const METADATA: JsonMap = {
@@ -86,6 +104,7 @@ export function completeEvidence(): AcceptanceEvidence {
     const workflow: JsonMap = {
         schemaVersion: 1,
         workflowId: "workflow",
+        projectId: "project",
         projectRoot: "/fixture",
         state: "triaging",
         evidence: host,
@@ -97,7 +116,7 @@ export function completeEvidence(): AcceptanceEvidence {
     result.hostRuns.push("plan-restored", "validate", "ci-resumed");
     const codeRequest: JsonMap = {
         kind: "decision",
-        identity: { attemptId: "wt-1", generation: "validation-1", kind: "decision", key: "candidate-1:1" },
+        identity: { attemptId: executionId, generation: "validation-1", kind: "decision", key: "candidate-1:1" },
         interaction: { type: "code_review" },
     };
     let current: Snapshot = {
@@ -136,25 +155,29 @@ export function completeEvidence(): AcceptanceEvidence {
                 : `code-round-${phase === "code-approved" ? 2 : 1}`,
             url: `http://127.0.0.1:12345/api/review/${endpoint}?token=local`,
         });
-    const savePlan = (status: string) => {
-        putFile(current, PROJECT_HOME + "/project.wld.json", {
-            projectId: "project",
-            personalOwner: { kind: "execution-account", identity: "/home/fixture" },
-            repositories: [{ repositoryId: "repo", checkouts: [{ root: "/fixture" }] }],
-        });
+    let status = "draft";
+    let checkpoint: JsonMap | undefined;
+    function savePlan(nextStatus: string) {
+        status = nextStatus;
+        putFile(current, PROJECT_HOME + "/project.json", { id: "project", root: "/fixture" });
         putFile(current, PLAN, "# Feature\n");
         putFile(current, METADATA_FILE, {
-            planId: "plan-id",
+            id: "plan-id",
             name: "feature",
-            definition: { status },
-            workflow: {
-                controller: { planId: "plan-id", revisionId: "generation" },
-                ...(state.publicationReceipt && { delivery: state.publicationReceipt }),
-            },
+            kind: "plan",
+            archived: false,
+            state: { status, approvedHash: approval, ...state },
+            ...(checkpoint && {
+                validationCheckpoint: JSON.stringify({
+                    version: 1,
+                    attemptId: executionId,
+                    generation: "saved-validation-1",
+                    approval,
+                    ...checkpoint,
+                }),
+            }),
         });
-    };
-    const saveController = () =>
-        putFile(current, CONTROLLER, { version: 1, planId: "plan-id", planName: "plan-id", state });
+    }
     for (const phase of PHASES) {
         current = structuredClone(current);
         const index = PHASES.indexOf(phase);
@@ -255,27 +278,16 @@ export function completeEvidence(): AcceptanceEvidence {
             workflow.state = "implemented";
             workflow.execution = {
                 executionMode: "worktree",
-                executionCwd: "/throwaway/execution",
-                worktreeId: "wt-1",
-                worktreeBranch: "runwield/feature",
+                executionCwd: executionCwd,
+                worktreeId: "plan-id",
+                worktreeBranch: "wld/plan-id",
+                executionId,
                 baselineTree: INITIAL_COMMIT,
             };
-            state.implementedAt = "2026-10-07T12:00:00Z";
+            state.executionId = executionId;
+            state.execution = { mode: "worktree", baselineTree: INITIAL_COMMIT, implementationCommit: INITIAL_COMMIT };
             savePlan("implemented");
-            putFile(current, EXECUTION + "/worktrees.json", {
-                version: 2,
-                entries: [
-                    {
-                        id: "wt-1",
-                        planId: "plan-id",
-                        planName: "feature",
-                        path: "/throwaway/execution",
-                        branch: "runwield/feature",
-                        executionBaselineTree: INITIAL_COMMIT,
-                        status: "completed",
-                    },
-                ],
-            });
+            putFile(current, REGISTRY, { "plan-id": { worktree: "worktrees/plan-id", sessions: [] } });
         }
         if (phase === "disabled" || phase === "uninstalled" || phase === "reinstalled")
             result.plugins.push({
@@ -310,41 +322,27 @@ export function completeEvidence(): AcceptanceEvidence {
             operation("start_validation");
             accepted["interrupted-ci"] = structuredClone(Object.values(accepted).at(-1)!);
             workflow.validation = { actionId: "reviewer-1", request: { kind: "reviewer" } };
-            putFile(current, EXECUTION + "/delivery-evidence/feature/wt-1/ci-1.json", {
-                version: 1,
-                kind: "ci",
-                outcome: "Exit 0",
-            });
+            state.validation = { status: "passed" };
+            checkpoint = { step: "review", pending: { kind: "reviewer" } };
         }
         if (phase === "review-blocked") {
-            state.validationCheckpoint = {
-                reviewState: { reviewLedger: { items: [{ id: "R1-1", status: "new", openedInRound: 1 }] } },
+            checkpoint = {
+                repair: { trigger: "review" },
+                ledger: { items: [{ id: "R1-1", status: "new", openedInRound: 1 }] },
             };
             workflow.validation = { actionId: "repair-1", request: { kind: "repair" } };
-            putFile(current, EXECUTION + "/delivery-evidence/feature/wt-1/ai-1.json", {
-                version: 1,
-                kind: "ai",
-                outcome: "Changes requested",
-            });
         }
         if (phase === "code-review") {
             current.ciRuns = ["101", "102", "103"];
             current.ciFinished = ["102", "103"];
-            state.validationCheckpoint = {
-                reviewState: {
-                    reviewLedger: {
-                        items: [{ id: "R1-1", status: "fix_confirmed", openedInRound: 1, resolvedInRound: 2 }],
-                    },
-                },
+            checkpoint = {
+                ledger: { items: [{ id: "R1-1", status: "fix_confirmed", openedInRound: 1, resolvedInRound: 2 }] },
+                pending: codeRequest,
+                tree: "first-reviewed-tree",
             };
             workflow.validation = { actionId: "code-round-1", request: codeRequest };
             operation("task_completed");
             operation("review_complete");
-            putFile(current, EXECUTION + "/delivery-evidence/feature/wt-1/ai-2.json", {
-                version: 1,
-                kind: "ai",
-                outcome: "Approved",
-            });
         }
         if (phase === "code-chat") {
             workflow.revision = 19;
@@ -362,7 +360,7 @@ export function completeEvidence(): AcceptanceEvidence {
             const id = "code-change-reply";
             const repairRequest: JsonMap = {
                 kind: "repair",
-                identity: { attemptId: "wt-1", generation: "repair-1", repairGeneration: "repair-1" },
+                identity: { attemptId: executionId, generation: "repair-1", repairGeneration: "repair-1" },
                 repairGeneration: "repair-1",
                 prompt: "Repair: Export value 3.",
             };
@@ -409,15 +407,7 @@ export function completeEvidence(): AcceptanceEvidence {
             (revisedRequest.identity as JsonMap).key = "candidate-2:2";
             workflow.validation = { actionId: "code-round-2", request: revisedRequest };
             workflow.state = "validating";
-            const checkpoint = state.validationCheckpoint as JsonMap;
-            checkpoint.attemptId = "wt-1";
-            checkpoint.generation = "validation-1";
-            checkpoint.pendingHostDecision = revisedRequest;
-            putFile(current, EXECUTION + "/delivery-evidence/feature/wt-1/ci-3.json", {
-                version: 1,
-                kind: "ci",
-                outcome: "Exit 0",
-            });
+            checkpoint = { ...checkpoint, pending: revisedRequest, tree: "second-reviewed-tree" };
             current.ciRuns = ["101", "102", "103", "104"];
             current.ciFinished = ["102", "103", "104"];
             operation("task_completed");
@@ -428,9 +418,9 @@ export function completeEvidence(): AcceptanceEvidence {
             const id = "browser-code-approval";
             const request: JsonMap = {
                 kind: "recorder",
-                identity: { attemptId: "wt-1", generation: "validation-1:recorder:record-1:0" },
+                identity: { attemptId: executionId, generation: "validation-1:recorder:record-1:0" },
                 prompt: "Write the Work Record.",
-                cwd: "/throwaway/execution",
+                cwd: executionCwd,
             };
             workflow.revision = 26;
             workflow.validation = { actionId: "recorder-1", request };
@@ -448,9 +438,19 @@ export function completeEvidence(): AcceptanceEvidence {
                     },
                 },
             };
-            const checkpoint = state.validationCheckpoint as JsonMap;
-            delete checkpoint.pendingHostDecision;
-            checkpoint.hostDecisionChoices = { "candidate-2": { outcome: "approved" } };
+            const identity = field(codeRequest, "identity");
+            const digest = createHash("sha256")
+                .update(
+                    canonicalJson(
+                        JSON.stringify({
+                            kind: "decision",
+                            identity: { ...jsonMap(identity), key: "candidate-2:2" },
+                            answer: { outcome: "approved" },
+                        }),
+                    ),
+                )
+                .digest("hex");
+            checkpoint = { ...checkpoint, pending: request, response: { digest } };
             http(phase, "approve", "decision");
             result.http.at(-1)!.request = { approved: true, reviewRevision: 2 };
             result.http.at(-1)!.response = {
@@ -458,7 +458,7 @@ export function completeEvidence(): AcceptanceEvidence {
                 operationId: id,
                 workflowId: "workflow",
                 actionId: "code-round-2",
-                attemptId: "wt-1",
+                attemptId: executionId,
                 generation: "validation-1",
                 decisionKey: "candidate-2:2",
             };
@@ -467,44 +467,21 @@ export function completeEvidence(): AcceptanceEvidence {
             workflow.state = "closed";
             workflow.closure = {
                 reason: "delivered",
-                workRecord: { status: "generated", recordId: "record-1", path: "docs/work-records/feature.md" },
+                workRecord: { id: "record-1" },
             };
-            state.verifiedAt = "2026-10-07T12:00:00Z";
-            state.publicationReceipt = {
-                validatedCommit: INITIAL_COMMIT,
-                publishedCommit: PUBLISHED_COMMIT,
-                targetBranch: "main",
-            };
+            state.completion = { kind: "runwield", at: "2026-10-07T12:00:00Z" };
+            state.publication = { status: "published", commit: PUBLISHED_COMMIT, landingBranch: "main" };
+            checkpoint = undefined;
             savePlan("verified");
-            putFile(
-                current,
-                WORK_RECORD,
-                "---\nkind: work_record\nrecordId: record-1\nstatus: approved\ncompletionMode: verified\nprovenance:\n    sourcePlans: [plan-id]\n---\n# Record\n",
-            );
-            const operations = [
-                "plan_event:readiness_passed",
-                "plan_review_feedback",
-                "plan_review_approved",
-                "plan_event:execution_started",
-                "plan_event:implementation_finished",
-                "plan_event:mechanical_validation_passed",
-                "plan_event:semantic_review_feedback",
-                "plan_event:semantic_review_passed",
-                "plan_event:validation_passed",
-            ];
-            putFile(
-                current,
-                "runwield-home/.wld/workflow-metrics/project/metrics.jsonl",
-                operations
-                    .map((operation) =>
-                        JSON.stringify({
-                            planName: "feature",
-                            event: "plan_transition_committed",
-                            details: { operation },
-                        }),
-                    )
-                    .join("\n"),
-            );
+            putFile(current, WORK_RECORD, {
+                id: "record-1",
+                name: "feature",
+                kind: "work-record",
+                archived: false,
+                planIds: ["plan-id"],
+                completionMode: "verified",
+            });
+            putFile(current, PROJECT_HOME + "/work-records/feature/body.md", "# Record\n");
             current.git = {
                 branch: "main",
                 head: PUBLISHED_COMMIT,
@@ -514,7 +491,7 @@ export function completeEvidence(): AcceptanceEvidence {
             };
         }
         if (PHASES.indexOf(phase) >= PHASES.indexOf("activated")) putFile(current, RECORD, workflow);
-        if (PHASES.indexOf(phase) >= PHASES.indexOf("implemented")) saveController();
+        if (PHASES.indexOf(phase) >= PHASES.indexOf("implemented")) savePlan(status);
         result.snapshots[phase] = structuredClone(current);
     }
     return result;
@@ -540,7 +517,11 @@ export function coreProvenanceEvidence(before: JsonMap, after: JsonMap, operatio
             ciFinished: [],
             errors: [],
         };
-        putFile(saved, `runwield-home/.wld/attached/project/workflows/${record.workflowId}.json`, record);
+        putFile(
+            saved,
+            `runwield-home/.wld/projects/${record.projectId}/attached/workflows/${record.workflowId}.json`,
+            record,
+        );
         evidence.snapshots[phase] = saved;
     }
     return evidence;

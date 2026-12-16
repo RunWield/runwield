@@ -179,8 +179,8 @@ test("Core accepts the user's text command and starts real CI after rejecting a 
             actionId: started.workflow.nextAction.actionId,
             answer: { outcome: "selected", value: "sh ./check.sh" },
         });
-        assert(!invalid.ok);
-        equal(invalid.rejection.code, "invalid_outcome");
+        assert(invalid.ok && invalid.workflow.nextAction.kind === "validation_recovery", JSON.stringify(invalid));
+        assert(invalid.workflow.nextAction.guidance.includes("validation command is required"));
         equal(await fixture.ciCount(), 0);
         const restored = await fixture.call("start_validation", await fixture.status());
         assert(restored.ok && restored.workflow.nextAction.kind === "validation");
@@ -191,7 +191,7 @@ test("Core accepts the user's text command and starts real CI after rejecting a 
         assert(answered.ok && answered.workflow.nextAction.kind === "validation");
         equal(answered.workflow.nextAction.request.kind, "reviewer");
         equal(await fixture.ciCount(), 1);
-        equal(getExactProjectCustomSetting("verification_command", fixture.cwd), "sh ./check.sh");
+        equal(getExactProjectCustomSetting("verification_command", fixture.root), "sh ./check.sh");
     } finally {
         await fixture.close();
     }

@@ -1,5 +1,6 @@
 import { CURRENT_SESSION_VERSION } from "@earendil-works/pi-coding-agent";
-import { type ProjectIdentity } from "@runwield/projects";
+import { posix } from "node:path";
+import type { RemoteProjectIdentity } from "./project-identity.ts";
 import {
     readCommittedRemoteLineage,
     getRunWieldSessionsBaseDir,
@@ -150,15 +151,24 @@ export class LaptopSessionControl {
     }
 
     /** Only the trusted launcher supplies evidence; Session HTTP requests cannot bind identities. */
-    bindProjectIdentity(identity: ProjectIdentity | null): void {
+    bindProjectIdentity(identity: RemoteProjectIdentity | null): void {
         if (this.#closed) throw new Error("Session connection is closed");
+        const { target } = this.connection;
+        if (identity) {
+            const relative = posix.relative(identity.checkoutRoot, target.cwd);
+            if (
+                identity.cwd !== target.cwd || identity.executionAccountHome !== target.home ||
+                (target.gitRoot && identity.checkoutRoot !== target.gitRoot) ||
+                relative === ".." || relative.startsWith("../") || posix.isAbsolute(relative)
+            ) throw new Error("Remote Project identity does not match this checkout.");
+        }
         this.#binding = identity
             ? {
                   projectId: identity.projectId,
-                  repositoryId: identity.repositoryId,
-                  checkoutId: identity.checkoutId,
                   personalOwnerIdentity: identity.personalOwner.identity,
                   executionAccountHome: identity.executionAccountHome,
+                  checkoutRoot: identity.checkoutRoot,
+                  checkoutDirectory: identity.checkoutDirectory,
               }
             : undefined;
     }

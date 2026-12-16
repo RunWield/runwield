@@ -2,7 +2,9 @@
 import { mkdir, open, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
+import { projects } from "@runwield/projects";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { processOutput, type CapturedProcessStream } from "@runwield/resources/process";
 
 export const VALIDATION_OUTPUT_LIMIT_BYTES = 16_384;
@@ -16,6 +18,12 @@ export interface ValidationLog {
 }
 
 /** Log failures are reported in the summary; they never replace the command's result. */
+export function validationLogDirectory(cwd: string): string {
+    const project = projects.inspect(cwd);
+    const key = createHash("sha256").update(cwd).digest("hex");
+    return project ? join(project.path, "validation-logs") : join(tmpdir(), "runwield-validation-logs", key);
+}
+
 export async function openValidationLog(cwd: string): Promise<ValidationLog> {
     let file: Awaited<ReturnType<typeof open>> | undefined;
     let pending = Promise.resolve();
@@ -48,7 +56,7 @@ export async function openValidationLog(cwd: string): Promise<ValidationLog> {
         },
     };
     try {
-        const dir = resolveProjectRuntimeLayout(cwd).selected.validationLogsDir;
+        const dir = validationLogDirectory(cwd);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         const entries = await readdir(dir, { withFileTypes: true });
         const logs = await Promise.all(

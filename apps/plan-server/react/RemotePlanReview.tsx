@@ -9,7 +9,7 @@ import {
     importContentKey,
     normalizeEncryptedPlanPayload,
     parseCollaborationUrl,
-} from "@runwield/plans/plan-server";
+} from "@runwield/plan-server/transport";
 import { ThemeProvider } from "@plannotator/ui/components/ThemeProvider.tsx";
 import { TooltipProvider } from "@plannotator/ui/components/Tooltip.tsx";
 import { Viewer } from "@plannotator/ui/components/Viewer.tsx";

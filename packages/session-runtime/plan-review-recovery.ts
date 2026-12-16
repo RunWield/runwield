@@ -1,4 +1,4 @@
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
+import type { SequenceReviewDecision } from "./interactions.ts";
 /**
  * @module @runwield/session-runtime/plan-review-recovery
  * Adapter-neutral recovery helpers for interrupted Plan Review flows.
@@ -19,7 +19,8 @@ interface ReviewItems {
     readonly length: number;
 }
 
-interface PlanReviewPayload extends Pick<SequenceReviewDecision, "approved" | "documents" | "feedback"> {
+interface PlanReviewPayload extends Partial<Pick<SequenceReviewDecision, "approved" | "documents" | "feedback">> {
+    planReviewChanged?: boolean;
     exit?: boolean;
     canceled?: boolean;
     remoteReview?: boolean;
@@ -27,7 +28,7 @@ interface PlanReviewPayload extends Pick<SequenceReviewDecision, "approved" | "d
     images?: ReviewItems;
     annotations?: ReviewItems;
     globalAttachments?: ReviewItems;
-    committedPlanReview?: import("@runwield/plans/lifecycle").ReviewAnswerReference;
+    committedPlanReview?: import("@runwield/plan-lifecycle").ReviewAnswerReference;
 }
 
 interface PlanReviewResponse extends PlanReviewPayload, Pick<RuntimeInteractionResponse, "_meta"> {
@@ -98,6 +99,7 @@ export function isAnsweredPlanReview(response: PlanReviewResponse | null | undef
     if (payload.remoteReview === true) return true;
     if (payload.committedPlanReview) return true;
     if (payload.approved === true || payload.sequenceDecision?.approved === true) return true;
+    if (response?.outcome === RuntimeInteractionOutcomes.ACCEPTED && payload.approved === false) return true;
     const documents = payload.sequenceDecision?.documents || payload.documents;
     if (
         Array.isArray(documents) &&
@@ -150,6 +152,7 @@ export async function requestRecoverablePlanReview<Response extends PlanReviewRe
                 message: error instanceof Error ? error.message : String(error),
             };
         }
+        if (planReviewPayload(response).planReviewChanged === true) continue;
         if (isAnsweredPlanReview(response)) {
             // The synthetic unsupported response and absent responses cannot count as answers.
             return { kind: "answered", response: response as Response };

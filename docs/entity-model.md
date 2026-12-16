@@ -34,8 +34,8 @@ erDiagram
 - **Identity:** `Project`, `Session`, `Plan`, `Work Record`, and `Ticket Reference` are durable user- or project-facing
   entities. A `Plan` also carries a durable `planId`; an Epic is a `PROJECT` Plan, and a child `PLANNED_CHANGE` Plan
   points to its Epic through `parentPlan`.
-- **Ownership:** The personal Project store owns Plans and Work Records. The repository owns its PRDs, ADRs, and
-  code. Workspace registers Projects and displays these artifacts without owning them.
+- The Plan Store owns Plans and Work Records in the saved Project. The repository owns its PRDs, ADRs, and
+  code. Workspace registers Projects and displays their artifacts.
 - **Lifecycle:** Plans participate in Plan Lifecycle. PRDs, ADRs, Work Records, Memories, and Ticket References inform
   planning and navigation but do not participate in Plan Lifecycle. Mnemoteca stores project and global Memories locally.
 - **Work Record cardinality:** A `Plan` accumulates zero or more `Work Records` over its lifetime, which is why this
@@ -93,11 +93,11 @@ erDiagram
 
 - **Identity:** `User Request`, `Triage Report`, `Feedback`, `Revision`, `Workflow Decision`, and `Readiness Gate` are
   workflow/context-scoped records or decisions, not long-lived project knowledge by themselves. The durable entity is
-  the Plan file and its front matter.
+  the Plan, identified by its stable ID.
 - **Ownership:** Router owns the Triage Report. Planner or Architect owns Plan drafting. Plan Lifecycle owns Plan Status
   transitions from recorded Plan Events. Plannotator supplies review decisions and Feedback.
-- **Lifecycle:** `PLANNED_CHANGE` and `PROJECT` are the Plan-producing classifications. The Plan store loads older
-  Plan files with `classification: FEATURE` as `PLANNED_CHANGE`. The Work Kind `FEATURE` describes new functionality.
+- `PLANNED_CHANGE` and `PROJECT` are the Plan-producing classifications. The Plan Store reads or imports the
+  older `classification: FEATURE` as `PLANNED_CHANGE`. The Work Kind `FEATURE` describes new functionality.
 - **Source-of-truth caveats:** `Workflow Decision` tells callers what to do next without directly changing Plan Status.
   Durable status changes come from Plan Events applied through Plan Lifecycle.
 
@@ -122,8 +122,8 @@ erDiagram
 - **Identity:** An Execution Worktree has local filesystem, branch, baseline, and registry identity, but the Plan
   remains the durable workflow identity. A Publication Candidate is the exact locally validated revision intended for
   delivery.
-- **Ownership:** The Plan package holds lifecycle facts and execution references. The original registry owns checkout
-  and attempt facts. Git supplies branch, commit, merge, and delivery proof.
+- Plan metadata holds lifecycle outcomes and attempt state. The Project registry links each Plan to its
+  worktree and Sessions. Git supplies branch, commit, merge, and delivery evidence.
 - **Lifecycle:** Mechanical Validation is the no-Plan `QUICK_FIX` path. Workflow Validation is the Plan path and can use
   semantic review, repair loops, optional human code review, and delivery.
 - **Source-of-truth caveats:** `Review Issue Ledger`, Review Issues, Review Advisories, validation command output, and
@@ -132,12 +132,14 @@ erDiagram
 
 ## Persistence and authority
 
+The [persistence map](architecture.md#persistence-map) lists file locations within the saved Project.
+
 | Entity or concept          | Stable identity                           | Source of truth or storage                                       | Lifecycle authority                              | Projection/cache notes                                                               |
 | -------------------------- | ----------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Workspace                  | Workspace registration record             | Workspace state separate from Core artifacts                     | Workspace application                            | Displays store Plans and Work Records and repository artifacts.                      |
-| Project                    | Trusted repository or directory path      | User registration plus repository/directory                      | User and Workspace registration                  | Adapter project labels are projections.                                              |
-| Session                    | Durable user-facing Session thread        | `~/.wld/sessions/<encoded-project-root>/` transcript storage     | SessionRuntime and Pi SessionManager             | Runtime and ACP IDs are scoped handles, not canonical project artifact IDs.          |
-| Session Transcript         | Pi Session Manager ID and ordered entries | `~/.wld/sessions/`                                               | Pi SessionManager guarded by RunWield load rules | Private history; not Work Record or shared project memory.                           |
+| Workspace                  | Workspace registration record             | Workspace registration                                           | Workspace application                            | Displays saved Plans, Work Records, and repository documents.                        |
+| Project                    | Stable Project ID                         | Saved Project record and checkout identity marker                | Projects                                         | Workspace registration controls browser access.                                      |
+| Session                    | Durable user-facing Session thread        | Saved Project `sessions/`                                        | Session Runtime and Pi SessionManager            | Runtime and ACP IDs are scoped handles.                                              |
+| Session Transcript         | Pi Session Manager ID and ordered entries | Saved Project `sessions/`                                        | Pi SessionManager guarded by RunWield load rules | Private Session history.                                                             |
 | Session Transcript Segment | Ordered segment within a Session          | Session transcript storage                                       | Session runtime/coordination layer               | Supplies isolated model-history context while preserving continuous Session history. |
 | Agent Session              | Invocation context                        | Live Pi `AgentSession`; transcript entries after persistence     | Agent Handler and HostedSession                  | Execution/context-scoped; rebuilt or disposed as workflow changes.                   |
 | Agent Definition           | Agent definition filename/name            | Bundled, home, and project agent definition Markdown             | Agent catalog and protected tool policy          | Layered configuration; display names are presentation values.                        |
@@ -145,25 +147,25 @@ erDiagram
 | Toolset and Custom Tool    | Effective tool names and call IDs         | Agent definition/tool registry plus runtime custom tool binding  | Tool registry and Agent Session binding          | Tool call events are runtime evidence, not durable project knowledge by default.     |
 | User Request               | Submitted natural-language request        | Session transcript                                               | Active Session/Router turn                       | May materialize into a Plan, operation, answer, or no-plan quick fix.                |
 | Triage Report              | Current-turn structured Router result     | Session transcript/tool result and workflow context marker       | Router and Agent Handler                         | Classification snapshot; later artifacts carry durable state.                        |
-| Routing Intent             | Canonical enum value                      | Triage Report and Plan front matter when materialized            | Router/workflow normalization                    | Selects the workflow and responsible Agent.                                          |
-| Plan                       | `planId` in the admitted Project          | Personal package: editable Markdown and `plan.wld.json`          | Plan Store and Plan Lifecycle                    | Imported and new Plans use the same live package.                                    |
-| Epic                       | PROJECT Plan ID                           | Personal Plan package                                            | Plan Lifecycle and Slicer                        | Container for decomposition; not directly executed.                                  |
-| Child PLANNED_CHANGE Plan  | Child and parent Plan IDs                 | Personal Plan package                                            | Plan Lifecycle                                   | Executes and validates independently from its Epic.                                  |
-| Plan Status                | Saved status field                        | Package metadata                                                 | Plan Lifecycle                                   | Board moves use named events.                                                        |
-| Plan Event                 | Named lifecycle fact                      | Package event and metadata writes                                | Plan Lifecycle callers                           | Events drive status.                                                                 |
+| Routing Intent             | Canonical enum value                      | Triage Report and saved Plan classification                      | Router/workflow normalization                    | Selects the workflow and responsible Agent.                                          |
+| Plan                       | Stable Plan ID                            | Saved Project Plan Store                                         | Plan Store and Plan Lifecycle                    | New Plans and imported drafts use the same store.                                    |
+| Epic                       | PROJECT Plan ID                           | Saved Project Plan Store                                         | Plan Lifecycle and Slicer                        | Contains child Plans.                                                                |
+| Child PLANNED_CHANGE Plan  | Child and parent Plan IDs                 | Saved Project Plan Store                                         | Plan Lifecycle                                   | Executes and validates independently from its Epic.                                  |
+| Plan Status                | Saved status field                        | Plan metadata                                                    | Plan Lifecycle                                   | Board moves use named lifecycle events.                                              |
+| Plan Event                 | Named lifecycle fact                      | Workflow action and evidence                                     | Plan Lifecycle                                   | The Plan Store saves the resulting metadata.                                         |
 | Plan Workflow Lease        | Project and Plan claim                    | Durable workflow coordination storage where implemented          | Workflow coordination layer                      | Distinct from Session Control and worktree registry locks.                           |
 | Feedback and Revision      | Review-loop occurrence                    | Plan review interaction/transcript and rewritten Plan            | Plannotator plus Planner/Architect               | Feedback drives revisions; final Plan remains canonical.                             |
 | Readiness Gate             | Approval-to-ready lifecycle step          | Plan Lifecycle transition evidence                               | Plan Lifecycle                                   | `PLANNED_CHANGE` reaches Ready For Work; PROJECT reaches Ready For Decomposition.    |
 | Workflow Decision          | Semantic next-step instruction            | Live workflow result                                             | Workflow orchestrator                            | Ephemeral; does not mutate durable status by itself.                                 |
-| Execution Worktree         | `worktreeId`, path, branch, baseline      | Git worktree plus Plan front matter pointers                     | Worktree service and workflow execution          | Local execution context; not a replacement Plan store.                               |
-| Worktree Registry          | Registry entry ID                         | `<primary-project>/.wld/internal/worktrees.json` under lock      | Worktree registry service                        | Local operational state ignored by Git.                                              |
+| Execution Worktree         | Path, branch, and baseline                | Git worktree linked from the Project registry                    | Projects and Workflow                            | Holds the files for execution.                                                       |
+| Worktree Registry          | Project and Plan IDs                      | Saved Project `registry.json`                                    | Projects                                         | Links Plans to worktrees and Sessions.                                               |
 | Publication Candidate      | Sealed commit/revision                    | Git commit/branch evidence                                       | Workflow Validation delivery logic               | Exact validated revision intended for publication.                                   |
 | Mechanical Validation      | Validation attempt                        | Command output and runtime attempt evidence                      | QUICK_FIX validation loop                        | No Plan lifecycle, semantic review, or worktree registry mutation.                   |
 | Workflow Validation        | Validation attempt for a Plan             | Validation output, Plan metadata, Git evidence                   | Workflow validation service                      | Promotes to verified only after required checks and delivery succeed.                |
 | Direct Delivery            | Delivery mode selection                   | Git/local target proof and Plan delivery evidence                | Workflow validation publication                  | Local delivery mode; not a separate external review object.                          |
 | Change Request Delivery    | Delivery mode selection                   | Publication evidence plus Forge provider relation                | Workflow validation publication and Forge        | Explicit delivery mode; Forge still owns review and merge lifecycle.                 |
 | Review Issue Ledger        | Attempt ledger identity                   | Validation attempt context                                       | Reviewer loop                                    | Temporary per-attempt record; not durable planning memory.                           |
-| Work Record                | Work Record Markdown path                 | Repository-local Markdown                                        | Recorder and human review/status conventions     | Durable planning memory; not a transcript or Review Issue Ledger.                    |
+| Work Record                | Stable Work Record ID                     | Saved Project Plan Store                                         | Plan Store and Work Record operations            | Remains available when source Plans are renamed, archived, or deleted.               |
 | Memory                     | Mnemoteca memory ID/scope                 | Mnemoteca project or global store                                | Memory tools and user/project preferences        | Locally stored context; not Plan lifecycle truth.                                    |
 | Local Memory               | Mnemoteca memory ID/scope                 | Owner's local Mnemoteca collection                               | Memory tools and user/project preferences        | Project Memory retained in the owner’s local collection.                             |
 | Ticket Reference           | Required external Ticket URL relation     | Plan or Work Record structured relation                          | RunWield artifact writer                         | Navigation/provenance only; external source owns Ticket lifecycle.                   |

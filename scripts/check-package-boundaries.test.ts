@@ -703,7 +703,9 @@ test("independent packages cannot reach root src through aliases, public exports
 for (const domain of [
     "agents",
     "projects",
-    "plans",
+    "plan-lifecycle",
+    "plan-store",
+    "plan-server",
     "pi-ai",
     "bundled-assets",
     "parsing",

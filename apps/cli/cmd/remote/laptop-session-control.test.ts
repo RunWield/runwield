@@ -576,14 +576,24 @@ test("remote rollover follows the owning checkout when two stores share a Projec
     await fixture(async (f) => {
         const linkedRoot = join(f.root, "linked-checkout");
         await git(f.root, ["worktree", "add", "-b", "linked-rollover", linkedRoot]);
-        const primary = projects.checkout.admitForStorage(f.root);
-        const linked = projects.checkout.admitForStorage(linkedRoot);
-        assertEquals(primary.projectId, linked.projectId);
-        assert.notEqual(primary.checkoutId, linked.checkoutId);
-        f.control.bindProjectIdentity(primary);
+        const primary = await projects.open(f.root);
+        const linked = await projects.open(linkedRoot);
+        assertEquals(primary.id, linked.id);
+        function bind(control: LaptopSessionControl, target: ResolvedRemoteTarget) {
+            const checkoutRoot = target.gitRoot!;
+            const checkout = statSync(checkoutRoot, { bigint: true });
+            control.bindProjectIdentity({
+                projectId: primary.id,
+                cwd: target.cwd,
+                checkoutRoot,
+                checkoutDirectory: `${checkout.dev}:${checkout.ino}`,
+                executionAccountHome: target.home,
+                personalOwner: { kind: "managed-remote", identity: target.home },
+            });
+        }
+        bind(f.control, f.target);
         const linkedTarget = {
             ...f.target,
-            host: { ...f.target.host, hostname: "linked-remote.example" },
             cwd: linkedRoot,
             gitRoot: linkedRoot,
             isWorktree: true,
@@ -593,7 +603,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             target: linkedTarget,
             targetLabel: "linked",
         });
-        linkedControl.bindProjectIdentity(linked);
+        bind(linkedControl, linkedTarget);
         try {
             const primarySessionId = crypto.randomUUID();
             const first = await f.control.handle({
@@ -621,7 +631,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
                 () =>
                     f.store.validateSuccessorSegmentLocator({
                         runwieldSessionId: sessionId,
-                        projectId: linked.projectId,
+                        projectId: linked.id,
                         piSessionId: primarySegment.piSessionId,
                         transcriptPath: primarySegment.transcriptPath,
                         transcriptCwd: f.root,
@@ -638,7 +648,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             });
             const receipt: RemoteRolloverReceipt = JSON.parse(response.contents);
             const successor = f.store.getCurrentSessionSegment(sessionId)!;
-            assertEquals(successor.projectId, linked.projectId);
+            assertEquals(successor.projectId, linked.id);
             assertEquals(dirname(successor.transcriptPath), directory);
             assertEquals(successor.lineageParentSegmentId, before.segmentId);
             assertEquals(f.store.getCurrentSessionSegment(primarySessionId), primarySegment);

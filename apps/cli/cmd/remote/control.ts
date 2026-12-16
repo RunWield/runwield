@@ -4,7 +4,7 @@ import { serveHttp } from "@runwield/resources/http-server";
 /* Connection-scoped local control and authenticated laptop model bridge. */
 
 import { LaptopMcpBridge } from "@runwield/session-runtime/mcp/host";
-import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
+import { USE_PROJECT_MEMORY } from "./memory-service.ts";
 import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
@@ -268,7 +268,10 @@ export function startRemoteControlService(
             if (projectIdentityTarget && (input.kind === "list" || "sessionId" in input)) {
                 const identity = await resolveRemoteProjectIdentity(projectIdentityTarget, projectIdentityAbort.signal);
                 if (shutdown || closed || !ready) return new Response(null, { status: 403 });
-                if (input.kind === "create" && !identity) throw new Error("Remote Project identity is unavailable");
+                if (!identity) {
+                    if (input.kind === "list" && !input.sessionId) return Response.json({ sessions: [] });
+                    throw new Error("Remote Project identity is unavailable");
+                }
                 sessions.bindProjectIdentity(identity);
             }
             const result = await sessions.handle(input);

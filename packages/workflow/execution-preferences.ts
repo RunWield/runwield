@@ -1,5 +1,4 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
-import type { ExecutionPublicationPolicy } from "@runwield/plan-storage-format";
 import {
     getExactProjectCustomSetting,
     patchExactProjectCustomSetting,
@@ -12,6 +11,12 @@ export type NonGitExecutionKind = "featurePlan" | "quickFix";
 
 /** The scopes exposed in the settings menu. */
 export type ExecutionPreferenceScope = "global" | "project";
+
+interface ExecutionPublicationPolicy {
+    plans: boolean;
+    workRecords: boolean;
+    autoGenerateRecords: boolean;
+}
 
 /** Effective preferences for execution and publication in a Project. */
 export interface WorkflowExecutionPreferenceSnapshot {
