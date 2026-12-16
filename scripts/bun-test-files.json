@@ -12,6 +12,8 @@
     "apps/cli/cmd/acp/connection-ownership.integration.test.ts",
     "apps/cli/cmd/acp/managed-session.integration.test.ts",
     "apps/cli/cmd/acp/sdk-client-background.test.ts",
+    "apps/cli/cmd/acp/server-interviews.test.ts",
+    "apps/cli/cmd/acp/server-sessions.test.ts",
     "apps/cli/cmd/acp/server.test.ts",
     "apps/cli/cmd/acp/shutdown.test.ts",
     "apps/cli/cmd/agents/index.test.ts",

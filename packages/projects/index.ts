@@ -2,11 +2,20 @@ import { directory } from "./directory.ts";
 export type { DirectoryInspection } from "./directory.ts";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, unlinkSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import {
+    linkSync,
+    mkdirSync,
+    unlinkSync,
+    readFileSync,
+    readdirSync,
+    realpathSync,
+    statSync,
+    type Stats,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { env } from "node:process";
 import { syncParentDirectory, writeJsonAtomically, replaceTextAtomically } from "@runwield/resources/fs";
-import { getCwd } from "@runwield/resources/home";
+import { getCwd, getHomeDir } from "@runwield/resources/home";
 import {
     assertPersonalResourcePathSync,
     mountedPersonalPlanRoot,
@@ -52,6 +61,7 @@ interface SavedProject extends ProjectIdentity {
 
 interface ProjectFolder {
     root: string;
+    checkoutRoot?: string;
     git?: true;
     identity?: ProjectIdentity;
     gitUri?: string;
@@ -144,6 +154,85 @@ function git(root: string, args: string[]) {
     });
 }
 
+function safeStatSync(path: string): Stats | undefined {
+    try {
+        return statSync(path);
+    } catch (error) {
+        if (error instanceof Error && (hasCode(error, "ENOENT") || hasCode(error, "ENOTDIR"))) return undefined;
+        throw error;
+    }
+}
+
+function safeReadTextSync(path: string): string | undefined {
+    try {
+        return readFileSync(path, "utf8");
+    } catch (error) {
+        if (
+            error instanceof Error &&
+            (hasCode(error, "ENOENT") || hasCode(error, "ENOTDIR") || hasCode(error, "EISDIR"))
+        )
+            return undefined;
+        throw error;
+    }
+}
+
+function isStandardNonBareConfig(gitDir: string): boolean {
+    const text = safeReadTextSync(join(gitDir, "config"));
+    if (text === undefined) return false;
+    if (/^\s*bare\s*=\s*true\b/im.test(text) || /^\s*worktree\s*=/im.test(text) || /^\s*\[include/im.test(text)) {
+        return false;
+    }
+    return true;
+}
+
+function resolveGitRootsFast(folder: string): { root: string; checkoutRoot: string } | null | undefined {
+    if (env.GIT_DIR || env.GIT_WORK_TREE || env.GIT_CEILING_DIRECTORIES || env.GIT_INDEX_FILE || env.GIT_COMMON_DIR) {
+        return undefined;
+    }
+    for (let current = folder; ; current = dirname(current)) {
+        const dotGit = join(current, ".git");
+        const dotGitStat = safeStatSync(dotGit);
+        if (dotGitStat?.isDirectory()) {
+            if (
+                safeStatSync(join(dotGit, "HEAD"))?.isFile() &&
+                !safeStatSync(join(dotGit, "commondir")) &&
+                isStandardNonBareConfig(dotGit)
+            ) {
+                const root = realpathSync(current);
+                return { root, checkoutRoot: root };
+            }
+            return undefined;
+        }
+        if (dotGitStat?.isFile()) {
+            const dotGitText = safeReadTextSync(dotGit);
+            const match = dotGitText?.match(/^gitdir:\s*(.+?)\r?\n?$/);
+            if (!match) return undefined;
+            const gitDir = resolve(current, match[1].trim());
+            const commonDirText = safeReadTextSync(join(gitDir, "commondir"));
+            if (commonDirText !== undefined) {
+                const commonDir = safeStatSync(resolve(gitDir, commonDirText.trim()))
+                    ? realpathSync(resolve(gitDir, commonDirText.trim()))
+                    : undefined;
+                if (
+                    commonDir &&
+                    basename(commonDir) === ".git" &&
+                    safeStatSync(commonDir)?.isDirectory() &&
+                    safeStatSync(join(commonDir, "HEAD"))?.isFile() &&
+                    isStandardNonBareConfig(commonDir)
+                ) {
+                    return { root: realpathSync(dirname(commonDir)), checkoutRoot: realpathSync(current) };
+                }
+            }
+            return undefined;
+        }
+        if (dotGitStat) return undefined;
+        if (safeStatSync(join(current, "HEAD"))?.isFile() && safeStatSync(join(current, "objects"))?.isDirectory()) {
+            return undefined;
+        }
+        if (dirname(current) === current) return null;
+    }
+}
+
 function gitRoot(folder: string) {
     try {
         // Git lists the main worktree first, even when invoked from a linked worktree.
@@ -174,7 +263,65 @@ function normalizeGitUri(remote: string) {
     return `https://${url.hostname.toLowerCase()}${port ? `:${port}` : ""}${path}`;
 }
 
+function readGitUriFast(root: string): string | null | undefined {
+    if (
+        env.GIT_CONFIG_GLOBAL ||
+        env.GIT_CONFIG_SYSTEM ||
+        env.GIT_CONFIG_COUNT ||
+        env.GIT_CONFIG_NOSYSTEM ||
+        env.GIT_DIR
+    ) {
+        return undefined;
+    }
+    const home = getHomeDir();
+    const xdgConfig = env.XDG_CONFIG_HOME || join(home, ".config");
+    for (const globalPath of [join(home, ".gitconfig"), join(xdgConfig, "git", "config"), "/etc/gitconfig"]) {
+        const globalText = safeReadTextSync(globalPath);
+        if (globalText !== undefined && (/insteadof/i.test(globalText) || /\[include/i.test(globalText))) {
+            return undefined;
+        }
+    }
+    const configText = safeReadTextSync(join(root, ".git", "config"));
+    if (configText === undefined || /insteadof/i.test(configText) || /\[include/i.test(configText)) {
+        return undefined;
+    }
+    const remotes = new Map<string, string>();
+    const remoteSections = new Set<string>();
+    let currentRemote: string | undefined;
+    for (const line of configText.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
+        if (trimmed.startsWith("[")) {
+            if (/^\[remote\b/i.test(trimmed)) {
+                const match = trimmed.match(/^\[remote\s+"([^"\\]+)"\]$/);
+                if (!match) return undefined;
+                currentRemote = match[1];
+                remoteSections.add(currentRemote);
+            } else {
+                currentRemote = undefined;
+            }
+            continue;
+        }
+        if (currentRemote !== undefined) {
+            const urlMatch = trimmed.match(/^url\s*=\s*(.+)$/i);
+            if (urlMatch) {
+                const raw = urlMatch[1].trim();
+                if (!raw || raw.includes('"') || raw.includes("\\") || raw.includes("#") || raw.includes(";")) {
+                    return undefined;
+                }
+                if (remotes.has(currentRemote)) return undefined;
+                remotes.set(currentRemote, raw);
+            }
+        }
+    }
+    if (remoteSections.size !== remotes.size) return undefined;
+    const selected = remotes.get("origin") ?? (remotes.size === 1 ? remotes.values().next().value : undefined);
+    return selected ? (normalizeGitUri(selected) ?? null) : null;
+}
+
 function gitUri(root: string) {
+    const fast = readGitUriFast(root);
+    if (fast !== undefined) return fast ?? undefined;
     const remotes = git(root, ["remote"]).trim().split("\n");
     const remote = remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
     if (remote) return normalizeGitUri(git(root, ["remote", "get-url", "--", remote]).trim());
@@ -184,10 +331,12 @@ function gitUri(root: string) {
 function projectFolder(folder: string, readRemote = true): ProjectFolder {
     const absolute = realpathSync(resolve(getCwd(), folder));
     if (!statSync(absolute).isDirectory()) throw new Error(`Project folder "${absolute}" is not a directory.`);
-    const root = gitRoot(absolute);
+    const fast = resolveGitRootsFast(absolute);
+    const root = fast === undefined ? gitRoot(absolute) : fast?.root;
     if (root) {
         return {
             root,
+            ...(fast?.checkoutRoot ? { checkoutRoot: fast.checkoutRoot } : {}),
             git: true,
             identity: readIdentity(checkoutIdentityPath(root)),
             gitUri: readRemote ? gitUri(root) : undefined,
@@ -340,18 +489,23 @@ function byIdSync(id: string) {
 function identify(folder: string): ProjectFolderIdentity {
     const context = projectFolder(folder);
     const checkoutRoot = context.git
-        ? realpathSync(git(folder, ["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, ""))
+        ? (context.checkoutRoot ?? realpathSync(git(folder, ["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, "")))
         : context.root;
     return { id: context.identity?.id, root: context.root, checkoutRoot, gitUri: context.gitUri };
 }
 
 /** Look up an existing Project without creating a marker or rebinding the saved folder. */
 function inspect(folder: string): Project | undefined {
-    const context = projectFolder(folder);
-    const matches = context.identity ? [] : findMatches(savedProjectsPath(), context);
-    if (matches.length > 1) throw new ProjectChoiceRequiredError(context.root, matches);
-    const saved = context.identity ? byIdSync(context.identity.id) : matches[0];
-    return saved && { ...saved, root: context.root };
+    const context = projectFolder(folder, false);
+    if (context.identity) {
+        const saved = byIdSync(context.identity.id);
+        return saved && { ...saved, root: context.root };
+    }
+    const withRemote = context.git ? { ...context, gitUri: gitUri(context.root) } : context;
+    const matches = findMatches(savedProjectsPath(), withRemote);
+    if (matches.length > 1) throw new ProjectChoiceRequiredError(withRemote.root, matches);
+    const saved = matches[0];
+    return saved && { ...saved, root: withRemote.root };
 }
 
 function primaryRoot(folder: string) {
