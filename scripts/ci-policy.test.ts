@@ -346,8 +346,6 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
         include: [
             { runner: "macos-latest", shard: 1, workers: "4", job_minutes: 75 },
             { runner: "macos-latest", shard: 2, workers: "4", job_minutes: 75 },
-            { runner: "macos-latest", shard: 3, workers: "4", job_minutes: 75 },
-            { runner: "macos-latest", shard: 4, workers: "4", job_minutes: 75 },
         ],
     });
     assertEquals(source["runs-on"], "${{ matrix.runner }}");
@@ -356,7 +354,7 @@ test("release matrix qualifies Unix assets and keeps Windows diagnostics paused"
     assertEquals(source.env?.WLD_TEST_FILE_TIMEOUT_MS, "900000");
     assertEquals(
         source.steps?.filter((step) => step.env?.WLD_TEST_SHARD).map((step) => step.env?.WLD_TEST_SHARD),
-        ["${{ matrix.shard }}/4"],
+        ["${{ matrix.shard }}/2"],
     );
     assertEquals(unix.jobs.package["runs-on"], "macos-latest");
     const unixText = await fsReadFile(".github/workflows/release-unix.yml", "utf8");

@@ -35,8 +35,6 @@ jobs:
                 include:
                     - { runner: macos-latest, shard: 1, workers: "4", job_minutes: 75 }
                     - { runner: macos-latest, shard: 2, workers: "4", job_minutes: 75 }
-                    - { runner: macos-latest, shard: 3, workers: "4", job_minutes: 75 }
-                    - { runner: macos-latest, shard: 4, workers: "4", job_minutes: 75 }
         env:
             WLD_TEST_CONCURRENCY: ${{ matrix.workers }}
             WLD_TEST_FILE_TIMEOUT_MS: "900000"
@@ -119,7 +117,7 @@ jobs:
               run: bun run workspace:build
             - name: Run isolated source and Golden shard
               env:
-                  WLD_TEST_SHARD: ${{ matrix.shard }}/4
+                  WLD_TEST_SHARD: ${{ matrix.shard }}/2
               run: |
                   runner=scripts/run-tests.ts
                   if [ ! -f "$runner" ]; then runner=scripts/run-tests.js; fi

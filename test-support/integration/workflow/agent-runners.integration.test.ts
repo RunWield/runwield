@@ -90,7 +90,7 @@ test("planning runs the real plan_written machinery with the supplied triage con
             assertEquals(result.triageMeta?.classification, "PLANNED_CHANGE");
             assertEquals(fixture.hostedSession.getRootAgentName(), "planner");
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -135,7 +135,7 @@ test("Engineer completion is derived from the real task_completed tool result", 
             // The Plan says `engineer`; the Agent that ran it is Plan Engineer.
             assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -205,10 +205,10 @@ test("Pair execution reports a durable checkpoint and settles without a form", a
                     assertEquals(reopened.getActiveExecutionWorkflow()?.executionId, execution.executionId);
                     assertEquals(restorePairExecutionState(reopened)?.report.checkpointId, saved.report.checkpointId);
                 } finally {
-                    reopened.dispose();
+                    await reopened.dispose();
                 }
             } finally {
-                fixture.hostedSession.dispose();
+                await fixture.hostedSession.dispose();
             }
         },
     );
