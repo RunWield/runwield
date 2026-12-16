@@ -139,6 +139,31 @@ test("Pi finishes allowed sibling tools before delivering steering and preserves
     match(JSON.stringify(session.messages.at(-1)), /Steering received/);
 });
 
+test("different tool commands with the same result do not stop the request", async (context) => {
+    const fixture = await makePiFixture(context);
+    const tool = {
+        name: "probe",
+        label: "Probe",
+        description: "Report the same result for every command",
+        parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+        execute() {
+            return Promise.resolve({ content: [{ type: "text", text: "Command finished" }], details: null });
+        },
+    } satisfies ToolDefinition;
+    const session = await fixture.open(fixture.manager, [tool]);
+    const guard = nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId: "distinct-commands" });
+    context.after(guard.dispose);
+    fixture.provider.setResponses([
+        ...["git status", "git diff", "git log"].map((command) =>
+            fauxAssistantMessage(fauxToolCall("probe", { command })),
+        ),
+        fauxAssistantMessage("All commands finished."),
+    ]);
+    await session.prompt("Check the repository.");
+    guard.throwIfStopped();
+    match(JSON.stringify(session.messages.at(-1)), /All commands finished/);
+});
+
 test("Pi restores fingerprint history and records one stop across reopens of the same request", async (context) => {
     const fixture = await makePiFixture(context);
     const notices: RuntimeEventDraft[] = [];
