@@ -1,6 +1,5 @@
 import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
 import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { isRetainedOriginalDocument, withoutRetainedCheckoutSource } from "@runwield/plans/retained-checkout";
 
 /**
  * @module cmd/load-plan/plan-epic-children
@@ -60,12 +59,6 @@ export interface EpicPlanRef {
     planName: string;
     path: string;
     attrs: PlanFrontMatter;
-}
-
-/** The original checkout owns the child's attempt, not the Epic or its other children. */
-export function readChildParent(projectRoot: string, plan: EpicPlanRef, parent: string) {
-    const read = () => checkoutPlanDocuments.open(projectRoot).resolve(parent);
-    return isRetainedOriginalDocument(plan.path, plan.attrs.planId) ? withoutRetainedCheckoutSource(read) : read();
 }
 
 /** A child Plan as the Epic views listed it. */
