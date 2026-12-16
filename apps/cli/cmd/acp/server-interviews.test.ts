@@ -645,10 +645,12 @@ test("ACP no-form load-plan rejects invalid replies and continues through sequen
             const loaded = await chatPrompt(handle, sessionId, "2");
             assertStringIncludes(joinedAgentText(loaded.messages), "Work on beta");
             assertStringIncludes(joinedAgentText(loaded.messages), "Review Plan");
-            const details = await chatPrompt(handle, sessionId, "View Plan");
-            assertStringIncludes(joinedAgentText(details.messages), "Test beta");
+            const archived = await chatPrompt(handle, sessionId, "Archive Plan");
+            assertStringIncludes(joinedAgentText(archived.messages), "Archived beta.");
 
-            assertEquals((await plans.get(beta.id)).body, before);
+            const saved = await plans.get(beta.id);
+            assertEquals(saved.archived, true);
+            assertEquals(saved.body, before);
             fixture.setModelResponse("Normal follow-up works.");
             assertStringIncludes(
                 joinedAgentText((await chatPrompt(handle, sessionId, "Hello")).messages),

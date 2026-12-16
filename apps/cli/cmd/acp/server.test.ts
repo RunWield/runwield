@@ -980,9 +980,7 @@ for (const ending of ["cancel", "decline", "expired", "other", "choice", "empty-
                                   },
                               },
                           }
-                        : ending === "expired"
-                          ? { error: { code: -32603, message: "Form expired" } }
-                          : { result: { action: ending } }),
+                        : { result: { action: ending } }),
                 });
                 if (ending === "expired") {
                     // The failed form leaves the prompt pending for reattachment or cancellation.

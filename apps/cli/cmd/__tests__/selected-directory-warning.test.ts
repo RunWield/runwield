@@ -110,7 +110,7 @@ console.log("CANCELED");
     }
 });
 
-test("ACP reads the saved Project Plan without a terminal directory prompt", async () => {
+test("ACP can archive a saved draft without a terminal directory prompt", async () => {
     await withRuntimeCommandFixture("acp-selected-directory-", async ({ homeDir }) => {
         const projectRoot = homeDir;
         const runtime = createSessionRuntime();
@@ -128,12 +128,22 @@ test("ACP reads the saved Project Plan without a terminal directory prompt", asy
                     appendSystemMessage: (message) => messages.push(message),
                     appendAgentMessageStart: () => ({ appendText: () => {} }),
                     requestRender: () => {},
-                    promptSelect: () => Promise.resolve("view"),
+                    promptSelect: (title, options) => {
+                        assertEquals(title, "Work on acp");
+                        assertEquals(
+                            options.some(({ value }) => value === "archive"),
+                            true,
+                        );
+                        return Promise.resolve("archive");
+                    },
                     promptText: () => Promise.resolve(null),
                     showModelSelector: () => {},
                 },
             });
-            assertStringIncludes(messages.join("\n"), plan.body);
+            assertStringIncludes(messages.join("\n"), "Archived acp.");
+            const archived = await plans.get(plan.id);
+            assertEquals(archived.archived, true);
+            assertEquals(archived.body, plan.body);
             assertEquals(messages.join("\n").includes("System or home folder"), false);
         } finally {
             await runtime.closeAllSessionsWhenIdle();

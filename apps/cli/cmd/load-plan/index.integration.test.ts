@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, type Plan, type PlanStatus, type PlanSummary } from "@runwield/plan-store";
-import { projects, type Project } from "@runwield/projects";
+import { projectGit, projects, type Project } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import { runSavedPlanMenu } from "./plan-menu.ts";
 import { comparePlans } from "./plan-picker.ts";
@@ -26,6 +27,7 @@ async function withProject(run: (project: Project) => Promise<void>) {
 function scenario(selections: string[], text?: string) {
     const messages: string[] = [];
     const prompts: string[] = [];
+    const menus: string[][] = [];
     const reviewed: string[] = [];
     const intents: string[] = [];
     const executed: PlanActionEvidence[] = [];
@@ -33,6 +35,7 @@ function scenario(selections: string[], text?: string) {
     return {
         messages,
         prompts,
+        menus,
         reviewed,
         intents,
         executed,
@@ -41,13 +44,17 @@ function scenario(selections: string[], text?: string) {
             appendSystemMessage: (message: string) => {
                 messages.push(message);
             },
-            promptSelect: (prompt: string, options: { value: string }[]) => {
+            promptSelect: (prompt: string, options: { value: string; label?: string }[]) => {
                 prompts.push(prompt);
+                menus.push(options.map(({ label, value }) => label ?? value));
                 const selected = selections.shift();
                 if (selected) expect(options.map(({ value }) => value)).toContain(selected);
                 return Promise.resolve(selected ?? null);
             },
-            promptText: () => Promise.resolve(text ?? null),
+            promptText: (prompt: string) => {
+                prompts.push(prompt);
+                return Promise.resolve(text ?? null);
+            },
         },
         workflows: {
             decompose: () => Promise.resolve(),
@@ -112,11 +119,11 @@ test("a broken Plan leaves healthy Plans available by picker, completion and ID"
         await writeFile(join(project.path, "plans", broken.name, broken.id + ".json"), "{");
         await writeFile(join(project.path, "plans", healthy.name, "body.md"), "# Changed externally");
         expect((await getLoadPlanCompletions("hea", project.root)).map((c) => c.value)).toEqual(["healthy"]);
-        const flow = scenario([healthy.id, "view", "view"]);
+        const flow = scenario([healthy.id, "review", "review"]);
         await runSavedPlanMenu(project, undefined, flow.ui, flow.workflows);
         expect((await plans.summaries()).find((p) => p.id === healthy.id)?.title).toBe("Changed externally");
         await runSavedPlanMenu(project, healthy.id, flow.ui, flow.workflows);
-        expect(flow.messages.filter((message) => message === "# Changed externally")).toHaveLength(2);
+        expect(flow.reviewed).toEqual([healthy.id, healthy.id]);
     });
 });
 
@@ -202,28 +209,69 @@ test("the picker opens a child by ID and browsing leaves its writer intact", asy
         const epic = await plans.write({ name: "feature", type: "epic", body: "Epic" });
         const child = await plans.write({ name: "part", parentId: epic.id, body: "Child text" });
         const writer = await plans.lock(child.id, "other Session");
-        const flow = scenario([epic.id, "children", child.id, "view"]);
+        const flow = scenario([epic.id, "children", child.id]);
         await runSavedPlanMenu(project, undefined, flow.ui, flow.workflows);
-        expect(flow.messages).toContain(child.body);
+        expect(flow.prompts.at(-1)).toBe("Work on part");
         expect(flow.prompts).toHaveLength(4);
         expect(await plans.checkWriter(writer)).toEqual(child);
         await plans.unlock(writer);
     });
 });
 
-test("a canceled takeover preserves the other writer and a confirmed takeover rejects its late writes", async () => {
+test("an unstarted draft offers Archive Plan after the planning actions and keeps its saved text", async () => {
     await withProject(async (project) => {
         const { plans } = openPlanStore(project);
         const plan = await plans.write({ name: "change", body: "Draft" });
-        const writer = await plans.lock(plan.id, "other Session");
-        const declined = scenario(["edit", "cancel"], "Ignored");
-        await runSavedPlanMenu(project, plan.name, declined.ui, declined.workflows);
-        expect((await plans.checkWriter(writer)).body).toBe("Draft");
+        const writer = await plans.lock(plan.id, "current Session");
+        const flow = scenario(["archive"]);
+        await runSavedPlanMenu(project, plan.id, flow.ui, {
+            ...flow.workflows,
+            getDraftWriter: () => writer,
+            leaveDraft: () => plans.unlock(writer),
+        });
+        expect(flow.menus[0]).toEqual([
+            "Resume planning",
+            "Review Plan",
+            "Put Plan on hold",
+            "Mark as User Verified",
+            "Archive Plan",
+        ]);
+        expect(await plans.list()).toEqual([]);
+        expect(await plans.get(plan.id)).toMatchObject({ archived: true, body: plan.body, state: { status: "draft" } });
+    });
+});
 
-        const accepted = scenario(["edit", "takeover"], "Edited");
-        await runSavedPlanMenu(project, plan.id, accepted.ui, accepted.workflows);
-        await expect(plans.write({ id: plan.id, body: "Late write" }, writer)).rejects.toThrow("Plan lock lost");
-        expect((await plans.get(plan.id)).body).toBe("Edited");
+test("an in-progress Plan closes without verification and keeps unpublished work", async () => {
+    await withProject(async (project) => {
+        const git = (...args: string[]) =>
+            execFileSync("git", ["-C", project.root, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+        git("init", "-b", "main");
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "Base");
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({ name: "change", body: "Approved Plan" });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const writer = await plans.lock(plan.id, "Implementation");
+        await plans.start(writer, undefined, {
+            mode: "worktree",
+            baseBranch: "main",
+            baseCommit: git("rev-parse", "HEAD"),
+            baselineTree: git("rev-parse", "HEAD^{tree}"),
+        });
+        await plans.unlock(writer);
+        const worktree = await projectGit.prepareWorktree(project, plan.id, "main");
+        const unpublished = join(worktree.path, "unpublished.txt");
+        await writeFile(unpublished, "Unpublished changes");
+
+        const flow = scenario(["close"], "Work is no longer needed");
+        await runSavedPlanMenu(project, plan.id, flow.ui, flow.workflows);
+        expect(flow.menus[0]?.[1]).toBe("Review Plan");
+        expect(flow.menus[0]).not.toContain("Archive Plan");
+        expect(flow.prompts.at(-1)).toContain("keep the execution worktree and any unpublished changes");
+        expect(await plans.get(plan.id)).toMatchObject({
+            archived: false,
+            state: { status: "closed_without_verification" },
+        });
+        expect(await readFile(unpublished, "utf8")).toBe("Unpublished changes");
     });
 });
 
@@ -327,7 +375,7 @@ test("an external edit during confirmation requires a fresh decision before exec
     });
 });
 
-test("viewing a named reviewed Epic is passive and a picker selection can explicitly check delivery", async () => {
+test("loading a named reviewed Epic is passive and a picker selection can explicitly check delivery", async () => {
     await withProject(async (project) => {
         const { plans } = openPlanStore(project);
         const epic = await plans.write({ name: "reviewed-epic", type: "epic", body: "Integrate changes" });
@@ -354,7 +402,7 @@ test("viewing a named reviewed Epic is passive and a picker selection can explic
                     },
                 });
             };
-            await select(epic.name, ["view"]);
+            await select(epic.name, []);
             await select(epic.id, []);
             expect(checked).toEqual([]);
             expect(await plans.checkWriter(writer)).toEqual(reviewed);
