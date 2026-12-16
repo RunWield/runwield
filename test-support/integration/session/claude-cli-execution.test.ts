@@ -594,7 +594,7 @@ test("Claude CLI accepted workflow completion shuts down without recording a bac
             [],
         );
         if (result.event) workflowEvents(hostedSession).settle(result.event);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 

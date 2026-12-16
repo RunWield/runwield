@@ -114,7 +114,7 @@ test("review observations keep reused tool-call identities distinct across Sessi
                 const tool = createReviewCompletedTool({ hostedSession, agentName: "reviewer" });
                 await Reflect.apply(tool.execute, tool, ["same-call", { approved: true }]);
             } finally {
-                hostedSession.dispose();
+                await hostedSession.dispose();
             }
         }
         const rows = await readMetrics();

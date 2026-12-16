@@ -185,7 +185,7 @@ test("local see_image outside a managed execution links usage to the session", a
             assert(vision[0].collectionEpoch);
             assertEquals(vision[0].collectionEpoch, epoch.collectionEpoch);
         } finally {
-            session.dispose();
+            await session.dispose();
             cleanup();
         }
     });
@@ -222,7 +222,7 @@ test("local see_image links vision usage to the active execution, request and tu
             assertEquals(vision[0].cacheReadTokens, 0);
             assertEquals(vision[0].costAmount, 0.6);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
             cleanup();
         }
     });
@@ -274,7 +274,7 @@ for (const failure of ["error", "aborted", "thrown"]) {
                 assertEquals(report.totals.activeDays, 0);
                 assert(report.totals.tokens.exclusions > 0);
             } finally {
-                session.dispose();
+                await session.dispose();
                 cleanup();
             }
         });

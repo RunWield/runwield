@@ -95,7 +95,7 @@ test("agent handler completes a real root turn and requests user attention", asy
             ),
             true,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -134,7 +134,7 @@ test("agent handler routes a real triage tool outcome through Operator completio
             ),
             true,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -162,7 +162,7 @@ test("agent handler does not redispatch a stale Triage report on a later invocat
             [],
         );
         assertEquals(workflowEvents(fixture.hostedSession).pending().length, 1);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -177,7 +177,7 @@ test("agent handler rejects a handler whose root Agent changed", async () => {
             Error,
             'active handler "router" does not match root agent "guide"',
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -201,7 +201,7 @@ test("agent handler does not treat a resume phrase as Pair authority", async () 
 
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.pairPauseReason, "stop");
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.pairStopRequested, true);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -237,7 +237,7 @@ test("a durable named Plan report cannot complete a separately started ad hoc Qu
             timestampMs: Date.now(),
         });
         assertExists(namedId);
-        original.dispose();
+        await original.dispose();
 
         const sessionManager = SessionManager.open(path, sessionDirectory, projectRoot);
         const events: CapturedRuntimeEvent[] = [];
@@ -296,10 +296,10 @@ test("a durable named Plan report cannot complete a separately started ad hoc Qu
                     [namedId],
                 );
             } finally {
-                reopened.dispose();
+                await reopened.dispose();
             }
         } finally {
-            resumed.dispose();
+            await resumed.dispose();
         }
     });
 });
@@ -360,7 +360,7 @@ test("sequential QUICK_FIX completions each run Mechanical Validation", async ()
         assertEquals(validationRuns.length, 2);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.triageMeta?.classification, "QUICK_FIX");
         assertEquals(listPendingTaskCompletions(fixture.hostedSession), []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -488,7 +488,7 @@ test("real Plan review feedback resumes the handler and saved approval settles w
         } finally {
             releaseReview.resolve();
             await pending;
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });

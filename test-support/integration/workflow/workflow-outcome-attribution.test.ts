@@ -302,8 +302,8 @@ test("outcomes use only the saved Plan association in their observation time sco
                 await runtime.closeAllSessionsWhenIdle();
             }
         } finally {
-            hosted.dispose();
-            segmentless.dispose();
+            await hosted.dispose();
+            await segmentless.dispose();
             store.close();
         }
     });

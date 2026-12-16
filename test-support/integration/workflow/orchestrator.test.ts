@@ -220,8 +220,8 @@ test("dispatchPostTriage routes conversational intents through real Agent sessio
             metrics.filter((metric) => metric.event === "dispatch_selected").map((metric) => metric.agentName),
             ["guide", "ideator"],
         );
-        guide.hostedSession.dispose();
-        ideator.hostedSession.dispose();
+        await guide.hostedSession.dispose();
+        await ideator.hostedSession.dispose();
     });
 });
 
@@ -258,7 +258,7 @@ test("OPERATION completion stays with Operator without validation", async () => 
             records.some((entry) => entry.state === "settled" && "eventId" in entry && entry.eventId === completionId),
             true,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -300,7 +300,7 @@ test("QUICK_FIX completion runs real Mechanical Validation around the CI port", 
                 .some((entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist"),
             true,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -371,7 +371,7 @@ for (const routingIntent of ["OPERATION", "QUICK_FIX"] as const) {
             assertEquals(pending?.eventId, existing.eventId);
             assertEquals(pending?.claimed, false);
             assertEquals(ci.calls, []);
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         });
     });
 }
@@ -399,7 +399,7 @@ test("QUICK_FIX keeps its real workflow when Engineer stops before task_complete
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.planName, "quick-fix");
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.executionAgent, "engineer");
         assertEquals(ci.calls, []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -439,7 +439,7 @@ test("non-Git Quick Fix requests its own consent when only Plan execution is app
         assertEquals(fixture.hostedSession.getRootAgentName(), null);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -467,7 +467,7 @@ test("planned work with no Plan declaration stays with the real Planner", async 
         assertEquals(await openPlanStore(await projects.open(projectRoot)).plans.list(), []);
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow(), null);
         assertEquals(ci.calls, []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -523,7 +523,7 @@ test("Router-to-Planner dispatch sends Planner system instructions despite Route
                 assertEquals(modelMessages.includes("## Active RunWield Agent"), false);
                 assertStringIncludes(modelMessages, "## Triage Report");
             } finally {
-                fixture.hostedSession.dispose();
+                await fixture.hostedSession.dispose();
             }
         },
     );
@@ -577,7 +577,7 @@ test("PROJECT approval runs the real readiness transition and Slicer", async () 
         );
         assertEquals(fixture.hostedSession.getRootAgentName(), "slicer");
         assertEquals(ci.calls, []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -636,7 +636,7 @@ test("approved planned work executes through real lifecycle machinery and pauses
             ["select"],
         );
         assertEquals(ci.calls, []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -697,7 +697,7 @@ test("a Pair checkpoint keeps Plan Engineer active while waiting for feedback", 
         );
         assertEquals(fixture.hostedSession.getActiveExecutionWorkflow()?.pairCheckpointCount, 1);
         assertEquals(ci.calls, []);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -775,7 +775,7 @@ test("completed planned work runs the real validation lifecycle around external 
                 .some((entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist"),
             true,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -803,7 +803,7 @@ test("Router session names are persisted and emitted before specialist dispatch"
         const renamed = fixture.events.find((event) => event.type === "session_renamed");
         assertEquals(renamed?.type === "session_renamed" ? renamed.name : null, "terminal titles");
         assertEquals(fixture.hostedSession.getRootAgentName(), "guide");
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -829,7 +829,7 @@ test("dispatch only mutates the supplied HostedSession", async () => {
 
         assertEquals(target.hostedSession.getRootAgentName(), "guide");
         assertEquals(other.hostedSession.getRootAgentName(), null);
-        target.hostedSession.dispose();
-        other.hostedSession.dispose();
+        await target.hostedSession.dispose();
+        await other.hostedSession.dispose();
     });
 });

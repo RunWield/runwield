@@ -69,7 +69,7 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
     }
     const path = manager.getSessionFile();
     ok(path);
-    old.dispose();
+    await old.dispose();
 
     const reopened = SessionManager.open(path, sessionDir, projectRoot);
     const session = new HostedSession({
@@ -155,9 +155,9 @@ test("a reopened Session preserves a report with no attempt and checkpoints fres
             equal(pending.includes(other.completionId), true);
             equal(pending.includes(unverified.completionId), true);
         } finally {
-            replay.dispose();
+            await replay.dispose();
         }
     } finally {
-        session.dispose();
+        await session.dispose();
     }
 });

@@ -299,7 +299,7 @@ test("runLocalCI preserves cancellation while saving a newly answered command", 
         assertEquals(await fsStat(`${cwd}/should-not-run`).catch(() => null), null);
         assertEquals(hostedSession.getActiveInteractions().size, 0);
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
     }
 });
@@ -360,7 +360,7 @@ test("runLocalCI saves the first error and all output while delivering only a sh
         assertStringIncludes(toolOutput, "LAST-LINE");
         assertEquals(toolOutput.includes("FIRST-ERROR"), false);
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
     }
 });
@@ -378,7 +378,7 @@ test("runLocalCI captures every byte from both pipes in the full log and tail", 
         assertEquals(full.replace(/[A-Z]/g, ""), "12");
         assertEquals(result.output.startsWith(`${full}\n`), true);
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
     }
 });
@@ -392,7 +392,7 @@ test("runLocalCI bounds a 40 KB line without a newline", async () => {
         assertStringIncludes(result.output, "[RunWield] Output truncated;");
         assertEquals((await fsStat(validationLogPath(result.output))).size, 40_000);
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
     }
 });
@@ -409,7 +409,7 @@ test("runLocalCI preserves the command result when the full log cannot be saved"
         assertStringIncludes(result.output, "real-failure");
         assertStringIncludes(result.output, "[RunWield] Full validation output could not be saved:");
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await fsRm(cwd, { recursive: true });
     }
 });
