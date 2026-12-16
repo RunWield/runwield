@@ -18,9 +18,10 @@ developer may have lost. We keep personal work together and handle Git recovery 
 
 ### Identify a Project independently of its location
 
-The checkout records a stable Project ID in `.wld/project.json`. The filesystem store keeps the corresponding
-Project under `~/.wld/projects/<project-id>/`. Linked worktrees share the Project. Sessions and the Plan Store
-resolve the same Project independently of Workspace registration.
+The checkout records only the stable Project ID in `.wld/project.json`. RunWield reads the remote from Git
+configuration and saves the normalized URI with the Project under `~/.wld/projects/<project-id>/`. Linked
+worktrees share the Project. Sessions and the Plan Store resolve the same Project independently of Workspace
+registration.
 
 A valid marker selects the Project. If the marker is missing, use the stable Git URI to find saved Projects.
 Only a folder without a Git URI falls back to its last known absolute path. Restore a unique match, ask the
