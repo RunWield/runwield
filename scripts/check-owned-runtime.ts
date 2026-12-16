@@ -23,9 +23,6 @@ interface RepositoryCommands {
     hooks?: Record<string, RepositoryHookGroup[]>;
 }
 
-// This explicit external compatibility probe intentionally launches the older runtime.
-// It is never imported by product code or ordinary tests.
-const LEGACY_INTEROPERABILITY = "scripts/check-lock-interoperability.ts";
 const PROCESS_CALLS = new Set([
     "spawn",
     "spawnSync",
@@ -45,7 +42,6 @@ function literal(node: ts.Node | undefined): string | undefined {
 }
 
 export function auditRuntimeSource(source: string, file: string): RuntimeDiagnostic[] {
-    if (file === LEGACY_INTEROPERABILITY) return [];
     const diagnostics: RuntimeDiagnostic[] = [];
     // Astro frontmatter and inline scripts are executable; markup and sample prose are not.
     const pieces = /\.(astro|html)$/.test(file)

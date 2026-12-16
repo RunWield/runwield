@@ -37,7 +37,6 @@ interface ReleaseState {
     kind: string;
     published: string;
     ciResult: string;
-    releaseCheckResult: string;
     buildResult: string;
     assetsResult: string;
     homebrewResult: string;
@@ -55,7 +54,6 @@ function evaluateReleaseCondition(condition: string, state: ReleaseState): boole
         "needs.metadata.outputs.qualification_only": state.qualificationOnly,
         "needs.metadata.outputs.published": state.published,
         "needs.ci.result": state.ciResult,
-        "needs.release-check.result": state.releaseCheckResult,
         "needs.build.result": state.buildResult,
         "needs.assets.result": state.assetsResult,
         "needs.homebrew-check.result": state.homebrewResult,
@@ -78,7 +76,6 @@ const successfulRelease: ReleaseState = {
     kind: "stable",
     published: "false",
     ciResult: "success",
-    releaseCheckResult: "success",
     buildResult: "success",
     assetsResult: "success",
     homebrewResult: "success",
@@ -125,19 +122,20 @@ test("fresh and existing releases traverse the actual qualification conditions",
     assertEquals(evaluateReleaseCondition(jobCondition(assets), recovery), true);
     assertEquals(evaluateReleaseCondition(jobCondition(release), recovery), true);
     assertEquals(evaluateReleaseCondition(jobCondition(publish), recovery), true);
-    assertStringIncludes(jobBlock(workflow, "release-check"), "needs: metadata");
+    assertStringIncludes(jobBlock(workflow, "static-checks"), "needs: metadata");
     for (const gate of ["ci"]) {
         const aggregate = jobBlock(workflow, gate);
-        assertStringIncludes(aggregate, `needs: [metadata, ${gate}-shards]`);
+        assertStringIncludes(aggregate, `needs: [metadata, static-checks, ${gate}-shards]`);
         assertStringIncludes(aggregate, "always() && needs.metadata.outputs.qualification_only != 'true'");
-        assertStringIncludes(aggregate, "test '${{ needs." + gate + "-shards.result }}' = 'success'");
+        assertStringIncludes(
+            aggregate,
+            `test '\${{ needs.static-checks.result }}' = 'success' && test '\${{ needs.${gate}-shards.result }}' = 'success'`,
+        );
     }
     assertStringIncludes(release, "needs.ci.result == 'success'");
-    assertStringIncludes(release, "needs.release-check.result == 'success'");
     assertStringIncludes(release, "needs.assets.result == 'success'");
     for (const key of [
         "ciResult",
-        "releaseCheckResult",
         "assetsResult",
         "homebrewResult",
         "nativePackageResult",

@@ -11,6 +11,11 @@ on:
                 description: Candidate or Stable identity
                 required: true
                 type: string
+            astro_key:
+                description: Workspace encryption key shared across release targets
+                required: false
+                default: ""
+                type: string
             legacy_recovery:
                 description: Frozen historical container recipes selected by release-gate
                 type: boolean
@@ -75,16 +80,14 @@ jobs:
               uses: actions/cache@v4
               with:
                   path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
                   restore-keys: |
                       bun-cache-${{ runner.os }}-${{ runner.arch }}-
             - name: Install frozen graphs
-              run: bun run install:locked
-            - name: Check source and test types
-              run: bun run check
-            - name: Check source quality
-              run: bun run lint
+              run: bun run install:locked:root
             - name: Check compiled release surfaces
+              env:
+                  ASTRO_KEY: ${{ inputs.astro_key }}
               run: bun scripts/release-check.ts --runtime bun --binary-only --build-version "$WLD_BUILD_VERSION"
             - name: Build remote runtime bundles
               run: |
@@ -198,11 +201,11 @@ jobs:
               uses: actions/cache@v4
               with:
                   path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
                   restore-keys: |
                       bun-cache-${{ runner.os }}-${{ runner.arch }}-
             - name: Install frozen Bun graphs for the qualification script
-              run: bun run install:locked
+              run: bun run install:locked:root
             - name: Qualify startup, assets, persistence and container protections
               run: bun scripts/check-remote-container.ts docker runwield-plan-server:ci
 

@@ -73,14 +73,11 @@ test("owned-runtime guard rejects executable APIs, concealed lookups, registry i
     assert.ok(auditRuntimeSource("<script>Deno.exit(1)</script>", "preview.html").length);
 });
 
-test("owned-runtime guard preserves inert examples and the one explicit legacy interoperability probe", () => {
+test("owned-runtime guard preserves inert examples and rejects deno subprocesses everywhere", () => {
     const source = "// Deno.readFile is historical\nconst example = 'Deno.test(\"sample\")';";
     assert.deepEqual(auditRuntimeSource(source, "src/example.ts"), []);
     assert.deepEqual(auditRuntimeSource("<p>Deno.readFile</p>", "preview.html"), []);
-    assert.deepEqual(
-        auditRuntimeSource("spawn('deno', ['eval', probe])", "scripts/check-lock-interoperability.ts"),
-        [],
-    );
+    assert.ok(auditRuntimeSource("spawn('deno', ['eval', probe])", "scripts/check-lock-interoperability.ts").length);
     assert.deepEqual(auditRuntimeSource("import process from 'node:process'; process.cwd()", "src/runtime.ts"), []);
 });
 

@@ -11,6 +11,11 @@ on:
                 description: Candidate or Stable identity
                 required: true
                 type: string
+            astro_key:
+                description: Workspace encryption key shared across release targets
+                required: false
+                default: ""
+                type: string
     workflow_dispatch:
 
 env:
@@ -29,11 +34,9 @@ jobs:
             matrix:
                 include:
                     - { runner: macos-latest, shard: 1, workers: "4", job_minutes: 75 }
-                    # These shards run heavy Golden journeys alongside ordinary source tests.
-                    # Limit outer workers without changing the tests' own concurrency or deadlines.
-                    - { runner: macos-latest, shard: 2, workers: "2", job_minutes: 110 }
+                    - { runner: macos-latest, shard: 2, workers: "4", job_minutes: 75 }
                     - { runner: macos-latest, shard: 3, workers: "4", job_minutes: 75 }
-                    - { runner: macos-latest, shard: 4, workers: "2", job_minutes: 110 }
+                    - { runner: macos-latest, shard: 4, workers: "4", job_minutes: 75 }
         env:
             WLD_TEST_CONCURRENCY: ${{ matrix.workers }}
             WLD_TEST_FILE_TIMEOUT_MS: "900000"
@@ -94,13 +97,10 @@ jobs:
             - name: Restore Mnemoteca runtime
               uses: actions/cache@v4
               with:
-                  path: |
-                      ${{ runner.temp }}/runwield-ci-bin/mnemoteca
-                      ~/.local/share/mnemoteca/lib
-                      ~/.local/share/mnemoteca/models
-                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
+                  path: ${{ runner.temp }}/runwield-ci-bin/mnemoteca
+                  key: mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
                   restore-keys: |
-                      mnemoteca-${{ runner.os }}-${{ runner.arch }}-
+                      mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-
             - name: Install latest Mnemoteca for Work Record integration tests
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -115,8 +115,6 @@ jobs:
                   key: source-timings-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
                   restore-keys: |
                       source-timings-${{ runner.os }}-${{ matrix.shard }}-
-            - name: Check source and test types
-              run: bun run check
             - name: Build embedded Workspace for source integration tests
               run: bun run workspace:build
             - name: Run isolated source and Golden shard
@@ -143,13 +141,9 @@ jobs:
                   path: .ci-cache/
 
     package:
-        name: ${{ matrix.runner }} package
-        runs-on: ${{ matrix.runner }}
+        name: macos-latest package
+        runs-on: macos-latest
         timeout-minutes: 20
-        strategy:
-            fail-fast: false
-            matrix:
-                runner: [ubuntu-latest, macos-latest]
         steps:
             - uses: actions/checkout@v5
               with:
@@ -163,15 +157,12 @@ jobs:
               uses: actions/cache@v4
               with:
                   path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
                   restore-keys: |
                       bun-cache-${{ runner.os }}-${{ runner.arch }}-
-            - uses: denoland/setup-deno@v2
-              with:
-                  deno-version: v2.9.7
             - name: Install frozen dependencies
-              run: bun run install:locked
-            - name: Verify native lock interoperability
-              run: bun scripts/check-lock-interoperability.ts "$(command -v deno)"
+              run: bun run install:locked:root
             - name: Check compiled release surfaces
+              env:
+                  ASTRO_KEY: ${{ inputs.astro_key }}
               run: bun scripts/release-check.ts --runtime bun --binary-only --build-version "$WLD_BUILD_VERSION"

@@ -3,9 +3,6 @@
     "private": true,
     "license": "MIT",
     "type": "module",
-    "engines": {
-        "bun": "^1.4.0"
-    },
     "workspaces": [
         "packages/acp",
         "packages/agents",
@@ -32,7 +29,8 @@
     ],
     "trustedDependencies": [],
     "scripts": {
-        "install:locked": "bun scripts/check-bun-runtime.ts && bun install --frozen-lockfile --ignore-scripts && cd docs-site && bun install --frozen-lockfile --ignore-scripts",
+        "install:locked:root": "bun scripts/check-bun-runtime.ts && bun install --frozen-lockfile --ignore-scripts",
+        "install:locked": "bun run install:locked:root && cd docs-site && bun install --frozen-lockfile --ignore-scripts",
         "fmt": "bun node_modules/prettier/bin/prettier.cjs --tab-width 4 --print-width 120",
         "fmt:check": "bun node_modules/prettier/bin/prettier.cjs --tab-width 4 --print-width 120 --check",
         "check:bun": "bun run check",

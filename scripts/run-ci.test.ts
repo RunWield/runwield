@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import process from "node:process";
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
-import { type CiTaskName, type CiTaskResult, PRE_TEST_TASKS, runCi } from "./run-ci.ts";
+import { type CiTaskName, type CiTaskResult, PRE_TEST_TASKS, STATIC_CHECK_TASKS, runCi } from "./run-ci.ts";
 
 test("CI collects all failures by default and supports explicit fail-fast", async () => {
     const root = await fsMkdtemp(join(tmpdir(), "ci-command-fixture-"));
@@ -184,4 +184,28 @@ test("source-only CI supports the independently required Golden job", async () =
     );
     assertEquals(starts, [...PRE_TEST_TASKS, "test:suite"]);
     assertEquals(result, { exitCode: 0, failures: [] });
+});
+
+test("static-only CI runs only static checks and skips workspace build and tests", async () => {
+    const starts: CiTaskName[] = [];
+    const passed = await runCi(
+        (name) => {
+            starts.push(name);
+            return Promise.resolve({ name, code: 0 });
+        },
+        { staticOnly: true },
+    );
+    assertEquals(starts, [...STATIC_CHECK_TASKS]);
+    assertEquals(passed, { exitCode: 0, failures: [] });
+
+    const failedStarts: CiTaskName[] = [];
+    const failed = await runCi(
+        (name) => {
+            failedStarts.push(name);
+            return Promise.resolve({ name, code: name === "lint" ? 2 : 0 });
+        },
+        { staticOnly: true },
+    );
+    assertEquals(failedStarts, [...STATIC_CHECK_TASKS]);
+    assertEquals(failed, { exitCode: 1, failures: [{ name: "lint", code: 2 }] });
 });

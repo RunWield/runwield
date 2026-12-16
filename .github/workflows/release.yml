@@ -56,12 +56,12 @@ jobs:
               uses: actions/cache@v4
               with:
                   path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
                   restore-keys: |
                       bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen dependencies
-              run: bun run install:locked
+              run: bun run install:locked:root
 
             - name: Validate release metadata
               id: metadata
@@ -151,6 +151,90 @@ jobs:
                     echo "published=false" >> "$GITHUB_OUTPUT"
                   fi
 
+    static-checks:
+        if: needs.metadata.outputs.qualification_only != 'true'
+        runs-on: ubuntu-latest
+        needs: metadata
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  ref: ${{ github.sha }}
+                  submodules: recursive
+
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version-file: .bun-version
+
+            - name: Restore Snip binary
+              id: snip-cache
+              uses: actions/cache@v4
+              with:
+                  path: ${{ runner.temp }}/runwield-ci-bin/snip
+                  key: snip-${{ runner.os }}-${{ runner.arch }}-v0.24.1
+
+            - name: Setup Go for Snip
+              if: steps.snip-cache.outputs.cache-hit != 'true'
+              uses: actions/setup-go@v6
+              with:
+                  go-version: "1.25.x"
+                  cache: false
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
+            - name: Install frozen dependencies
+              run: bun run install:locked
+
+            - name: Prepare static-check environment
+              run: |
+                  git checkout -B main "$GITHUB_SHA"
+                  mkdir -p "$RUNNER_TEMP/runwield-ci-bin"
+                  if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
+                    GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
+                  fi
+                  echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
+
+            - name: Run static checks
+              timeout-minutes: 25
+              run: bun run ci --static-only
+
+            - name: Retain static check timings
+              if: always()
+              uses: actions/upload-artifact@v5
+              with:
+                  name: static-checks-results-${{ github.run_attempt }}
+                  include-hidden-files: true
+                  path: .ci-cache/
+                  if-no-files-found: ignore
+
+            - name: Print static check failure logs
+              if: failure()
+              run: |
+                  for log in /tmp/*-failure-*.log; do
+                    if [[ -f "$log" ]]; then
+                      echo "::group::$log"
+                      cat "$log"
+                      echo "::endgroup::"
+                    fi
+                  done
+
+            - name: Retain static check failure evidence
+              if: failure()
+              uses: actions/upload-artifact@v5
+              with:
+                  name: static-checks-failure-${{ github.run_attempt }}
+                  include-hidden-files: true
+                  path: |
+                      /tmp/*-failure-*.log
+
     ci-shards:
         if: needs.metadata.outputs.qualification_only != 'true'
         runs-on: ubuntu-latest
@@ -236,13 +320,10 @@ jobs:
             - name: Restore Mnemoteca runtime
               uses: actions/cache@v4
               with:
-                  path: |
-                      ${{ runner.temp }}/runwield-ci-bin/mnemoteca
-                      ~/.local/share/mnemoteca/lib
-                      ~/.local/share/mnemoteca/models
-                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-${{ needs.metadata.outputs.mnemoteca_tag }}
+                  path: ${{ runner.temp }}/runwield-ci-bin/mnemoteca
+                  key: mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-${{ needs.metadata.outputs.mnemoteca_tag }}
                   restore-keys: |
-                      mnemoteca-${{ runner.os }}-${{ runner.arch }}-
+                      mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install latest Mnemoteca for Work Record integration tests
               env:
@@ -250,9 +331,18 @@ jobs:
                   MNEMOTECA_TAG: ${{ needs.metadata.outputs.mnemoteca_tag }}
               run: bash scripts/install-ci-mnemoteca.sh
 
-            - name: Run source-quality gate
+            - name: Configure local core dumps
+              # Piped dump handlers ignore the crash fixtures' ulimit -c 0.
+              run: |
+                  sysctl kernel.core_pattern
+                  sudo sysctl -w kernel.core_pattern=core
+
+            - name: Build embedded Workspace for source integration tests
+              run: bun run workspace:build
+
+            - name: Run isolated test shard
               timeout-minutes: 65
-              run: bun run ci --source-only
+              run: bun run test:suite
 
             - name: Save source timing history
               if: always() && hashFiles('.ci-cache/tests-*-timings.json') != ''
@@ -290,39 +380,6 @@ jobs:
                   path: |
                       /tmp/*-failure-*.log
 
-    release-check:
-        if: needs.metadata.outputs.qualification_only != 'true'
-        runs-on: ubuntu-latest
-        needs: metadata
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v5
-              with:
-                  ref: ${{ needs.metadata.outputs.source_sha }}
-                  submodules: recursive
-
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
-              with:
-                  bun-version-file: .bun-version
-
-            - name: Restore Bun install cache
-              uses: actions/cache@v4
-              with:
-                  path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
-                  restore-keys: |
-                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
-
-            - name: Install frozen Bun dependencies
-              run: bun run install:locked
-
-            - name: Run release binary smoke checks
-              env:
-                  WLD_BUILD_VERSION: ${{ needs.metadata.outputs.build_version }}
-                  ASTRO_KEY: ${{ needs.metadata.outputs.astro_key }}
-              run: bun scripts/release-check.ts --runtime bun --binary-only --build-version "${{ needs.metadata.outputs.build_version }}"
-
     unix-checks:
         if: needs.metadata.outputs.qualification_only != 'true'
         needs: metadata
@@ -330,6 +387,7 @@ jobs:
         with:
             source_sha: ${{ needs.metadata.outputs.source_sha }}
             build_version: ${{ needs.metadata.outputs.build_version }}
+            astro_key: ${{ needs.metadata.outputs.astro_key }}
         permissions:
             contents: read
 
@@ -340,6 +398,7 @@ jobs:
         with:
             source_sha: ${{ needs.metadata.outputs.source_sha }}
             build_version: ${{ needs.metadata.outputs.build_version }}
+            astro_key: ${{ needs.metadata.outputs.astro_key }}
             legacy_recovery: ${{ needs.metadata.outputs.legacy_containers == 'true' }}
         permissions:
             contents: read
@@ -387,12 +446,12 @@ jobs:
               uses: actions/cache@v4
               with:
                   path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
                   restore-keys: |
                       bun-cache-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install frozen Bun dependencies
-              run: bun run install:locked
+              run: bun run install:locked:root
 
             - name: Compile binary
               env:
@@ -540,8 +599,16 @@ jobs:
               with:
                   bun-version-file: .bun-version
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
-              run: bun run install:locked
+              run: bun run install:locked:root
 
             - name: Download matrix artifacts
               if: needs.metadata.outputs.published != 'true'
@@ -605,9 +672,18 @@ jobs:
             - uses: oven-sh/setup-bun@v2
               with:
                   bun-version-file: .bun-version
+            - name: Restore Bun install cache for Linux SSH gate
+              if: runner.os == 'Linux' && needs.metadata.outputs.published != 'true'
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies for Linux SSH gate
               if: runner.os == 'Linux' && needs.metadata.outputs.published != 'true'
-              run: bun run install:locked
+              run: bun run install:locked:root
             - name: Download checked release bytes
               uses: actions/download-artifact@v5
               with:
@@ -668,8 +744,16 @@ jobs:
               with:
                   bun-version-file: .bun-version
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
-              run: bun run install:locked
+              run: bun run install:locked:root
 
             - name: Verify Stable package credentials
               if: needs.metadata.outputs.kind == 'stable'
@@ -726,13 +810,12 @@ jobs:
                   bun run package:homebrew:check --tap homebrew-check
 
     release:
-        if: ${{ !cancelled() && needs.metadata.outputs.qualification_only != 'true' && needs.ci.result == 'success' && needs.release-check.result == 'success' && needs.assets.result == 'success' && needs.native-package-check.result == 'success' && needs.homebrew-check.result == 'success' && needs.unix-checks.result == 'success' && needs.containers-checks.result == 'success' && (needs.docs-artifact.result == 'success' || (needs.metadata.outputs.kind == 'candidate' && needs.docs-artifact.result == 'skipped')) }}
+        if: ${{ !cancelled() && needs.metadata.outputs.qualification_only != 'true' && needs.ci.result == 'success' && needs.assets.result == 'success' && needs.native-package-check.result == 'success' && needs.homebrew-check.result == 'success' && needs.unix-checks.result == 'success' && needs.containers-checks.result == 'success' && (needs.docs-artifact.result == 'success' || (needs.metadata.outputs.kind == 'candidate' && needs.docs-artifact.result == 'skipped')) }}
         runs-on: ubuntu-latest
         needs:
             - metadata
             - docs-artifact
             - ci
-            - release-check
             - assets
             - native-package-check
             - homebrew-check
@@ -786,8 +869,16 @@ jobs:
               with:
                   bun-version-file: .bun-version
 
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
             - name: Install frozen dependencies
-              run: bun run install:locked
+              run: bun run install:locked:root
 
             - name: Verify Homebrew tap credential
               env:
@@ -938,8 +1029,8 @@ jobs:
 
     ci:
         if: ${{ always() && needs.metadata.outputs.qualification_only != 'true' }}
-        needs: [metadata, ci-shards]
+        needs: [metadata, static-checks, ci-shards]
         runs-on: ubuntu-latest
         steps:
-            - name: Require every source shard
-              run: test '${{ needs.ci-shards.result }}' = 'success'
+            - name: Require static checks and every source shard
+              run: test '${{ needs.static-checks.result }}' = 'success' && test '${{ needs.ci-shards.result }}' = 'success'
