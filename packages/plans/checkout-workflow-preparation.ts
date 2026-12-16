@@ -40,6 +40,7 @@ import {
     withPackageExecutionJournal,
 } from "./project-workflow-scope.ts";
 import { planPublicationRecovery } from "./publication-recovery.ts";
+import { isRetainedOriginalDocument, withoutRetainedCheckoutSource } from "./retained-checkout.ts";
 import type { PackageWorkflowInput } from "./store.ts";
 import { transitionRecovery } from "./transition-recovery.ts";
 import {
@@ -180,11 +181,22 @@ async function preparePlanDependencies(projectRoot: string, parentPlan: string) 
     }
 }
 
+interface ChildDependencySource {
+    path: string;
+    planId: string | undefined;
+}
+
 async function prepareSelectedPlanDependencies(
     projectRoot: string,
     parentPlan: string,
     dependencies: PlanDependencyInput,
+    child?: ChildDependencySource,
 ) {
+    if (child && isRetainedOriginalDocument(child.path, child.planId)) {
+        return await withoutRetainedCheckoutSource(() =>
+            checkoutPlanDocuments.open(projectRoot).siblingDependencies(parentPlan, dependencies),
+        );
+    }
     const documents = checkoutPlanDocuments.open(projectRoot);
     const observed = await documents.siblingDependencies(parentPlan, dependencies);
     const pendingNames = new Set(

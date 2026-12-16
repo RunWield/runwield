@@ -704,7 +704,7 @@ test("the next imported Epic child reads its family and saved revision while res
             await fsRm(join(root, path));
             const saved = await checkoutPlanStore.open(root)?.resolveAuthoredPlan(name, planId);
             if (!saved) throw new Error("The imported draft is missing from the Plan Store.");
-            assertEquals(saved.body.trim(), "# Original checkout prose");
+            assertEquals(saved.body.trim(), "# Saved Plan prose");
 
             let called = false;
             setModelResponseFactory(() => {
@@ -734,7 +734,7 @@ test("the next imported Epic child reads its family and saved revision while res
                 [false],
                 JSON.stringify(replies),
             );
-            assertStringIncludes(replies[0].output, "# Original checkout prose");
+            assertStringIncludes(replies[0].output, "# Saved Plan prose");
             assertStringIncludes(replies[0].output, `expectedRevision: ${JSON.stringify(saved.revision)}`);
             assertEquals(await fsReadFile(attemptPath, "utf8"), retained);
         } finally {

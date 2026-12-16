@@ -1067,6 +1067,7 @@ test("checkout document readers use the admitted catalog and keep explicit file 
     const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
     deepEqual(Object.keys(checkoutPlanDocuments), [
         "open",
+        "readChildParent",
         "readPackageDocument",
         "readResource",
         "readDetail",

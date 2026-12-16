@@ -50,7 +50,11 @@ import { checkoutPlanDocumentFiles } from "./checkout-plan-document-files.ts";
 import { bindCheckoutPlanRead, readWorkflowPlanStrict } from "./project-plan-read-access.ts";
 import { checkoutPlanIdentity, planStorePreconditions } from "./project-store-binding.ts";
 import { currentPackageProject, currentPackageSelection } from "./project-workflow-scope.ts";
-import { hasRetainedCheckoutSource } from "./retained-checkout.ts";
+import {
+    hasRetainedCheckoutSource,
+    isRetainedOriginalDocument,
+    withoutRetainedCheckoutSource,
+} from "./retained-checkout.ts";
 import { resolveRetainedPlanLocation } from "./retained-plan-location.ts";
 import { PlanAccessMismatchError, PlanNotFoundError, ProjectStorePreconditionError } from "./store-errors.ts";
 import { stripSequencePrefix } from "./store-format.ts";
@@ -410,6 +414,11 @@ export const checkoutPlanDocuments = {
         } catch (error) {
             return bindDocuments(() => Promise.reject(error));
         }
+    },
+    /** A retained original owns the child's attempt, not the parent Epic. */
+    readChildParent(cwd: string, childPath: string, childId: string | undefined, parent: string) {
+        const read = () => checkoutPlanDocuments.open(cwd).resolve(parent);
+        return isRetainedOriginalDocument(childPath, childId) ? withoutRetainedCheckoutSource(read) : read();
     },
     readPackageDocument,
     readResource,
