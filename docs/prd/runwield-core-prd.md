@@ -593,8 +593,9 @@ Users can see which children reached their chosen targets and which they verifie
 RunWield reviews the combined changes before the user merges the Epic branch. A child with a separate target can ship before the Epic branch exists.
 
 **Requirement: Browse an Epic and its children.** Users see the saved children in order, with their current
-status. The next-child shortcut skips completed work. If the order is unclear, users can still open individual
-children and RunWield explains why automatic continuation is paused.
+status. The first option opens the actions for the next incomplete child, skipping verified and closed
+children. If the order is unclear, users can still open individual children and RunWield explains why
+automatic continuation is paused.
 
 **Requirement: Prepare code when work starts.** Each child starts with the latest code on its delivery target,
 including earlier children’s published changes. RunWield preserves unpublished work.
@@ -980,13 +981,17 @@ the applicable actions. I can continue, reset to the starting point, reopen for 
 resolve a merge failure. I can get detailed diagnostics separately. When a push fails, the Plan stays
 reviewed and I can retry publication.
 
-**Replan without losing the implementation.** Returning to Planner or reopening review keeps the current
-worktree, commits, staged changes, and untracked files. Approve & Run resumes with the newly approved Plan
-and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
+**Replan without losing the implementation.** For an implemented Plan, including a child, I can return
+the Plan to draft and re-review it with Planner in its worktree. Returning to Planner or reopening review
+keeps the current worktree, commits, staged and unstaged changes, and untracked files. If no worktree
+was recorded, RunWield asks before opening Planner in the project folder. Approve & Run resumes with the
+newly approved Plan and runs validation again. Confirmation for an older Plan cannot approve material edits made while review
 was open. An explicit reset or abandonment ends that execution. A later approval leaves the abandoned
 execution and its saved work alone.
 
-**Confirm a reset before discarding work.** RunWield names the affected checkout and asks me to confirm.
+**Confirm a reset before discarding work.** I can reset an in-progress or implemented Plan, including a
+child, to its starting point and return it to draft for fresh approval. RunWield names the affected
+checkout and asks me to confirm. If no worktree was recorded, I can return the Plan to draft without changing files.
 If the checkout changes before I confirm, RunWield asks again. A reset clears the prior execution's
 validation and publication status. If the reset stops partway through, the Plan shows the pending reset
 until I confirm a retry. The primary checkout, ignored files, and other worktrees stay intact.

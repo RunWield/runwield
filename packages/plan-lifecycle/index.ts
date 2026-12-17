@@ -141,6 +141,8 @@ function isClosed(status: PlanStatus): boolean {
 
 function setStatus(state: PlanState, status: PlanStatus): PlanState {
     if (state.status === status) return state;
+    if (state.executionResetPending && status !== "closed_without_verification")
+        throw new Error("Confirm the unfinished worktree reset before resuming execution.");
     if (!isClosed(state.status)) {
         if (status === "on_hold") return { ...state, status, heldFromStatus: state.status };
         if (status === "closed_without_verification") return { ...state, status, heldFromStatus: null };
@@ -213,6 +215,11 @@ export function canResetExecution(state: PlanState): boolean {
     );
 }
 
+export function resetReturnsToDraft(state: PlanState) {
+    const status = state.executionResetPending ? state.heldFromStatus : state.status;
+    return status === "in_progress" || status === "implemented";
+}
+
 export function transition(state: PlanState, event: PlanEvent): PlanState {
     switch (event.type) {
         case "approve":
@@ -253,7 +260,11 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             return setStatus(state, event.status);
         }
         case "reset_to_draft":
-            if (state.status !== "on_hold") throw new Error("Only a held Plan can be reset to draft.");
+            if (
+                state.executionResetPending ||
+                (state.status !== "on_hold" && (!resetReturnsToDraft(state) || state.execution?.mode === "worktree"))
+            )
+                throw new Error("This Plan cannot be reset to draft without resetting its worktree.");
             return { ...initialState(), deviations: state.deviations };
         case "begin_execution_reset": {
             const { execution, approvedHash, deviations } = state;
@@ -269,7 +280,7 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             return {
                 ...initialState(),
                 status: "on_hold",
-                heldFromStatus: "in_progress",
+                heldFromStatus: state.status,
                 holdReason: "The worktree reset is unfinished. Inspect the worktree and confirm the reset again.",
                 execution: baseline,
                 executionId: event.executionId,
@@ -281,12 +292,25 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
         case "finish_execution_reset": {
             if (state.status !== "on_hold" || !state.executionResetPending)
                 throw new Error("This Plan has no pending worktree reset.");
+            if (resetReturnsToDraft(state)) {
+                const { deviations, execution, executionId } = state;
+                return { ...initialState(), deviations, execution, executionId };
+            }
             const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
             return { ...next, status: "in_progress", heldFromStatus: null };
         }
         case "return_to_planning": {
+            if (
+                state.status === "implemented" &&
+                state.execution?.mode === "worktree" &&
+                state.executionId &&
+                !publicationComplete(state.publication)
+            ) {
+                const { deviations, execution, executionId, progress } = state;
+                return { ...initialState(), deviations, execution, executionId, progress };
+            }
             if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
-                throw new Error("Only a ready Plan can return to planning.");
+                throw new Error("Choose a ready Plan or an implemented Plan with a worktree.");
             const { deviations, execution, executionId } = state;
             return { ...initialState(), deviations, execution, executionId };
         }
