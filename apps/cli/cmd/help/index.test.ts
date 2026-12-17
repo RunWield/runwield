@@ -1,11 +1,10 @@
 import { type CapturedProcessOutput, captureForegroundProcess } from "@runwield/resources/process";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import process from "node:process";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { join } from "node:path";
 import { printCommandHelp, printGlobalHelp, runHelpCommand } from "./index.ts";
 
@@ -17,13 +16,12 @@ async function runHelpChild(argv: string[]): Promise<CapturedProcessOutput> {
     const projectRoot = join(fixtureRoot, "project");
     await Promise.all([fsMkdir(homeDir, { recursive: true }), fsMkdir(projectRoot, { recursive: true })]);
     const moduleUrl = import.meta.resolve("./index.ts");
-    const configPath = fromFileUrl(new URL("../../../../deno.json", import.meta.url));
     const source =
         `import { runHelpCommand } from ${JSON.stringify(moduleUrl)};\n` +
         `await runHelpCommand(${JSON.stringify(argv)});\n`;
     try {
         return await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["eval", "--config", configPath, source]),
+            args: bunEvalArgs(source),
             cwd: projectRoot,
             env: {
                 HOME: homeDir,
@@ -36,18 +34,7 @@ async function runHelpChild(argv: string[]): Promise<CapturedProcessOutput> {
 }
 
 function decodeCommandStderr(output: Uint8Array): string {
-    const denoLockNotice = "Blocking waiting for file lock on node_modules directory";
-    return decoder
-        .decode(output)
-        .split("\n")
-        .filter((line) => {
-            const plainLine = line
-                .replaceAll("\u001b[0m", "")
-                .replaceAll("\u001b[32m", "")
-                .replaceAll("\u001b[36m", "");
-            return plainLine !== denoLockNotice && !plainLine.startsWith("Download https://registry.npmjs.org/");
-        })
-        .join("\n");
+    return decoder.decode(output);
 }
 
 async function captureLogs(run: () => void | Promise<void>): Promise<string[]> {

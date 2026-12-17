@@ -4,7 +4,7 @@ import { projects } from "@runwield/projects";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../../../test-support/temp-file.ts";
 import { test } from "node:test";
@@ -115,7 +115,7 @@ test("ACP initialize answers with the version RunWield speaks, not the one reque
 test("ACP agentInfo reports the same build version as wld --version", async () => {
     const runCli = async (args: string[], stdin: string) => {
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "apps/cli/cli.ts", ...args]),
+            args: bunRunArgs("apps/cli/cli.ts", ...args),
             cwd: REPO_ROOT,
             stdin: "piped",
             stdout: "piped",
@@ -181,7 +181,7 @@ test("ACP schema checker rejects published numeric and map constraints", () => {
 test("ACP server returns structured errors for unimplemented session methods", async () => {
     const handle = startTestServer();
     try {
-        for (const method of ["session/list", "nes/start", "nes/suggest", "nes/close"]) {
+        for (const method of ["nes/start", "nes/suggest", "nes/close"]) {
             const response = await request(handle, {
                 jsonrpc: "2.0",
                 id: method,
@@ -200,7 +200,7 @@ test("ACP server returns structured errors for unimplemented session methods", a
 
 test("CLI --mode acp routes to ACP stdio without stdout diagnostics", async () => {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs(["run", "-A", "apps/cli/cli.ts", "--mode", "acp"]),
+        args: bunRunArgs("apps/cli/cli.ts", "--mode", "acp"),
         cwd: REPO_ROOT,
         stdin: "piped",
         stdout: "piped",
@@ -787,7 +787,7 @@ test("ACP session/new and session/prompt can invoke a real MCP fixture tool", as
                         {
                             name: "fixture",
                             command: process.execPath,
-                            args: runtimeSourceArgs(["run", "-A", MCP_FIXTURE_SERVER]),
+                            args: bunRunArgs(MCP_FIXTURE_SERVER),
                             env: [{ name: "RUNWIELD_MCP_FIXTURE_LOG", value: logPath }],
                         },
                     ],
@@ -906,7 +906,11 @@ test("ACP /agent opens selection without a model turn and affects the next reque
 });
 
 for (const ending of ["cancel", "decline", "expired", "other", "choice", "empty-other"]) {
-    test(`ACP ${ending} form releases the Session for the next prompt`, async () => {
+    const title =
+        ending === "expired"
+            ? "ACP can cancel a prompt after the client reports an expired form"
+            : `ACP ${ending} form releases the Session for the next prompt`;
+    test(title, async () => {
         await withRuntimeCommandFixture("runwield-acp-form-ending-", async (fixture) => {
             fixture.setModelResponseFactories([
                 () =>
@@ -976,10 +980,15 @@ for (const ending of ["cancel", "decline", "expired", "other", "choice", "empty-
                                   },
                               },
                           }
-                        : ending === "expired"
-                          ? { error: { code: -32603, message: "Form expired" } }
-                          : { result: { action: ending } }),
+                        : { result: { action: ending } }),
                 });
+                if (ending === "expired") {
+                    // The failed form leaves the prompt pending for reattachment or cancellation.
+                    await sendMessage(handle, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
+                    const stopped = await readThroughResponse(handle, "question");
+                    assertEquals(stopped.response.result?.stopReason, "cancelled");
+                    return;
+                }
                 const settled = await readThroughResponse(handle, "question");
                 assertEquals(settled.response.result!.stopReason, "end_turn");
                 assert(!settled.messages.some((message) => message.method === "elicitation/create"));

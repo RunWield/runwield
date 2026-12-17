@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { McpClient } from "@earendil-works/pi-mcp";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../../../../test-support/integration/pi-ai/mcp/integration-fixture.ts";
@@ -33,7 +33,7 @@ async function withBridge(
         const log = join(local.homeDir, "mcp.log");
         const definition = {
             command: process.execPath,
-            args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+            args: bunRunArgs(fixtureServer),
             env: {
                 RUNWIELD_MCP_FIXTURE_LOG: log,
                 RUNWIELD_MCP_FIXTURE_PROGRESS_RELEASE: join(local.homeDir, "progress-release"),

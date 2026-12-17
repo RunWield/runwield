@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
@@ -104,7 +104,7 @@ test("Codex discovery fails without launching anything when no candidate is acce
         // Hide the real system app via an actual permission boundary. Never inspect credentials or launch a host CLI.
         const useMacSandbox = process.platform === "darwin";
         const command = useMacSandbox ? "/usr/bin/sandbox-exec" : process.execPath;
-        const args = runtimeSourceArgs(["run", "-A", probe]);
+        const args = bunRunArgs(probe);
         const result = await captureForegroundProcess(command, {
             args: useMacSandbox
                 ? [

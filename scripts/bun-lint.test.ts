@@ -9,8 +9,8 @@ interface LintCase {
     filename?: string;
 }
 const cases: LintCase[] = [
-    { rule: "parity/no-window-prefix", source: '// deno-lint-ignore no-window\nwindow.fetch("/");' },
-    { rule: "parity/no-window", source: '// deno-lint-ignore no-window-prefix\nwindow.fetch("/");' },
+    { rule: "parity/no-window-prefix", source: '// eslint-disable-next-line parity/no-window\nwindow.fetch("/");' },
+    { rule: "parity/no-window", source: '// eslint-disable-next-line parity/no-window-prefix\nwindow.fetch("/");' },
     {
         rule: "no-inner-declarations",
         source: "export function f(condition) { if(condition) { function inner() { console.log(1); } inner(); } }",
@@ -35,22 +35,17 @@ const cases: LintCase[] = [
         filename: "case.tsx",
     },
     { rule: "parity/jsx-button-has-type", source: "export const button = <button type={5}/>;", filename: "case.tsx" },
-    { rule: "parity/no-deprecated-deno-api", source: 'Deno["run"]({cmd:[]});' },
     { rule: "parity/no-empty-enum", source: "export enum Empty {}" },
     {
         rule: "parity/no-import-assertions",
         source: 'import value from "./x.json" assert {type:"json"}; console.log(value);',
     },
-    { rule: "parity/no-unversioned-import", source: 'import "npm:chalk";' },
-    { rule: "parity/no-unversioned-import", source: 'void import("jsr:@std/path");' },
     { rule: "parity/no-window", source: 'window.fetch("/");' },
-    { rule: "parity/no-deprecated-deno-api", source: "Deno.run({cmd: []});" },
     {
         rule: "parity/no-invalid-triple-slash-reference",
         source: '/// <reference path="x" />\nexport {};',
         filename: "case.js",
     },
-    { rule: "parity/ban-untagged-ignore", source: "// deno-lint-ignore\nexport {};" },
     { rule: "parity/no-this-alias", source: "export function f(){ const self=this; return self; }" },
     { rule: "parity/jsx-button-has-type", source: "export const button = <button/>;", filename: "case.tsx" },
     { rule: "@typescript-eslint/no-restricted-types", source: "export type Bad = String;" },
@@ -69,20 +64,20 @@ for (const fixture of cases) {
 
 test("portable lint preserves scoped exceptions without rewriting strings or regular expressions", () => {
     for (const source of [
-        'export const marker = "deno-lint-ignore no-explicit-any";',
-        "export const marker = /deno-lint-ignore(-file)?/;",
-        "// deno-lint-ignore no-explicit-any\nexport type Existing = any;",
+        'export const marker = "eslint-disable-next-line @typescript-eslint/no-explicit-any";',
+        "export const marker = /eslint-disable-next-line/;",
+        "// eslint-disable-next-line @typescript-eslint/no-explicit-any\nexport type Existing = any;",
         "export function f(window: { value: string }) { return window.value; }",
         'export const detected = typeof window === "undefined";',
-        'import "npm:chalk@6.0.0";',
         "export enum Present { Yes }",
         "export const button = <button {...props}/>;",
     ])
         assertEquals(lintSource(source, "case.tsx"), [], source);
     assert(
-        lintSource("// deno-lint-ignore no-explicit-any\nexport const value = 1;", "case.ts").some((diagnostic) =>
-            diagnostic.message.includes("Unused eslint-disable"),
-        ),
+        lintSource(
+            "// eslint-disable-next-line @typescript-eslint/no-explicit-any\nexport const value = 1;",
+            "case.ts",
+        ).some((diagnostic) => diagnostic.message.includes("Unused eslint-disable")),
     );
     assert(lintSource('/// <reference garbage="x" />\nexport {};', "case.ts").some((diagnostic) => diagnostic.fatal));
     assert(

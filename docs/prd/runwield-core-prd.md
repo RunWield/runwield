@@ -506,8 +506,14 @@ conditions for reconsideration. Routine choices receive brief treatment; individ
 
 **Acceptance scenarios:**
 
-- When a user opens `/load-plan`, the picker lists the current Project’s Plans. Selecting an Epic shows its
-  children. Canceling leaves the Project as it was.
+- When a user opens `/load-plan`, the picker lists the current Project’s top-level Plans. Each row shows the
+  first level-one heading (or Plan name), the kind (Epic, Sequence, or Planned Change), and the status in
+  plain language. The title fills the available space and ends with `...` when shortened.
+- The picker and command suggestions show failed, implemented, and reviewed Plans first. Ready Plans come
+  next, followed by drafts, approved work, work in progress, verified work, closed work, and Plans on hold.
+  Within each status, Epics and Sequences come before Planned Changes. Each group sorts by title.
+- Opening an Epic or Sequence lets the user choose a child in its assigned order. Canceling leaves the
+  Project as it was.
 - When a Session switches Projects, the picker shows the new Project’s Plans and rejects selections from the
   previous Project, even if the names match.
 - Given a new Plan from Planner, each section leads with its point, the key risk is easy to find, and every step and
@@ -2528,12 +2534,13 @@ directly without restoring it. Archive and Unarchive leave running Agents and li
 restore the same Session in [Workspace Project settings](runwield-workspace-prd.md#project-access-and-navigation).
 Stop ends a selected Agent’s work independently of archiving.
 
-**Requirement: Explain OS resource failures.** Each CLI command runs under a supervisor. When the working runtime
-aborts, the supervisor restores the terminal, reports a nonzero exit, and explains recognized file-descriptor, memory,
-or process exhaustion on stderr. Protocol stdout stays clean. Catchable submission errors show the same guidance and
-restore the draft. The supervisor forwards termination signals and returns the command's own exit status. It keeps
-saved work and workflow state as they were and never replays the failed command; after the user resolves the limit,
-`wld --continue` reopens the last saved Session. Unsaved input from a native abort can be lost.
+**Requirement: Explain resource failures.** If a command hits a system limit on memory, open files, or processes,
+RunWield explains which limit stopped the command and how to continue. It preserves saved work
+and workflow progress. If a submission fails, the user keeps their draft. An abrupt shutdown can lose
+unsaved input.
+
+**Acceptance:** A command fails because too many files are open. After resolving the problem, the user
+runs `wld --continue` to reopen the last saved Session. The failed command stays stopped.
 
 **Requirement: Notify users when an Agent stops.** Alerts identify the Session and respect user permissions
 and preferences, including the optional terminal bell. RunWield skips alerts for the Session the user is
@@ -2576,64 +2583,28 @@ without repeating completed requests, tool calls, or remote edits.
 
 #### Native turn cancellation
 
-**Requirement: Preserve the canceled outcome.** A canceled native Agent prompt ends any open thinking stream
-and suppresses provider error and retry notices arriving after the prompt is canceled. A later prompt can
-report its own provider failures. [Native Pi Session events](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
+**Requirement: Stop the selected Agent.** Users can cancel a request while the Agent is starting or working.
+RunWield stops that work before showing the Agent as idle. The request stays canceled, and users can send
+a new instruction in the same Session.
 
-**Requirement: Settle native Claude execution before returning to idle.** A canceled Claude CLI request reports one
-canceled outcome whether it reaches launch or is canceled during startup. A malformed stream reports a backend
-failure. If Claude exits before completing the turn, Session Runtime reports its observed exit code and diagnoses
-authentication failures from its diagnostics. Session Runtime stops any running child and releases the turn's
-resources before returning the Session to idle. On Linux and macOS, settlement also stops work left in the
-owned process group after Claude exits. [Native Claude CLI execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-claude-cli-execution.md)
+**Requirement: Explain failures.** If an Agent cannot sign in, exits unexpectedly, or fails to finish a
+request, RunWield reports what went wrong. Users can distinguish these failures from a cancellation.
 
-**Acceptance scenarios:**
-
-- Given a canceled Pi turn, a provider error arriving during settlement leaves the turn canceled. A later turn in
-  the same Session reports an independent provider failure.
-- Given a Claude CLI turn canceled before launch or while Claude is running, the Session reports one canceled
-  outcome. An already canceled request stays canceled even if its input exceeds the model window. If Claude
-  launched, it has exited when the Session returns to idle.
-- Given Claude exits with an authentication error before reading the request, the Session reports that failure
-  with Claude's exit code, including when a diagnostic arrives before the input is accepted. An explicit
-  authentication failure with no terminal result is reported even when Claude exits zero. A tool deadline is
-  reported as an execution failure.
-- Given Claude CLI emits an invalid terminal result, the Session reports a stream failure. Given Claude exits
-  without a result or visible reply, the failure preserves its observed exit code, including zero.
-- Given Claude CLI closes stdout and keeps running, the Session stops the child and reports a stream failure.
-  This includes blocked replay and a final result followed by stdin closure. Given Claude exits after starting a process in its owned group on Linux or macOS, the Session
-  stops that process before returning to idle. On macOS, a separate cleanup process also releases the group and
-  its private handoff files if RunWield is killed.
+**Acceptance:** A user stops an Agent and sends a new instruction. If the new request fails, the Session
+shows the failure on that request and still shows the earlier request as canceled.
 
 #### Bounded model and tool loops
 
-**Requirement: Stop runaway model and tool loops.** Each Pi-backed request has a durable budget of 100 model
-requests, counting each Pi turn start, including automatic tool continuations. A provider retry counts when its next
-turn starts; the retry notification is not another request. The count is recorded before each request and remains
-attached to the same request when its controller-owned task resumes after failure or process restart. Automatic retries
-and corrective nudges of one unfinished review also share that review's request budget; a later review round starts a
-new budget. A new user instruction starts a new request budget. Stop before starting another model request once the
-budget is exhausted, preserve the Session, and show the reason and a clear action to send a new instruction. Also stop
-the current request when an exact tool call and result repeats three times consecutively, or an exact cycle of up to
-three tool call/result pairs repeats three times. Persist only hashes of tool names, arguments, and results for this
-check; never duplicate raw tool inputs or outputs into guard records. A saved stop blocks that request after Session
-reopen and does not mark the Session or its enclosing workflow complete.
+**Requirement: Stop runaway requests.** RunWield stops a Pi-backed request if it makes too many model calls
+or keeps repeating the same tool actions and results without progress. Checking on a Background Task that
+is still running does not count as a repetitive loop. The model call limit still applies.
 
-**Acceptance scenarios:**
+RunWield explains why the request stopped and invites the user to send a new instruction. The Session
+keeps the work so far. Stopping a request leaves the workflow unfinished.
 
-- Given a model repeatedly requests the same tool with the same result, when the third identical pair completes,
-  RunWield stops before another model request and records a visible, recoverable stop reason.
-- Given a model repeats a cycle of two or three exact tool call/result pairs three times, when the cycle completes,
-  RunWield stops before another model request and records a visible, recoverable stop reason.
-- Given one request reaches 100 model requests, when a retry or process restart continues it, RunWield stops before
-  request 101. A provider retry contributes one count when its next turn starts.
-- Given one unfinished automatic review, when a controller retry or a regenerated corrective nudge starts another
-  backend attempt, RunWield keeps the same request budget and stops before model request 101; the corrective text still
-  reaches the model. A new review round or a new user instruction starts a new request.
-- Given an interrupted controller-owned task is explicitly resumed after process restart, RunWield keeps its request
-  ID and count even if recovery regenerates the prompt; matching text from fresh user input starts a new request.
-- Given a loop guard stops a request, when the Session is reopened, the stop remains in its transcript and the user can
-  send a new instruction; replaying the stopped request does not call the model or complete successfully.
+**Acceptance:** An Agent repeats the same search and gets the same result until RunWield stops the request.
+The user reopens the Session, sees why the search stopped, and can suggest a different approach. The search
+does not restart on its own.
 
 #### Background tasks
 
@@ -2676,9 +2647,6 @@ a test result.
 - Given a repeated submission after a connection retry, the work runs once.
 - Given a repair segment saved under its execution worktree, resuming it from the Project root continues the same
   Session.
-- Given exhausted file descriptors, the supervisor restores the terminal and shows the open-file guidance and the
-  continuation command.
-- Given a detached service that keeps stderr open, the command returns its own status.
 - Given a long command started with `background_task`, the Agent continues at once, status reports the outcome, and a
   sixth task start fails.
 - Given a read-only background delegate, it finishes and reports after the parent turn ends.

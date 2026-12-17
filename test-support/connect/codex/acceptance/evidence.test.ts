@@ -270,7 +270,10 @@ test("durable evidence rejects original-checkout edits and altered validation co
                     },
                 }),
             },
-            { path: project + "/project.json", text: JSON.stringify({ id: "project", root: "/world/fixture" }) },
+            {
+                path: project + "/project.json",
+                text: JSON.stringify({ id: "project", root: "/world/fixture", gitUri: "https://host.example/repo" }),
+            },
             { path: "fixture/.wld/project.json", text: JSON.stringify({ id: "project" }) },
             {
                 path: project + "/registry.json",

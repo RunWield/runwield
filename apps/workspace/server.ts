@@ -109,7 +109,7 @@ export type { RemoteWorkspaceApp, RemoteWorkspaceAppOptions } from "../plan-serv
  *
  * Local Workspace serving is RunWield-owned: token checks, cwd state,
  * static/theme routes, and JSON APIs stay in this wrapper while page SSR can
- * delegate to the Astro Deno adapter output when it is available.
+ * delegate to the compiled Astro server adapter output when it is available.
  */
 
 const WORKSPACE_PLAN_ADAPTER_URL_KEY = Symbol.for("runwield.workspace.plan-adapter-url");

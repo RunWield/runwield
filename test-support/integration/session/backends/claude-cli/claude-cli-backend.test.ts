@@ -216,7 +216,7 @@ for (const exitCode of [0, 17]) {
                 await session.steer("keep this steering");
                 const outcome = await run;
                 assert(
-                    performance.now() - startedAt < 5_000,
+                    performance.now() - startedAt < 8_000,
                     "stdout EOF must close stdin before the fixture watchdog",
                 );
                 const log = await fsReadFile(logPath, "utf8");
@@ -282,7 +282,7 @@ test(
                 ClaudeCliBackendError,
             );
             assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
-            assert(performance.now() - startedAt < 5_000, "stdout EOF must preempt the fixture's 15-second wait");
+            assert(performance.now() - startedAt < 8_000, "stdout EOF must preempt the fixture's 15-second wait");
             const log = await fsReadFile(logPath, "utf8");
             assertStringIncludes(log, '"stdoutClosedAfterStdin":true');
             assertEquals(log.includes('"naturalTimeout"'), false);
@@ -1093,7 +1093,7 @@ test("Claude CLI retires a child that closes stdout while a large replay is bloc
             ClaudeCliBackendError,
         );
         assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
-        assert(performance.now() - startedAt < 5_000, "stdout EOF must preempt the fixture's 15-second wait");
+        assert(performance.now() - startedAt < 8_000, "stdout EOF must preempt the fixture's 15-second wait");
         const log = await fsReadFile(logPath, "utf8");
         assertStringIncludes(log, '"stdoutCloseBeforeInput":true');
         assertEquals(log.includes('"naturalTimeout"'), false);

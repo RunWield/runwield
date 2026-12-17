@@ -1,4 +1,4 @@
-import { supportedBunRange } from "../check-bun-runtime.ts";
+import { readPinnedBunVersion } from "../check-bun-runtime.ts";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { load, JSON_SCHEMA } from "js-yaml";
@@ -202,7 +202,9 @@ export async function loadFixture(packagePath: string): Promise<ReviewerFixture>
     );
     requireValue(manifest.baselineRef === "main" && manifest.candidateRef === "change", "non-neutral refs");
     requireValue(
-        manifest.runtime?.name === "bun" && manifest.runtime.version === supportedBunRange,
+        manifest.runtime?.name === "bun" &&
+            /^\^\d+\.\d+\.0$/.test(manifest.runtime.version) &&
+            Bun.semver.satisfies(readPinnedBunVersion(), manifest.runtime.version),
         "unsupported runtime",
     );
     requireValue(

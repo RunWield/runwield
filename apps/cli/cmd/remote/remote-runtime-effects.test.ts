@@ -8,7 +8,7 @@ import { ok as assert } from "node:assert/strict";
 import { stat, readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { git } from "../../../../test-support/git-test-fixture.ts";
 import { assertRemoteStorageAbsent, withRemoteWorkflowFixture } from "./testing/remote-runtime-test-fixture.ts";
@@ -101,14 +101,7 @@ for (const scenario of [
                     }
                 };
                 const output = await captureForegroundProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "--quiet",
-                        "--config",
-                        new URL("../../../../deno.json", import.meta.url).pathname,
-                        new URL("./testing/remote-runtime-effects-client.ts", import.meta.url).pathname,
-                    ]),
+                    args: bunRunArgs(new URL("./testing/remote-runtime-effects-client.ts", import.meta.url).pathname),
                     cwd: f.remoteProject,
                     env: {
                         HOME: f.remoteHome,

@@ -111,7 +111,6 @@ const sourceFixture = defineGitFixture(async (work) => {
         }),
     );
     await write(join(work, "scripts/build-stable-docs.ts"), 'throw new Error("Historical tooling must not run");\n');
-    await write(join(work, "deno.lock"), "{}\n");
     await git(work, ["add", "."]);
     await git(work, ["commit", "-m", "Historical Stable source"]);
     await git(work, ["tag", tag]);

@@ -146,8 +146,8 @@ test("an interrupted provider response retries the same request and completes", 
             );
         } finally {
             unsubscribe();
-            guard.dispose();
-            session.dispose();
+            await guard.dispose();
+            await session.dispose();
         }
     });
 });
@@ -203,7 +203,7 @@ test("default EOF retries wait 2, 4, and 8 seconds and stop after four requests"
         } finally {
             clock.uninstall();
             unsubscribe();
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -233,7 +233,7 @@ test("disabled and zero retry budgets leave an EOF as one provider request", asy
                 await session.prompt("Do not retry");
                 assertEquals(calls, 1);
             } finally {
-                session.dispose();
+                await session.dispose();
             }
         });
     }
@@ -278,7 +278,7 @@ test("Pi retains existing transient retry rules and exclusions", async () => {
                 await session.prompt("Test provider classification");
                 assertEquals(calls, shouldRetry ? 2 : 1, diagnostic);
             } finally {
-                session.dispose();
+                await session.dispose();
             }
         });
     }
@@ -322,7 +322,7 @@ test("cancel during backoff stops requests and permits a later turn", async () =
             assertStringIncludes(JSON.stringify(session.messages.at(-1)), "Later turn succeeded");
         } finally {
             unsubscribe();
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -359,7 +359,7 @@ test("cancel an active provider response without retrying and continue later", a
             await session.prompt("Continue");
             assertEquals(calls, 2);
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -485,8 +485,8 @@ test("Pi summary retry recovers from EOF without a second policy", async () => {
         } finally {
             unsubscribe();
             subscriber.unsubscribe();
-            session.dispose();
-            hostedSession.dispose();
+            await session.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -533,7 +533,7 @@ test("isolated Pi Session recovers EOF without repeating the user request", asyn
             );
             assertStringIncludes(JSON.stringify(messages.at(-1)), "Isolated answer");
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -580,7 +580,7 @@ test("a completed tool is not repeated after EOF and its result stays in retry c
             assertEquals(retryContext.includes("failed draft"), false);
             assertStringIncludes(JSON.stringify(session.messages.at(-1)), "Completed after retry");
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -641,7 +641,7 @@ test("a repeated tool call and result stops before another model request", async
             assertEquals(requests, 3);
             assertEquals(stops.at(-1)?.data?.reason, "repeated_tool_result");
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
@@ -735,7 +735,7 @@ test("different tool calls with shared or changing results do not stop the reque
                     "Distinct synthetic calls completed",
                 );
             } finally {
-                built.session.dispose();
+                await built.session.dispose();
             }
         });
     }
@@ -782,7 +782,7 @@ test("a runaway isolated request rejects instead of returning successful message
             assertEquals(requests, 3);
             assertEquals(hostedSession.getSubAgentSessions().size, 0);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -843,7 +843,7 @@ test("a repeated two-tool cycle stops after three cycles", async () => {
             assertEquals(requests, 6);
             assertEquals(stops.at(-1)?.data?.reason, "repeating_tool_cycle");
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
@@ -916,7 +916,7 @@ test("a repeated three-tool cycle stops after three cycles", async () => {
             assertEquals(new Set(signatures).size, 3);
             assertEquals(stops.at(-1)?.data?.reason, "repeating_tool_cycle");
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
@@ -964,7 +964,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
                 requestId: "synthetic-budget-request",
             });
         } finally {
-            firstBuilt.session.dispose();
+            await firstBuilt.session.dispose();
         }
 
         const sessionPath = sessionManager.getSessionFile();
@@ -1019,7 +1019,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
             assertEquals(turns.length, 100);
             assertEquals(stops.at(-1)?.data?.reason, "model_turn_limit");
         } finally {
-            secondBuilt.session.dispose();
+            await secondBuilt.session.dispose();
         }
 
         const stoppedSessionPath = reopenedManager.getSessionFile();
@@ -1063,7 +1063,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
             );
             assertEquals(requests, requestsBeforeStoppedReplay);
         } finally {
-            stoppedBuilt.session.dispose();
+            await stoppedBuilt.session.dispose();
         }
 
         fixture.setModelResponseFactories([
@@ -1092,7 +1092,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
             assertStringIncludes(JSON.stringify(freshBuilt.session.messages.at(-1)), "New instruction answered");
             assertEquals(requests, requestsBeforeStoppedReplay + 1);
         } finally {
-            freshBuilt.session.dispose();
+            await freshBuilt.session.dispose();
         }
     });
 });
@@ -1135,7 +1135,7 @@ test("failed response tool calls never execute on the retry", async () => {
             assertEquals(executions, 0);
             assertStringIncludes(JSON.stringify(session.messages.at(-1)), "Recovered without tool");
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });

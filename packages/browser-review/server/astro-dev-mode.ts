@@ -6,7 +6,7 @@ export function isAstroDevelopmentMode(): boolean {
         return Boolean(import.meta.env.DEV);
     } catch (error) {
         if (!(error instanceof TypeError)) throw error;
-        // Native Deno imports (outside Astro) have no import.meta.env.
+        // Direct Bun imports (outside Astro) have no import.meta.env.
         return false;
     }
 }

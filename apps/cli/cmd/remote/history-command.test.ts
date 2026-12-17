@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { readFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -130,14 +130,7 @@ console.log("\\n" + JSON.stringify({ list, replay }));
 `,
             );
             const result = await captureForegroundProcess(process.execPath, {
-                args: runtimeSourceArgs([
-                    "run",
-                    "-A",
-                    "--quiet",
-                    "--config",
-                    new URL("../../../../deno.json", import.meta.url).pathname,
-                    script,
-                ]),
+                args: bunRunArgs(script),
                 cwd: projectRoot,
                 env: {
                     HOME: homeDir,

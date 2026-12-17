@@ -697,7 +697,7 @@ test("runPrompt compacts Engineer before Pi's configured threshold", async () =>
             } finally {
                 unsubscribeCompactionEvents();
                 subscriber.unsubscribe();
-                built.session.dispose();
+                await built.session.dispose();
             }
         },
         { contextWindow: 100 },
@@ -754,7 +754,7 @@ test("runPrompt sends fallback image markers without raw image content to text-o
                 );
             } finally {
                 subscriber.unsubscribe();
-                built.session.dispose();
+                await built.session.dispose();
             }
         },
         { additionalModels: [{ id: "vision", name: "Vision fallback" }] },
@@ -851,7 +851,7 @@ test("ensureRootAgentSession scopes real roots and transcripts to each HostedSes
 test("ensureRootAgentSession rejects a real replacement for a closed HostedSession", async () => {
     await withRuntimeCommandFixture("session-root-closed-", async ({ projectRoot }) => {
         const hostedSession = makeHostedRuntimeSession(projectRoot, "closed-before-build");
-        hostedSession.dispose();
+        await hostedSession.dispose();
 
         await assertRejects(
             () => ensureRootAgentSession({ hostedSession, agentName: "operator" }),
@@ -968,7 +968,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
             assertEquals(completedAttempts.at(-1)?.phase, "completed");
             assertEquals(completedAttempts.at(-1)?.requestId === attempts.at(-1)?.requestId, false);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -1001,8 +1001,8 @@ test("runIsolatedAgentSession keeps real disposable agents scoped to their Hoste
         assertEquals(hostedB.getSubAgentSessions().size, 0);
         assertEquals(hostedA.getAgentInfoStack(), []);
         assertEquals(hostedB.getAgentInfoStack(), []);
-        hostedA.dispose();
-        hostedB.dispose();
+        await hostedA.dispose();
+        await hostedB.dispose();
     });
 });
 
@@ -1023,7 +1023,7 @@ test("runIsolatedAgentSession clears its real child after an external model fail
         assertEquals(hostedSession.getActiveSteeringTargetSession(), null);
         assertEquals(hostedSession.getSubAgentSessions().size, 0);
         assertEquals(hostedSession.getAgentInfoStack(), []);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -1068,6 +1068,6 @@ test("runIsolatedAgentSession does not call the external model when already canc
         assertEquals(modelCalls, 0);
         assertEquals(hostedSession.getSubAgentSessions().size, 0);
         assertEquals(hostedSession.getAgentInfoStack(), []);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });

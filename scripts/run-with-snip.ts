@@ -4,7 +4,6 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import process from "node:process";
 
 import { makeTempFile } from "../test-support/temp-file.ts";
-import { basename } from "node:path";
 
 export interface SnipCommandOptions {
     cwd?: string;
@@ -21,34 +20,12 @@ export interface SnipCommandResult {
     failureLogPath?: string;
 }
 
-const PASSING_DENO_OUTPUT = [
-    /^Check .+$/,
-    /^Checked \d+ files?$/,
-    /^running \d+ tests? from .+$/,
-    /^.+ \.\.\. ok(?: \(.+\))?$/,
-    /^ok \| \d+ passed \| 0 failed.*$/,
-];
-
 function withoutSnipNoise(output: string): string {
     return output
         .split("\n")
         .filter((line) => !line.startsWith("snip: tracking error:"))
         .filter((line) => !line.startsWith("snip: no filter for "))
         .join("\n");
-}
-
-/** Keep only diagnostics when a Deno validation command fails. */
-export function extractDenoFailureOutput(command: string, args: string[], output: string): string {
-    if (basename(command) !== "deno" || !["check", "fmt", "lint", "test"].includes(args[0] || "")) {
-        return withoutSnipNoise(output).trim();
-    }
-
-    return withoutSnipNoise(output)
-        .split("\n")
-        .filter((line) => !PASSING_DENO_OUTPUT.some((pattern) => pattern.test(line)))
-        .map((line) => line.replace(/^FAILED \| \d+ passed \| ([1-9]\d*) failed/, "FAILED | $1 failed"))
-        .join("\n")
-        .replace(/^\s+|\s+$/g, "");
 }
 
 function failureLogPrefix(label: string): string {
@@ -79,12 +56,10 @@ export async function runWithSnip(
         stdout: "piped",
         stderr: "piped",
     });
-    return await formatCommandResult(command, args, options, result);
+    return await formatCommandResult(options, result);
 }
 
 async function formatCommandResult(
-    command: string,
-    args: string[],
     options: SnipCommandOptions,
     result: ScriptProcessOutput,
 ): Promise<SnipCommandResult> {
@@ -99,7 +74,7 @@ async function formatCommandResult(
     }
 
     const filtered =
-        extractDenoFailureOutput(command, args, `${stdout}${stderr}`) ||
+        withoutSnipNoise(`${stdout}${stderr}`).trim() ||
         `${options.failureLabel} failed with exit code ${result.code}.`;
     const failureLogPath = await makeTempFile({ prefix: failureLogPrefix(options.failureLabel), suffix: ".log" });
     await fsWriteFile(failureLogPath, `${filtered}\n`);
@@ -149,7 +124,7 @@ export async function runBoundedTest(
         });
         clearTimeout(timer);
         if (timedOut) return await testTimeoutResult(options.timeoutMs, result);
-        return await formatCommandResult(options.command ?? process.execPath, args, options, result);
+        return await formatCommandResult(options, result);
     } catch (error) {
         if (!timedOut) throw error;
         return await testTimeoutResult(options.timeoutMs);

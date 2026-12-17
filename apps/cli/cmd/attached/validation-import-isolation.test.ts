@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { writeFile as fsWriteFile, stat as fsStat } from "node:fs/promises";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -6,7 +6,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { attachedValidationFixture } from "./validation-test-fixture.ts";
-import { DENO_CONFIG_PATH, EVIDENCE } from "./attached-test-fixture.ts";
+import { EVIDENCE } from "./attached-test-fixture.ts";
 import { type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 import process from "node:process";
 
@@ -33,7 +33,7 @@ const { runAttachedOperation } = await import(${JSON.stringify(moduleUrl)});\n` 
                 )});\nconsole.log("ATTACHED_RESULT=" + JSON.stringify(result));\n`,
         );
         const output = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "--no-check", "--config", DENO_CONFIG_PATH, entry]),
+            args: bunRunArgs(entry),
             cwd: fixture.root,
             env: { PATH: `${fixture.bin}:${process.env["PATH"] || ""}` },
         });

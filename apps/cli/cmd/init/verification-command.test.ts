@@ -92,7 +92,7 @@ test("init verification command operation rejects unresolved outcomes", async ()
     const cases: InitVerificationCommandParams[] = [
         {},
         { command: "   " },
-        { command: "deno task ci", verificationNotImplemented: true },
+        { command: "bun run ci", verificationNotImplemented: true },
         { command: " ", setupCommand: "bun install" },
         { verificationNotImplemented: false, setupCommand: "" },
     ];

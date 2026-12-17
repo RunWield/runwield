@@ -182,7 +182,7 @@ try {
         ok(names.includes("memory"));
         ok(names.includes("code_search"));
         equal(output.includes("Extension warning"), false);
-        equal(output.includes("Deno is not defined"), false);
+        equal(output.includes("Fatal error"), false);
         ok(output.includes("\x1b[?1049l"));
         ok(output.includes("\x1b[?25h"));
         let unexpected = "";

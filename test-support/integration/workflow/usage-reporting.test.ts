@@ -3,7 +3,7 @@ import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/
 import { projects } from "@runwield/projects";
 import { setSystemTime } from "bun:test";
 import { getCwd } from "@runwield/resources/home";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunRunArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import {
     mkdir as fsMkdir,
@@ -405,15 +405,7 @@ console.log("ready"); await (await import("node:events")).once((await import("no
 console.log(JSON.stringify(await workflowMetrics.journal.append((await import("node:process")).argv.slice(2)[0], (await import("node:process")).argv.slice(2)[1], {v:2,event:"model_usage", eventId:"stale"}, invocation)));`,
         );
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--config",
-                new URL("../../../deno.json", import.meta.url).pathname,
-                script,
-                path,
-                projectRoot,
-            ]),
+            args: bunRunArgs(script, path, projectRoot),
             env: { HOME: homeDir },
             stdin: "piped",
             stdout: "piped",
@@ -645,15 +637,7 @@ for (let seq=0;seq<6;seq++) console.log(JSON.stringify(await workflowMetrics.rec
         const outputs = await Promise.all(
             ["a", "b"].map((id) =>
                 captureForegroundProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "--config",
-                        new URL("../../../deno.json", import.meta.url).pathname,
-                        script,
-                        projectRoot,
-                        id,
-                    ]),
+                    args: bunRunArgs(script, projectRoot, id),
                     env: { HOME: homeDir },
                     cwd: getCwd(),
                 }),

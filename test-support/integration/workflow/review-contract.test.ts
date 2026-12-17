@@ -97,7 +97,7 @@ for (const approved of [true, false]) {
             result = await complete.execute("done", args);
             assertEquals(result.terminate, true);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 }
@@ -279,7 +279,7 @@ test("review completion requires valid identities and a reason for rejected fixe
         assertEquals(result.terminate, true);
         assertEquals(result.details.outcome, "feedback");
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
     }
 });
 
@@ -329,7 +329,7 @@ test("normal session binding enforces coverage and supplies the Plan without los
         assertEquals(inspection.unread(), []);
         if (result.outcome === "completed") assertExists(result.reviewOutcome);
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
     }
 });
 

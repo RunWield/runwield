@@ -747,8 +747,9 @@ operations and leave path construction and serialization to the adapter.
 
 ### Project identity and portable storage
 
-Projects uses the checkout's `.wld/project.json` marker when present. With no marker, it looks for a
-saved Project with the same normalized Git URI. In the absence of a Git URI, it matches the last known
+The checkout's `.wld/project.json` holds only the Project ID. RunWield reads the remote from Git configuration
+and keeps the normalized URI in the saved Project record. With no marker, RunWield looks for a saved Project
+with the same Git URI. In the absence of a Git URI, it matches the last known
 absolute folder path. A single match reuses its ID. Several matches require the user to choose a saved
 Project or create a new one. With no match, opening the folder creates a new ID and marker. Linked Git
 worktrees share the primary checkout's identity.
@@ -777,6 +778,11 @@ writer. Some operations, such as choosing a unique name, also take a short catal
 Users can edit `body.md` in an editor. RunWield manages the metadata files. Approval uses a hash of
 normalized Markdown. A material edit after approval requires a decision on the changed content.
 The store can retain the preceding body for a review diff during guided revision.
+
+Plan summaries use a display title cached in the metadata on save. The first Markdown H1 supplies the
+title, with the Plan name as a fallback. After an external edit, opening an unlocked Plan in `/load-plan`
+refreshes its title. Browsing and command completion leave the files alone. The title cache has no
+effect on approval or revision checks. The TUI sorts the summaries for the picker and completions.
 
 ### Lifecycle state machine
 
@@ -891,7 +897,7 @@ The runtime resolves:
 - project/global instruction files with explicit RunWield precedence.
 
 Catalog APIs accept a project root and are tested for isolation between two roots. Some helper APIs still retain
-`Deno.cwd()` defaults for CLI convenience; explicit project-root propagation is therefore an architectural invariant at
+`process.cwd()` defaults for CLI convenience; explicit project-root propagation is therefore an architectural invariant at
 the higher runtime boundary rather than a universally enforced low-level type.
 
 `SessionRuntime.promptUserTurn()` is the raw named-invocation boundary. TUI, Workspace, and ACP send compact slash text

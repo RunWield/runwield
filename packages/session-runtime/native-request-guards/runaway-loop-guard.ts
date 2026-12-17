@@ -14,7 +14,7 @@ const LOOP_GUARD_TOOL_CUSTOM_TYPE = "runwield.loop_guard_tool";
 type GuardEntryData = {
     requestId?: string;
     turnCount?: number;
-    signature?: string;
+    signature?: string | null;
     reason?: string;
 };
 
@@ -41,7 +41,7 @@ export class RunawayLoopGuardStoppedError extends Error {
 
 /** The live guard subscription and stop check for one request. */
 export interface RunawayLoopGuard {
-    /** Remove both listeners when the request settles, including when it fails. */
+    /** Remove the listener when the request settles, including when it fails. */
     dispose(): void;
     /** Throw RunawayLoopGuardStoppedError if the current branch records a stop or this guard has stopped the request. */
     throwIfStopped(): void;
@@ -70,14 +70,15 @@ export function attachRunawayLoopGuard({
         if (!isGuardEntry(entry, LOOP_GUARD_TURN_CUSTOM_TYPE)) return count;
         return entry.data?.requestId === requestId ? Math.max(count, Number(entry.data.turnCount) || 0) : count;
     }, 0);
-    const toolHistory = branch
+    const savedSignatures = branch
         .filter((entry) => isGuardEntry(entry, LOOP_GUARD_TOOL_CUSTOM_TYPE))
         .map((entry) => entry.data)
-        .filter(
-            (entry): entry is GuardEntryData => entry?.requestId === requestId && typeof entry.signature === "string",
-        )
-        .slice(-LOOP_GUARD_MAX_CYCLE_LENGTH * LOOP_GUARD_REPEAT_CYCLES)
-        .map((entry) => entry.signature || "");
+        .filter((data) => data?.requestId === requestId)
+        .map((data) => data?.signature)
+        .slice(-LOOP_GUARD_MAX_CYCLE_LENGTH * LOOP_GUARD_REPEAT_CYCLES);
+    const toolHistory = savedSignatures
+        .slice(savedSignatures.lastIndexOf(null) + 1)
+        .filter((signature): signature is string => typeof signature === "string");
     const priorStop = branch
         .filter((entry) => isGuardEntry(entry, LOOP_GUARD_STOP_CUSTOM_TYPE))
         .map((entry) => entry.data)
@@ -85,7 +86,7 @@ export function attachRunawayLoopGuard({
         .at(-1);
     let stopReason = priorStop?.reason;
     let stopped = Boolean(stopReason);
-    const toolArguments = new Map<string, string>();
+    const toolCalls = new Map<string, { args: string; polledTaskId?: string }>();
 
     const stop = (reason: string, message: string): void => {
         if (stopped) return;
@@ -127,9 +128,38 @@ export function attachRunawayLoopGuard({
             reserveModelTurn();
             return;
         }
+        if (event.type === "tool_execution_start") {
+            const args = JSON.stringify(event.args, (_key, value) =>
+                value && typeof value === "object" && !Array.isArray(value)
+                    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+                    : value,
+            );
+            const polledTaskId =
+                event.toolName === "background_task" &&
+                event.args?.action === "status" &&
+                typeof event.args.task_id === "string"
+                    ? event.args.task_id
+                    : undefined;
+            toolCalls.set(event.toolCallId, { args: args ?? "undefined", polledTaskId });
+            return;
+        }
         if (event.type !== "tool_execution_end") return;
 
-        const args = toolArguments.get(event.toolCallId) ?? "";
+        const call = toolCalls.get(event.toolCallId);
+        toolCalls.delete(event.toolCallId);
+        const details = event.result?.details;
+        if (
+            call?.polledTaskId &&
+            !event.isError &&
+            details?.task_id === call.polledTaskId &&
+            details.state === "running"
+        ) {
+            // An unchanged status is normal while a task runs. Break the sequence across retries too.
+            toolHistory.length = 0;
+            sessionManager.appendCustomEntry(LOOP_GUARD_TOOL_CUSTOM_TYPE, { version: 1, requestId, signature: null });
+            return;
+        }
+        const args = call?.args ?? "";
         const result = JSON.stringify(event.result, (_key, value) =>
             value && typeof value === "object" && !Array.isArray(value)
                 ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
@@ -158,25 +188,10 @@ export function attachRunawayLoopGuard({
                 `Stopped this request after a ${cycleLength}-step tool cycle repeated ${LOOP_GUARD_REPEAT_CYCLES} times. Your Session is saved; send a new instruction to continue.`,
             );
         }
-        toolArguments.delete(event.toolCallId);
-    });
-
-    const unsubscribeToolArguments = session.subscribe((event: AgentSessionEvent) => {
-        if (event.type === "tool_execution_start") {
-            const args = JSON.stringify(event.args, (_key, value) =>
-                value && typeof value === "object" && !Array.isArray(value)
-                    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
-                    : value,
-            );
-            toolArguments.set(event.toolCallId, args ?? "undefined");
-        }
     });
 
     return {
-        dispose: () => {
-            unsubscribe();
-            unsubscribeToolArguments();
-        },
+        dispose: unsubscribe,
         throwIfStopped: () => {
             if (stopReason) throw new RunawayLoopGuardStoppedError(stopReason);
         },

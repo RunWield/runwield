@@ -22,9 +22,7 @@ export function withWorkspaceCwdHeader(request: Request, cwd: string) {
 
 /**
  * Rebuild a server request with replacement headers without inheriting its
- * signal. Cloning a Deno.serve request also clones the runtime's legacy abort
- * signal, which emits a native stderr warning after every successful response
- * unless the parent process was started with an unstable flag.
+ * abort signal from the incoming request.
  */
 export function rebuildRequestWithHeaders(request: Request, headers: Headers): Request {
     const init: RequestInit = {

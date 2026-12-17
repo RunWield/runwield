@@ -39,8 +39,7 @@ standalone shared-type modules. Use real source extensions in imports.
 Use `bun run test` or `bun scripts/run-tests.ts <test paths or runner options>`.
 Never run `bun test` directly. The isolated runner and preload guard give every
 test file its own process, disposable HOME, temporary directory, and
-`MNEMOTECA_DB_PATH`. `bun run ci` includes the full source and Golden portfolio;
-`bun run test:bun` runs the explicit inventory in `scripts/bun-test-files.json`.
+`MNEMOTECA_DB_PATH`. `bun run ci` runs all checks and tests.
 
 Read `.bun-version` at the Git root of **the worktree you are running in**. It is the single
 source for selecting Bun. Run `./scripts/with-bun.sh run install:locked` before checks and use

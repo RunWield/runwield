@@ -1,6 +1,10 @@
 import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import type { JsonRecord } from "@runwield/parsing/jsonc";
+import {
+    createScriptedReviewBrowser,
+    readReviewPagePayload,
+} from "../../../../test-support/browser-review/scripted-review-browser.ts";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -214,25 +218,32 @@ test("ACP protocol load-plan reads the same admitted home Plan after a document 
                 const created = await readThroughResponse(server, "package-new");
                 const result = created.response.result as { sessionId: string };
                 assert(result?.sessionId, JSON.stringify(created));
-                const prompt = async (text: string) => {
-                    const id = crypto.randomUUID();
-                    await sendMessage(server, {
+                const sendPrompt = (id: string, text: string) =>
+                    sendMessage(server, {
                         jsonrpc: "2.0",
                         id,
                         method: "session/prompt",
                         params: { sessionId: result.sessionId, prompt: [{ type: "text", text }] },
                     });
-                    return await readThroughResponse(server, id);
-                };
-                const loaded = await prompt("/load-plan one");
+                await sendPrompt("load-plan", "/load-plan one");
+                const loaded = await readThroughResponse(server, "load-plan");
                 assert(JSON.stringify(loaded.messages).includes("Work on one"), JSON.stringify(loaded));
-                const details = await prompt("View Plan");
+                await sendPrompt("review-plan", "Review Plan");
+                const reviewMessages: JsonRecord[] = [];
+                let reviewUrl: string | undefined;
+                for (let index = 0; index < 80 && !reviewUrl; index++) {
+                    const message = await readMessage(server);
+                    assert(message.id !== "review-plan", "Review must serve the saved Plan before completing");
+                    reviewMessages.push(message);
+                    reviewUrl = JSON.stringify(message).match(/"reviewUrl":"([^"]+)"/)?.[1];
+                }
+                assert(reviewUrl, "ACP must send a browser URL for Plan Review");
+                const page = await readReviewPagePayload(reviewUrl);
+                await createScriptedReviewBrowser("exit", {}).browser.open(reviewUrl);
+                const reviewed = await readThroughResponse(server, "review-plan");
+                assertEquals(page.plan, revised.body);
                 assert(
-                    JSON.stringify(details.messages).includes("Edited shared home revision"),
-                    JSON.stringify(details),
-                );
-                assert(
-                    ![...loaded.messages, ...details.messages].some(
+                    ![...loaded.messages, ...reviewMessages, ...reviewed.messages].some(
                         (message) =>
                             typeof message.method === "string" &&
                             (message.method.startsWith("fs/") || message.method === "session/request_permission"),

@@ -140,7 +140,6 @@ function repoDeps(repo: string) {
             error() {},
             async run(command: string, args: string[], options: ReleaseCommandOptions = {}) {
                 calls.push({ command, args });
-                if (command === "deno") throw new Error("Release tooling must not invoke Deno");
                 if (command === "gh") {
                     const tag = args[2];
                     if (args.includes("id")) {

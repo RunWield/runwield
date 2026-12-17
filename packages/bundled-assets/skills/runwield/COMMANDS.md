@@ -21,7 +21,6 @@ Use this file for command orientation. Keep each answer brief; link to https://d
 - `wld theme`: switch or list TUI themes.
 - `wld install`: install package themes, prompt templates, or compatible extensions.
 - `wld remove`: uninstall an installed package source.
-- `wld snip-filters`: install, inspect, or remove RunWield-managed Deno Snip filters.
 
 Global flags:
 

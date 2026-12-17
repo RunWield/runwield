@@ -673,14 +673,13 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
     );
 });
 
-test("resuming a draft owns its writer before the Agent runs and reuses it for editing and review", async () => {
+test("resuming a draft owns its writer before the Agent runs and reuses it for Agent edits and review", async () => {
     await withRuntimeCommandFixture("resume-plan-writer-", async ({ projectRoot, setModelResponseFactories }) => {
         const project = await projects.open(projectRoot);
         const { plans } = openPlanStore(project);
         const epic = await plans.write({ name: "parent", body: "Parent Epic", type: "epic" });
         await plans.approve(epic.id, approvalHash(epic.body));
         const plan = await plans.write({ name: "existing", body: "Draft to resume", parentId: epic.id });
-        const editedBody = "Draft edited in the terminal.";
         const other = await plans.lock(plan.id, "Another Session");
         const runtime = new SessionRuntime({
             sessionHost: new SessionHost(),
@@ -721,7 +720,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                         fauxToolCall("write_plan", {
                             id: plan.id,
                             body: "Updated draft",
-                            expectedHash: createHash("sha256").update(editedBody).digest("hex"),
+                            expectedHash: createHash("sha256").update(plan.body).digest("hex"),
                         }),
                     );
                 },
@@ -760,7 +759,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             confirmTakeover = true;
             equal((await resume()).keepPlanAgentActive, true);
             await rejects(plans.lock(plan.id, "Concurrent Session between turns"), PlanInUse);
-            const selectAction = async (action: "edit" | "hold", answer: string | null, selected = plan) => {
+            const selectHold = async (answer: string | null, selected = plan) => {
                 let prompts = 0;
                 await runLoadPlanCommand([selected.id], {
                     sessionRuntime: runtime,
@@ -773,9 +772,10 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                             throw new Error("Only the menu should be active.");
                         },
                         requestRender() {},
-                        promptSelect() {
+                        promptSelect(_title, options) {
                             equal(++prompts, 1, "This Session should reuse its own draft writer.");
-                            return Promise.resolve(action);
+                            assert(options.some(({ value }) => value === "hold"));
+                            return Promise.resolve("hold");
                         },
                         async promptText() {
                             await rejects(plans.lock(selected.id, "Concurrent Session during the prompt"), PlanInUse);
@@ -786,15 +786,11 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
                     },
                 });
                 equal(prompts, 1);
-                if (action === "edit" || answer === null)
+                if (answer === null)
                     await rejects(plans.lock(selected.id, "Concurrent Session after the menu"), PlanInUse);
             };
-            await selectAction("edit", null);
-            equal((await plans.get(plan.id)).body, plan.body);
-            await selectAction("hold", null);
+            await selectHold(null);
             equal((await plans.get(plan.id)).state.status, "draft");
-            await selectAction("edit", editedBody);
-            equal((await plans.get(plan.id)).body, editedBody);
             const next = await runtime.promptUserTurn(sessionId, {
                 initialRequest: "Update the draft and request review.",
             });
@@ -803,6 +799,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             equal(providerCalls, 2);
             equal(reviewCalls, 1);
             const saved = await plans.get(plan.id);
+            equal(saved.body, "Updated draft");
             equal(saved.state.approvedHash, approvalHash("Updated draft"));
             await plans.unlock(await plans.lock(plan.id, "New Session"));
 
@@ -810,7 +807,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for e
             setModelResponseFactories([() => fauxAssistantMessage(fauxText("What would you like to change?"))]);
             equal((await resume(draftToHold)).keepPlanAgentActive, true);
             await rejects(plans.lock(draftToHold.id, "Concurrent Session before Hold"), PlanInUse);
-            await selectAction("hold", "Waiting for feedback.", draftToHold);
+            await selectHold("Waiting for feedback.", draftToHold);
             const held = await plans.get(draftToHold.id);
             equal(held.state.status, "on_hold");
             equal(held.state.holdReason, "Waiting for feedback.");

@@ -222,7 +222,7 @@ test("recordWorkflowMetric accepts each workflow metric category", async () => {
 test("saved tool calls retain only coarse usage categories", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot, readMetrics }) => {
         const cases = [
-            { tool: "bash", args: { command: "deno task ci --filter secret" }, expected: "validation_command" },
+            { tool: "bash", args: { command: "bun run ci --filter secret" }, expected: "validation_command" },
             { tool: "bash", args: { command: "git status --short" }, expected: "git" },
             { tool: "code_search", args: { query: "private query" }, expected: "search" },
             { tool: "memory", args: { action: "recall", query: "private query" }, expected: "read" },

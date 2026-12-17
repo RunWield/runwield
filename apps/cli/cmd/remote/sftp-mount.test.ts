@@ -21,7 +21,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { join } from "node:path";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../../test-support/runtime-source-args.ts";
 import { installedLaptopPackageRoots, mountLaptopHome, startLaptopSftp, validateMountHeader } from "./sftp-mount.ts";
 
 async function connectPeer(port: number): Promise<Socket> {
@@ -274,7 +274,7 @@ try {
 console.log("SFTP child closed");`;
     const result = await captureForegroundProcess(process.execPath, {
         cwd: getCwd(),
-        args: runtimeSourceArgs(["eval", source]),
+        args: bunEvalArgs(source),
         timeoutMs: 4_000,
     });
     assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));

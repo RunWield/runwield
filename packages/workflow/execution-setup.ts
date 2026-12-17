@@ -88,20 +88,24 @@ async function snapshot(cwd: string): Promise<SetupSnapshot> {
     };
 }
 
-async function assertUnchanged(cwd: string, before: SetupSnapshot) {
+async function isUnchanged(cwd: string, before: SetupSnapshot) {
     const after = await snapshot(cwd);
-    if (after.head !== before.head || after.tree !== before.tree || after.index !== before.index)
-        throw new Error(
-            `Worktree setup changed project files, staging, or HEAD. Files are preserved at ${cwd}. Review those changes before retrying.`,
-        );
+    return after.head === before.head && after.tree === before.tree && after.index === before.index;
+}
+
+async function retryPrompt(cwd: string, previous: SetupReceipt) {
+    // A failed setup or the user may have changed the worktree since. Keep those changes and retry from the current state.
+    const changed = (await isUnchanged(cwd, previous.snapshot))
+        ? ""
+        : " The worktree changed after setup started. RunWield keeps those changes for implementation.";
+    return `Worktree setup did not finish in ${cwd}.${changed} Confirm or correct the command. Leave it empty to skip setup.`;
 }
 
 async function prepare(cwd: string, { projectRoot = cwd, interaction }: ExecutionSetupOptions = {}) {
     const file = await receiptPath(cwd);
     const previous = await readReceipt(file);
-    if (previous?.state === "prepared") return;
-    if (previous) await assertUnchanged(cwd, previous.snapshot);
-    if (previous?.state === "ready") return;
+    // Setup was checked when it finished. Later worktree changes belong to the user.
+    if (previous?.state === "prepared" || previous?.state === "ready") return;
     const configured = getExactProjectCustomSetting("worktree_setup_command", projectRoot);
     const controller = new AbortController();
     const untrack = interaction?.trackCancellation(controller);
@@ -111,9 +115,9 @@ async function prepare(cwd: string, { projectRoot = cwd, interaction }: Executio
             if (!interaction) throw new Error("Worktree setup needs an approved command in Project settings.");
             const answer = await interaction.requestCommand({
                 prompt: previous
-                    ? `Worktree setup did not finish in ${cwd}. Confirm or correct the command. Leave it empty to skip setup.`
+                    ? await retryPrompt(cwd, previous)
                     : `This worktree has commit hooks. Enter the Project's setup command for ${cwd}, or leave it empty to skip setup. Your choice will be saved in Project settings.`,
-                defaultValue: previous?.command,
+                defaultValue: command ?? previous?.command,
             });
             if (answer === null || controller.signal.aborted) throw new Error("Worktree setup canceled.");
             command = answer.trim();
@@ -140,7 +144,10 @@ async function prepare(cwd: string, { projectRoot = cwd, interaction }: Executio
                     `Worktree setup failed (exit ${outcome.exitCode}). Files are preserved at ${cwd}.\n${output}`,
                 );
         }
-        await assertUnchanged(cwd, before);
+        if (!(await isUnchanged(cwd, before)))
+            throw new Error(
+                `Worktree setup changed project files, staging, or HEAD. Files are preserved at ${cwd}. Review those changes before retrying.`,
+            );
         await atomicWriteTextFile(file, JSON.stringify({ ...receipt, state: "ready" }));
     } finally {
         untrack?.();

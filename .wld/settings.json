@@ -1,5 +1,5 @@
 {
-    "worktree_setup_command": "bun run install:locked",
+    "worktree_setup_command": "git submodule update --init --recursive && bun run install:locked",
     "verification_command": "bun run ci",
     "guidedReview": "ask",
     "imageGeneration": {

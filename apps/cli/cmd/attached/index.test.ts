@@ -1,7 +1,7 @@
 import { parseAttachedMcpArgs } from "./index.ts";
 import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
 import { compactResult, compactStatus } from "./presentation.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -13,7 +13,6 @@ import {
     activateInput,
     EVIDENCE,
     CLI_PATH,
-    DENO_CONFIG_PATH,
     pendingTriage,
     planWrittenInput,
     preparePlanning,
@@ -115,17 +114,7 @@ test("CLI plan_written accepts the Plan and matches the coordinator replay", asy
 test("the removed submit CLI name prints a usage error", async () => {
     await withProject(async (projectRoot) => {
         const result = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                "--no-check",
-                "--config",
-                DENO_CONFIG_PATH,
-                CLI_PATH,
-                "attached",
-                "submit",
-            ]),
+            args: bunRunArgs(CLI_PATH, "attached", "submit"),
             cwd: projectRoot,
         });
         assertEquals(result.code, 1);

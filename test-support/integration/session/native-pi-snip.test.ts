@@ -1,4 +1,3 @@
-import process from "node:process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bashFixtureExecutable, bashFixturePath } from "../../../scripts/bash-fixture.ts";
@@ -78,17 +77,17 @@ async function snipHandler() {
 test("snip extension ignores non-bash, empty, and already snip commands", async () => {
     const noOpHandler = await snipHandler();
 
-    const readEvent = { toolName: "read", input: { command: "deno test" } };
+    const readEvent = { toolName: "read", input: { command: "bun test" } };
     await noOpHandler(readEvent, {});
-    assertEquals(readEvent.input.command, "deno test");
+    assertEquals(readEvent.input.command, "bun test");
 
     const emptyEvent = { toolName: "bash", input: { command: "  " } };
     await noOpHandler(emptyEvent, {});
     assertEquals(emptyEvent.input.command, "  ");
 
-    const snipEvent = { toolName: "bash", input: { command: "snip run -- deno test" } };
+    const snipEvent = { toolName: "bash", input: { command: "snip run -- bun test" } };
     await noOpHandler(snipEvent, {});
-    assertEquals(snipEvent.input.command, "snip run -- deno test");
+    assertEquals(snipEvent.input.command, "snip run -- bun test");
 });
 
 test("snip extension filters the no-filter notice without changing output or exit status", async () => {
@@ -123,39 +122,6 @@ test("snip extension filters the no-filter notice without changing output or exi
     assertEquals(failure.code, 1);
     assertEquals(new TextDecoder().decode(failure.stdout), "");
     assertEquals(new TextDecoder().decode(failure.stderr), "");
-});
-
-test("snip extension stores only filtered Deno failure diagnostics", async () => {
-    const command = await rewriteFromHook("deno test sample.test.ts");
-    if (!command) throw new Error("Expected Deno test command to be rewritten.");
-    const fakeSnip = `snip() { printf '%s\\n' 'Check sample.test.ts' 'running 2 tests from ./sample.test.ts' 'passing ... ok (1ms)' 'failure ... FAILED (2ms)' 'AssertionError: expected true' 'FAILED | 1 passed | 1 failed (3ms)'; return 1; }; `;
-    const result = await captureForegroundProcess(bashFixtureExecutable(), {
-        args: ["-c", `${fakeSnip}${command}`],
-        cwd: getCwd(),
-    });
-    const stderr = new TextDecoder().decode(result.stderr);
-    let logPath = stderr.match(/read the failure log here: (.+)\n/)?.[1] || "";
-    if (process.platform === "win32" && logPath) {
-        const converted = await captureForegroundProcess(bashFixtureExecutable(), {
-            args: ["-c", 'cygpath -w "$1"', "snip-log-path", logPath],
-            cwd: getCwd(),
-        });
-        assertEquals(converted.code, 0);
-        logPath = new TextDecoder().decode(converted.stdout).trim();
-    }
-    try {
-        assertEquals(result.code, 1);
-        assertEquals(new TextDecoder().decode(result.stdout), "");
-        ok(stderr.includes("tests failed, read the failure log here:"));
-        const failureLog = await fsReadFile(logPath, "utf8");
-        ok(failureLog.includes("failure ... FAILED"));
-        ok(failureLog.includes("AssertionError: expected true"));
-        assertEquals(failureLog.includes("Check sample.test.ts"), false);
-        assertEquals(failureLog.includes("passing ... ok"), false);
-        assertEquals(failureLog.includes("passed"), false);
-    } finally {
-        if (logPath) await fsRm(logPath).catch(() => {});
-    }
 });
 
 // This recorded repository command must only be passed to Bash with -n, never executed.
@@ -351,15 +317,15 @@ for (const fixture of shellCases) {
     });
 }
 
-test("snip Deno success respects the user's stdout redirection", async () => {
-    const root = await mkdtemp(join(tmpdir(), "snip-deno-"));
+test("snip command wrapping respects the user's stdout redirection", async () => {
+    const root = await mkdtemp(join(tmpdir(), "snip-redirect-"));
     try {
-        const command = await rewriteFromHook("deno test > out.txt");
-        if (!command) throw new Error("Expected Deno wrapping");
+        const command = await rewriteFromHook("bun test > out.txt");
+        if (!command) throw new Error("Expected bun test wrapping");
         const result = await captureForegroundProcess(bashFixtureExecutable(), {
             args: [
                 "-c",
-                `snip() { [ "$1 $2 $3 $4" = 'run -- deno test' ] || return 99; printf 'passed\\n'; }; ${command}`,
+                `snip() { [ "$1 $2 $3 $4" = 'run -- bun test' ] || return 99; printf 'passed\\n'; }; ${command}`,
             ],
             cwd: root,
         });

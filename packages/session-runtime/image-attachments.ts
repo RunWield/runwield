@@ -86,7 +86,7 @@ function getSessionImageDir(sessionManager: SessionManager | undefined, cwd: str
 }
 
 // Keep the Promise API; the laptop-owned save itself must complete synchronously.
-// deno-lint-ignore require-await
+// eslint-disable-next-line require-await
 async function persistImageAttachment(
     image: ImageAttachment,
     sessionManager: SessionManager | undefined,

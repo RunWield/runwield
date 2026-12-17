@@ -32,7 +32,7 @@ async function withDocuments(run: (host: DocumentLinkHost) => void | Promise<voi
 }
 
 function targets(text: string): string[] {
-    // deno-lint-ignore no-control-regex
+    // eslint-disable-next-line no-control-regex
     return Array.from(text.matchAll(/\x1b\]8;;(http:\/\/127\.0\.0\.1:[^\x07]+)\x07/g), (match) => match[1]);
 }
 

@@ -39,7 +39,7 @@ export function management(
     availableName: (name: string, siblings: Entry[]) => string,
 ) {
     const workspace = planWorkspace(project);
-    function move(ref: string, name?: string, archived?: boolean, expected?: Plan) {
+    function move(ref: string, name?: string, archived?: boolean, expected?: Plan, writer?: PlanWriter) {
         return storage.runExclusive("catalog", async () => {
             const entry = await find(ref);
             if (archived !== undefined && entry.parentId) throw new Error("Archive or restore the parent Plan.");
@@ -49,7 +49,8 @@ export function management(
                 storage,
                 family.map((e) => e.id),
                 async () => {
-                    for (const member of family) await assertWriter(member.id);
+                    for (const member of family)
+                        await assertWriter(member.id, member.id === entry.id ? writer : undefined);
                     const plan = await read(entry);
                     if (expected && (plan.archived || planRevision(plan) !== planRevision(expected)))
                         throw new Error("The Plan changed. Refresh before archiving.");
@@ -179,7 +180,7 @@ export function management(
     }
     return {
         rename: (ref: string, name: string) => move(ref, name),
-        archive: (ref: string, expected?: Plan) => move(ref, undefined, true, expected),
+        archive: (ref: string, expected?: Plan, writer?: PlanWriter) => move(ref, undefined, true, expected, writer),
         restore: (ref: string) => move(ref, undefined, false),
         previewDelete: (ref: string, cascade = true) => impact(ref, cascade),
         delete: remove,

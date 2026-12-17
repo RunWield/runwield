@@ -8,7 +8,7 @@
  * composition starts in flight; the test drives prompts by typing and then
  * resolves the composition with `waitForComposition()`.
  *
- * Quit hazard: the real `/quit` (`runQuitCommand`) ends in `Deno.exit(0)`,
+ * Quit hazard: the real `/quit` (`runQuitCommand`) ends in `process.exit(0)`,
  * which would kill the test runner. The welcome prompt's hint literally says
  * "Esc Quit", so Esc at the welcome login prompt must NEVER be driven
  * in-process — quit coverage lives in Golden child scenarios only. This
@@ -257,7 +257,7 @@ export function createInteractiveCompositionHarness(
             const screen = terminal.getScreenText();
             if (key === "escape" && screen.includes(WELCOME_PROMPT_TITLE)) {
                 throw new Error(
-                    "Refusing to drive Escape at the welcome login prompt: the real /quit ends in Deno.exit(0) " +
+                    "Refusing to drive Escape at the welcome login prompt: the real /quit ends in process.exit(0) " +
                         "and would kill the in-process test runner. Quit coverage lives in Golden child scenarios.",
                 );
             }

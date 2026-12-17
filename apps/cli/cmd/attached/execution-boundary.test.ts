@@ -1,6 +1,6 @@
 import { fileURLToPath as fromFileUrl } from "node:url";
 import { readdir as fsReaddir, readFile as fsReadFile } from "node:fs/promises";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../../test-support/runtime-source-args.ts";
 import {
     mkdtemp as fsMkdtemp,
     writeFile as fsWriteFile,
@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { DENO_CONFIG_PATH, EVIDENCE, withProject } from "./attached-test-fixture.ts";
+import { EVIDENCE, withProject } from "./attached-test-fixture.ts";
 import { executionInput, readyPlan } from "./execution-test-fixture.ts";
 import process from "node:process";
 
@@ -146,7 +146,7 @@ const complete = await runAttachedOperation("task_completed", ${JSON.stringify(
 if (!complete.ok || complete.workflow.state !== "implemented") throw new Error(JSON.stringify(complete));
 console.log("implemented");`;
             const result = await captureForegroundProcess(process.execPath, {
-                args: runtimeSourceArgs(["eval", "--no-check", "--config", DENO_CONFIG_PATH, script]),
+                args: bunEvalArgs(script),
                 cwd: root,
                 env: { PATH: `${bin}:${process.env["PATH"] || ""}` },
             });

@@ -1,10 +1,10 @@
 import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { projects } from "@runwield/projects";
-import { approvalHash, openPlanStore } from "./index.ts";
+import { approvalHash, openPlanStore, planRevision } from "./index.ts";
 
 async function fixture() {
     const project = await projects.open(await mkdtemp(join(tmpdir(), "plan-recovery-")));
@@ -12,6 +12,37 @@ async function fixture() {
     const draft = await plans.write({ name: "work", body: "first" });
     return { project, plans, draft };
 }
+
+test("summaries read only metadata and opening refreshes the title without changing the revision", async () => {
+    const { project, plans, draft } = await fixture();
+    const folder = join(project.path, "plans", draft.name);
+    const path = join(folder, draft.id + ".json");
+    const body = join(folder, "body.md");
+    const written = await plans.write({ id: draft.id, body: "# Original" });
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.title).toBe("Original");
+    await rename(body, body + ".away");
+    expect((await plans.summaries())[0].title).toBe("Original");
+    delete saved.title;
+    await writeFile(path, JSON.stringify(saved));
+    expect((await plans.summaries())[0].title).toBe(draft.name);
+    expect(await readFile(path, "utf8")).toBe(JSON.stringify(saved));
+    await rename(body + ".away", body);
+    expect(planRevision(await plans.get(draft.id, { refreshTitle: true }))).toBe(planRevision(written));
+    expect((await plans.summaries())[0].title).toBe("Original");
+    await writeFile(body, "# Edited externally");
+    expect((await plans.summaries())[0].title).toBe("Original");
+    await plans.get(draft.id);
+    expect((await plans.summaries())[0].title).toBe("Original");
+    const writer = await plans.lock(draft.id, "editing");
+    await plans.get(draft.id, { refreshTitle: true });
+    expect((await plans.summaries())[0].title).toBe("Original");
+    await plans.unlock(writer);
+    const opened = await plans.get(draft.id, { refreshTitle: true });
+    expect(opened).toEqual({ ...written, body: "# Edited externally" });
+    expect((await plans.summaries())[0].title).toBe("Edited externally");
+    expect(await plans.get(draft.id)).toEqual(opened);
+});
 
 test("a restart recovers the metadata corresponding to the last complete body", async () => {
     const { project, plans, draft } = await fixture();
@@ -21,11 +52,13 @@ test("a restart recovers the metadata corresponding to the last complete body", 
     const saved = JSON.parse(await readFile(path, "utf8"));
     const pendingEdit = {
         digest: createHash("sha256").update("second").digest("hex"),
-        next: { ...saved, dependencies: [dep.id] },
+        next: { ...saved, title: "Pending", dependencies: [dep.id] },
     };
     await writeFile(path, JSON.stringify({ ...saved, pendingEdit }));
+    expect((await plans.summaries()).find((p) => p.id === draft.id)?.title).toBe("work");
     expect((await openPlanStore(project).plans.get(draft.id)).dependencies).toEqual([]);
     await writeFile(join(folder, "body.md"), "second");
+    expect((await plans.summaries()).find((p) => p.id === draft.id)?.title).toBe("Pending");
     expect((await openPlanStore(project).plans.get(draft.id)).dependencies).toEqual([dep.id]);
     await plans.write({ id: draft.id, body: "third", dependencies: [] });
     expect(await readFile(path, "utf8")).not.toContain("pendingEdit");

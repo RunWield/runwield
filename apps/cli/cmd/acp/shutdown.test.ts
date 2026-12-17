@@ -22,7 +22,7 @@ import { openPlanStore } from "@runwield/plan-store";
 import { serveHttp } from "@runwield/resources/http-server";
 import { liveSession } from "@runwield/session-runtime/live/host";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
 for (const signal of ["SIGINT", "SIGTERM", "EOF"] as const) {
@@ -123,7 +123,7 @@ function fixtureMcpServer(projectRoot: string, name: string) {
     return {
         name,
         command: execPath,
-        args: runtimeSourceArgs(["run", "-A", entry]),
+        args: bunRunArgs(entry),
         env: [{ name: "RUNWIELD_MCP_FIXTURE_LOG", value: join(projectRoot, `${name}.log`) }],
     };
 }

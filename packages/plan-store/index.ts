@@ -19,6 +19,7 @@ export type {
     Entry,
     DocumentKind,
     Plan,
+    PlanSummary,
     PlanType,
     PlanWriter,
     StorageAdapter,
@@ -43,6 +44,10 @@ export interface WritePlan extends WriteDocument {
     dependencies?: string[];
     initialSettings?: Plan["initialSettings"];
     review?: boolean;
+}
+
+interface ReadPlanOptions {
+    refreshTitle?: boolean;
 }
 
 export interface ReviewDocumentDecision {
@@ -88,12 +93,12 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (exact || archived.some((e) => e.id === ref)) return resolve(archived, ref, true);
         return resolve(entries.some((e) => e.name === ref) ? entries : archived, ref);
     }
-    async function readPlan(entry: Entry) {
-        const document = await storage.read(entry);
+    async function readPlan(entry: Entry, refreshTitle = false) {
+        const document = await storage.read(entry, refreshTitle);
         if (document.kind !== "plan") throw new Error("Expected a Plan");
         return document;
     }
-    const get = async (ref: string) => readPlan(await find(ref));
+    const get = async (ref: string, options?: ReadPlanOptions) => readPlan(await find(ref), options?.refreshTitle);
     async function assertWriter(id: string, writer?: PlanWriter) {
         const held = await storage.writer(id);
         if (writer && (writer.id !== id || held?.token !== writer.token)) throw new Error("Plan lock lost");
@@ -441,6 +446,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     const listings = (archived = false) => list("plan", archived);
     const plans = {
         list: listings,
+        summaries: (archived = false) => storage.listPlanSummaries(archived),
         get,
         write,
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),

@@ -47,12 +47,10 @@
     "files": [
         "scripts/check-bun-runtime.ts",
         "scripts/bun-test-sandbox.ts",
-        "scripts/run-bun-tests.ts",
         "scripts/check-portable-json.ts",
         "packages/resources/private-json-file.ts",
         "test-support/integration/resources/private-json-file.test.ts",
         "test-support/integration/resources/testing/private-json-file-cases.ts",
-        "scripts/run-bun-tests.test.ts",
         "packages/resources/process-liveness.ts",
         "test-support/integration/resources/process-liveness.test.ts",
         "test-support/process-global-lock.ts",

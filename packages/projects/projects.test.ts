@@ -58,20 +58,48 @@ test("a Git URI recovers the saved ID at a different checkout and leaves credent
     const old = await projects.open(oldRoot);
     expect(old.gitUri).toBe("https://host.example/Team/Repo");
     await writeFile(join(old.path, "saved.txt"), "saved work");
-    for (const file of [identity(oldRoot), join(old.path, "project.json")]) {
-        const json = await readFile(file, "utf8");
-        expect(json).not.toMatch(/user|password|secret|#data/);
-    }
+    expect(JSON.parse(await readFile(identity(oldRoot), "utf8"))).toEqual({ id: old.id });
+    expect(await readFile(join(old.path, "project.json"), "utf8")).not.toMatch(/user|password|secret|#data/);
 
     await rm(oldRoot, { recursive: true });
     expect(await projects.byId(old.id)).toEqual(old);
     const newRoot = await folder("new-checkout", "someone@host.example:Team/Repo.git");
     const moved = await projects.open(newRoot);
     expect(moved).toEqual({ ...old, root: newRoot });
-    expect(JSON.parse(await readFile(identity(newRoot), "utf8"))).toMatchObject({ id: old.id });
+    expect(JSON.parse(await readFile(identity(newRoot), "utf8"))).toEqual({ id: old.id });
     expect(await readFile(join(moved.path, "saved.txt"), "utf8")).toBe("saved work");
     expect(await projects.byId(old.id)).toEqual(moved);
     expect(await projects.open(newRoot)).toEqual(moved);
+});
+
+test("relink writes only the ID and Git config tracks remote changes", async () => {
+    const remote = "https://host.example/Team/Repo.git";
+    const saved = await projects.open(await folder("original", remote));
+    const root = await folder("replacement", remote);
+    projects.relinkSync(saved.id, root);
+    expect(JSON.parse(await readFile(identity(root), "utf8"))).toEqual({ id: saved.id });
+
+    git(root, "remote", "set-url", "origin", "git@host.example:Team/Renamed.git");
+    const updated = await projects.open(root);
+    expect(updated.id).toBe(saved.id);
+    expect(updated.gitUri).toBe("https://host.example/Team/Renamed");
+    expect(await projects.byId(saved.id)).toEqual(updated);
+    expect(JSON.parse(await readFile(identity(root), "utf8"))).toEqual({ id: saved.id });
+});
+
+test("opening a legacy marker drops its Git URI without copying it into a new saved record", async () => {
+    const root = await folder("legacy");
+    await mkdir(join(root, ".wld"));
+    const legacy = { id: "existing", gitUri: "https://host.example/Team/Old" };
+    await writeFile(identity(root), JSON.stringify(legacy));
+    expect(projects.identify(root).id).toBe(legacy.id);
+    expect(JSON.parse(await readFile(identity(root), "utf8"))).toEqual(legacy);
+
+    const project = await projects.open(root);
+    expect(project.id).toBe(legacy.id);
+    expect(project.gitUri).toBeUndefined();
+    expect(JSON.parse(await readFile(identity(root), "utf8"))).toEqual({ id: legacy.id });
+    expect(await projects.byId(project.id)).toEqual(project);
 });
 
 test("a checkout marker keeps the ID after moving a plain folder and can restore a lost saved record", async () => {

@@ -6,6 +6,7 @@ import {
     planRevision,
     type Entry,
     type Plan,
+    type PlanSummary,
     type PlanStore,
     type PlanWriter,
 } from "@runwield/plan-store";
@@ -20,8 +21,9 @@ import {
     type PlanActionRequest,
 } from "@runwield/workflow/plan-actions";
 import type { SelectOption, UiAPI } from "../../../tui/api.ts";
+import { compareChildren, comparePlans, planPicker } from "./plan-picker.ts";
 
-type PlanMenuUi = Pick<UiAPI, "appendSystemMessage" | "promptSelect" | "promptText" | "promptComposerText">;
+type PlanMenuUi = Pick<UiAPI, "appendSystemMessage" | "promptSelect" | "promptText">;
 type Plans = PlanStore["plans"];
 
 type LifecycleAction = Pick<
@@ -135,14 +137,16 @@ async function runLifecycleAction(
 }
 
 function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): SelectOption[] {
-    const options: SelectOption[] = [{ value: "view", label: "View Plan" }];
-    if (children.length) options.push({ value: "children", label: "Open a child Plan" });
     const { status } = plan.state;
+    const childOption = { value: "children", label: "Open a child Plan" };
+    const options: SelectOption[] = [];
+    if (children.length && (status !== "draft" || plan.archived)) options.push(childOption);
     if (plan.archived) return options;
     if (isComplete(status) || status === "closed_without_verification") {
         if (!plan.parentId) options.push({ value: "archive", label: "Archive Plan" });
         return options;
     }
+    if (status === "draft") options.push({ value: "plan", label: "Resume planning" });
     if (plan.state.execution?.mode === "worktree") {
         options.push({ value: "inspect", label: "Inspect execution worktree" });
         if (canResetPlanExecution(plan))
@@ -151,7 +155,6 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
 
     if (plan.type === "epic" && status === "ready_for_decomposition")
         options.push({ value: "slicer", label: "Split Epic into child Plans" });
-    if (status === "draft") options.push({ value: "plan", label: "Resume planning" });
     if (status === "on_hold") {
         if (!plan.state.executionResetPending) options.push({ value: "resume", label: "Resume Plan" });
         if (!plan.state.executionId) options.push({ value: "reset_draft", label: "Reset Plan to draft" });
@@ -178,19 +181,19 @@ function menuOptions(plan: Plan, children: Entry[], canFollowUp: boolean): Selec
         options.push({ value: "planner_re_review", label: "Send back to Planner for re-review" });
     if (plan.type === "epic" && (status === "ready_for_decomposition" || status === "ready_for_work"))
         options.push({ value: "architect_re_review", label: "Send back to Architect for re-review" });
-    options.push(
-        { value: "review", label: "Review Plan" },
-        { value: "edit", label: "Edit Plan text" },
-        { value: "close", label: "Close without verification" },
-    );
+    options.splice(1, 0, { value: "review", label: "Review Plan" });
+    if (status === "draft" && !plan.state.executionId) {
+        if (!plan.parentId) options.push({ value: "archive", label: "Archive Plan" });
+    } else {
+        options.push({ value: "close", label: "Close without verification" });
+    }
+    if (status === "draft" && children.length) options.push(childOption);
     return options;
 }
 
-function pickPlan(ui: PlanMenuUi, label: string, entries: Entry[]) {
-    return ui.promptSelect(
-        label,
-        entries.map(({ id, name }) => ({ value: id, label: name })),
-    );
+function pickPlan(ui: PlanMenuUi, label: string, entries: PlanSummary[]) {
+    const { options, layout } = planPicker(entries);
+    return ui.promptSelect(label, options, { layout, persistResult: false });
 }
 
 export async function runSavedPlanMenu(
@@ -200,37 +203,53 @@ export async function runSavedPlanMenu(
     workflows: PlanWorkflows,
 ) {
     const { plans } = openPlanStore(project);
-    const entries = (await plans.list()).toSorted((a, b) => a.name.localeCompare(b.name));
+    let entries: PlanSummary[] | undefined;
     if (!ref) {
+        entries = await plans.summaries();
         const topLevel = entries.filter((entry) => !entry.parentId);
         if (!topLevel.length) {
             ui.appendSystemMessage("There are no saved Plans in this Project.", false, "RunWield");
             return;
         }
-        ref = (await pickPlan(ui, "Load Plan", topLevel)) ?? undefined;
+        ref = (await pickPlan(ui, "Load Plan", topLevel.sort(comparePlans))) ?? undefined;
         if (!ref) return;
     }
-    let plan = await plans.get(ref);
+    let plan = await plans.get(ref, { refreshTitle: true });
+    entries ??= plan.type === "change" ? [] : await plans.summaries();
     let action: string | null;
     while (true) {
         const children = entries.filter((entry) => entry.parentId === plan.id);
-        const status = plan.state.status.replaceAll("_", " ");
-        ui.appendSystemMessage(`${plan.name} · ${status}${plan.archived ? " · archived" : ""}`, false, "RunWield");
+        const { state } = plan;
+        const status = state.status.replaceAll("_", " ");
+        const details = [
+            `${plan.name} · ${status}${plan.archived ? " · archived" : ""}`,
+            state.progress,
+            state.holdReason,
+        ];
+        if (state.executionId || state.validation.status !== "pending" || state.publication.status !== "pending") {
+            details.push(
+                `Validation ${state.validation.status} · publication ${state.publication.status.replaceAll("_", " ")}`,
+            );
+            if (state.publication.status === "published") {
+                details.push(`Published ${state.publication.commit} to ${state.publication.landingBranch}.`);
+            }
+        }
+        ui.appendSystemMessage(details.filter(Boolean).join("\n"), false, "RunWield");
         const choices = menuOptions(plan, children, Boolean(workflows.followUp));
+        if (!choices.length) return;
         if (
-            !plan.archived &&
-            !isComplete(plan.state.status) &&
-            plan.state.status !== "closed_without_verification" &&
+            state.status !== "draft" &&
+            choices.some(({ value }) => value === "review") &&
             (await plans.review(plan.id)).changed
         ) {
-            choices.unshift({ value: "confirm", label: "Review and confirm changed Plan text" });
+            choices.splice(2, 0, { value: "confirm", label: "Review and confirm changed Plan text" });
         }
         action = await ui.promptSelect(`Work on ${plan.name}`, choices);
         if (!choices.some(({ value }) => value === action)) return;
         if (action !== "children") break;
-        const child = await pickPlan(ui, "Open child Plan", children);
+        const child = await pickPlan(ui, "Open child Plan", children.sort(compareChildren));
         if (!child) return;
-        plan = await plans.get(child);
+        plan = await plans.get(child, { refreshTitle: true });
     }
 
     const finishDraft = async (ready: Plan, outcome: LifecycleAction) => {
@@ -247,22 +266,6 @@ export async function runSavedPlanMenu(
         );
     };
     switch (action) {
-        case "view": {
-            const current = await plans.get(plan.id);
-            const { state } = current;
-            ui.appendSystemMessage(current.body, false, current.name);
-            const details = [state.progress, state.holdReason].filter(Boolean);
-            if (state.executionId || state.validation.status !== "pending" || state.publication.status !== "pending") {
-                details.push(
-                    `Validation ${state.validation.status} · publication ${state.publication.status.replaceAll("_", " ")}`,
-                );
-                if (state.publication.status === "published") {
-                    details.push(`Published ${state.publication.commit} to ${state.publication.landingBranch}.`);
-                }
-            }
-            if (details.length) ui.appendSystemMessage(details.join("\n"), false, "RunWield");
-            return;
-        }
         case "plan":
             return workflows.review(plan, "resume");
         case "planner_re_review":
@@ -272,7 +275,9 @@ export async function runSavedPlanMenu(
             return;
         }
         case "archive": {
-            await plans.archive(plan.id, plan);
+            const writer = workflows.getDraftWriter?.(plan.id);
+            await plans.archive(plan.id, plan, writer);
+            if (writer) await workflows.leaveDraft?.();
             ui.appendSystemMessage(`Archived ${plan.name}.`, false, "RunWield");
             return;
         }
@@ -315,22 +320,6 @@ export async function runSavedPlanMenu(
         }
         case "review":
             return workflows.review(plan, "review");
-        case "edit":
-            await withWriter(
-                plans,
-                plan,
-                ui,
-                async (writer) => {
-                    const current = await plans.get(plan.id);
-                    const prompt = ui.promptComposerText ?? ui.promptText;
-                    const body = await prompt(`Edit ${current.name}`, { defaultValue: current.body, allowEmpty: true });
-                    if (body === null || body === current.body) return;
-                    await plans.write({ id: current.id, body, expectedBody: current.body }, writer);
-                    ui.appendSystemMessage(`Saved ${current.name}.`, false, "RunWield");
-                },
-                workflows.getDraftWriter?.(plan.id),
-            );
-            return;
         case "confirm":
             await confirmCurrentBody(plans, plan, ui);
             return;
@@ -402,9 +391,13 @@ export async function runSavedPlanMenu(
             return;
         }
         case "close": {
-            const reason = await ui.promptText("Why are you closing this Plan without verification?", {
-                allowEmpty: false,
-            });
+            const prompt = "Why are you closing this Plan without verification?";
+            const reason = await ui.promptText(
+                plan.state.execution?.mode === "worktree"
+                    ? `${prompt} RunWield will keep the execution worktree and any unpublished changes.`
+                    : prompt,
+                { allowEmpty: false },
+            );
             if (reason?.trim())
                 await finishDraft(plan, {
                     action: "close_without_verification",

@@ -15,7 +15,7 @@ affectedPaths:
     - "packages/browser-review/react/plannotator.css"
 executionAgent: "frontend-engineer"
 collaborationRecommendation: "autonomous"
-devServerCommand: "deno task workspace:dev"
+devServerCommand: "bun run workspace:dev"
 devServerUrl: "http://127.0.0.1:5173/dev"
 devServerHmr: true
 worktreeBaseBranch: "fixture/plan-review-ui"
@@ -93,7 +93,7 @@ Set aside: a redirect table in the Workspace server. It fails for links opened f
 ${PLAN_STEPS}
 ## Verification Plan
 
-- Automated: \`deno run -A scripts/run-tests.js src/shared/plans/plan-resolver.test.ts\`.
+- Automated: \`bun scripts/run-tests.ts packages/plan-lifecycle/plan-resolver.test.ts\`.
 - Manual: Rename a Plan, then open its old link from a Session.
 - Expected: The old link opens the renamed Plan, and the address bar shows the new name.
 - Headed browser: Open an old link at desktop and phone widths and confirm the redirect.
@@ -159,7 +159,7 @@ and \`third_party/plannotator/packages/ui/utils/parser.ts\` for the existing Mar
 ${PLAN_STEPS}
 ## Verification Plan
 
-- Automated: \`deno run -A scripts/run-tests.js src/shared/plans/plan-resolver.test.ts\`.
+- Automated: \`bun scripts/run-tests.ts packages/plan-lifecycle/plan-resolver.test.ts\`.
 - Manual: Rename a Plan, then open its old link from a Session.
 - Expected: The old link opens the renamed Plan, and the address bar shows the new name.
 - Headed browser: Open an old link at desktop and phone widths and confirm the redirect.
@@ -330,37 +330,39 @@ index 3333333..4444444 100644
 --- a/src/review/feedback.test.js
 +++ b/src/review/feedback.test.js
 @@ -1,7 +1,28 @@
- import { assertEquals } from "@std/assert";
+ import { test } from "node:test";
+ import assert from "node:assert/strict";
+ import { readFile } from "node:fs/promises";
 -import { createFeedback } from "./feedback.js";
 +import { canApprove, collectImages, createFeedback } from "./feedback.js";
  // Review feedback tests.
--Deno.test("createFeedback joins comments", () => {
+-test("createFeedback joins comments", () => {
 -    const result = createFeedback([{ text: "Rename this" }, { text: "Add a test" }]);
--    assertEquals(result, "Rename this\\nAdd a test");
-+Deno.test("createFeedback includes inline locations", () => {
+-    assert.equal(result, "Rename this\\nAdd a test");
++test("createFeedback includes inline locations", () => {
 +    const result = createFeedback([{
 +        filePath: "src/review/feedback.js",
 +        lineStart: 12,
 +        text: "Rename this",
 +    }]);
-+    assertEquals(result, "- src/review/feedback.js:12: Rename this");
++    assert.equal(result, "- src/review/feedback.js:12: Rename this");
 +});
 +
-+Deno.test("createFeedback identifies global comments", () => {
++test("createFeedback identifies global comments", () => {
 +    const result = createFeedback([{ text: "Add a test" }]);
-+    assertEquals(result, "- Global comment: Add a test");
++    assert.equal(result, "- Global comment: Add a test");
 +});
 +
-+Deno.test("collectImages preserves every attachment", () => {
++test("collectImages preserves every attachment", () => {
 +    const images = collectImages([
 +        { images: [{ name: "first.png", path: "/tmp/first.png" }] },
 +        { images: [{ name: "second.jpg", path: "/tmp/second.jpg" }] },
 +    ]);
-+    assertEquals(images.map((image) => image.name), ["first.png", "second.jpg"]);
++    assert.equal(images.map((image) => image.name).join(","), "first.png,second.jpg");
 +});
 +
-+Deno.test("approval is always available", () => {
-+    assertEquals(canApprove(), true);
++test("approval is always available", () => {
++    assert.equal(canApprove(), true);
  });
 diff --git a/src/review/image-attachments.js b/src/review/image-attachments.js
 new file mode 100644
@@ -371,7 +373,7 @@ index 0000000..5555555
 +const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 +
 +export async function loadReviewImage(image) {
-+    const bytes = await Deno.readFile(image.path);
++    const bytes = await readFile(image.path);
 +    if (bytes.byteLength > MAX_IMAGE_BYTES) {
 +        throw new Error(\`Image exceeds \${MAX_IMAGE_BYTES} bytes\`);
 +    }

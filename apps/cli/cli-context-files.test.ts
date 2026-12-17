@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
@@ -76,20 +76,13 @@ test("CLI commands leave repository CONTEXT files untouched", async () => {
         await fsWriteFile(join(projectRoot, "nested", "CONTEXT.md"), nestedContext);
 
         const imported = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                cli,
-                "plans",
-                "import",
-                join(projectRoot, "docs/plans/context-preservation.md"),
-            ]),
+            args: bunRunArgs(cli, "plans", "import", join(projectRoot, "docs/plans/context-preservation.md")),
             cwd: projectRoot,
             env: { HOME: homeDir, MNEMOTECA_DB_PATH: join(homeDir, "m.db") },
         });
         assertEquals(imported.code, 0, new TextDecoder().decode(imported.stderr));
         const output = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", cli, "plans"]),
+            args: bunRunArgs(cli, "plans"),
             cwd: projectRoot,
             env: {
                 HOME: homeDir,

@@ -2,7 +2,7 @@ import { openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { readReviewPagePayload } from "../../../../../test-support/browser-review/scripted-review-browser.ts";
 
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { rm as fsRm, mkdtemp as fsMkdtemp, mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +14,6 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import {
     activateInput,
     CLI_PATH,
-    DENO_CONFIG_PATH,
     EVIDENCE,
     pendingTriage,
     planWrittenInput,
@@ -117,17 +116,7 @@ test("the CLI and MCP agree on lifecycle results and MCP opens a saved Sequence 
     const mcpProject = await projectFixture.checkout({ prefix: "runwield-attached-parity-mcp-" });
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: mcpProject,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -279,17 +268,7 @@ for (const adapterContract of [undefined, 0, 1])
             }
             const transport = new StdioClientTransport({
                 command: process.execPath,
-                args: runtimeSourceArgs([
-                    "run",
-                    "-A",
-                    "--quiet",
-                    "--no-check",
-                    "--config",
-                    DENO_CONFIG_PATH,
-                    CLI_PATH,
-                    "attached",
-                    "mcp",
-                ]),
+                args: bunRunArgs(CLI_PATH, "attached", "mcp"),
                 cwd: projectRoot,
                 env: {
                     ...{ ...process.env },
@@ -363,17 +342,7 @@ for (const hostVersion of [EVIDENCE.hostVersion, "2.1.302"]) {
         const root = await projectFixture.checkout({ prefix: "runwield-attached-mcp-read-" });
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                "--no-check",
-                "--config",
-                DENO_CONFIG_PATH,
-                CLI_PATH,
-                "attached",
-                "mcp",
-            ]),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp"),
             cwd: root,
             env: Object.fromEntries(
                 Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

@@ -19,7 +19,7 @@ import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
 import { startRemoteControlService } from "../remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 
 function connect(options: Pick<AcpServerOptions, "runtime">) {
     const toServer = new TransformStream<Uint8Array>();
@@ -108,7 +108,7 @@ test("ACP shutdown waits for a Session opening through MCP and closes it", async
                     {
                         name: "delayed",
                         command: execPath,
-                        args: runtimeSourceArgs(["run", "-A", mcpFixture]),
+                        args: bunRunArgs(mcpFixture),
                         env: [
                             { name: "RUNWIELD_MCP_FIXTURE_LOG", value: logPath },
                             { name: "RUNWIELD_MCP_FIXTURE_INIT_RELEASE", value: releasePath },

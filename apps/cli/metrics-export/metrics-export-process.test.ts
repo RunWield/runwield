@@ -2,7 +2,7 @@ import { legacyMetricKey } from "../../../test-support/legacy-metric-key.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { open as fsOpen } from "node:fs/promises";
 import { collectProcessOutput } from "../../../test-support/subprocess-output.ts";
-import { runtimeSourceArgs } from "../../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
@@ -12,7 +12,6 @@ import { test } from "node:test";
 import { appendFile as fsAppendFile, mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../test-support/assertions.ts";
-import { fileURLToPath as fromFileUrl } from "node:url";
 import { dirname, join } from "node:path";
 import {
     type MetricsExportFixture,
@@ -31,15 +30,9 @@ import {
 function startCycle(f: MetricsExportFixture, clockAdvance = 0) {
     const module = new URL("./metrics-export-scheduler.ts", import.meta.url).href;
     return spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "eval",
-            "--no-check",
-            "--config",
-            fromFileUrl(new URL("../../../deno.json", import.meta.url)),
-            `import { runMetricsExportCycle } from ${JSON.stringify(module)};
+        args: bunEvalArgs(`import { runMetricsExportCycle } from ${JSON.stringify(module)};
              const now = Date.now; Date.now = () => now() + ${clockAdvance};
-             await runMetricsExportCycle();`,
-        ]),
+             await runMetricsExportCycle();`),
         cwd: f.project,
         env: { HOME: f.home, WLD_TEST_SANDBOX_HOME: f.home },
         stdout: "piped",

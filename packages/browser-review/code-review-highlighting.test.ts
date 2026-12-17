@@ -1,5 +1,5 @@
 import { assertEquals } from "../../test-support/assertions.ts";
-// @ts-nocheck: Astro workspace check uses browser tsconfig without Deno/JSR test globals.
+// @ts-nocheck: Astro workspace check uses browser tsconfig without server test globals.
 import { test } from "node:test";
 import {
     getCustomExtensionsMap,
@@ -24,10 +24,7 @@ test("code review detects JSX and TSX grammars through Pierre", () => {
 });
 
 test("code review preparation resolves grammars into Pierre's cache", async () => {
-    const paths = [
-        "src/ui/components/ReviewBadge.tsx",
-        "src/ui/components/ReviewAction.jsx",
-    ];
+    const paths = ["src/ui/components/ReviewBadge.tsx", "src/ui/components/ReviewAction.jsx"];
 
     const result = await prepareCodeReviewHighlighting(paths);
 
@@ -45,11 +42,13 @@ test("code review preparation falls back unresolvable grammars to text", async (
         const result = await prepareCodeReviewHighlighting([path]);
 
         assertEquals(getFiletypeFromFileName(path), "text");
-        assertEquals(result.fallbacks, [{
-            path,
-            lookupKey: "rw-broken",
-            language: "runwield-test-missing-language",
-        }]);
+        assertEquals(result.fallbacks, [
+            {
+                path,
+                lookupKey: "rw-broken",
+                language: "runwield-test-missing-language",
+            },
+        ]);
     } finally {
         replaceCustomExtensions(originalVersion + 1000, originalExtensions);
     }

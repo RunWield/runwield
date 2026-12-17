@@ -13,14 +13,12 @@ export function readOptionalEnv(name: string) {
     }
 }
 
-// Every naming convention `deno test` discovers: `test.js`, `foo.test.js` and
-// `foo_test.js`, in each supported extension. This must stay in step with Deno's
-// discovery rules — a convention missing here is a test realm running unguarded,
-// which is exactly how src/cmd/init/*_test.js slipped past an earlier version.
+// Every test naming convention (`test.js`, `foo.test.js`, `foo_test.js`, etc.)
+// so every test module is guarded when loaded outside scripts/run-tests.ts.
 const TEST_MODULE_PATTERN = /(^|[/\\])(test|.+[._]test)\.(js|mjs|jsx|ts|tsx|mts)$/;
 
 /**
- * Whether a path is a module `deno test` would collect. Exported so the guard's
+ * Whether a path is a test module path. Exported so the guard's
  * coverage is assertable — see test-support/integration/resources/home.test.ts.
  */
 export function isTestModulePath(path: string) {
@@ -101,8 +99,7 @@ function assertTestRunIsSandboxed(homeDir: string) {
  * Resolve the user's home directory.
  *
  * Deliberately a function, not a `const`. HOME is process-global and mutable:
- * the test suite swaps it, and Deno initializes each test module's realm at an
- * arbitrary moment, so a snapshot taken at import time can capture a home that
+ * the test suite swaps it, and a snapshot taken at import time can capture a home that
  * no longer applies — which is how test runs came to write into the real
  * ~/.wld. Read it per call so every caller sees the current value.
  */
@@ -126,10 +123,9 @@ function windowsHomeDir() {
 /**
  * Primary project root used for RunWield metadata, settings, and command state.
  *
- * A function for the same reason as getHomeDir: Deno.cwd() is process-global and
- * each test realm loads this module at an arbitrary moment, so a `const` snapshot
- * could capture another test file's temporary chdir and keep it forever. Nothing
- * in production chdirs, so this reads identically there.
+ * A function for the same reason as getHomeDir: process.cwd() is process-global and
+ * mutable, so a `const` snapshot could capture a temporary chdir and keep it forever.
+ * Nothing in production chdirs, so this reads identically there.
  */
 export function getCwd() {
     return cwd();

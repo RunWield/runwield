@@ -51,12 +51,12 @@ export class ProjectChoiceRequiredError extends Error {
 }
 
 interface ProjectIdentity {
-    id: string;
-    gitUri?: string;
+    id: ProjectId;
 }
 
 interface SavedProject extends ProjectIdentity {
     root: string;
+    gitUri?: string;
 }
 
 interface ProjectFolder {
@@ -122,15 +122,8 @@ function readIdentity(path: string) {
     } catch {
         throw new InvalidProjectIdentityError(path);
     }
-    if (
-        !identity ||
-        typeof identity.id !== "string" ||
-        !parseProjectId(identity.id) ||
-        (identity.gitUri !== undefined &&
-            (typeof identity.gitUri !== "string" || !/^https:\/\/[^@/?#\s]+\/[^?#\s]+$/.test(identity.gitUri)))
-    )
-        throw new InvalidProjectIdentityError(path);
-    return { id: identity.id, gitUri: identity.gitUri, root: identity.root };
+    if (!identity || !isProjectId(identity.id)) throw new InvalidProjectIdentityError(path);
+    return { ...identity, id: identity.id };
 }
 
 function readSavedProject(projectsPath: string, id: string): Project | undefined {
@@ -140,7 +133,12 @@ function readSavedProject(projectsPath: string, id: string): Project | undefined
     const identity = readIdentity(file);
     if (!identity) return undefined;
     const { root, gitUri } = identity;
-    if (identity.id !== id || typeof root !== "string" || (!isAbsolute(root) && !win32.isAbsolute(root)))
+    if (
+        identity.id !== id ||
+        typeof root !== "string" ||
+        (!isAbsolute(root) && !win32.isAbsolute(root)) ||
+        (gitUri !== undefined && (typeof gitUri !== "string" || !/^https:\/\/[^@/?#\s]+\/[^?#\s]+$/.test(gitUri)))
+    )
         throw new InvalidProjectIdentityError(file);
     return { id, root, path, ...(gitUri && { gitUri }) };
 }
@@ -379,10 +377,14 @@ function findMatches(projectsPath: string, { root, gitUri }: ProjectFolder) {
     return list(projectsPath).filter((project) => (gitUri ? project.gitUri === gitUri : project.root === root));
 }
 
-function publishIdentity(file: string, identity: ProjectIdentity) {
+function writeMarker(file: string, marker: ProjectIdentity) {
+    replaceTextAtomically(file, JSON.stringify(marker, null, 2) + "\n", 0o600);
+}
+
+function publishIdentity(file: string, id: ProjectId) {
     mkdirSync(dirname(file), { recursive: true });
     const candidate = file + "." + randomUUID();
-    replaceTextAtomically(candidate, JSON.stringify(identity, null, 2) + "\n", 0o600);
+    writeMarker(candidate, { id });
     try {
         linkSync(candidate, file);
         syncParentDirectory(file);
@@ -409,9 +411,7 @@ function identifyProject(projectsPath: string, folder: ProjectFolder, options: O
     if (candidates.length > 1 && !match && options.choice !== "new")
         throw new ProjectChoiceRequiredError(folder.root, candidates);
     const id = match?.id ?? randomUUID();
-    const gitUri = folder.gitUri ?? match?.gitUri;
-    const identity = { id, ...(gitUri && { gitUri }) };
-    return confirmIdentityChoice(claimIdentity(file, identity), options);
+    return confirmIdentityChoice(claimIdentity(file, id), options);
 }
 
 function confirmIdentityChoice(identity: ProjectIdentity, { choice, expectedMatches }: OpenProjectOptions) {
@@ -424,9 +424,9 @@ function confirmIdentityChoice(identity: ProjectIdentity, { choice, expectedMatc
     return identity;
 }
 
-function claimIdentity(file: string, identity: ProjectIdentity) {
+function claimIdentity(file: string, id: ProjectId): ProjectIdentity {
     try {
-        publishIdentity(file, identity);
+        publishIdentity(file, id);
     } catch (error) {
         if (error instanceof Error && hasCode(error, "EEXIST")) {
             const winner = readIdentity(file);
@@ -434,7 +434,7 @@ function claimIdentity(file: string, identity: ProjectIdentity) {
         }
         throw error;
     }
-    return identity;
+    return { id };
 }
 
 function openSync(folder: string, options: OpenProjectOptions = {}): Project {
@@ -451,10 +451,14 @@ function saveProject(projectsPath: string, context: ProjectFolder, identity: Pro
     const keepSavedLocation = remotePersonalResourcesActive() || shellPlanStoreConfigured();
     const root = (keepSavedLocation ? saved?.root : undefined) ?? context.root;
     const savedGitUri = keepSavedLocation ? saved?.gitUri : undefined;
-    const gitUri = savedGitUri ?? context.gitUri ?? saved?.gitUri ?? identity.gitUri;
+    const gitUri = savedGitUri ?? context.gitUri ?? saved?.gitUri;
     const record: SavedProject = { id: identity.id, root, ...(gitUri && { gitUri }) };
     const path = join(projectsPath, record.id);
     if (saved?.root !== root || saved.gitUri !== gitUri) writeJsonAtomically(join(path, identityFile), record);
+    if ("gitUri" in identity) {
+        const { gitUri: _legacyUri, ...marker } = identity;
+        writeMarker(checkoutIdentityPath(context.root), marker);
+    }
     return { ...record, root: context.root, path };
 }
 
@@ -472,10 +476,7 @@ function relinkSync(id: ProjectId, folder: string): Project {
         ) {
             throw new Error("The replacement folder belongs to a different Project.");
         }
-        identity = claimIdentity(checkoutIdentityPath(context.root), {
-            id,
-            ...(saved.gitUri && { gitUri: saved.gitUri }),
-        });
+        identity = claimIdentity(checkoutIdentityPath(context.root), id);
     }
     if (identity.id !== id) throw new Error("The replacement folder belongs to a different Project.");
     return saveProject(projectsPath, context, identity);

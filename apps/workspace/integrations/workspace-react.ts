@@ -2,14 +2,12 @@ import type { AstroIntegration } from "astro";
 import viteReact from "@vitejs/plugin-react";
 
 /**
- * Deno-compatible Astro React integration for Workspace.
+ * Astro React integration for Workspace.
  *
- * `@astrojs/react`'s default server renderer imports Astro virtual modules via
- * `astro:*` specifiers, which Deno rejects when Astro generates SSR pages. This
- * keeps Astro's React client renderer and Vite React/Fast Refresh support while
- * pointing the server renderer at a local Deno-loadable module.
+ * Uses local React client and server entrypoints to handle Astro virtual modules
+ * and Vite React/Fast Refresh consistently across dev and compiled builds.
  */
-export default function denoReact(): AstroIntegration {
+export default function workspaceReact(): AstroIntegration {
     return {
         name: "@astrojs/react",
         hooks: {

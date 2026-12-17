@@ -505,60 +505,6 @@ EOF
   echo "[wld installer] Installed agent-browser to ${wrapper_path}"
 }
 
-prompt_install_snip_filters() {
-  local wld_bin snip_bin answer
-  wld_bin="${INSTALL_DIR}/wld"
-  snip_bin="$(command -v snip 2>/dev/null || true)"
-  [[ -n "$snip_bin" ]] || snip_bin="${INSTALL_DIR}/snip"
-
-  [[ -n "${HOME:-}" ]] || return 0
-  [[ -x "$wld_bin" ]] || return 0
-  [[ -x "$snip_bin" ]] || return 0
-  [[ "${WLD_NONINTERACTIVE:-}" != "1" ]] || return 0
-
-  # Skip only when all current RunWield filters are installed. Old Harns files
-  # must go through the install command so it can replace and remove them.
-  if [[ -f "${HOME}/.config/snip/filters/deno-check.yaml" ]] &&
-     [[ -f "${HOME}/.config/snip/filters/deno-fmt.yaml" ]] &&
-     [[ -f "${HOME}/.config/snip/filters/deno-lint.yaml" ]] &&
-     [[ -f "${HOME}/.config/snip/filters/deno-test.yaml" ]] &&
-     grep -q '^# Managed by RunWield\.' "${HOME}/.config/snip/filters/deno-check.yaml" &&
-     grep -q '^# Managed by RunWield\.' "${HOME}/.config/snip/filters/deno-fmt.yaml" &&
-     grep -q '^# Managed by RunWield\.' "${HOME}/.config/snip/filters/deno-lint.yaml" &&
-     grep -q '^# Managed by RunWield\.' "${HOME}/.config/snip/filters/deno-test.yaml"; then
-    echo "[wld installer] RunWield snip filters already installed in ${HOME}/.config/snip/filters."
-    return 0
-  fi
-  if ( : <>/dev/tty ) 2>/dev/null; then
-    exec 3<>/dev/tty
-    printf "[wld installer] Install RunWield Deno Snip filters into ~/.config/snip/filters for plain snip commands? [Y/n] " >&3
-    if ! IFS= read -r answer <&3; then
-      answer=
-    fi
-    exec 3>&-
-  else
-    printf "[wld installer] Install RunWield Deno Snip filters into ~/.config/snip/filters for plain snip commands? [Y/n] "
-    if ! IFS= read -r answer; then
-      answer=
-    fi
-  fi
-
-  case "$answer" in
-    n|N|no|NO)
-      echo "[wld installer] Skipped Snip filter install. You can run: wld snip-filters install"
-      return 0
-      ;;
-    *) ;;
-  esac
-
-  if PATH="${INSTALL_DIR}:$PATH" "$wld_bin" snip-filters install; then
-    echo "[wld installer] RunWield Deno Snip filters installed."
-    echo "[wld installer] To remove them later, run: wld snip-filters cleanup"
-  else
-    echo "[wld installer] Snip filter install failed. You can retry with: wld snip-filters install" >&2
-  fi
-}
-
 INSTALL_DIR="$(resolve_install_dir)"
 VERSION="$(resolve_version)"
 resolve_platform
@@ -641,7 +587,6 @@ if ((${#PRESERVED_HELPERS[@]})); then
 fi
 
 echo "[wld installer] ✅ RunWield installation complete in ${INSTALL_DIR}"
-prompt_install_snip_filters
 if installed_wld_is_first_on_path; then
   echo "[wld installer] Run: wld --help"
 else

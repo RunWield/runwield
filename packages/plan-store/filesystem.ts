@@ -12,9 +12,19 @@ import {
     writeTextAtomically,
 } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
-import type { DocumentKind, Entry, Plan, PlanWriter, StorageAdapter, StoredDocument, WorkRecord } from "./adapter.ts";
+import { planSummary, planTitle } from "./adapter.ts";
+import type {
+    DocumentKind,
+    Entry,
+    Plan,
+    PlanSummary,
+    PlanWriter,
+    StorageAdapter,
+    StoredDocument,
+    WorkRecord,
+} from "./adapter.ts";
 
-type Metadata = Omit<Plan, "body"> | Omit<WorkRecord, "body">;
+type Metadata = (Omit<Plan, "body"> & { title?: string }) | Omit<WorkRecord, "body">;
 
 const BODY_FILE = "body.md";
 const CHILDREN_DIR = "children";
@@ -68,8 +78,18 @@ async function optionalText(path: string): Promise<string | undefined> {
     }
 }
 
-async function listFolder(path: string, kind: DocumentKind, archived: boolean, parentId?: string): Promise<Entry[]> {
-    const entries: Entry[] = [];
+interface ListedFile {
+    entry: Entry;
+    path: string;
+}
+
+async function listFolder(
+    path: string,
+    kind: DocumentKind,
+    archived: boolean,
+    parentId?: string,
+): Promise<ListedFile[]> {
+    const entries: ListedFile[] = [];
     for (const folder of await entriesAt(path)) {
         if (!folder.isDirectory()) continue;
         const files = await entriesAt(join(path, folder.name));
@@ -78,8 +98,8 @@ async function listFolder(path: string, kind: DocumentKind, archived: boolean, p
             .map((file) => file.name.slice(0, -".json".length))
             .filter(validId);
         for (const id of ids) {
-            const entry = { id, name: folder.name, kind, archived };
-            entries.push(parentId ? { ...entry, parentId } : entry);
+            const entry = { id, name: folder.name, kind, archived, ...(parentId && { parentId }) };
+            entries.push({ entry, path: join(path, folder.name, id + ".json") });
         }
         const [id] = ids;
         if (
@@ -105,14 +125,42 @@ function bodyDigest(body: string) {
     return createHash("sha256").update(body).digest("hex");
 }
 
-function readMetadata(text: string, body: string): Metadata {
-    const { pendingEdit, ...saved }: Metadata & { pendingEdit?: PendingEdit } = JSON.parse(text);
+type SavedMetadata = Metadata & { pendingEdit?: PendingEdit };
+
+function readMetadata({ pendingEdit, ...saved }: SavedMetadata, body: string): Metadata {
     return pendingEdit && pendingEdit.digest === bodyDigest(body) ? pendingEdit.next : saved;
 }
 
 function serializeMetadata(document: StoredDocument): string {
     const { body: _body, ...metadata } = document;
-    return `${JSON.stringify(metadata, null, 2)}\n`;
+    const saved = document.kind === "plan" ? { ...metadata, title: planTitle(document.body, document.name) } : metadata;
+    return `${JSON.stringify(saved, null, 2)}\n`;
+}
+
+async function readSummary(root: string, { entry, path }: ListedFile): Promise<PlanSummary> {
+    try {
+        await assertContainedPath(root, path);
+        const saved: SavedMetadata = JSON.parse(await readFile(path, "utf8"));
+        let metadata: Metadata = saved;
+        if (saved.pendingEdit) {
+            // An interrupted edit needs the body to decide which metadata is current.
+            const bodyPath = join(dirname(path), BODY_FILE);
+            await assertContainedPath(root, bodyPath);
+            metadata = readMetadata(saved, await readFile(bodyPath, "utf8"));
+        }
+        if (
+            metadata.kind !== "plan" ||
+            metadata.id !== entry.id ||
+            !["change", "epic", "sequence"].includes(metadata.type) ||
+            typeof metadata.state?.status !== "string" ||
+            !metadata.state.status
+        )
+            throw new Error("Invalid Plan metadata");
+        const title = typeof metadata.title === "string" && metadata.title.trim();
+        return planSummary(entry, metadata, title || entry.name);
+    } catch {
+        return { ...entry, kind: "plan", title: entry.name, type: null, status: null };
+    }
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -193,15 +241,23 @@ export function filesystemStorage(
         async list(kind, archived) {
             const path = documentRoot(kind, archived);
             await assertContainedPath(root, path);
-            return listFolder(path, kind, archived);
+            return (await listFolder(path, kind, archived)).map(({ entry }) => entry);
         },
-        async read(entry) {
+        async listPlanSummaries(archived) {
+            const rootPath = documentRoot("plan", archived);
+            await assertContainedPath(root, rootPath);
+            const files = await listFolder(rootPath, "plan", archived);
+            return Promise.all(files.map((file) => readSummary(root, file)));
+        },
+        async read(entry, refreshTitle = false) {
             const directory = await directoryFor(entry);
             try {
                 await assertContainedPath(root, join(directory, BODY_FILE));
                 const body = await readFile(join(directory, BODY_FILE), "utf8");
                 const metadataPath = join(directory, `${entry.id}.json`);
-                const metadata = readMetadata(await readFile(metadataPath, "utf8"), body);
+                const text = await readFile(metadataPath, "utf8");
+                const saved: SavedMetadata = JSON.parse(text);
+                const metadata = readMetadata(saved, body);
                 if (body !== (await readFile(join(directory, BODY_FILE), "utf8"))) {
                     throw new Error("The document changed while opening. Retry.");
                 }
@@ -209,6 +265,19 @@ export function filesystemStorage(
                     throw new Error("Metadata ID or document kind does not match the directory listing");
                 }
                 const { id, name, parentId, archived } = entry;
+                if (metadata.kind === "plan") {
+                    if (refreshTitle && !archived && !saved.pendingEdit) {
+                        const title = planTitle(body, name);
+                        if (title !== metadata.title) {
+                            const updated = JSON.stringify({ ...metadata, title }, null, 2) + "\n";
+                            // Cache repair is optional on a busy or read-only store.
+                            await this.runExclusive(id, async () => {
+                                if (!(await this.writer(id))) await updateFile(metadataPath, updated, text);
+                            }).catch(() => {});
+                        }
+                    }
+                    delete metadata.title;
+                }
                 if (!archived) delete metadata.archivedAt;
                 return { ...metadata, id, name, ...(parentId && { parentId }), archived, body };
             } catch (error) {
@@ -247,7 +316,7 @@ export function filesystemStorage(
                             digest: bodyDigest(document.body),
                             next: JSON.parse(metadataText),
                         };
-                        const before = readMetadata(currentText, previousBody);
+                        const before = readMetadata(JSON.parse(currentText), previousBody);
                         await updateFile(metadataPath, JSON.stringify({ ...before, pendingEdit }), currentText);
                     }
                 }
@@ -341,7 +410,7 @@ export async function readWorkRecordSource(path: string) {
         const files = (await readdir(folder)).filter((file) => file.endsWith(".json") && validId(file.slice(0, -5)));
         if (files.length > 1) throw new Error("Choose a folder containing one Work Record.");
         if (files.length) {
-            const meta = readMetadata(await readFile(join(folder, files[0]), "utf8"), body);
+            const meta = readMetadata(JSON.parse(await readFile(join(folder, files[0]), "utf8")), body);
             if (
                 meta.kind !== "work-record" ||
                 files[0] !== meta.id + ".json" ||

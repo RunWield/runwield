@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
 import { makeTempFile } from "../../../temp-file.ts";
 import { test } from "node:test";
 import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
@@ -60,7 +60,7 @@ async function startFixtureIntegration(env: Record<string, string> = {}) {
             {
                 name: "fixture",
                 command: process.execPath,
-                args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+                args: bunRunArgs(fixtureServer),
                 env: { RUNWIELD_MCP_FIXTURE_LOG: logPath, ...env },
                 source: "request",
             },
@@ -101,7 +101,7 @@ test("root Pi turns can call a real MCP fixture tool", async () => {
                     {
                         name: "fixture",
                         command: process.execPath,
-                        args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+                        args: bunRunArgs(fixtureServer),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
                     },
                 ],
@@ -238,7 +238,7 @@ test("root Agent handoff keeps the MCP fixture tool available", async () => {
                     {
                         name: "fixture",
                         command: process.execPath,
-                        args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+                        args: bunRunArgs(fixtureServer),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
                     },
                 ],
@@ -266,7 +266,7 @@ test("two Runtime Sessions own and close their MCP integrations independently", 
         const serverFor = (logPath: string) => ({
             name: "fixture",
             command: process.execPath,
-            args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+            args: bunRunArgs(fixtureServer),
             env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
             source: "request" as const,
         });
@@ -365,7 +365,7 @@ test("Runtime replacement carries MCP ownership to the new Session", async () =>
                     {
                         name: "fixture",
                         command: process.execPath,
-                        args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+                        args: bunRunArgs(fixtureServer),
                         env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
                     },
                 ],
@@ -596,7 +596,7 @@ test("an initially empty MCP inventory updates its root while isolated calls sta
                 {
                     name: "fixture",
                     command: process.execPath,
-                    args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+                    args: bunRunArgs(fixtureServer),
                     env: { RUNWIELD_MCP_FIXTURE_TOOLS_PATH: toolsPath },
                     source: "request",
                 },
@@ -659,7 +659,7 @@ test("a root with failed initial discovery receives tools after official MCP rec
                 {
                     name: "fixture",
                     command: process.execPath,
-                    args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+                    args: bunRunArgs(fixtureServer),
                     env: { RUNWIELD_MCP_FIXTURE_INIT_ERROR_PATH: failurePath },
                     source: "request",
                 },

@@ -22,13 +22,15 @@ async function fixture() {
         join(root, "package.json"),
         JSON.stringify({
             type: "module",
-            engines: manifest.engines,
             scripts: { "workspace:check": manifest.scripts["workspace:check"] },
         }),
     );
     await writeFile(
         join(root, "tsconfig.json"),
-        JSON.stringify({ compilerOptions: { strict: true, skipLibCheck: true }, include: ["apps/workspace/**/*.astro"] }),
+        JSON.stringify({
+            compilerOptions: { strict: true, skipLibCheck: true },
+            include: ["apps/workspace/**/*.astro"],
+        }),
     );
     return root;
 }

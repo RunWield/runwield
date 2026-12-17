@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { env, execPath } from "node:process";
 import { projects, openRegistry, type Project, type Registration } from "@runwield/projects";
 import { filesystemStorage } from "./filesystem.ts";
+import { planSummary, planTitle } from "./adapter.ts";
 import {
     approvalHash,
     planRevision,
@@ -32,6 +33,13 @@ function memory(): StorageAdapter {
                 .filter((d) => d.kind === kind && d.archived === archived)
                 .map(({ kind, id, name, archived, parentId }) => ({ kind, id, name, archived, parentId }));
             return Promise.resolve(entries);
+        },
+        async listPlanSummaries(archived) {
+            return (await this.list("plan", archived)).map((entry) => {
+                const doc = documents.get(entry.id);
+                if (doc?.kind !== "plan") throw new Error("Missing Plan");
+                return planSummary(entry, doc, planTitle(doc.body, doc.name));
+            });
         },
         read(entry) {
             const doc = documents.get(entry.id);
@@ -151,6 +159,33 @@ for (const backend of ["filesystem", "memory"]) {
         const reopen = () => openPlanStore(project, adapter ? () => adapter : undefined);
         return { ...reopen(), project, reopen, adapter: adapter ?? filesystemStorage(project) };
     };
+    test(backend + " lists Plan titles, lifecycle status and child order without exposing bodies", async () => {
+        const { plans } = await open();
+        const parent = await plans.write({ name: "account", type: "epic", body: "## No H1" });
+        const child = await plans.write({
+            name: "email",
+            body: "```sh\n# Comment\n```\n\n# Change **email**\n\n# Another heading",
+            parentId: parent.id,
+            initialSettings: { order: 2 },
+        });
+        const summaries = await plans.summaries();
+        expect(summaries.find((p) => p.id === parent.id)).toMatchObject({ title: "account", type: "epic" });
+        const summary = summaries.find((p) => p.id === child.id);
+        expect(summary).toMatchObject({
+            title: "Change email",
+            type: "change",
+            status: "draft",
+            order: 2,
+            parentId: parent.id,
+        });
+        expect(summary).not.toHaveProperty("body");
+        await plans.write({ id: child.id, body: "# Revised" });
+        expect((await plans.summaries()).find((p) => p.id === child.id)?.title).toBe("Revised");
+        await plans.archive(parent.id);
+        expect(await plans.summaries()).toEqual([]);
+        expect(await plans.summaries(true)).toHaveLength(2);
+    });
+
     test(backend + " retries a completed Work Record without overwriting edits or reversing decisions", async () => {
         const { workRecords, reopen } = await open();
         const source = {

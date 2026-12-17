@@ -165,11 +165,10 @@ export function getServerEntryImportPaths(source: string, entryDir: string): str
 
 /**
  * Some npm CommonJS shims in the bundled Astro server call the generated
- * dynamic require helper for `node:child_process` even though the Deno bundle
- * also emits static Node built-in imports. That works under `deno run`, but a
- * `deno compile` executable cannot satisfy dynamic require at runtime. Reuse
- * the emitted static imports so the standalone Workspace runtime can be loaded
- * by the release binary.
+ * dynamic require helper for `node:child_process` even though the bundle
+ * also emits static Node built-in imports. Compiled standalone executables
+ * cannot satisfy dynamic require at runtime, so reuse the emitted static
+ * imports so the standalone Workspace runtime can load cleanly.
  */
 export function normalizeCompiledNodeChildProcessImports(source: string): string {
     const importPattern =
@@ -189,9 +188,8 @@ export function normalizeCompiledNodeChildProcessImports(source: string): string
 
 /**
  * React's browser server renderer creates a MessageChannel at module scope.
- * Deno's MessagePorts are referenced by default, so an executable that renders
- * one Workspace page stays alive after its HTTP server closes. Replace bundled
- * channels with a subclass whose ports do not keep the process alive.
+ * Referenced MessagePorts keep an executable alive after its HTTP server closes,
+ * so replace bundled channels with a subclass whose ports do not hold the event loop open.
  */
 export function unrefBundledMessageChannels(source: string): string {
     const channelNames = [...source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new MessageChannel/g)].map(

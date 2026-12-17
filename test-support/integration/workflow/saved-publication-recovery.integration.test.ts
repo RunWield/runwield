@@ -10,7 +10,7 @@ import { captureWorktreeTree } from "@runwield/projects";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
 import { git } from "../../git-test-fixture.ts";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunRunArgs } from "../../runtime-source-args.ts";
 import { hostFixture } from "./testing/validation-host-fixture.ts";
 
 async function publicationFixture(t: TestContext) {
@@ -31,7 +31,7 @@ async function deliveryProcess(root: string, id: string, mode: "local" | "remote
     const script = fileURLToPath(new URL("./testing/saved-publication-process.ts", import.meta.url));
     const outcome = await captureForegroundProcess(process.execPath, {
         cwd: root,
-        args: runtimeSourceArgs(["run", script, root, id, mode, action]),
+        args: bunRunArgs(script, root, id, mode, action),
     });
     assert.equal(outcome.code, 0, new TextDecoder().decode(outcome.stderr));
     const stdout = new TextDecoder().decode(outcome.stdout);

@@ -1,5 +1,5 @@
 import { prepareDocsDependencies } from "./docs-dependencies.ts";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { readdirSync as fsReaddirSync } from "node:fs";
 import {
@@ -193,7 +193,7 @@ test("production docs build publishes and indexes only fixture manual pages", as
             `${quickstart}<a href="#missing-built-fragment">Broken</a>`,
         );
         const check = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", join(repositoryRoot, "scripts", "check-public-docs.ts")]),
+            args: bunRunArgs(join(repositoryRoot, "scripts", "check-public-docs.ts")),
             cwd: root,
             stdout: "piped",
             stderr: "piped",

@@ -25,13 +25,11 @@ async function main() {
     // Storage settings precede every Session, model, and settings import.
     const root = await fsMkdtemp(join(tmpdir(), "wld-session-live-"));
     const sourceRoot = getCwd();
-    const cache = process.env["DENO_DIR"];
     const path = process.env["PATH"] ?? "/usr/bin:/bin";
     for (const key of Object.keys({ ...process.env })) delete process.env[key];
     process.env["PATH"] = path;
     process.env["HOME"] = `${root}/home`;
     process.env["MNEMOTECA_DB_PATH"] = `${root}/memory.sqlite3`;
-    if (cache) process.env["DENO_DIR"] = cache;
     await fsMkdir(`${root}/home`);
     const events: string[] = [];
     async function record<T>(label: string, value: T) {

@@ -10,7 +10,7 @@ import { execPath, platform } from "node:process";
 import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { collectProcessOutput } from "../../subprocess-output.ts";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunEvalArgs } from "../../runtime-source-args.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { openNativeFileLock } from "@runwield/resources/fs";
 import { test } from "node:test";
@@ -509,7 +509,7 @@ test("concurrent legacy imports in separate processes return the same saved Sess
                 store.close();
             `;
             const worker = spawnNativeProcess(execPath, {
-                args: runtimeSourceArgs(["eval", source]),
+                args: bunEvalArgs(source),
                 cwd: getCwd(),
                 stdin: "null",
                 stdout: "piped",
