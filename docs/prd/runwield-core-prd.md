@@ -2729,8 +2729,9 @@ new budget. A new user instruction starts a new request budget. Stop before star
 budget is exhausted, preserve the Session, and show the reason and a clear action to send a new instruction. Also stop
 the current request when an exact tool call and result repeats three times consecutively, or an exact cycle of up to
 three tool call/result pairs repeats three times. Persist only hashes of tool names, arguments, and results for this
-check; never duplicate raw tool inputs or outputs into guard records. A saved stop blocks that request after Session
-reopen and does not mark the Session or its enclosing workflow complete.
+check; never duplicate raw tool inputs or outputs into guard records. A status check that confirms its Background Task
+is still running breaks the repeat sequence, but the model request limit still applies. A saved stop blocks that request
+after Session reopen and does not mark the Session or its enclosing workflow complete.
 
 **Acceptance scenarios:**
 
