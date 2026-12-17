@@ -15,6 +15,14 @@ on:
                 required: false
                 type: boolean
                 default: false
+            macos_runner:
+                description: Runner pool for macOS source and package qualification
+                required: false
+                default: self-hosted
+                type: choice
+                options:
+                    - self-hosted
+                    - github-hosted
 
 permissions:
     contents: write
@@ -372,6 +380,7 @@ jobs:
             source_sha: ${{ needs.metadata.outputs.source_sha }}
             build_version: ${{ needs.metadata.outputs.build_version }}
             astro_key: ${{ needs.metadata.outputs.astro_key }}
+            macos_runner: ${{ inputs.macos_runner || 'self-hosted' }}
         permissions:
             contents: read
 
