@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
-import { captureWorktreeTree, openRegistry, projects } from "@runwield/projects";
+import { captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
@@ -174,6 +174,31 @@ describe("execution with the Plan Store", () => {
         };
         const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
         expect(workflow.executionStarted).toBe(true);
+    });
+
+    test("retries failed setup after the user changes the worktree", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("setup repair");
+        setExactProjectCustomSetting("worktree_setup_command", "exit 7", cwd);
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow("failed (exit 7)");
+        const worktree = (await projectGit.worktree(project, plan.id))!.path;
+        await writeFile(join(worktree, "source.txt"), "fixed setup\n");
+        git(worktree, "commit", "-qam", "Fix setup");
+        await writeFile(join(worktree, "local.txt"), "user edit\n");
+        setExactProjectCustomSetting("worktree_setup_command", "true", cwd);
+        const prompts: string[] = [];
+        const host = executionHost(cwd, () => Promise.resolve(proceed));
+        host.setupInteraction.requestCommand = (request) => {
+            prompts.push(request.prompt);
+            return Promise.resolve(request.defaultValue ?? null);
+        };
+        const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
+        expect(workflow.executionStarted).toBe(true);
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toContain("The worktree changed after setup started");
+        expect(await readFile(join(worktree, "source.txt"), "utf8")).toBe("fixed setup\n");
+        expect(await readFile(join(worktree, "local.txt"), "utf8")).toBe("user edit\n");
+        expect((await plans.get(plan.id)).state.executionId).toBe(workflow.executionId);
     });
 
     test("keeps reviewed work staged until publication succeeds, then verifies idempotently", async () => {
