@@ -954,9 +954,10 @@ supplies an approval value must use a boolean. Malformed values leave the Plan a
 and review chat may omit approval.
 
 **Requirement: Full-window review.** Plan and Code Review replace the Workspace shell with the full-window review
-layout: their own toolbar, Contents or Files on the left, and Annotations or chat on the right. Left sidebars use square
-underline tabs (Contents and Versions; Files and Changes). The right sidebar header holds its Annotations and chat tabs
-and the collapse control in one row. After a successful decision in Workspace (approval for later, approval to run or
+layout: their own toolbar, Contents or Files on the left, and Annotations or chat on the right. Plan Review uses
+Contents and Versions tabs. Code Review uses one Files panel. Its List options menu can group files by kind or by Git
+status, or show the ungrouped tree. Git status grouping is available when the review has Git status data. The right
+sidebar header holds its Annotations and chat tabs and the collapse control in one row. After a successful decision in Workspace (approval for later, approval to run or
 decompose, or no-chat Code Review feedback), the owner returns to the originating Session in the same tab. Plan review
 and Code Review chat stay on the review page. A failed decision keeps the review open. Standalone reviews keep their
 close-tab or auto-close behavior after a final decision.
@@ -1142,6 +1143,8 @@ Workspace preserves the draft and shows the current review.
   repeating the same answer returns the original acknowledgement, even if the Plan has since advanced.
 - Given the reviewed revision or any answer content differs, or the saved operation lacks evidence of the exact committed
   answer, Workspace asks the user to reopen review and leaves the Plans as saved.
+- Given a Code Review with committed, staged, unstaged, and untracked files, grouping by Git status shows all four
+  groups. Selecting a file opens its diff. The grouping stays selected when the reviewer reloads the page.
 - Given concurrent edits to the reviewed worktree, [Code Review reload](./runwield-core-prd.md#code-review-gate) shows
   the current diff. An earlier tab cannot approve the changed diff.
 - Given a nested child Plan with a relative link to a saved document, the link opens the document in standalone

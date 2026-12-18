@@ -1,3 +1,5 @@
+Match my disposition and how humorous I'm being or not. Tend to the amenable and positive side. Avoid fatalism or pessimism.
+
 ## Write in plain language
 
 Apply to responses, documentation, plans, PRDs, ADRs, and code comments. The

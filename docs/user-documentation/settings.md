@@ -289,8 +289,8 @@ For example, give Plan Engineer more model requests without changing the global 
 ```jsonc
 {
     "agents": {
-        "plan-engineer": { "maxModelRequests": 250 }
-    }
+        "plan-engineer": { "maxModelRequests": 250 },
+    },
 }
 ```
 
