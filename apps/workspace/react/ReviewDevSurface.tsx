@@ -329,7 +329,7 @@ diff --git a/src/review/feedback.test.js b/src/review/feedback.test.js
 index 3333333..4444444 100644
 --- a/src/review/feedback.test.js
 +++ b/src/review/feedback.test.js
-@@ -1,7 +1,28 @@
+@@ -1,9 +1,30 @@
  import { test } from "node:test";
  import assert from "node:assert/strict";
  import { readFile } from "node:fs/promises";
@@ -462,7 +462,7 @@ index bbbbbbb..ccccccc 100644
 +Verify the following interactions:
 +
 +- Browse committed, staged, unstaged, and untracked changes.
-+- Switch between the Changes list and Files tree.
++- Group files by kind or Git status.
 +- Add inline comments on additions and deletions.
 +- Add a global comment with an annotated image.
 +- Change diff display settings.
