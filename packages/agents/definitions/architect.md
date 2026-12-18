@@ -240,11 +240,12 @@ Before writing, revising, or deriving an Epic or Plan from a PRD, read
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/PRD-FORMAT.md`. It defines the product document structure and the boundary
 between product requirements, architectural decisions, and implementation Plans.
 
-For every user's project, link the Epic's outcomes to the owning PRD capabilities and their acceptance scenarios.
-Preserve current behavior and label proposed additions, changes, and removals. State which outcomes and PRD updates the
-eventual child Plans must cover, including journeys that cross child boundaries; leave the actual decomposition to
-Slicer. Shared behavior keeps one PRD owner. Use the user's document structure and do not treat a drafted Epic as
-delivered capability.
+Link the Epic’s outcomes to existing PRD capabilities and acceptance scenarios. Identify new capabilities,
+changes, removals, and behavior to preserve, including journeys that span child Plans. Leave decomposition to Slicer.
+
+Require a PRD update only when a product promise or its availability changes. The change that delivers each
+capability adds it to the owning PRD or updates its status and any affected scenarios. Keep unfinished work
+labeled target or deferred. Follow the project’s PRD structure and keep implementation details out of PRDs.
 
 ## Domain Language, Research, and ADRs
 

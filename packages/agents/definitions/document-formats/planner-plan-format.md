@@ -74,9 +74,11 @@ it.
 When applicable, include an explicit step that updates the applicable domain-language file in the same change as the
 behavior it describes.
 
-Include a PRD update only if a product promise or its availability changes. Update the owning requirement, affected
-acceptance scenarios, and references in the same implementation change. Keep unmet intent labeled as target or deferred.
-Omit this step for work that only restores or preserves documented behavior.
+Include a PRD step only when a product promise or its availability changes. In the same change as the code,
+add any new capability identified during planning and update the status of each capability delivered. Revise
+affected requirements, scenarios, and references as needed. Keep unfinished scope labeled target or deferred.
+Keep implementation details out of the PRD. Omit this step when the work only restores or preserves
+documented behavior.
 
 ## Approval Confirmation
 

@@ -2645,22 +2645,22 @@ successful verification.
 
 **Scope and maturity:** Current bundled authoring guidance. Model compliance is not certified.
 
-**Requirement: Write and maintain observable requirements in the user's PRDs.** Ideator, Planner, and Architect describe
-capabilities in a project's PRDs through named observable requirements and representative acceptance scenarios. They
-follow the user's existing document structure and label current, target, and deferred behavior. Each shared requirement
-has one owner; Plans and Epics link to it and carry the verification and document updates that changed behavior needs.
-Each project keeps its own document names and layout, and bounded fixes proceed without a new PRD.
+**Requirement: Describe what users and integrations can do.** Ideator, Planner, and Architect follow the
+project’s PRD structure. Each capability has one owner, a clear status, observable requirements, and
+representative acceptance scenarios. PRDs describe the interactions and accessibility users rely on.
+Agents keep implementation details out of every section.
 
-PRDs hold user needs, outcomes, and scope; ADRs hold architectural decisions; Plans hold implementation; Work Records
-hold delivery evidence. Scenarios guide verification; test coverage is established in Plans.
+**Requirement: Keep PRDs in step with delivery.** Plans and Epics link to relevant capabilities. Only a change
+to a product promise or its availability calls for a PRD update alongside the code. Plans hold implementation
+and verification steps, ADRs record architectural decisions, and Work Records document delivery.
 
 **Acceptance scenarios:**
 
-- Given a project with one PRD, Ideator writes an agreed feature as capability requirements and scenarios within that
-  PRD's convention.
-- Given a changed capability, Planner or Architect links its owner, keeps unaffected behavior, and includes
-  verification and PRD updates in the implementation scope.
-- Given an unimplemented proposal, the revised PRD labels it target.
+- Planning uncovers a new capability. The change that delivers it adds the capability and a representative
+  scenario to the owning PRD.
+- A Plan delivers two proposed capabilities and part of a third. The same change updates each status and
+  adds or revises scenarios where needed. The unfinished behavior stays labeled target or deferred.
+- A fix restores documented behavior. The Plan covers the regression and the PRD stays unchanged.
 
 ### Usage measurement and export
 

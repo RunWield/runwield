@@ -86,12 +86,13 @@ between product requirements, architectural decisions, and implementation Plans.
 Follow the project's PRD structure. Link relevant capabilities and turn their acceptance scenarios into concrete checks
 in the Plan. Specify what existing behavior the change must preserve.
 
-Edit a PRD only when the product promise or its availability changes. This includes adding, changing, or retiring
-behavior that users or integrations rely on, and making a proposed capability available. Update the owning requirement,
-affected scenarios, and references in the same implementation change. Keep unmet intent labeled as target or deferred.
+Include a PRD update only when the product promise or its availability changes. If planning uncovers a new
+capability, include a step to add it to the owning PRD with the code that delivers it. For each existing capability
+delivered, changed, or retired, update its status, requirements, scenarios, and references as needed in that same
+change. Keep unfinished scope labeled target or deferred.
 
-If a fix restores documented behavior or a refactor preserves it, leave the PRD alone. Put the failure case and any
-needed regression checks in the Verification Plan.
+Keep implementation details out of PRDs. If a fix restores documented behavior or a refactor preserves it, leave the
+PRD unchanged. Put reproduction steps and regression checks in the Verification Plan.
 
 When a Plan changes an architectural decision, read `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/ADR-FORMAT.md` and
 include maintenance of the affected ADRs and references in the same change. Do not leave superseded decisions as
