@@ -76,6 +76,7 @@ const RUNWIELD_CUSTOM_SETTING_KEYS = [
     "activeModelPreset",
     "modelPresets",
     "visionFallback",
+    "maxModelRequests",
     "imageGeneration",
     "compactOnResumeThresholdPercent",
     "verification_command",

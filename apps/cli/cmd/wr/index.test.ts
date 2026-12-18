@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { env, execPath } from "node:process";
 import { test } from "node:test";
@@ -42,6 +42,34 @@ test("Work Record CLI imports Markdown, searches the saved content, and reads by
         assert.match((await run(outside, ["search", "distinctive delivered"])).stdout, /No Work Records found/);
     } finally {
         await Promise.all([rm(root, { recursive: true, force: true }), rm(outside, { recursive: true, force: true })]);
+    }
+});
+
+test("Work Record CLI imports each Markdown file directly in a folder once and leaves sources intact", async () => {
+    const root = await mkdtemp(join(getHomeDir(), "work-record-collection-"));
+    try {
+        const folder = join(root, "docs", "work-records");
+        await mkdir(join(folder, "archived"), { recursive: true });
+        const sources = [
+            ["first.md", "# First result\n"],
+            ["second.md", "# Second result\n"],
+        ];
+        for (const [file, body] of sources) await writeFile(join(folder, file), body);
+        await writeFile(join(folder, "notes.txt"), "Not Markdown");
+        await writeFile(join(folder, "archived", "old.md"), "Not a direct child");
+
+        await run(root, ["import", "docs/work-records"]);
+        const { workRecords } = openPlanStore(await projects.open(root));
+        const records = await workRecords.list();
+        assert.deepEqual(records.map(({ name, body }) => [name, body]).sort(), [
+            ["first", "# First result\n"],
+            ["second", "# Second result\n"],
+        ]);
+        await run(root, ["import", "docs/work-records"]);
+        assert.deepEqual(await workRecords.list(), records);
+        for (const [file, body] of sources) assert.equal(await readFile(join(folder, file), "utf8"), body);
+    } finally {
+        await rm(root, { recursive: true, force: true });
     }
 });
 

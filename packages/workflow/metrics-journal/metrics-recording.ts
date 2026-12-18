@@ -297,6 +297,7 @@ const V2_EVENTS = {
     ],
     execution_started: ["sourceSurface", "userInitiated"],
     execution_finished: ["outcome", "reason", "elapsedMs", "callCount", "coverage"],
+    model_request_limit_reached: ["modelRequestCount", "maxModelRequests"],
     retry_started: ["retrySource", "attempt", "maxAttempts", "delayMs"],
     retry_finished: ["retrySource", "attempt", "outcome", "reason"],
     response_latency: [
@@ -430,6 +431,7 @@ const V2_EVENT_CATEGORIES = {
     ai_review_generation_result: "validation",
     execution_started: "execution",
     execution_finished: "execution",
+    model_request_limit_reached: "execution",
     retry_started: "execution",
     retry_finished: "execution",
     response_latency: "execution",
@@ -699,6 +701,8 @@ const V2_LINK_FIELDS = [
     "sourceId",
 ] as const;
 const V2_NUMBER_FIELDS = [
+    "modelRequestCount",
+    "maxModelRequests",
     "reasoningTokens",
     "sectionCount",
     "annotationCount",

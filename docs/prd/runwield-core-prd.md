@@ -1696,7 +1696,9 @@ out of search until approved. Archived and superseded records appear on request 
 Search includes new and edited records, including changes saved to the same Project from another host.
 Cross-Project knowledge and browser navigation are [Workspace requirements](runwield-workspace-prd.md).
 
-`wld wr import <path>` imports existing Work Records. Reading and searching never import repository copies.
+`wld wr import <file-or-folder>` imports a Markdown file, a single Work Record folder with `body.md`, or the
+Markdown files directly inside a folder without `body.md`. Repeating an import of unchanged files keeps their saved
+IDs. Reading and searching never import repository copies.
 Every Work Record has a stable ID and links to its source Plans. Renaming, archiving, or deleting a source Plan
 leaves the record available by ID and through search if the record is current.
 
@@ -2604,9 +2606,15 @@ shows the failure on that request and still shows the earlier request as cancele
 
 #### Bounded model and tool loops
 
-**Requirement: Stop runaway requests.** RunWield stops a Pi-backed request if it makes too many model calls
-or keeps repeating the same tool actions and results without progress. Checking on a Background Task that
-is still running does not count as a repetitive loop. The model call limit still applies.
+**Requirement: Limit model calls.** Users can set the global
+[model request limit](../user-documentation/settings.md#maxmodelrequests) for Pi in `/settings`.
+Agent settings override the active preset’s limit, which overrides the global limit.
+An Agent setting specific to the active preset takes precedence over the Agent’s general setting.
+RunWield stops a request before it exceeds its limit, even after a retry or restart.
+
+**Requirement: Stop repetitive tool use.** RunWield stops requests that repeat the same tool actions and
+results without progress. Checking on a running Background Task is allowed. Setting the model request limit
+to `0` disables the cap while keeping protection against repetitive tool use.
 
 RunWield explains why the request stopped and invites the user to send a new instruction. The Session
 keeps the work so far. Stopping a request leaves the workflow unfinished.
@@ -2666,59 +2674,46 @@ and verification steps, ADRs record architectural decisions, and Work Records do
 
 <a id="usage-measurement-and-export"></a>
 
-**Scope and maturity:** Current local recording is opt-in and stays on the device. The v2 observation layer includes
-linked execution, usage, command, and workflow-outcome records. The journal writer implements bounded cross-process
-locking, sync, epoch control, and repair. Core reporting, history deletion, exporter approval, and export coordination
-are current. A first-party [Langfuse exporter package](../../packages/langfuse-exporter/README.md) implements the
-Langfuse Cloud v4 protocol. The personal Workspace usage report and
-[usage settings](runwield-workspace-prd.md#personal-usage-and-outcomes) are current.
+**Scope and maturity:** Current. Users can record usage locally, view
+[Workspace reports and settings](runwield-workspace-prd.md#personal-usage-and-outcomes), clear history,
+and authorize exports, including to [Langfuse Cloud](../../packages/langfuse-exporter/README.md).
 
 Installed exporter discovery and [saved host approval](#metrics-exporter-approval) are separate from destination
 consent. Workspace usage settings manage Export grants and write-only credentials through Core functions. Executable
 code approval remains host-only through `wld install`; there is no command-line destination setup flow.
 
-**Requirement: Record structured workflow observations locally, with opt-in and no sensitive content.** With
-`workflowMetrics` enabled, RunWield records ordered tool usage, token usage, cost, context snapshots, compaction,
-retries, response latency, and slash commands to a local JSONL file under `~/.wld/workflow-metrics/`, one per admitted
-Project ID. Linked worktrees, symlink aliases, and verified checkout moves retain the Project's history. Recording is
-off by default. Passive reporting and recorder startup leave unadmitted checkouts untouched. Core adopts an unshared
-legacy journal from verified checkout roots without changing its bytes or grant offsets. A collided legacy journal
-is left in place; each new history receives only attributable rows and an explicit gap, with existing grant starts moved
-to the new end so copied rows do not export. If another process is adopting the legacy journal, export defers discovery
-until a later cycle without changing consent or delivery positions. Owner reports keep canonical Project identities
-and show unavailable history during that wait; settings remain readable without authorizing a grant. Other discovery
-data errors remain errors.
+**Requirement: Record usage only with consent.** Recording is off by default. Users can enable it globally
+or for individual Projects. A Project’s explicit choice takes precedence. Measurements stay on the device
+unless the user separately [authorizes export](#export-consent). Turning recording off leaves prior history
+readable. Turning it back on records new activity without reconstructing what happened while it was off.
 
-Records hold metadata only: prompts, diffs, tool results, file contents, and credentials stay out. Bash commands are
-reduced to coarse command labels; memory calls record their action and scope. Usage records keep exact token, cache,
-and cost values. Each execution records its available tools. Background tasks and delegates keep links to their
-parent. Missing measurements are marked unavailable or partial.
+**Requirement: Measure resource use and outcomes.** RunWield records token and cache usage, costs, response
+times, retries, context usage, compaction, and workflow outcomes. Measurements show which tools were available,
+which tools and commands ran, their order, duration, and outcome. They distinguish success, failure, rejection,
+cancellation, and unfinished work. Delegated work and Background Tasks stay linked to the work that started them.
 
-Each Code Review decision records a `code_review_decision` event with the decision, prior AI review round count,
-AI approval or human takeover outcome, and Code Review round within the delivery attempt. Feedback presence and
-annotation count are metadata only; feedback text, annotation content, and images stay out of metrics. Missing AI
-review evidence is marked unavailable, not approved.
+**Requirement: Keep work content private.** Measurements exclude prompts, file contents, diffs, tool results,
+credentials, images, review comments, and annotation text. Shell activity shows command categories without
+arguments or paths. Memory activity shows the action and scope without the stored content.
+
+**Requirement: Record review decisions.** For each Code Review decision, RunWield records the AI and human
+review rounds, whether AI approved the work or a person took over, whether reviewers gave feedback, and the
+number of annotations. Missing AI review evidence never counts as approval.
+
+**Requirement: Keep each Project’s history together.** A Project retains its usage history across linked
+worktrees, alternate paths, and verified checkout moves. Other Projects’ activity stays separate. If older
+measurements cannot be attributed reliably, reports flag the gap.
+
+**Requirement: Show incomplete measurements.** Users can distinguish a measured zero from partial or
+unavailable data. A failed turn keeps any usage the provider reported. Recording problems leave saved history
+intact and never block work or delivery. RunWield resumes recording when possible without inventing missing
+activity. Usage figures describe observed activity and do not establish a billing charge.
 
 **Acceptance scenarios:**
 
-- Given `workflowMetrics` off or unset, no metrics records are written.
-- Given a Project with a root-hashed legacy journal, its verified move retains the journal and canonical Project ID.
-- Given it is on, an Agent turn records ordered events with tool exposures, tool durations, model usage, and latency.
-- Given a Bash command with arguments or pipelines, the record holds coarse command labels only.
-- Given background delegated work, records keep the parent tool call, parent execution, and task identity.
-- Given a tool error, rejection, cancellation, or incomplete call, the record shows the observed outcome.
-- Given a template or Skill command that starts Agent work, one invocation ID links it to the execution; a picker
-  closed without a choice records cancellation.
-- Given manual `/compact` outside an Agent turn, the compaction is recorded under the Session and command.
-- Given AI approval followed by Code Review changes requested, one decision event identifies both outcomes and the
-  prior AI review round count without feedback or annotation content.
-- Given human takeover at the AI round limit and a second Code Review request for changes, the event identifies
-  human takeover and Code Review round two. Closing or skipping review records no decision event.
-
-**Requirement: Usage observations describe only content-free Core activity observed while enabled.** A Usage observation
-belongs to one primary Project history and collection epoch. Session and Plan links identify observed relationships;
-they are not substitutes for Session Transcript or Plan Association evidence. A Usage observation is neither a
-transcript nor a billing charge. Missing measurements remain unavailable, not zero.
+- A user disables recording, runs a command, then enables recording again. The command stays out of the history.
+- A reviewer requests changes after AI approval. Measurements capture both decisions and exclude the feedback.
+- A user reopens a Session after reaching the model request limit. With recording enabled, the stop counts once.
 
 **Requirement: Supported backends preserve their measurement detail and upstream limits.** Pi retains native per-request
 measurements linked to assistant turns. Claude CLI retains each result's turn usage once with a distinct source identity;
@@ -2779,71 +2774,18 @@ commands record one turn-basis aggregate per settled job, with unavailable categ
 Every guide job keeps its generation outcome with the start-time epochs. The explicit remote model proof turn is not a
 Usage source; its vision fallback calls are.
 
-**Requirement: Cross-process recording has bounded lock acquisition and truthful persistence.** All writers to the
-primary Project journal take an OS file lock before the same `proper-lockfile` lock, including linked worktrees and
-separate Core processes. The OS lock does not expire while a writer is paused. Current epoch checkpoints avoid scans of
-retained history. If a checkpoint is missing or behind, each lock acquisition reads at most 256 KiB of new journal bytes
-and commits recovery progress. A recording call reports non-persistence while recovery is pending and starts automatic
-recovery without waiting for more observations. Recovery releases the guard between chunks. Export authorization and
-history clear wait for a complete checkpoint before taking their action. Later recording resumes after recovery;
-retained rows stay unchanged and skipped observations are not replayed. Each recording invocation bounds lock
-acquisition to approximately one second. A persistence success requires synchronous append and file sync; it does not
-promise complete coverage. Timeout, compromised lock, storage failure, disabled collection, and
-stale collection boundaries return non-persistence without blocking delivery or claiming saved data. Captured
-observation identity and epoch stay fixed during an acquisition retry. No failed observation is queued for replay.
-Model usage becomes reconciled only after confirmed persistence; a failed append stays explicitly retryable. Once an
-execution loses a usage row, its settlement coverage is partial or unavailable, never a complete zero.
+**Requirement: Count workflow outcomes accurately.** RunWield counts each validation attempt, repair round,
+and confirmed publication once. A publication still counts when cleanup leaves files in place. Recording
+failures leave delivery unchanged and reports show gaps. A review finding alone cannot establish that a defect
+was prevented. Several tools can run during one model request.
 
-**Requirement: Collection epochs reflect observed boundaries, not inferred disabled durations.** The normal Workspace
-recording control commits a fresh host-level generation and the global setting under the recording guard. Disable and
-re-enable therefore preserve a boundary even without intervening appends. Projects with project-scope recording overrides
-keep their epoch across global changes only when they explicitly set enablement (a boolean or their own boolean
-`enabled` field). An empty Project setting inherits global enablement and generation boundaries. Direct settings-file
-edits remain lazily observed. Journal appends hold the journal guard and a shared recording guard from the effective
-settings read through the write, within the existing
-one-second acquisition budget. Invocation consent and epochs are captured before work starts; work started while off or
-in a stale collection epoch cannot settle into a later interval.
+An interrupted Agent turn leaves work ongoing. Only the user’s explicit decision counts as abandonment.
+A Session without a delivery workflow does not count as a failed delivery. See
+[Execution, validation, and recovery](#execution-validation-and-recovery).
 
-A previously enabled history may retain a disabled `collection_epoch` control transition without recording a disabled
-Usage measurement. Unobserved intervals do not prove disabled durations. Re-enablement never replays missed activity or
-reconstructs it from Session Transcripts. History epochs identify local Project histories independently of Session and
-Plan lifecycles. The initial-history alias accepts concurrent first writers only within that first history; any clear
-invalidates older captures, including `initial` captures from another process.
-
-**Requirement: Workflow outcomes count observed operations, not inferred delivery.** Each validation attempt and repair
-round has its own operation identity. Attempt numbers and round numbers are labels, not deduplication keys. A confirmed
-publication observation uses a deterministic identity from the delivery attempt. Repeated cleanup does not count that
-publication twice. Committed transitions keep their transition identity, allowlisted operation, and known stable Plan identity; review findings remain observed findings, not
-claims of prevented defects. Tool fan-out is not model-request fan-out.
-
-**Requirement: Publication recording precedes removal of attempt evidence and cannot gate delivery.** Both cleanup paths
-await a bounded, non-fatal recording attempt before pruning. Confirmed publication is observed even when cleanup keeps
-user files or a branch. A retained controller marker distinguishes complete, incomplete, and unverified observation
-coverage. Recording reuses classification from the retained delivery and its captured history epoch; redundant
-metadata reads do not consume the append budget. Before recording, Core retains incomplete coverage with a content-free
-reason. Only confirmed persistence makes it complete. Failed, timed-out, interrupted, and legacy unverified observations
-are not queued for replay by later cleanup or restart. A recording failure does not block or reverse publication. A
-process interruption cannot invent an observation. Delivery follows the rules in
-[Execution, validation, and recovery](#execution-validation-and-recovery). Confirmed publication and deliberate user
-abandonment remain the only delivery conclusions. An interrupted Agent turn is ongoing work, not abandonment. An open
-Session without an observed delivery workflow is not an undelivered failure.
-
-**Requirement: Plan attribution uses committed, time-scoped associations.** A Session observation links to a Plan only
-when its committed Plan Association covers the observation time and transcript segment. A new association ends the
-previous scope in that segment; a sealed segment ends its scope. General discussion has no Plan link. A Session that
-touches multiple Plans does not assign each observation to every Plan. Model usage uses the known workflow Plan scope
-and observed model time, not delayed reconciliation time. A later association cannot claim an earlier model call.
-A checked implementation checkpoint or a delivery attempt's committed registry association can identify its Plan
-independently of Session ownership. Missing attribution stays absent. Workflow outcomes use the observation time
-supplied by the caller, or the capture time when omitted. The journal rejects an explicitly invalid time. Outcome records
-retain operation, transition, or confirmed delivery identity and exclude free-form errors.
-[Native Session recording](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-execution-recording.md) reads this committed
-Session evidence and sends observations to the Workflow journal.
-
-**Requirement: Repair preserves history and makes measurement gaps explicit.** Existing v1 rows stay unchanged; absent
-v2 links or coverage are not inferred from adjacent rows. Locked repair truncates only an incomplete final line and
-appends explicit `measurement_gap` evidence with reason `incomplete_append`. Interior corruption remains in the journal
-and is surfaced with corrupt line numbers; it is not silently deleted or converted into measured zero.
+**Requirement: Attribute usage to the right Plan.** Usage belongs to the Plan the work concerned when it
+happened, even if RunWield receives the measurement later. General discussion and work without a known Plan
+stay unassigned. Measurements never replace the Session history or the Plan’s delivery evidence.
 
 **Requirement: Report collected usage with one Core query.** The caller provides authorized Project roots, a half-open
 local-date period, and the host reporting time zone. Core reads only journals, including safe legacy fields. It returns
@@ -2885,14 +2827,9 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 
 **Acceptance scenarios:**
 
-- Given roots that differ only by a slash versus a hyphen, their reports, clear actions, and grants remain separate.
-  Legacy adoption retains an unshared journal's bytes and grant offset. A collided legacy journal gives each Project
-  only its attributable report rows, exports none of the copied rows, and leaves the legacy file unchanged. This also
-  holds when the grant predates a legacy clear. A new grant after a later clear retains its own approval position.
-- Given a held legacy adoption guard, export completes the cycle without sending. Owner reports show unavailable
-  history, and settings remain readable without writing a grant. After release, reports show the retained rows and
-  competing hosts adopt the journal and export only eligible observations once, with unchanged journal bytes, state,
-  and grant positions.
+- Two Projects have similar paths. Each keeps its own reports, clear actions, and export permissions. Moving
+  older history does not authorize new exports or resend earlier activity. While history is unavailable, users
+  can still inspect settings.
 - Given known token, cost, and latency observations, a query returns their exact settled values and backend/model
   breakdowns. An incomplete execution is listed separately and contributes no spend or latency total.
 - Given model completion before midnight and cleanup afterward, usage belongs to the earlier completion day and period.
@@ -2913,44 +2850,12 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 - Given repeated queries and a growing retained journal, refresh parses only appended bytes. Cache rebuild leaves
   transcripts, models, Plans, and the journal unchanged.
 
-- Given one Plan with a failed validation, a repair round, and confirmed publication, the journal records separate
-  validation and repair identities and one confirmed-delivery attempt, including after restart.
-- Given a canonical Plan package with a confirmed delivery, full cleanup and cleanup resumed at `cleanup_complete`
-  use the sealed Plan classification and delivery attempt identity. Repeated cleanup produces no second journal row.
-  Stalled coverage writes leave Work Record settlement and attempt pruning available. An older observation cannot
-  replace the coverage or delivery evidence for a newer attempt.
-- Given cleanup that keeps user files, the confirmed-publication observation remains available.
-- Given disabled collection or an unwritable journal, publication still completes and prunes. Where controller evidence
-  can be retained, coverage is incomplete with a content-free reason. A process death before recording leaves
-  incomplete coverage and no invented outcome; restart does not backfill the missed measurement. A death after recording
-  and before prune keeps the durable observation without resending it.
-- Given either cleanup path and slow or failed auxiliary coverage storage, delivery and cleanup do not wait beyond the
-  existing recording budget. Coverage stays incomplete unless its persistence was confirmed. Already retained delivery
-  classification reaches append without another Git metadata read.
-- Given disjoint committed Plan Association time scopes in one Session, observations link only to the matching Plan at
-  that time. Unassigned discussion and uncommitted associations do not create Plan links.
-- Given a completed in-place implementation without a managed Session, the implementation outcome links to the checked
-  Plan. Given a workflow outcome with an empty or invalid observation time, the journal adds no outcome row.
-- Given a model call before a Plan association and delayed usage reconciliation after it, the earlier call stays
-  unlinked. A call in committed implementation links to its observed workflow Plan, even if reconciliation follows
-  a later Plan association.
-- Given an interrupted repair turn or a non-Plan Session, measurements do not label the workflow abandoned or count an
-  open Session as an undelivered failure. A parallel tool batch creates no model-request fan-out claim.
-- Given `workflowMetrics` disabled or unset with no prior enabled history, when turns, tool calls, or slash commands
-  run, RunWield creates no metrics journal. With prior history, it may retain an observed disabled control transition,
-  but writes no Usage measurements while disabled.
-- Given `workflowMetrics` enabled in project or global settings, when an agent turn executes, RunWield records ordered
-  events with monotonic sequences, tool exposures, tool durations, model usage, and latency.
-- Given a bash command with flags, arguments, or pipelines, when recorded, RunWield stores only coarse safe command
-  labels and excludes all raw paths and arguments.
-- Given an execution with more than 40 tools, RunWield records individual tool exposure events without array truncation.
-- Given background delegated work, RunWield preserves parent tool call identity, parent execution identity, and task
-  identity across all recorded observation records.
-- Given an execution that calls no tools, RunWield records its effective tool inventory and a zero call count.
-- Given a returned tool error, rejection, cancellation, or incomplete call, RunWield records the observed outcome or
-  missing end without turning it into a success. A failed turn keeps usage that its provider already reported.
-- Given absent usage, cost, truncation, or context occupancy measurements, RunWield marks each unavailable or partial;
-  it does not replace missing values with zero or add overlapping turn and request costs.
+- A Plan fails validation, goes through repair, and reaches publication. Users see separate counts for each
+  stage. Reopening the Plan or retrying cleanup leaves the publication count unchanged.
+- A Session switches from one Plan to another. A delayed measurement from the first Plan stays with it.
+  Work done before either Plan remains unassigned.
+- An Agent has access to tools but uses none. RunWield records zero calls. If the count is unknown, RunWield
+  marks it unavailable.
 - Given Pi request usage or Claude request, turn, and per-model usage, RunWield retains available detail without
   adding alternatives to a reported turn total. Absent cache categories stay unavailable and supplied zeros stay measured.
 - Given a new Claude CLI usage row, input and cache counts remain non-overlapping. Existing rows with unknown basis
@@ -2976,34 +2881,14 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 - Given a default `wld` guide job, when it settles, its existing runtime measurements and one generation outcome remain
   without a duplicate job total. An external guide job records one aggregate and one outcome. Null categories yield
   partial or unavailable coverage, not zero. Version-1 frames are not accepted as new measurements.
-- Given a template or Skill command that starts Agent work, its one invocation ID links to the execution. A command
-  picker writes an `opened` observation, then a `dispatched` observation only when a choice starts work. Its final
-  result is succeeded, failed, canceled, or rejected under the same invocation ID. Closing a picker without a choice
-  records cancellation, not a completed model change.
+- A user starts work from a template or Skill. The command and resulting work appear together. Closing the
+  picker without choosing anything counts as cancellation.
 - Given manual `/compact` outside an Agent turn, RunWield awaits an auxiliary measurement start before model work and
   records compaction and context under its Session and command. Its auxiliary execution adds no Active day.
-- Given separate Core processes and a linked worktree writing the same Project history, when observations overlap, the
-  shared lock serializes journal mutation; contention ends within approximately one second with a truthful
-  non-persistence result if the lock is not acquired.
-- Given a synchronous append or sync failure, or a compromised lock, when recording settles, it does not claim
-  persistence, stop delivery, or enqueue the observation for replay.
-- Given prior enabled history, when Core observes disabled collection, it records only the disabled control transition.
-  When Core later observes enablement, it starts an observed collection epoch without backfilling missed measurements.
-- Given recording disabled then enabled through the normal control without intervening appends, an older capture is
-  rejected at the committed collection boundary and a new capture persists. An empty Project setting inherits that
-  boundary; an explicit Project enablement override keeps its own epoch.
-- Given a settings-write failure after recording generation commit, the unchanged enabled setting permits fresh work,
-  but captures from before the attempted control change are rejected.
-- Given direct settings-file edits without Core observations, the interval has no recorded measurements and no inferred
-  disabled duration. An observation from a stale observed epoch is not relabeled into the new epoch.
-- Given a journal with v1 rows and a torn final append, when repair runs under the lock, the v1 rows remain unchanged,
-  only the incomplete tail is removed, and an explicit `measurement_gap` records the lost bytes.
-- Given corrupt interior lines, when repair runs, those lines remain and gap evidence surfaces their line numbers;
-  successful persistence of a later observation does not claim complete historical coverage.
-- Given a large history with a missing checkpoint, one recording call starts bounded automatic recovery. Recovery
-  continues without new observations, and later work records without reconstructing skipped activity.
-- Given recovery in progress, export authorization and clear wait for stable history. A clear does not restore removed
-  rows when background recovery continues.
+- A user turns recording off and on while work is running. The new recording period excludes work started
+  before the change and work started while recording was off. Explicit Project overrides still apply.
+- Some saved measurements are unreadable. Reports keep the available history and show the gap even after
+  recording resumes. Export authorization and clearing wait until history is available. Cleared data stays cleared.
 
 #### Export consent
 
