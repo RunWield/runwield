@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { approvalHash, openPlanStore, PlanInUse } from "@runwield/plan-store";
-import { captureWorktreeTree, projectGit, projects } from "@runwield/projects";
+import { captureWorktreeTree, planWorkspace, projectGit, projects } from "@runwield/projects";
+import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
+import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
+import { withRuntimeCommandFixture } from "../../../apps/cli/cmd/testing/runtime-command-fixture.ts";
 import { createSlicerFinalizeTool } from "@runwield/session-runtime/slicer";
 import { toolRegistry, type ReviewFindingInput } from "@runwield/tools";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
@@ -15,9 +19,10 @@ import {
     runEpicIntegrationGate,
     type EpicGateHost,
 } from "@runwield/workflow/epic-integration";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { finishPlanPublication, publishValidatedPlan } from "@runwield/workflow/publication";
 import { workflowValidationCommand } from "@runwield/workflow/validation-command";
-import { defineGitFixture, git } from "../../git-test-fixture.ts";
+import { configureFixtureIdentity, defineGitFixture, git } from "../../git-test-fixture.ts";
 
 const context = {} as ExtensionToolContext;
 const gitFixture = defineGitFixture(async (cwd) => {
@@ -306,3 +311,184 @@ test("the Epic gate retains findings across repair and refuses a verdict that om
     assert.ok(completed);
     assert.equal(JSON.parse(completed).ledger.items[0].status, "fix_confirmed");
 });
+
+for (const { family, automatic } of [
+    { family: "epic", automatic: false },
+    { family: "epic", automatic: true },
+    { family: "sequence", automatic: false },
+] as const) {
+    test(`the next ${family} child reads published sibling code after ${automatic ? "automatic continuation" : "manual load"} and reuses its checkout`, async () => {
+        await withRuntimeCommandFixture(
+            `planning-${family}-child-`,
+            async ({ projectRoot: root, setModelResponseFactories }) => {
+                await git(root, ["init", "-b", "main"]);
+                await configureFixtureIdentity(root);
+                await git(root, ["commit", "--allow-empty", "-m", "Initial"]);
+                await git(root, ["switch", "-c", "feature/family"]);
+                const project = await projects.open(root);
+                const { plans } = openPlanStore(project);
+                const parent = await plans.write({
+                    name: "family",
+                    type: family,
+                    body: "# Family",
+                    initialSettings: { targetBranch: "feature/family" },
+                });
+                const author = await projectGit.createPlanningCheckout(project, {
+                    sessionId: "planning-author",
+                    targetBranch: "feature/family",
+                    startCommit: await git(root, ["rev-parse", "HEAD"]),
+                    planId: parent.id,
+                });
+                await plans.approve(parent.id, approvalHash(parent.body));
+                if (family === "epic") {
+                    const owner = await plans.lock(parent.id, "reviewer");
+                    await plans.advance(owner, { type: "set_status", status: "ready_for_decomposition" });
+                    await plans.unlock(owner);
+                    const slicer = createSlicerFinalizeTool({ cwd: root, planName: parent.name });
+                    const result = await slicer.execute(
+                        "finalize",
+                        {
+                            confirmation: "Use these slices.",
+                            children: [
+                                {
+                                    ...draft,
+                                    title: "first",
+                                    summary: "Publish the shared file",
+                                    order: 1,
+                                    dependencies: [],
+                                },
+                                {
+                                    ...draft,
+                                    title: "second",
+                                    summary: "Use the shared file",
+                                    order: 2,
+                                    dependencies: ["first"],
+                                },
+                            ],
+                        },
+                        undefined,
+                        undefined,
+                        context,
+                    );
+                    assert.equal(result.details.error, "");
+                    assert.equal((await projectGit.worktree(project, parent.id))?.path, author.path);
+                    assert.equal((await plans.get(parent.id)).state.execution?.mode, "worktree");
+                } else {
+                    const first = await plans.write({
+                        name: "first",
+                        parentId: parent.id,
+                        body: "Publish the shared file",
+                    });
+                    await plans.write({
+                        name: "second",
+                        parentId: parent.id,
+                        body: "Use the shared file",
+                        dependencies: [first.id],
+                    });
+                }
+                const first = await plans.get("first");
+                const second = await plans.get("second");
+                await plans.approve(first.id, approvalHash(first.body));
+                const attempt = await (
+                    await openCheckoutWorkflow({ cwd: root, planId: first.id, planName: first.name })
+                ).startOrResume();
+                const { executionCwd, writer, executionId } = attempt.state;
+                assert.ok(executionCwd && writer && executionId);
+                await writeFile(join(executionCwd, "sibling-output.txt"), "Only child A published this.\n");
+                await attempt.acceptCompletion({});
+                if (!automatic) {
+                    await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+                    await plans.advance(writer, { type: "set_status", status: "reviewed" });
+                    await publishValidatedPlan(project, writer, executionId, approvalHash(first.body), {
+                        expectedTree: await captureWorktreeTree(executionCwd),
+                    });
+                    await finishPlanPublication(project, writer, executionId, approvalHash(first.body));
+                }
+                await attempt.release();
+                const cleanUpFirst = async () => {
+                    const publication = (await plans.get(first.id)).state.publication;
+                    assert.ok(publication.status === "published");
+                    assert.equal(await planWorkspace(project).hasUnpublishedWork(first.id, publication.commit), false);
+                    await planWorkspace(project).discard(first.id);
+                };
+                if (!automatic) await cleanUpFirst();
+                await git(root, ["switch", "main"]);
+
+                const store = openFileSessionStore();
+                const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+                try {
+                    const { sessionId } = await runtime.createSession({ cwd: root });
+                    let readPublishedCode = false;
+                    setModelResponseFactories([
+                        ...(automatic
+                            ? [
+                                  () =>
+                                      fauxAssistantMessage(
+                                          fauxToolCall("review_diff", { command: "show", path: "sibling-output.txt" }),
+                                      ),
+                                  () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                                  () =>
+                                      fauxAssistantMessage(
+                                          fauxToolCall("qa_checklist_generated", {
+                                              checklistMarkdown:
+                                                  "Manual verification steps for first\n- [ ] Read the shared file.",
+                                          }),
+                                      ),
+                              ]
+                            : []),
+                        async () => {
+                            if (automatic) await cleanUpFirst();
+                            return fauxAssistantMessage(fauxToolCall("read", { path: "sibling-output.txt" }));
+                        },
+                        ({ messages }) => {
+                            const last = messages.at(-1);
+                            assert.equal(last?.role, "toolResult", JSON.stringify(last));
+                            assert.equal(last.toolName, "read", JSON.stringify(last));
+                            assert.equal(last.isError, false, JSON.stringify(last));
+                            assert.match(JSON.stringify(last.content), /Only child A published this\./);
+                            readPublishedCode = true;
+                            return fauxAssistantMessage(fauxText("The sibling code is here."));
+                        },
+                    ]);
+                    if (automatic) {
+                        setExactProjectCustomSetting("codereview", "none", root);
+                        await workflowExecutionPreferences.update(root, "project", {
+                            key: "autoGenerateWorkRecords",
+                            enabled: false,
+                        });
+                        await workflowValidationCommand.save(root, "true");
+                        const completed = await runtime.runValidation(sessionId, {
+                            planName: first.name,
+                            triageMeta: { planId: first.id },
+                        });
+                        assert.equal(completed?.kind, "verified", JSON.stringify(completed));
+                        assert.ok(completed?.epicContinuation);
+                    } else {
+                        const planned = await runtime.runPlanningAgent(sessionId, {
+                            agentName: "planner",
+                            intent: "resume",
+                            planName: second.name,
+                            triageMeta: { planId: second.id, classification: "PLANNED_CHANGE" },
+                            initialRequest: "Read the shared file.",
+                        });
+                        assert.equal(planned.outcome, "no_call");
+                    }
+                    assert.equal(readPublishedCode, true);
+                    const plannedTree = await projectGit.worktree(project, second.id);
+                    assert.ok(plannedTree && plannedTree.path !== author.path && plannedTree.path !== executionCwd);
+                    await plans.approve(second.id, approvalHash(second.body));
+                    const next = await (
+                        await openCheckoutWorkflow({ cwd: root, planId: second.id, planName: second.name })
+                    ).startOrResume();
+                    assert.equal(next.state.executionCwd, plannedTree.path);
+                    assert.equal(next.state.worktreeBaseBranch, family === "epic" ? author.branch : "feature/family");
+                    assert.equal((await projectGit.worktree(project, parent.id))?.path, author.path);
+                    await next.release();
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    store.close();
+                }
+            },
+        );
+    });
+}

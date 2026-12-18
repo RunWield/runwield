@@ -4,6 +4,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { toolRegistry } from "@runwield/tools";
 import { openPlanStore, type PlanWriter } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import { claimPlanningCheckout, planningCheckoutTarget } from "../planning-checkout.ts";
 
 const { definition } = toolRegistry.get("write_plan");
 
@@ -40,6 +41,8 @@ export function createWritePlanTool(cwd: string, session: PlanningSession, triag
             if (id && id !== saved?.id) throw new Error("Use the stable Plan ID to read or update a draft.");
             if (body !== undefined && saved && digest(saved.body) !== expectedHash)
                 throw new Error("Read the current Plan by ID before editing. Use the returned hash.");
+            // A family child without its own target uses its family's target.
+            const implicitTarget = id || parentId ? undefined : await planningCheckoutTarget(project, cwd);
             const plan =
                 body === undefined && saved
                     ? saved
@@ -55,7 +58,9 @@ export function createWritePlanTool(cwd: string, session: PlanningSession, triag
                                   ? undefined
                                   : initialPlanSettings({
                                         ...triage,
-                                        targetBranch: targetBranch ?? triage?.targetBranch,
+                                        targetBranch:
+                                            targetBranch ??
+                                            (parentId ? undefined : (triage?.targetBranch ?? implicitTarget)),
                                         executionAgent: executionAgent ?? triage?.executionAgent,
                                         collaborationRecommendation:
                                             collaborationRecommendation ?? triage?.collaborationRecommendation,
@@ -70,6 +75,13 @@ export function createWritePlanTool(cwd: string, session: PlanningSession, triag
             if (body === undefined) text += "\n\n" + plan.body;
             else {
                 text = "Saved " + text;
+                try {
+                    await claimPlanningCheckout(project, cwd, plan.id);
+                } catch (error) {
+                    text +=
+                        "\nThe draft was saved, but its checkout link failed. Save it again by ID to retry. " +
+                        (error instanceof Error ? error.message : String(error));
+                }
                 try {
                     session.recordPlanAssociation({ planId: plan.id, planName: plan.name, purpose: "planning" });
                 } catch (error) {

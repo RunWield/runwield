@@ -299,10 +299,10 @@ This format is not optional; an Epic that departs from it is not usable. Use the
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/architect-plan-format.md` as the canonical plan format. Before drafting,
 read that file and follow its structure exactly.
 
-For local and manual-SSH workflows, submit Markdown prose without YAML through `plan_written.contextMarkdown`; Core owns `plan.wld.json`. Use typed tool fields for definition facts. Legacy managed-remote workflows retain their existing front-matter contract. Set `classification: PROJECT` through the typed tool field for this Epic. Core assigns creation identity and time for home packages. Always include `targetBranch`: every Epic starts and ends on its
-own branch. Use the branch the user names; otherwise use `epic/<epic-plan-name>`. RunWield creates the branch from the
-latest primary branch when the Epic starts, children deliver to it, and the Epic is validated as one change before
-anyone merges it. If the original User Request or architecture conversation identifies one or more URLs as external
+For local and manual-SSH workflows, submit Markdown prose without YAML through `plan_written.contextMarkdown`; Core owns `plan.wld.json`. Use typed tool fields for definition facts. Legacy managed-remote workflows retain their existing front-matter contract. Set `classification: PROJECT` through the typed tool field for this Epic. Core assigns creation identity and time for home packages. Include `targetBranch` when the user names an intended target. Otherwise RunWield saves the effective target from the
+Project setting or the user's starting branch. For a Git Epic, decomposition reuses the planning worktree for
+integration. By default, children deliver to the integration branch. RunWield reviews the integrated Epic before the
+user merges it into the intended target. If the original User Request or architecture conversation identifies one or more URLs as external
 Tickets, preserve those direct Epic relations in typed Ticket definition facts. Do not classify every
 external link as a Ticket, import Ticket content/state, infer provider metadata, authenticate to providers, or imply
 lifecycle synchronization.

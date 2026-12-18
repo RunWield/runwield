@@ -42,7 +42,8 @@ async function inspectWorktreeReset(project: Project, plan: Plan) {
     const location = await executionLocation(project, plan);
     if (location.executionMode !== "worktree") throw new Error("This Plan has no execution worktree.");
     const { executionCwd: cwd, worktreeBaseCommit: base, worktreeBranch: branch, baselineTree } = location;
-    if (location.worktreeId !== plan.id || (await isSameFilesystemPath(cwd, project.root)))
+    // executionLocation has matched the registry's Plan-to-worktree record, repository and branch.
+    if (await isSameFilesystemPath(cwd, project.root))
         throw new Error("The saved worktree is not this Plan’s dedicated checkout.");
     if (
         (await executionGit(cwd, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`)) !== base ||

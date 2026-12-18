@@ -22,6 +22,8 @@ export interface ResumeSessionOptions {
     /** Optional local transcript locator for an explicit Session ID. */
     sessionPath?: string;
     modelOverride?: string;
+    /** Open another live context from saved history. It keeps the Project's files for planning. */
+    independentOperation?: boolean;
 }
 
 /** Runtime and persisted identities for a newly opened Session. */

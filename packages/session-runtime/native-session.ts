@@ -460,6 +460,7 @@ export async function buildAgentSession({
         const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
         finalCustomTools.push(
             createPlanWrittenTool({
+                cwd: sessionCwd,
                 triageMeta,
                 agentName,
                 hostedSession: targetHostedSession || undefined,
@@ -886,7 +887,7 @@ export async function composeClaudeCliBridgedTools({
     }
     if (declared.has("plan_written") && hostedSession && !hasTool("plan_written")) {
         const { createPlanWrittenTool } = await import("@runwield/session-runtime/host/plan-submission");
-        finalCustomTools.push(createPlanWrittenTool({ triageMeta, agentName, hostedSession }));
+        finalCustomTools.push(createPlanWrittenTool({ cwd, triageMeta, agentName, hostedSession }));
     }
     if (declared.has("record_plan_deviation") && hostedSession && !hasTool("record_plan_deviation")) {
         const { createPlanDeviationTool } = await import("./native-tools/plan-deviation.ts");

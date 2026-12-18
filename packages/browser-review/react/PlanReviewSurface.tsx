@@ -45,6 +45,7 @@ import { getPlanReviewPreferences } from "./plan-review-preferences.ts";
 import { PlanReviewSettings } from "./PlanReviewSettings.tsx";
 import {
     buildPlanReviewExecutionPolicyPayload,
+    readPlanReviewDelivery,
     readPlanReviewExecutionPolicy,
     updatePlanReviewExecutionPolicy,
 } from "./plan-review-policy.ts";
@@ -449,6 +450,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
     );
     const selectedVersionLabel = "the previous Plan";
     const trustedPolicy = readPlanReviewExecutionPolicy(initialPayload, parsed.frontmatter);
+    const delivery = readPlanReviewDelivery(initialPayload);
     const [executionPolicy, setExecutionPolicy] = useState(trustedPolicy);
     const { classification, executionAgent, collaborationRecommendation } = executionPolicy;
     const showExecutionPolicyControls = !reviewGroup && executionPolicy.canSelectExecutionPolicy;
@@ -1340,6 +1342,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                         reviewGroup?.busy
                                     }
                                     primaryApprovalAction={primaryApprovalAction}
+                                    delivery={delivery}
+                                    epic={classification === "PROJECT" && !reviewGroup}
                                     sequenceCount={reviewGroup?.count}
                                     runFirstChildOnly={attachedSequence}
                                     onApprove={submitApprove}
@@ -1379,6 +1383,8 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                     reviewGroup?.busy
                                 }
                                 primaryApprovalAction={primaryApprovalAction}
+                                delivery={delivery}
+                                epic={classification === "PROJECT" && !reviewGroup}
                                 sequenceCount={reviewGroup?.count}
                                 runFirstChildOnly={attachedSequence}
                                 onApprove={submitApprove}
@@ -2139,6 +2145,8 @@ function PlanReviewHeaderActions({
     setExecutionPolicy,
     disabled,
     primaryApprovalAction,
+    delivery,
+    epic,
     onApprove,
     isLoading,
     sequenceCount,
@@ -2188,6 +2196,7 @@ function PlanReviewHeaderActions({
                 ) : (
                     executionControls
                 ))}
+            {delivery && <PlanDeliveryNote delivery={delivery} epic={epic} />}
             <PlanApprovalSplitButton
                 sequence={sequenceCount !== undefined}
                 runFirstChildOnly={runFirstChildOnly}
@@ -2197,6 +2206,18 @@ function PlanReviewHeaderActions({
                 isLoading={isLoading}
             />
         </div>
+    );
+}
+
+function PlanDeliveryNote({ delivery, epic }) {
+    const merge =
+        delivery.merge === "user"
+            ? `You’ll merge the finished ${epic ? "Epic" : "Plan"} branch yourself`
+            : "RunWield will merge the finished work into this branch";
+    return (
+        <p className="rw-plan-review-delivery" title={`Target: ${delivery.target} · ${merge}`}>
+            <span>Target:</span> <code>{delivery.target}</code> <span aria-hidden="true">·</span> <span>{merge}</span>
+        </p>
     );
 }
 

@@ -1,5 +1,6 @@
 import { switchActiveAgent } from "./active-agent.ts";
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
+import { selectPlanningCheckout } from "./planning-checkout.ts";
 import { recoverSequencePlanningOutcome } from "@runwield/session-runtime/host/plan-submission";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -61,12 +62,19 @@ export async function runPlanningAgent({
     }
     const turnId = hostedSession.getActiveTurnId?.() || undefined;
     signal?.throwIfAborted();
+    // Bind tools to the planning checkout before the Agent reads any code. Review never creates one.
+    const planningCwd =
+        (await selectPlanningCheckout(hostedSession, {
+            planId: planId || undefined,
+            create: associationPurpose !== "review",
+        })) ?? cwd;
+    signal?.throwIfAborted();
     await switchActiveAgent(hostedSession, {
         agentName,
         images,
         sessionManager,
         triageMeta,
-        ...(cwd ? { cwd } : {}),
+        ...(planningCwd ? { cwd: planningCwd } : {}),
     });
     signal?.throwIfAborted();
     const { event: terminalEvent } = await runRootTurnUntilRootWorkflowEvent({

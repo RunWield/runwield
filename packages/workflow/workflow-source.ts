@@ -49,8 +49,8 @@ export async function executionLocation(project: Project, plan: Plan): Promise<W
         });
     }
     if (!worktree) throw new Error(`The saved worktree for ${plan.name} is unavailable.`);
-    if (worktree.branch !== `wld/${plan.id}`)
-        throw new Error(`The saved worktree is on ${worktree.branch}. Restore wld/${plan.id} to continue.`);
+    if (worktree.branch !== worktree.ownedBranch)
+        throw new Error(`The saved worktree is on ${worktree.branch}. Restore ${worktree.ownedBranch} to continue.`);
     if (
         (await executionGit(
             worktree.path,

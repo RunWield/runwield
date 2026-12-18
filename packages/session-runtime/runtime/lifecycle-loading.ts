@@ -363,6 +363,7 @@ export class RuntimeLifecycleLoading {
         const resumeCwd = admitted.kind === "execution" ? admitted.cwd : await realpath(cwd);
         const adopted = this.lifecycle.adoptResumedSession({ session: managedSession, cwd }, segment, resumeCwd);
         const hostedSession = this.services.sessionHost.requireSession(adopted.sessionId);
+        hostedSession.independentOperation = options.independentOperation === true;
         try {
             await this.managedOperations.hydrateSavedExecution(hostedSession);
             if (modelOverride) this.setPendingModelOverride(hostedSession, modelOverride);

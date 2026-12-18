@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { projects } from "@runwield/projects";
+import { projectGit, projects } from "@runwield/projects";
 import { openPlanStore } from "@runwield/plan-store";
 import type { ToolParameters } from "@runwield/tools";
+import { configureFixtureIdentity, git } from "../../../test-support/git-test-fixture.ts";
 import { createWritePlanTool } from "./write-plan.ts";
 
 test("write_plan gives each draft an ID and protects both agent and external edits", async () => {
@@ -58,4 +59,48 @@ test("write_plan gives each draft an ID and protects both agent and external edi
     assert.equal((await plans.get(second.details!.id)).parentId, id);
     assert.deepEqual((await plans.get(second.details!.id)).dependencies, [child.details!.id]);
     assert.deepEqual(links, [id, id, child.details!.id, second.details!.id]);
+});
+
+test("a failed checkout link leaves a saved draft that can be bound by ID without a second checkout", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "write-plan-retry-"));
+    try {
+        await git(cwd, ["init", "-b", "feature/login"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        const project = await projects.open(cwd);
+        const checkout = await projectGit.createPlanningCheckout(project, {
+            sessionId: "fixture-session",
+            targetBranch: "feature/login",
+            startCommit: await git(cwd, ["rev-parse", "HEAD"]),
+        });
+        await writeFile(join(checkout.path, "notes.txt"), "Keep the planning edits.");
+        const { plans } = openPlanStore(project);
+        const tool = createWritePlanTool(checkout.path, { recordPlanAssociation() {} });
+        const run = (input: ToolParameters<"write_plan">) =>
+            tool.execute("call", input, undefined, undefined, {} as ExtensionToolContext);
+        const registry = join(project.path, "registry.json");
+        await mkdir(registry);
+        const result = await run({ name: "login", body: "Initial draft" });
+        assert.ok(result.details);
+        assert.match(JSON.stringify(result.content), /checkout link failed/);
+        const { id, hash } = result.details;
+        assert.equal((await plans.get(id)).initialSettings.targetBranch, "feature/login");
+        await rmdir(registry);
+        await plans.write({ id, expectedBody: "Initial draft", body: "Newer draft" });
+        await assert.rejects(run({ id, expectedHash: hash, body: "Initial draft" }), /Read the current Plan/);
+        const current = await run({ id });
+        assert.ok(current.details);
+        await run({ id, expectedHash: current.details.hash, body: "Newer draft" });
+        const linked = await projectGit.worktree(project, id);
+        assert.equal(linked?.path, checkout.path);
+        assert.equal(linked?.branch, checkout.branch);
+        assert.equal(await readFile(join(checkout.path, "notes.txt"), "utf8"), "Keep the planning edits.");
+        assert.deepEqual(
+            (await plans.list()).map((plan) => plan.id),
+            [id],
+        );
+        assert.equal((await plans.get(id)).body, "Newer draft");
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
 });

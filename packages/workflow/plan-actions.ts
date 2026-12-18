@@ -224,7 +224,12 @@ export async function executePlanAction(
                             : advance({ type: "set_status", status: state.heldFromStatus });
                     }
                     case "reset_to_draft":
-                        if (evidence.worktree.kind === "attempt")
+                        // A planning checkout that execution has not used stays with the draft.
+                        if (
+                            evidence.worktree.kind === "attempt" &&
+                            ((await plans.get(writer.id)).state.execution ||
+                                !(await projectGit.planningCheckoutFor(project, writer.id)))
+                        )
                             throw new Error("Resolve the Plan worktree before resetting this Plan.");
                         return advance({ type: "reset_to_draft" });
                     case "return_to_planning":

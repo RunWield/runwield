@@ -943,8 +943,9 @@ feedback, approves for later, or approves and runs the current Plan:
   Workflow Validation.
 - **Approve for Later** makes the Plan Ready For Work and waits for a later decision.
 
-Only Approve & Run authorizes execution for the current Session. Refreshing a live Plan review loads the current
-saved text. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
+Only Approve & Run authorizes execution for the current Session. The toolbar shows the intended Git target and who
+merges beside the approval controls, including the selected child's policy in a Sequence. Non-Git work has no target
+line. Refreshing a live Plan review loads the current saved text and delivery policy. A Sequence refresh includes all its members. Refreshing a live Code Review regenerates the diff from its
 original comparison in the current worktree. Each tab's decision applies to the version it displayed, including when
 the TUI or an ACP client opened the review. Concurrent standalone reviews keep each tab's authorized Project and Plan
 for page loads, reloads, and decisions. If the displayed revision has changed, the tab must refresh before its

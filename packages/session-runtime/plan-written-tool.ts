@@ -26,6 +26,7 @@ import {
     type ReviewImage,
 } from "./plan-review.ts";
 import { requestPlanReviewRetryConfirmation, requestRecoverablePlanReview } from "./plan-review-recovery.ts";
+import { claimPlanningCheckout, planningCheckoutTarget } from "./planning-checkout.ts";
 import { rememberPlannedVerificationCommand } from "./plan-written-tool/planned-verification-command.ts";
 import { approvedPlanOutcome, publishSequenceReviewHandoff } from "./plan-written-tool/sequence-review-handoff.ts";
 import type { NativePlanSubmissionSession } from "./plan-written-tool/session.ts";
@@ -55,6 +56,8 @@ interface ToolResultDetails extends PlanWrittenExecutionPolicy {
 }
 
 interface PlanWrittenOptions {
+    /** The directory the Agent's tools use. Defaults to the Session's project root. */
+    cwd?: string;
     triageMeta?: TriageMeta;
     agentName?: string;
     hostedSession?: NativePlanSubmissionSession;
@@ -120,13 +123,14 @@ async function saveSequenceOrder(plans: Plans, children: Plan[], writers: Readon
 }
 
 export function createPlanWrittenTool({
+    cwd: toolCwd,
     triageMeta,
     agentName = "planner",
     hostedSession,
     intent = "submit",
 }: PlanWrittenOptions = {}) {
     if (!hostedSession) throw new Error("createPlanWrittenTool: hostedSession is required");
-    const cwd = hostedSession.cwd;
+    const cwd = toolCwd ?? hostedSession.cwd;
     return defineTool<typeof planWritten.definition.parameters, ToolResultDetails | null>({
         ...planWritten.definition,
         async execute(toolCallId, params, signal, onUpdate) {
@@ -199,7 +203,11 @@ export function createPlanWrittenTool({
                     ...triageMeta,
                     ...params.definition,
                     ...planWritten.executionPolicyOverrides(params),
-                    targetBranch: params.targetBranch ?? triageMeta?.targetBranch,
+                    targetBranch:
+                        params.targetBranch ??
+                        (parent
+                            ? undefined
+                            : (triageMeta?.targetBranch ?? (await planningCheckoutTarget(project, cwd)))),
                     order: params.order,
                 };
                 const initialSettings = initialPlanSettings(settings);
@@ -220,6 +228,7 @@ export function createPlanWrittenTool({
                     signal?.throwIfAborted();
                     capability?.assertLive();
                     let plan = await plans.checkWriter(writer);
+                    if (plan.state.status === "draft") await claimPlanningCheckout(project, cwd, plan.id);
                     if (params.expectedRevision && body !== undefined) {
                         if (exactRevision(plan.body) !== params.expectedRevision)
                             return textResult("The saved Plan changed. Read the latest revision before replacing it.");
@@ -283,10 +292,10 @@ export function createPlanWrittenTool({
                         let text: string;
 
                         while (true) {
-                            let snapshot = await capturePlanReview(plans, plan.id);
+                            let snapshot = await capturePlanReview(plans, plan.id, project);
                             const reviewed = await requestRecoverablePlanReview({
                                 requestReview: async () => {
-                                    snapshot = await capturePlanReview(plans, plan.id);
+                                    snapshot = await capturePlanReview(plans, plan.id, project);
                                     const review = reviewRequest(snapshot, agentName, project.root, meta);
                                     return decodePlanReview(
                                         await request({
@@ -296,7 +305,7 @@ export function createPlanWrittenTool({
                                                 ...review,
                                                 refreshPlanReview: async () =>
                                                     reviewRequest(
-                                                        await capturePlanReview(plans, plan.id),
+                                                        await capturePlanReview(plans, plan.id, project),
                                                         agentName,
                                                         project.root,
                                                         meta,
@@ -345,7 +354,7 @@ export function createPlanWrittenTool({
                                     answer.documentRevision &&
                                     answer.documentRevision !== snapshot.version.documentRevision
                                 ) {
-                                    const current = await capturePlanReview(plans, plan.id);
+                                    const current = await capturePlanReview(plans, plan.id, project);
                                     if (current.version.documentRevision === answer.documentRevision)
                                         snapshot = current;
                                 }

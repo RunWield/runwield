@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { isComplete, type ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import { PlanReviewConflict, planRevision, type Plan, type PlanStore, type PlanWriter } from "@runwield/plan-store";
+import type { Project } from "@runwield/projects";
+import { resolvePlanDelivery, type PlanDelivery } from "@runwield/workflow/plan-target";
 import { planTriage, type TriageMeta } from "@runwield/workflow/state";
 import {
     RuntimeInteractionOutcomes,
@@ -116,9 +118,10 @@ export async function requestSessionPlanReview(
 }
 
 type Plans = PlanStore["plans"];
-type PlanSnapshot = Awaited<ReturnType<Plans["review"]>>;
+type PlanSnapshot = Awaited<ReturnType<Plans["review"]>> & { delivery?: PlanDelivery };
 
 export interface PlanReviewSnapshot {
+    project?: Project;
     documents: PlanSnapshot[];
     version: PlanReviewVersion;
 }
@@ -161,17 +164,44 @@ export function nextSequenceChild(children: Plan[]) {
     return children.find(({ state }) => !isComplete(state.status));
 }
 
-export async function capturePlanReview(plans: Plans, id: string): Promise<PlanReviewSnapshot> {
+/**
+ * Read the Plan, and a Sequence's children, exactly as review will show them. With the Project, each
+ * document also carries its saved target and who merges it, read from the same rule execution uses.
+ */
+export async function capturePlanReview(plans: Plans, id: string, project?: Project): Promise<PlanReviewSnapshot> {
     const first = await plans.review(id);
     const children = await sequenceChildren(plans, first.plan);
-    const documents = [first, ...(await Promise.all(children.map(({ id }) => plans.review(id))))];
+    const reviewed = [first, ...(await Promise.all(children.map(({ id }) => plans.review(id))))];
+    // A Sequence's children can have different targets, so only each child shows one.
+    const documents = project
+        ? await Promise.all(
+              reviewed.map(async (document) => {
+                  if (document.plan.type === "sequence") return document;
+                  const resolved = await resolvePlanDelivery(project, document.plan);
+                  const delivery: PlanDelivery =
+                      resolved.kind === "git"
+                          ? { kind: "git", target: resolved.target, merge: resolved.merge }
+                          : { kind: "in_place" };
+                  return { ...document, delivery };
+              }),
+          )
+        : reviewed;
+    // Include what the user is approving. A changed target or merge policy invalidates the old decision.
+    const hasGitDelivery = documents.some((document: PlanSnapshot) => document.delivery?.kind === "git");
     const documentRevision =
-        documents.length === 1
+        documents.length === 1 && !hasGitDelivery
             ? first.hash
             : createHash("sha256")
-                  .update(JSON.stringify(documents.map(({ plan, hash }) => [plan.id, hash])))
+                  .update(
+                      JSON.stringify(
+                          documents.map(({ plan, hash, delivery }: PlanSnapshot) =>
+                              hasGitDelivery ? [plan.id, hash, delivery] : [plan.id, hash],
+                          ),
+                      ),
+                  )
                   .digest("hex");
     return {
+        project,
         documents,
         version: { planId: first.plan.id, operationId: crypto.randomUUID(), documentRevision },
     };
@@ -182,8 +212,8 @@ export function reviewRequest(
     agentName: string,
     cwd: string,
     triageMeta?: TriageMeta,
-): PlanReviewRequest {
-    const [{ plan, hash, previousBody }] = snapshot.documents;
+): PlanReviewRequest & { triageMeta: TriageMeta } {
+    const [{ plan, hash, previousBody, delivery }] = snapshot.documents;
     const presentation = (document: PlanSnapshot) => ({
         planId: document.plan.id,
         planName: document.plan.name,
@@ -193,7 +223,7 @@ export function reviewRequest(
         revision: document.hash,
         previousPlan: document.previousBody,
         changed: document.changed,
-        frontmatter: planTriage(document.plan),
+        frontmatter: { ...planTriage(document.plan), ...(document.delivery && { delivery: document.delivery }) },
     });
     return {
         cwd,
@@ -207,7 +237,7 @@ export function reviewRequest(
         expectedStatus: plan.state.status,
         displayedVersion: snapshot.version,
         planningAgentName: agentName,
-        triageMeta: planTriage(plan, triageMeta),
+        triageMeta: { ...planTriage(plan, triageMeta), ...(delivery && { delivery }) },
         classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
         ...(plan.type === "sequence" && { sequenceDocuments: snapshot.documents.map(presentation) }),
     };
@@ -290,7 +320,7 @@ export async function saveReviewDecision(
     writers: ReadonlyMap<string, PlanWriter>,
 ): Promise<Plan> {
     const [{ plan: primary }] = snapshot.documents;
-    const latest = await capturePlanReview(plans, primary.id);
+    const latest = await capturePlanReview(plans, primary.id, snapshot.project);
     if (
         latest.version.documentRevision !== snapshot.version.documentRevision ||
         (answer.documentRevision && answer.documentRevision !== snapshot.version.documentRevision)

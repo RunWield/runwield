@@ -311,6 +311,8 @@ export class HostedSession implements HostedInteractionSession {
     declare managed: ManagedSessionMetadata | null;
     declare managedOperationCapability: ManagedOperationCapability | null;
     lastSavedPlanReview: LastPlanReviewReference | null = null;
+    /** True for another live context opened from saved history. It never takes the original planning checkout. */
+    independentOperation = false;
     declare pendingManagedTurnIntent: PendingManagedTurnIntent;
     declare mcpIntegration: McpIntegration | null;
     declare mcpRequestServers: McpRequestServer[];

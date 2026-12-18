@@ -1,4 +1,5 @@
 import { assertEquals } from "../../test-support/assertions.ts";
+import { configureFixtureIdentity, git } from "../../test-support/git-test-fixture.ts";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { platform } from "node:process";
@@ -152,6 +153,96 @@ console.log("workspace task done");
             } finally {
                 // Unblock the real child even if an earlier assertion failed.
                 await writeFile(releasePath, "release\n").catch(() => {});
+                await service.close();
+                service.store.close();
+                await fixture.cleanup();
+            }
+        },
+    );
+});
+
+test("Workspace's next Planner operation reads from the saved planning checkout", async () => {
+    await withRuntimeCommandFixture(
+        "workspace-planning-source-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            const source = join(projectRoot, "login.txt");
+            await writeFile(source, "main workspace source\n");
+            await git(projectRoot, ["add", "login.txt"]);
+            await git(projectRoot, ["commit", "-m", "Add main source"]);
+            await git(projectRoot, ["switch", "-c", "feature/login"]);
+            await writeFile(source, "feature workspace source\n");
+            await git(projectRoot, ["commit", "-am", "Add feature source"]);
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
+            try {
+                const send = async (
+                    requestId: string,
+                    expected: string,
+                    afterRead: () => ReturnType<typeof fauxAssistantMessage>,
+                ) => {
+                    let read = false;
+                    const providerStarted = Promise.withResolvers<void>();
+                    const releaseProvider = Promise.withResolvers<void>();
+                    setModelResponseFactories([
+                        async () => {
+                            providerStarted.resolve();
+                            await releaseProvider.promise;
+                            return fauxAssistantMessage(fauxToolCall("read", { path: "login.txt" }));
+                        },
+                        ({ messages }) => {
+                            const result = messages.at(-1);
+                            read =
+                                result?.role === "toolResult" &&
+                                !result.isError &&
+                                JSON.stringify(result.content).includes(expected);
+                            return afterRead();
+                        },
+                        () => fauxAssistantMessage(fauxText("Planner turn complete.")),
+                    ]);
+                    const started = await service.startContinuation({
+                        projectId: fixture.project.projectId,
+                        runwieldSessionId: fixture.session.runwieldSessionId,
+                        requestId,
+                        text: `Read the login file: ${requestId}`,
+                        ...(requestId === "first" && { agentName: "planner" }),
+                    });
+                    const opened = await Promise.race([
+                        providerStarted.promise.then(() => service.getOperation(started.operationId).selection),
+                        Bun.sleep(5000).then(() => {
+                            throw new Error(JSON.stringify(service.getOperation(started.operationId)));
+                        }),
+                    ]).finally(() => releaseProvider.resolve());
+                    assert(opened, JSON.stringify(service.getOperation(started.operationId)));
+                    for (let index = 0; index < 600; index++) {
+                        if (
+                            service.getOperation(started.operationId).status !== "running" &&
+                            !service.runtime.getSessionSnapshot(opened.runtimeSessionId)
+                        )
+                            break;
+                        await Bun.sleep(10);
+                    }
+                    assertEquals(service.getOperation(started.operationId).status, "completed");
+                    assertEquals(read, true);
+                    assert(!service.runtime.getSessionSnapshot(opened.runtimeSessionId));
+                    return opened.runtimeSessionId;
+                };
+                const first = await send("first", "feature workspace source", () =>
+                    fauxAssistantMessage(
+                        fauxToolCall("write", {
+                            path: "login.txt",
+                            content: "workspace planning edit\n",
+                        }),
+                    ),
+                );
+                await git(projectRoot, ["switch", "main"]);
+                await writeFile(source, "primary workspace edit\n");
+                const second = await send("second", "workspace planning edit", () =>
+                    fauxAssistantMessage(fauxText("I kept planning from the saved files.")),
+                );
+                assert(first !== second);
+            } finally {
                 await service.close();
                 service.store.close();
                 await fixture.cleanup();

@@ -673,6 +673,172 @@ test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow 
     );
 });
 
+for (const agentName of ["planner", "router"] as const) {
+    test(`${agentName} starts planning from committed linked-checkout files and saves their target`, async () => {
+        await withRuntimeCommandFixture(
+            "planning-source-",
+            async ({ projectRoot, alternateRoot, setModelResponseFactories }) => {
+                await git(projectRoot, ["init", "-b", "main"]);
+                await configureFixtureIdentity(projectRoot);
+                await fsWriteFile(join(projectRoot, "login.txt"), "main-source\n");
+                await git(projectRoot, ["add", "login.txt"]);
+                await git(projectRoot, ["commit", "-m", "main source"]);
+                const linked = join(alternateRoot, "linked");
+                await git(projectRoot, ["worktree", "add", "-b", "feature/login", linked]);
+                await fsWriteFile(join(linked, "login.txt"), "committed-login-source\n");
+                await git(linked, ["commit", "-am", "login source"]);
+                await fsWriteFile(join(linked, "staged.txt"), "pending staged\n");
+                await git(linked, ["add", "staged.txt"]);
+                await fsWriteFile(join(linked, "login.txt"), "pending unstaged\n");
+                await fsWriteFile(join(linked, "untracked.txt"), "pending untracked\n");
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const store = openFileSessionStore();
+                let runtime = createSessionRuntime({ sessionStore: store });
+                try {
+                    const { sessionId } = await runtime.createSession({ cwd: linked, agentName });
+                    setModelResponseFactories([
+                        ...(agentName === "router"
+                            ? [
+                                  () =>
+                                      fauxAssistantMessage(
+                                          fauxToolCall("triage_report", {
+                                              routingIntent: "PLANNED_CHANGE",
+                                              complexity: "MEDIUM",
+                                              summary: "Plan login",
+                                              sessionName: "Plan login",
+                                          }),
+                                      ),
+                              ]
+                            : []),
+                        () => fauxAssistantMessage(fauxToolCall("read", { path: "login.txt" })),
+                        ({ messages }) => {
+                            const last = messages.at(-1);
+                            assert(last?.role === "toolResult" && !last.isError);
+                            match(JSON.stringify(last.content), /committed-login-source/);
+                            return fauxAssistantMessage(
+                                fauxToolCall("bash", {
+                                    command:
+                                        "git status --porcelain -- staged.txt login.txt untracked.txt; printf 'end-of-status'",
+                                }),
+                            );
+                        },
+                        ({ messages }) => {
+                            const last = messages.at(-1);
+                            assert(last?.role === "toolResult" && !last.isError);
+                            assertStringIncludes(JSON.stringify(last.content), '"text":"end-of-status');
+                            return fauxAssistantMessage(
+                                fauxToolCall("write", { path: "planning-note.txt", content: "Keep this note." }),
+                            );
+                        },
+                        () => fauxAssistantMessage(fauxText("I checked the login code.")),
+                    ]);
+                    const turn = await runtime.promptUserTurn(sessionId, {
+                        initialRequest: "Plan an improvement to login.",
+                    });
+                    assertEquals(turn.ok, true);
+                    assertEquals(await runtime.getLastAssistantText(sessionId), "I checked the login code.");
+                    const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+                    assert(managed);
+                    assertEquals(await plans.list(), []);
+                    await runtime.closeAllSessionsWhenIdle();
+
+                    await git(linked, ["switch", "-c", "other-task"]);
+                    await fsWriteFile(join(linked, "login.txt"), "other branch edits\n");
+                    runtime = createSessionRuntime({ sessionStore: store });
+                    if (agentName === "planner") {
+                        const independent = await runtime.resumeSession({
+                            cwd: linked,
+                            sessionId: managed.runwieldSessionId,
+                            independentOperation: true,
+                        });
+                        assert(independent);
+                        setModelResponseFactories([
+                            () => fauxAssistantMessage(fauxToolCall("read", { path: "login.txt" })),
+                            ({ messages }) => {
+                                const last = messages.at(-1);
+                                assert(last?.role === "toolResult" && !last.isError);
+                                match(JSON.stringify(last.content), /other branch edits/);
+                                return fauxAssistantMessage(fauxText("Independent read completed."));
+                            },
+                        ]);
+                        await runtime.promptUserTurn(independent.sessionId, {
+                            initialRequest: "Read the file in this operation.",
+                        });
+                        assertEquals(
+                            await runtime.getLastAssistantText(independent.sessionId),
+                            "Independent read completed.",
+                        );
+                        await runtime.closeSession(independent.sessionId);
+                    }
+                    const resumed = await runtime.resumeSession({ cwd: linked, sessionId: managed.runwieldSessionId });
+                    assert(resumed);
+                    if (agentName === "router") {
+                        runtime.setInteractionAdapter(resumed.sessionId, {
+                            supportsInteraction: () => true,
+                            requestInteraction(request) {
+                                equal(request.type, "plan_review");
+                                assertEquals(request._meta?.triageMeta?.delivery, {
+                                    kind: "git",
+                                    target: "feature/login",
+                                    merge: "user",
+                                });
+                                return Promise.resolve({
+                                    outcome: "accepted",
+                                    _meta: { approved: true, approvalAction: "save" },
+                                });
+                            },
+                        });
+                    }
+                    setModelResponseFactories([
+                        () => fauxAssistantMessage(fauxToolCall("read", { path: "planning-note.txt" })),
+                        ({ messages }) => {
+                            const last = messages.at(-1);
+                            assert(last?.role === "toolResult" && !last.isError);
+                            match(JSON.stringify(last.content), /Keep this note/);
+                            return fauxAssistantMessage(
+                                fauxToolCall("grep", { path: "login.txt", pattern: "committed-login-source" }),
+                            );
+                        },
+                        ({ messages }) => {
+                            const last = messages.at(-1);
+                            assert(last?.role === "toolResult" && !last.isError);
+                            match(JSON.stringify(last.content), /login.txt:1: committed-login-source/);
+                            return agentName === "planner"
+                                ? fauxAssistantMessage(
+                                      fauxToolCall("write_plan", { name: "login-plan", body: "# Login plan" }),
+                                  )
+                                : fauxAssistantMessage(
+                                      fauxToolCall("plan_written", {
+                                          planName: "login-plan",
+                                          contextMarkdown: "# Login plan",
+                                      }),
+                                  );
+                        },
+                        () => fauxAssistantMessage(fauxText("I saved the draft.")),
+                    ]);
+                    assertEquals(
+                        (await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Save the draft." })).ok,
+                        true,
+                    );
+                    const plan = await plans.get("login-plan");
+                    assertEquals(plan.initialSettings.targetBranch, "feature/login");
+                    if (agentName === "router") assertEquals(plan.state.approvedHash, approvalHash(plan.body));
+                    const checkout = await projectGit.worktree(project, plan.id);
+                    assert(checkout && checkout.id !== plan.id);
+                    assertEquals(checkout.branch, checkout.ownedBranch);
+                    assertEquals(await fsReadFile(join(checkout.path, "planning-note.txt"), "utf8"), "Keep this note.");
+                    assertEquals(await fsReadFile(join(linked, "login.txt"), "utf8"), "other branch edits\n");
+                    await rejects(fsReadFile(join(linked, "planning-note.txt")), { code: "ENOENT" });
+                } finally {
+                    await runtime.closeAllSessionsWhenIdle();
+                    store.close();
+                }
+            },
+        );
+    });
+}
+
 test("resuming a draft owns its writer before the Agent runs and reuses it for Agent edits and review", async () => {
     await withRuntimeCommandFixture("resume-plan-writer-", async ({ projectRoot, setModelResponseFactories }) => {
         const project = await projects.open(projectRoot);

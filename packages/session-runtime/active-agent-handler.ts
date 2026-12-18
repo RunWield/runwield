@@ -34,6 +34,7 @@ import { SYSTEM_SEMANTIC_REVIEW_PORT } from "@runwield/session-runtime/validatio
 import { runMechanicalValidation } from "./interactive-validation.ts";
 import { runWorkflowValidationToStableBoundary } from "./interactive-validation.ts";
 import { switchActiveAgent } from "./active-agent.ts";
+import { isPlanningAgent, selectPlanningCheckout } from "./planning-checkout.ts";
 import { agentRegistry } from "@runwield/agents";
 import {
     emitHostedSessionRuntimeEvent,
@@ -322,13 +323,32 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
         }
         if (!taskCompletion) {
+            // The first planning turn selects the checkout; later turns and new runtimes find it again.
+            const planningPlanId = hostedSession.getWorkflowContext()?.planId;
+            const projectId = hostedSession.getManagedMetadata()?.projectId;
+            const selectedDraft =
+                planningPlanId && projectId && hostedSession.getPlanningWriter(projectId, planningPlanId);
+            const planningCwd = isPlanningAgent(agentName)
+                ? await selectPlanningCheckout(hostedSession, {
+                      planId: selectedDraft ? planningPlanId : undefined,
+                      create: true,
+                  })
+                : undefined;
+            const rootCwd = hostedSession.rootAgentState.readSelection()?.cwd ?? hostedSession.cwd;
+            if (planningCwd && planningCwd !== rootCwd)
+                await switchActiveAgent(hostedSession, {
+                    agentName,
+                    cwd: planningCwd,
+                    ...(customTools ? { customTools } : {}),
+                });
             const rootTurnResult = await runRootTurnUntilRootWorkflowEvent({
                 hostedSession,
                 agentName,
                 userRequest,
                 images,
                 customTools,
-                rootAgentSession,
+                rootAgentSession:
+                    planningCwd && planningCwd !== rootCwd ? hostedSession.getRootAgentSession() : rootAgentSession,
                 signal,
             });
             rootWorkflowEvent = rootTurnResult.event;

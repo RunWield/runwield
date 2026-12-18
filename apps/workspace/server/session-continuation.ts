@@ -1861,7 +1861,7 @@ export class WorkspaceSessionContinuationService {
                 const project = openRegisteredWorkspaceProject(options.projectId, this.store.projects);
                 response = await workspacePlanReviewAnswer(response, planReview, project.root);
                 const { plans } = openPlanStore(project);
-                const latest = await capturePlanReview(plans, version.planId);
+                const latest = await capturePlanReview(plans, version.planId, project);
                 if (latest.version.documentRevision !== version.documentRevision) {
                     const receipt = answerReceipt();
                     await operation.answer.resolve({ outcome: "selected", _meta: { planReviewChanged: true } });

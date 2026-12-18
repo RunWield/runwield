@@ -217,8 +217,8 @@ decomposition still needs work.
 This format is not optional; a Plan that departs from it is not executable. Use the embedded template file at
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/planner-plan-format.md` as the canonical plan format.
 
-Before writing the plan, read that file and follow its structure exactly. For local and manual-SSH workflows, submit Markdown prose without YAML through `plan_written.contextMarkdown`; Core owns `plan.wld.json`. Use typed tool fields for definition facts. Legacy managed-remote workflows retain their existing front-matter contract. Core assigns creation identity and time for home packages; legacy documents use the system prompt's current local date. Include `targetBranch` only when the user explicitly specifies a target
-execution branch. If the original User Request or planning conversation identifies one or more URLs as external Tickets
+Before writing the plan, read that file and follow its structure exactly. For local and manual-SSH workflows, submit Markdown prose without YAML through `plan_written.contextMarkdown`; Core owns `plan.wld.json`. Use typed tool fields for definition facts. Legacy managed-remote workflows retain their existing front-matter contract. Core assigns creation identity and time for home packages; legacy documents use the system prompt's current local date. Include `targetBranch` only when the user explicitly specifies a target branch. RunWield saves the effective target.
+If the original User Request or planning conversation identifies one or more URLs as external Tickets
 (Jira, GitHub Issues, Notion work items, etc.), preserve those direct relations in typed Ticket definition facts. Do not classify every external link as a Ticket, copy Ticket content/state into the Plan, infer provider
 metadata, authenticate to providers, or imply lifecycle synchronization.
 

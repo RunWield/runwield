@@ -8,7 +8,9 @@ import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { HostedSession } from "./hosted-session.ts";
 import { createPlanWrittenTool } from "./plan-written-tool.ts";
-import { projects } from "@runwield/projects";
+import { openRegistry, projects } from "@runwield/projects";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { configureFixtureIdentity, git } from "../../test-support/git-test-fixture.ts";
 import {
     capturePlanReview,
     reviewRequest,
@@ -57,6 +59,48 @@ test("a review answer applies only to the displayed Plan and changed approval re
     }
 });
 
+test("approval rejects a stale Git delivery policy and passive review does not create a checkout", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "review-delivery-"));
+    try {
+        await git(cwd, ["init", "-b", "main"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        await git(cwd, ["branch", "feature/login"]);
+        const project = await projects.open(cwd);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.write({
+            name: "login",
+            body: "Improve login.",
+            initialSettings: { targetBranch: "feature/login" },
+        });
+        const shown = await capturePlanReview(plans, plan.id, project);
+        deepEqual(reviewRequest(shown, "planner", cwd).triageMeta?.delivery, {
+            kind: "git",
+            target: "feature/login",
+            merge: "user",
+        });
+        await workflowExecutionPreferences.update(cwd, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
+        });
+        const writer = await plans.lock(plan.id, "review");
+        const approval = { canceled: false, approved: true };
+        const writers = new Map([[plan.id, writer]]);
+        await rejects(saveReviewDecision(plans, shown, approval, writers), ReviewChanged);
+        const latest = await capturePlanReview(plans, plan.id, project);
+        deepEqual(reviewRequest(latest, "planner", cwd).triageMeta?.delivery, {
+            kind: "git",
+            target: "feature/login",
+            merge: "runwield",
+        });
+        equal((await saveReviewDecision(plans, latest, approval, writers)).state.approvedHash, approvalHash(plan.body));
+        deepEqual(await openRegistry(project).checkouts(), []);
+        equal(await openRegistry(project).get(plan.id), undefined);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 test("review lock takeover asks the user and displaces only the confirmed writer", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "review-lock-"));
     try {
@@ -96,54 +140,79 @@ test("review lock takeover asks the user and displaces only the confirmed writer
     }
 });
 
-test("plan_written reviews and saves a Sequence and dispatches its first approved child", async () => {
+test("joint Sequence approval shows each Git target and Run dispatches the first child after Later", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "review-sequence-"));
     try {
+        await git(cwd, ["init", "-b", "main"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        await git(cwd, ["branch", "feature/common"]);
+        await git(cwd, ["branch", "feature/override"]);
         const project = await projects.open(cwd);
         const { plans } = openPlanStore(project);
-        const sequence = await plans.write({ name: "sequence", type: "sequence", body: "# Sequence" });
-        const first = await plans.write({ name: "phase-z", parentId: sequence.id, body: "First change" });
-        const second = await plans.write({ name: "phase-a", parentId: sequence.id, body: "Second change" });
-        const session = new HostedSession({
-            id: "review-test",
-            cwd,
-            interactionAdapter: {
-                requestInteraction(request) {
-                    equal(request.type, "plan_review");
-                    deepEqual(
-                        request._meta?.sequenceDocuments?.map(({ planId }) => planId),
-                        [sequence.id, first.id, second.id],
-                    );
-                    return {
-                        outcome: "accepted",
-                        _meta: {
-                            approved: true,
-                            approvalAction: "run",
-                            documentRevision: request._meta?.displayedVersion?.documentRevision,
-                        },
-                    };
-                },
-            },
+        const sequence = await plans.write({
+            name: "sequence",
+            type: "sequence",
+            body: "# Sequence",
+            initialSettings: { targetBranch: "feature/common" },
         });
-        try {
-            const result = await createPlanWrittenTool({ hostedSession: session }).execute(
-                "review-sequence",
-                { planName: sequence.id, plans: [{ planName: first.id }, { planName: second.id }] },
-                undefined,
-                undefined,
-                {} as ExtensionToolContext,
-            );
-            equal(result.details?.outcome, "approved_execute");
-            const events = workflowEvents(session).pending();
-            equal(events.length, 1);
-            const handoff = events[0].payload as PlanWrittenEventPayload;
-            equal(handoff.approval?.planId, first.id);
-            equal((await plans.get(sequence.id)).state.approvedHash, approvalHash(sequence.body));
-            equal((await plans.get(first.id)).state.approvedHash, approvalHash(first.body));
-            deepEqual((await plans.get(second.id)).dependencies, [first.id]);
-            equal((await plans.get(second.id)).state.approvedHash, approvalHash(second.body));
-        } finally {
-            await session.dispose();
+        const first = await plans.write({ name: "phase-z", parentId: sequence.id, body: "First change" });
+        const second = await plans.write({
+            name: "phase-a",
+            parentId: sequence.id,
+            body: "Second change",
+            initialSettings: { targetBranch: "feature/override" },
+        });
+        for (const action of ["save", "run"] as const) {
+            const session = new HostedSession({
+                id: `sequence-${action}`,
+                cwd,
+                interactionAdapter: {
+                    requestInteraction(request) {
+                        equal(request.type, "plan_review");
+                        deepEqual(
+                            request._meta?.sequenceDocuments?.map(({ planId, frontmatter }) => [
+                                planId,
+                                frontmatter.delivery,
+                            ]),
+                            [
+                                [sequence.id, undefined],
+                                [first.id, { kind: "git", target: "feature/common", merge: "runwield" }],
+                                [second.id, { kind: "git", target: "feature/override", merge: "runwield" }],
+                            ],
+                        );
+                        return {
+                            outcome: "accepted",
+                            _meta: {
+                                approved: true,
+                                approvalAction: action,
+                                documentRevision: request._meta?.displayedVersion?.documentRevision,
+                            },
+                        };
+                    },
+                },
+            });
+            try {
+                const result = await createPlanWrittenTool({ hostedSession: session }).execute(
+                    `review-${action}`,
+                    { planName: sequence.id, plans: [{ planName: first.id }, { planName: second.id }] },
+                    undefined,
+                    undefined,
+                    {} as ExtensionToolContext,
+                );
+                equal(result.details?.outcome, action === "save" ? "saved" : "approved_execute");
+                const events = workflowEvents(session).pending();
+                equal(events.length, 1);
+                const handoff = events[0].payload as PlanWrittenEventPayload;
+                equal(handoff.approval?.planId, action === "save" ? undefined : first.id);
+                equal((await plans.get(sequence.id)).state.approvedHash, approvalHash(sequence.body));
+                equal((await plans.get(first.id)).state.approvedHash, approvalHash(first.body));
+                deepEqual((await plans.get(second.id)).dependencies, [first.id]);
+                equal((await plans.get(second.id)).state.approvedHash, approvalHash(second.body));
+                deepEqual(await openRegistry(project).checkouts(), []);
+            } finally {
+                await session.dispose();
+            }
         }
     } finally {
         await rm(cwd, { recursive: true, force: true });

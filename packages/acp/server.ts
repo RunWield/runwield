@@ -1071,6 +1071,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
     async function openSaved(
         request: Pick<ReturnType<typeof validateExistingSessionParams>, "cwd" | "runwieldMcpServers" | "sessionPath">,
         persistedId: string,
+        independentOperation = false,
     ) {
         try {
             const opened = await runtime.resumeSession({
@@ -1078,6 +1079,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                 sessionId: normalizeAcpSessionIdForLoad(persistedId),
                 sessionPath: request.sessionPath,
                 mcpServers: request.runwieldMcpServers,
+                independentOperation,
             });
             if (!opened) throwUnknownSession(persistedId);
             // Keep a saved selection even when its provider is unavailable. An empty selection needs setup.
@@ -1132,7 +1134,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         const record = await trackSessionChange(async () => {
             const persistedId = request.persistedSessionId;
             const created = persistedId
-                ? await openSaved({ ...request, sessionPath: undefined }, persistedId)
+                ? await openSaved({ ...request, sessionPath: undefined }, persistedId, true)
                 : await runtime
                       .createSession({
                           cwd: request.cwd,

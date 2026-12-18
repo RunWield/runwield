@@ -159,14 +159,18 @@ export async function reviewLoadedPlanDirectly({
                     await session.activateForPlan?.(current.name);
                     if (activatePlanningAgent) await session.switchAgent(agentName);
                     while (true) {
-                        let snapshot = await capturePlanReview(plans, plan.id);
+                        let snapshot = await capturePlanReview(plans, plan.id, project);
                         const review = await requestRecoverablePlanReview({
                             requestReview: async () => {
-                                snapshot = await capturePlanReview(plans, plan.id);
+                                snapshot = await capturePlanReview(plans, plan.id, project);
                                 return session.reviewPlan({
                                     ...reviewRequest(snapshot, agentName, projectRoot),
                                     refreshPlanReview: async () =>
-                                        reviewRequest(await capturePlanReview(plans, plan.id), agentName, projectRoot),
+                                        reviewRequest(
+                                            await capturePlanReview(plans, plan.id, project),
+                                            agentName,
+                                            projectRoot,
+                                        ),
                                 });
                             },
                             requestRetry: async () => {
@@ -184,7 +188,7 @@ export async function reviewLoadedPlanDirectly({
                         try {
                             const revision = review.response.documentRevision;
                             if (revision && revision !== snapshot.version.documentRevision) {
-                                const current = await capturePlanReview(plans, plan.id);
+                                const current = await capturePlanReview(plans, plan.id, project);
                                 if (current.version.documentRevision === revision) snapshot = current;
                             }
                             if (review.response.conversationTurn) {
