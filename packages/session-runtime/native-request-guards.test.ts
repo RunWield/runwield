@@ -190,7 +190,7 @@ test("Pi restores fingerprint history and records one stop across reopens of the
         fauxAssistantMessage(fauxToolCall("probe", reverseOrder ? { beta: 2, alpha: 1 } : { alpha: 1, beta: 2 }));
     const requestId = "reopen-same-request";
     const attach = (session: Awaited<ReturnType<typeof fixture.open>>) =>
-        nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId, hostedSession });
+        nativePiRequestGuards.attachRunawayLoopGuard({ session, requestId, hostedSession, maxModelRequests: 0 });
 
     const session = await fixture.open(fixture.manager, [tool]);
     const initialGuard = attach(session);

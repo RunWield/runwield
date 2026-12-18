@@ -1,3 +1,5 @@
+import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -1094,6 +1096,96 @@ test("the model-turn budget survives a Session reopen for the same request", asy
         } finally {
             await freshBuilt.session.dispose();
         }
+    });
+});
+
+test("a configured model request limit stops the Agent and records one observation", async () => {
+    await withRuntimeCommandFixture("configured-request-limit-", async (fixture) => {
+        const { projectRoot, homeDir } = fixture;
+        await setCustomSetting("workflowMetrics", true, "global", projectRoot);
+        await setCustomSetting("maxModelRequests", 5, "global", projectRoot);
+        await setCustomSetting(
+            "modelPresets",
+            {
+                focused: { maxModelRequests: 4, agents: { guide: { maxModelRequests: 2 } } },
+            },
+            "global",
+            projectRoot,
+        );
+        await setCustomSetting("activeModelPreset", "focused", "global", projectRoot);
+        const requestId = "configured-model-request-limit";
+        let requests = 0;
+        const tool = {
+            name: "counter_tool",
+            label: "Counter tool",
+            description: "Returns the distinct synthetic step number",
+            parameters: { type: "object", properties: { step: { type: "number" } }, required: ["step"] },
+            execute: (_id: string, args: Required<SyntheticStepArgs>) =>
+                Promise.resolve({
+                    content: [{ type: "text", text: String(args.step) } satisfies TextContent],
+                    details: null,
+                }),
+        };
+        fixture.setModelResponseFactories(
+            [1, 2, 3].map((step) => () => {
+                requests++;
+                return fauxAssistantMessage(fauxToolCall("counter_tool", { step }));
+            }),
+        );
+        const sessionDir = join(homeDir, "sessions");
+        const prompt = async (sessionManager: SessionManager) => {
+            const built = await buildAgentSession({
+                agentName: "guide",
+                cwd: projectRoot,
+                customTools: [tool],
+                toolNames: ["counter_tool"],
+                sessionManager,
+            });
+            try {
+                await assertRejects(
+                    () =>
+                        runPrompt({
+                            session: built.session,
+                            agentDef: built.agentDef,
+                            agentName: "guide",
+                            userRequest: "Use the counter",
+                            finalSystemPrompt: built.promptState.text,
+                            nativeEvents: nativePiSessionEvents.attach({
+                                session: built.session,
+                                agent: built.agentDef,
+                            }),
+                            requestId,
+                        }),
+                    RunawayLoopGuardStoppedError,
+                    "model_turn_limit",
+                );
+            } finally {
+                await built.session.dispose();
+            }
+        };
+        const manager = SessionManager.create(projectRoot, sessionDir);
+        await prompt(manager);
+        assertEquals(requests, 2);
+        const sessionFile = manager.getSessionFile();
+        if (!sessionFile) throw new Error("Missing saved Session");
+        await prompt(SessionManager.open(sessionFile, sessionDir, projectRoot));
+        assertEquals(requests, 2);
+
+        const journalPath = workflowMetrics.projects.journalPath(projectRoot);
+        const rows: WorkflowMetricV2Input[] = (await fsReadFile(journalPath, "utf8"))
+            .trim()
+            .split("\n")
+            .map((row) => JSON.parse(row));
+        const stops = rows.filter(({ event }) => event === "model_request_limit_reached");
+        assertEquals(
+            stops.map((row) => ({
+                agent: row.agent,
+                requestId: row.requestId,
+                count: row.modelRequestCount,
+                limit: row.maxModelRequests,
+            })),
+            [{ agent: "guide", requestId, count: 2, limit: 2 }],
+        );
     });
 });
 

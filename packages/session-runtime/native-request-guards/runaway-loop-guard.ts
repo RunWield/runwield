@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type { AgentSession, AgentSessionEvent, CustomEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_MAX_MODEL_REQUESTS } from "@runwield/pi-ai/model-presets";
 import { emitSystemStatus } from "../event-publication.ts";
 import type { HostedSession } from "../hosted-session.ts";
 import { LOOP_GUARD_STOP_CUSTOM_TYPE } from "./stop-marker.ts";
 
-const LOOP_GUARD_MAX_MODEL_TURNS = 100;
 const LOOP_GUARD_REPEAT_CYCLES = 3;
 const LOOP_GUARD_MAX_CYCLE_LENGTH = 3;
 
@@ -26,6 +26,10 @@ export interface RunawayLoopGuardOptions {
     requestId: string;
     /** Optional hosted session that receives a warning when the guard first stops the request. */
     hostedSession?: HostedSession;
+    /** Model requests allowed before the guard stops this request. */
+    maxModelRequests?: number;
+    /** Observe a new model request limit stop, excluding previously saved stops. */
+    onModelRequestLimit?: (modelRequestCount: number) => void;
 }
 
 type GuardCustomEntry = CustomEntry<GuardEntryData>;
@@ -55,6 +59,8 @@ export function attachRunawayLoopGuard({
     session,
     requestId,
     hostedSession,
+    maxModelRequests = DEFAULT_MAX_MODEL_REQUESTS,
+    onModelRequestLimit,
 }: RunawayLoopGuardOptions): RunawayLoopGuard {
     const sessionManager = session.sessionManager;
     if (
@@ -107,11 +113,12 @@ export function attachRunawayLoopGuard({
     };
 
     const reserveModelTurn = () => {
-        if (modelTurns >= LOOP_GUARD_MAX_MODEL_TURNS) {
+        if (maxModelRequests > 0 && modelTurns >= maxModelRequests) {
             stop(
                 "model_turn_limit",
-                `Stopped this request after ${LOOP_GUARD_MAX_MODEL_TURNS} model requests. Your Session is saved; send a new instruction to continue.`,
+                `Stopped this request after ${maxModelRequests} model requests. Your Session is saved; send a new instruction to continue.`,
             );
+            onModelRequestLimit?.(modelTurns);
             return;
         }
         modelTurns += 1;

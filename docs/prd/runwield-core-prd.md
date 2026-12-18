@@ -2722,9 +2722,11 @@ owned process group after Claude exits. [Native Claude CLI execution](https://gi
 
 #### Bounded model and tool loops
 
-**Requirement: Stop runaway model and tool loops.** Each Pi-backed request has a durable budget of 100 model
-requests, counting each Pi turn start, including automatic tool continuations. A provider retry counts when its next
-turn starts; the retry notification is not another request. The count is recorded before each request and remains
+**Requirement: Stop runaway model and tool loops.** Each Pi-backed request has a durable model request count. The limit comes
+from the Agent, the active preset, global settings, or the default of 100, in that order. A preset-scoped Agent setting
+wins over the base Agent setting. `/settings` can change the global limit. An effective value of `0` turns off the
+model request cap. Tool loop guards and saved stops still apply. Count each Pi turn start, including automatic
+tool continuations. A provider retry counts when its next turn starts; the retry notification is not another request. The count is recorded before each request and remains
 attached to the same request when its controller-owned task resumes after failure or process restart. Automatic retries
 and corrective nudges of one unfinished review also share that review's request budget; a later review round starts a
 new budget. A new user instruction starts a new request budget. Stop before starting another model request once the
@@ -2741,9 +2743,12 @@ after Session reopen and does not mark the Session or its enclosing workflow com
   RunWield stops before another model request and records a visible, recoverable stop reason.
 - Given a model repeats a cycle of two or three exact tool call/result pairs three times, when the cycle completes,
   RunWield stops before another model request and records a visible, recoverable stop reason.
-- Given one request reaches 100 model requests, when a retry or process restart continues it, RunWield stops before
+- Given one request reaches the default of 100 model requests, when a retry or process restart continues it, RunWield stops before
   request 101. A provider retry contributes one count when its next turn starts.
-- Given one unfinished automatic review, when a controller retry or a regenerated corrective nudge starts another
+- Given an effective limit of `0`, RunWield continues without a model request cap and still stops repeated tool loops.
+- Given a configured positive limit, RunWield stops before the next model request would exceed the effective limit. When
+  `workflowMetrics` is enabled, RunWield records one observation for the new limit stop. Reopening does not record another.
+- Given one unfinished automatic review with the default limit, when a controller retry or a regenerated corrective nudge starts another
   backend attempt, RunWield keeps the same request budget and stops before model request 101; the corrective text still
   reaches the model. A new review round or a new user instruction starts a new request.
 - Given an interrupted controller-owned task is explicitly resumed after process restart, RunWield keeps its request

@@ -28,6 +28,42 @@ import {
 } from "@runwield/pi-ai/settings";
 import { hostedInvocationModel } from "@runwield/session-runtime/host/invocation-model";
 
+test("model request limits prefer Agent overrides to the preset and global limits", async () => {
+    await withRuntimeCommandFixture("model-request-limit-", async ({ projectRoot }) => {
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "plan-engineer"), 100);
+        await setCustomSetting("maxModelRequests", 120, "global", projectRoot);
+        await setCustomSetting("agents", { "plan-engineer": { maxModelRequests: 240 } }, "global", projectRoot);
+        await setCustomSetting(
+            "modelPresets",
+            {
+                focused: {
+                    maxModelRequests: 180,
+                    agents: {
+                        "plan-engineer": { maxModelRequests: 300 },
+                        guide: { maxModelRequests: 0 },
+                        router: { maxModelRequests: -1 },
+                    },
+                },
+                base: { maxModelRequests: 200 },
+            },
+            "global",
+            projectRoot,
+        );
+        await modelPreferences.selectPersonalPreset(projectRoot, "focused");
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "plan-engineer"), 300);
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "guide"), 0);
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "router"), 180);
+        await modelPreferences.selectPersonalPreset(projectRoot, "base");
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "plan-engineer"), 240);
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "guide"), 200);
+        await modelPreferences.selectPersonalPreset(projectRoot, null);
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "guide"), 120);
+        await setCustomSetting("maxModelRequests", 0, "global", projectRoot);
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "guide"), 0);
+        assertEquals(modelPreferences.maxModelRequests(projectRoot, "plan-engineer"), 240);
+    });
+});
+
 test("bundled presets refresh disposable files and preserve personal settings", async () => {
     await withRuntimeCommandFixture("bundled-presets-", async ({ homeDir, projectRoot, settingsPath }) => {
         const before = await fsReadFile(settingsPath, "utf8");

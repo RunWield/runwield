@@ -271,6 +271,32 @@ RunWield omits the resolved temperature for the ChatGPT Codex Responses endpoint
 If another provider or model reports that temperature is unsupported before returning assistant content, RunWield
 retries that request once without temperature.
 
+### `maxModelRequests`
+
+RunWield stops a Pi-backed request before it exceeds its model request limit. The default is `100`.
+In the terminal, open `/settings` and choose **Model request limit**, or set `maxModelRequests` in `~/.wld/settings.json`.
+Use a positive whole number to set a limit, or `0` to turn it off. The repeated-tool guards stay on. RunWield ignores
+invalid values and uses the first valid value in this order:
+
+1. `modelPresets.<activeModelPreset>.agents.<agent>.maxModelRequests`
+2. `agents.<agent>.maxModelRequests`
+3. `modelPresets.<activeModelPreset>.maxModelRequests`
+4. Global `maxModelRequests`
+5. Built-in default (`100`)
+
+For example, give Plan Engineer more model requests without changing the global limit:
+
+```jsonc
+{
+    "agents": {
+        "plan-engineer": { "maxModelRequests": 250 }
+    }
+}
+```
+
+Use `engineer` for Quick Fix work and `plan-engineer` for Plan execution. Automatic retries keep the same request
+count. After a stop, send a new instruction to start a new request. The limits for repeated tool calls do not change.
+
 ### `visionFallback`
 
 Type: object with `model` string in `provider/model_id` format.
@@ -602,6 +628,10 @@ Each row has a `category` and an `event`:
 | `model_usage`                                                                   | Token counts and cost per turn or request.                                                                                        |
 | `context`                                                                       | Context-size snapshots and compaction.                                                                                            |
 | `command`                                                                       | Slash commands and command pickers.                                                                                               |
+
+With metrics enabled, each new model request limit stop records a local `execution` event named
+`model_request_limit_reached`, with the Agent, model, request count, and configured limit. Reopening a saved stop does
+not record it again.
 
 #### What is never recorded
 

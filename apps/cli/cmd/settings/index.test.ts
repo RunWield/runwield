@@ -35,6 +35,26 @@ interface SettingsFileRecord {
     activeModelPreset?: string | null;
 }
 
+test("settings saves the global model request limit and rejects invalid values", async () => {
+    await withRuntimeCommandFixture("model-request-limit-settings-", async ({ projectRoot }) => {
+        const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
+        const harness = makeUiHarness(
+            ["maxModelRequests", "maxModelRequests", "maxModelRequests", "done"],
+            ["250", "0", "-1"],
+        );
+        try {
+            await runSettingsCommand([], { uiAPI: harness.uiAPI, sessionRuntime: runtime, sessionId });
+            assertEquals(getCustomSetting("maxModelRequests", "global", projectRoot), 0);
+            assertEquals(getCustomSetting("maxModelRequests", "project", projectRoot), undefined);
+            assert(harness.selects[1].options.some((option) => option.label === "Model request limit: 250"));
+            assert(harness.selects[2].options.some((option) => option.label === "Model request limit: off"));
+            assert(harness.messages.includes("Enter 0 to turn off the limit, or a positive whole number."));
+        } finally {
+            runtime.closeAllSessions();
+        }
+    });
+});
+
 test("settings exposes existing review policies and persists scope without replacing explicit overrides", async () => {
     await withRuntimeCommandFixture("runwield-policy-settings-", async ({ projectRoot }) => {
         const { runtime, sessionId } = await createPromptReadyRuntime(projectRoot);
