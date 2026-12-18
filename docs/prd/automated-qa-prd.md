@@ -79,8 +79,9 @@ Review, so a QA repair cannot invalidate an approval the user has already given.
 
 ### QA scope
 
-For a Planned Change, Tester receives the approved Plan, implementation details, relevant diff and validation evidence,
-the QA Environment Profile when one exists, and applicable Project conventions and memories.
+For a Planned Change, Tester checks the proposed change in its execution worktree. Tester receives the approved Plan,
+implementation details, relevant diff and validation evidence, the QA Environment Profile when one exists, and
+applicable Project conventions and memories.
 
 Tester must:
 
@@ -91,8 +92,8 @@ Tester must:
    CLI;
 4. record actions and observed evidence rather than claim a result from source inspection alone.
 
-For QUICK_FIX work, no Plan exists. Tester derives a small QA scope from the original request, Engineer completion
-report, implementation diff, Project conventions, and memories.
+For QUICK_FIX work, Tester checks the current checkout and derives a small QA scope from the original request,
+Engineer completion report, implementation diff, Project conventions, and memories.
 
 **On cost:** "bounded" is Tester's judgment, not an enforced limit. A hard budget would have to know which actions are
 expensive in this Project, and that answer differs for every Project. The QA Environment Profile is where a Project
@@ -101,43 +102,14 @@ comes from the approval rule below and from `ask` for QUICK_FIX work.
 
 ### QA Environment Profile
 
-Tester runs QA in the execution worktree. A fresh worktree has tracked files and nothing else: no installed
-dependencies, no local environment file, no database, no built assets. Tester cannot exercise the product without
-knowing how to reach it.
+The first time automated QA needs setup instructions, Tester asks the user how to reach the product. With the
+user's approval, RunWield saves only the steps Tester used successfully in `docs/qa-environment.md`. Later QA runs
+reuse those instructions. Tester reports outdated steps and provides manual procedures for checks it cannot run
+when the product is unreachable.
 
-RunWield records this in one tracked Markdown document at `docs/qa-environment.md`. It follows the same discipline as
-`docs/domain-language.md`: it states what is currently true, never what somebody hopes is true.
-
-The profile holds:
-
-| Section                  | Content                                                                              |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| How to reach the product | the local start command, or a staging/dev URL for a web app or API                   |
-| Preconditions            | seeded data, migrations, required services                                           |
-| Identity                 | which test account, and the environment variable holding the secret, never the value |
-| What is destructive here | the Project's own answer: fakes, staging, sandbox keys                               |
-| Standing approvals       | actions the user approved as safe, each scoped to the stated environment             |
-| Out of bounds            | never touch production, never send real mail, and similar hard limits                |
-
-**The recording rule is the load-bearing part.** Tester writes a step only after it used that step successfully. It does
-not write a start command it inferred from a package manifest. This rule is what stops the document from decaying into
-the usual stale "how to run this locally" file.
-
-The profile is created lazily on the first automated QA run that needs it. `wld init` does not ask for it. A Project
-that never turns on automated QA never sees this document.
-
-Tester's loop is:
-
-```text
-read profile
-  usable?   -> use it; if a step was wrong, report the drift
-  missing?  -> ask the user how to reach the product, try it,
-               and propose writing down what actually worked
-  cannot?   -> convert the procedures to human procedures and say so in the report
-```
-
-Tester proposes profile content. The user approves it. RunWield writes the file, the same way RunWield writes the Work
-Record. Tester never writes into the repository itself.
+The profile records prerequisites, the test account and where to find its credentials, and the actions that could
+cause harm or incur costs. It lists the user's standing approvals for that environment and actions that are always
+off limits. Secret values stay out of the profile.
 
 #### Saving Confirmed Setup
 
@@ -146,7 +118,7 @@ Setup changes introduced by the Plan travel with that change. Unrelated stale gu
 rewritten by an unshipped branch.
 
 Saving the profile does not commit it. If the user declines or later discards it, the next QA run may need to rediscover
-setup; the report should make this clear. QUICK_FIX uses the current checkout.
+setup. The report should make this clear.
 
 ### Risk and cost approval
 

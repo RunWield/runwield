@@ -14,7 +14,7 @@ complete.
 
 **RunWield Core** is an opinionated, local-first coding harness for AI-partnered software planning and execution. It
 replaces "chat-and-hope" AI with Plan-by-Default work: requests go to specialized Agents, project and Session context
-persist, implementation work is validated, and each saved Project keeps its Plans, Sessions, and Work Records together.
+persist, RunWield validates the work, and each saved Project keeps its Plans, Sessions, and Work Records together.
 
 Core is the free local engine behind the broader RunWield product:
 
@@ -121,8 +121,8 @@ review results report the outcome without declaring the Agent's role finished or
 
 **Requirement: Preserve steering through an Agent handoff.** When a workflow event starts a handoff, Core settles the
 outgoing Agent turn before the replacement Agent starts provider work. Steering Messages sent from that point go to the
-replacement Agent once, in order, with their text, images, and notification destination intact. Core reports a message
-as consumed when the replacement Agent receives it. If replacement setup fails, the previous Agent stays active and
+replacement Agent once, in order, with their text and images intact. Core reports a message as consumed when
+the replacement Agent receives it. If replacement setup fails, the previous Agent stays active and
 keeps the pending messages. Canceling the Session clears pending messages and ends the handoff.
 
 **Requirement: Commands are commands.** A leading slash that resolves to an available command runs that command.
@@ -331,14 +331,12 @@ the copied files, shows what remains unfinished and lets the user work on other 
 
 #### One writer per Plan
 
-Users can work on independent Plans in parallel, including different children of the same Epic or
-Sequence. Users can read the same Plan in several clients while one client works on it.
-Only one client can change that Plan at a time, from the start of work until the user leaves it.
+Users can read a Plan in several clients at once. Only one client can edit or run that Plan at a time.
+Users can work on independent Plans in parallel, including different children of the same Epic or Sequence.
 
-**Acceptance:** A user opens the same Plan for work in a second client before the first save.
-Canceling takeover leaves the first client in control. Confirming takeover lets the new client continue
-from the last save. The first client can no longer overwrite changes. After a crash the user can take
-over immediately, without waiting or fixing files by hand.
+**Acceptance:** A user opens a Plan for editing in a second client before the first save. The first client
+keeps control unless the user confirms takeover. After confirmation, the second client continues from the
+last save and the first can no longer overwrite it. A user can also take over immediately after a crash.
 
 #### Plan identity and contents
 
@@ -427,14 +425,12 @@ will decide. The same rules apply to every Plan in a Sequence.
 
 #### Approval and Plan Deviations
 
-Approval covers the Plan text the user reviewed. RunWield uses the current run settings. Changing
-settings, progress or an attachment alone leaves approval intact. So do line-ending changes, ordinary
-paragraph wrapping and table padding. Indentation that changes a code example or moves a requirement
-under a different list item can change the meaning and requires a new decision.
+Approval covers the meaning of the Plan text the user reviewed. Changes to formatting, progress,
+attachments, or run settings alone leave approval intact. RunWield uses the current run settings.
 
 During review, users can compare an Agent’s latest revision with the immediately preceding draft.
-Approval ends that comparison. RunWield keeps the current Plan without a restorable version history.
-For a change made in an external editor, users review the current text without a comparison.
+Approval ends that comparison. Users review external edits directly. The Plan Store keeps one current
+Plan with its approval and [delivery evidence](#delivery-and-publication). Users cannot restore earlier drafts.
 
 If approved work changes materially, RunWield pauses for confirmation. Accepting records a Plan
 Deviation and makes the revised requirement the basis for future work. Declining stops work and
@@ -688,10 +684,9 @@ retry limits, internal errors, canceled turns, and pauses preserve my work and t
 workflow, RunWield keeps unmerged work unless I authorize deletion or cleanup can finish without losing it.
 
 **Open saved progress and continue the same work.** I can open a Plan by ID and see its saved execution,
-validation, and publication status without changing the Plan or checking a remote. A second client can browse
-the work or ask to take over. If I confirm takeover, the previous client cannot overwrite my newer work.
-A missing worktree can pause the affected execution while the Plan and other saved work remain available.
-See [Projects, Plans, and Work Records](#projects-plans-and-work-records).
+validation, and publication status without changing the Plan or checking a remote. I can read the Plan
+from another client or [take over the work](#one-writer-per-plan). A missing worktree can pause execution
+while the Plan and other saved work remain available.
 
 **Resume the work that was approved.** RunWield resumes an interrupted execution or repair in the Session and
 checkout where it was left. If the checkout or branch changed unexpectedly, RunWield preserves the work and
@@ -781,10 +776,8 @@ replacement once RunWield confirms it is safe. Later Plan edits stay intact.
 
 #### Plan deviations
 
-**Confirm a change to an approved Plan.** If the saved Plan changes materially after approval, RunWield pauses
-and asks me to accept the current Plan. If I accept, RunWield records the Plan Deviation and continues under the
-updated approval. If I decline, the Plan and unfinished work remain available and execution stops. A formatting
-change that leaves the meaning intact preserves approval. See [Approval and Plan Deviations](#approval-and-plan-deviations).
+[Approval and Plan Deviations](#approval-and-plan-deviations) describes how users confirm or decline
+changes to the saved Plan after approval.
 
 **Record a change during execution.** Plan Engineer, Frontend Engineer, and Validation Repair Engineer can propose
 a Plan Deviation during an active execution in every collaboration style and Execution Backend, including in a
@@ -2169,14 +2162,6 @@ omitting required tools, or moving project operations to laptop files.
 
 ### Installation and updates
 
-**Requirement: Supported development runtime.** Local source, test, build, and release commands accept any stable
-Bun in the supported range. CI and release artifacts use one exact Bun version for repeatable builds. Release source
-checks install the real Stable Mnemoteca with checksum-verified native dependencies; an unavailable dependency download
-fails setup rather than skipping Work Record integration checks.
-
-- Given a stable Bun in the supported range other than the CI version, local commands and the full test suite pass.
-- Given a Bun outside the supported range or another runtime, the check stops with the required range and detected runtime.
-
 **Scope and maturity:** Current Linux/macOS shell installation and Candidate release baseline. The public macOS tap
 provides RunWield and Mnemoteca packages. Windows releases and checks, including WinGet manifest preparation and
 submission, are paused by owner decision. Existing Windows assets and runtime code remain available. Runtime layout
@@ -2478,419 +2463,257 @@ Open product questions:
 
 ### Session continuity
 
-**Scope and maturity:** Current shared Session baseline; reliable end-to-end continuation remains required wherever gaps
-exist. Remote history, images, workflow context, segment rollover, and connected resume use laptop authority. Offline
-history is separate from local-client continuation. [Remote connection](#remote-connection) owns the tested matrix and
-browser transport; that transport does not change Session continuity or review decisions.
+**Scope and maturity:** Current in the TUI, ACP, and Workspace. [Remote connection](#remote-connection)
+lists supported remote environments. [ADR-010](../adr/010-session-runtime-sibling-adapters-and-acp.md)
+and [ADR-014](../adr/014-file-authoritative-session-bundles.md) describe how Sessions run and save history.
 
-Runtime boundaries are in [ADR-010](../adr/010-session-runtime-sibling-adapters-and-acp.md); file storage is in [ADR-014](../adr/014-file-authoritative-session-bundles.md).
+**Requirement: Continue a saved conversation.** A Session enters history with the first submitted message.
+Reopening or reloading the Session shows its saved history, Project, Agent, model, and workflow progress.
+An open conversation keeps its own context until the user reloads it. Unsent Workspace drafts survive refresh.
+Users can follow up in long conversations and after a Plan finishes.
 
-**Session continuity after a move.** After copying a saved Project and opening its matching folder,
-users can find their saved conversations, including standalone Sessions, transcripts, attachments, and Sessions
-linked from Plans. Old working directories can be gone. Users can start a new Session in the current checkout
-even when a running Agent or an unfinished Git operation cannot resume. Registering a Project in Workspace
-controls browser visibility. Local Sessions stay available independently. See
-[moving a saved Project to another machine](#moving-a-saved-project-to-another-machine).
+**Requirement: Work independently in the same Session.** Users can start work from an older view while
+another Agent is running. If RunWield already knows the Session is busy, it warns the user and proceeds
+without waiting for confirmation. Each Agent keeps its own conversation, settings, working directory, and
+pending questions. One Agent saving progress does not change another Agent’s active context.
 
-**Requirement: Reopen saved Sessions and choose which agent to use.** TUI, ACP, and Workspace can reopen the same
-saved conversation, with its Project, history, Agent and model selection, and workflow context. Reopening or explicitly
-reloading reads saved history. An open view does not automatically follow changes saved by another agent.
+Concurrent edits can conflict or overwrite saved changes. RunWield does not merge conversations or guarantee
+the order of concurrent saves. Project permissions, [Plan editing](#one-writer-per-plan), [approval](#plan-review),
+and [publication](#delivery-and-publication) rules still apply.
 
-**Requirement: Allow independent work with a warning when busy state is known.** Two or more agents can use the same
-saved Session ID at the same time. Each keeps its own conversation context, selected transcript segment, working
-directory, and pending questions. Another agent's saves or rollover do not invalidate that context. A start uses the same
-Session ID even if its view is older. When RunWield already knows another agent is busy, it warns and proceeds without
-confirmation. Unknown busy state does not require discovery before starting. Session concurrency alone does not cause
-refusal, waiting, forced reload, a new saved Session, redirection to an existing agent, or a recovery step.
+**Requirement: Choose a running Agent.** In [Workspace](runwield-workspace-prd.md#browser-sessions) and
+[supported ACP clients](runwield-acp-protocol-prd.md#acp-session-access), users can connect to a specific
+Agent to follow its activity, answer questions, steer, or stop it. Several clients can connect. Opening saved
+history or starting independent work never connects to a running Agent automatically.
 
-Concurrent agents can make conflicting file changes or overwrite a concurrent transcript rewrite or metadata save.
-RunWield does not merge their contexts, reconcile their saves, or promise a total order. Actual storage failures still
-report an error. Project access, Plan revisions and approvals, and publication checks continue to apply. Older saved
-Sessions keep their IDs, transcripts, artifacts, associations, reviews, and archive state. Older versions of RunWield
-may not read or write metadata after conversion.
+**Requirement: Preserve progress through interruptions.** Closing or refreshing a browser leaves work running.
+Retrying a submission after a disconnect runs the request once. Workflow and repair handoffs keep the original
+request as context without repeating the user’s message. Saved [Named Invocations](#agent-and-skill-customization)
+survive follow-ups, compaction, and resume. Resuming keeps earlier tool calls in history without running
+them again. After a process failure, users can see saved progress and choose what to do next.
 
-**Requirement: Target live actions explicitly.** Supported clients can choose a reachable agent to receive current
-activity, answer its pending question, steer, or stop it. More than one client can connect. Starting independent work
-never connects to another agent automatically. Live connection details are in
-[Workspace Browser Sessions](runwield-workspace-prd.md#browser-sessions) and [ACP Session access](runwield-acp-protocol-prd.md#acp-session-access).
+**Requirement: Keep Sessions with their Project.** After [moving a saved Project](#moving-a-saved-project-to-another-machine),
+users can open standalone and Plan-linked conversations, read attachments, and start new work even if an old
+checkout is gone. Local TUI and ACP access remains available when Workspace registration or pairing changes.
+Upgrading preserves saved Sessions, links, reviews, and archive status. Older RunWield versions may be unable
+to reopen or update Sessions after the upgrade.
 
-**Concurrency acceptance scenarios:**
+**Acceptance scenarios:**
 
-- While one agent works, a second agent starts work against the same saved ID before the first finishes. Known busy
-  state causes an advisory warning. An older open agent can continue without refreshing, including after the other
-  agent rolls over to a successor segment.
-- Opening saved history needs no running agent. Choosing a live agent reaches only that execution. If the execution
-  ends, the client reports unavailability and does not start replacement work.
-
-Required outcomes:
-
-- a new Session enters history and the project runtime with its first submitted message;
-- the planning Session chooser labels each Session with its title, or its first meaningful user message, and lists
-  Sessions that have one of them; selecting a label continues that Session even when two labels match;
-- the owner reopens and continues saved Sessions directly, with local use independent of Workspace registration;
-- explicit reopen reads current saved history, and unsent Workspace drafts survive refresh;
-- a long conversation or a completed Plan accepts the next user message;
-- a retried submission after a connection failure runs once;
-- automatic workflow and repair handoffs keep the original request as context, without repeating it as a new user
-  message;
-- running work continues when a browser leaves or reloads;
-- after a process failure, saved history stays available with a clear next action, and unfinished work waits for the
-  user's choice;
-- Plan review and execution use the current Plan and the user's explicit approvals; see
-  [Plan review](#plan-review) for `/plan-review`;
-- saved [Named Invocation](#agent-and-skill-customization) expansions continue through follow-up, compaction, and
-  resume;
-- intact local Sessions stay usable through TUI and ACP when Workspace registration or pairing is rebuilt.
+- Two Agents work in the same Session. One saves a reply. The other can continue from its open conversation
+  without refreshing. Reopening the Session shows the saved reply.
+- A user chooses a running Agent that has just stopped. The client reports that the Agent is unavailable
+  and leaves the other Agents running without starting a replacement.
+- A user starts a repair in a worktree and later reopens the Session from the Project root. They can
+  continue the same conversation with the repair history intact.
 
 **Requirement: Resolve project aliases consistently.** Opening a Project through a symlink shows the same
 Session history as opening its folder directly. When a nested folder is a Project in its own right, its Sessions
 remain separate from those of the parent Project.
 
-**Requirement: Export or share the complete Session.** `/export` writes every saved Session Transcript Segment in
-order, with Session identity, name, project path, timestamps, artifacts, and Plan Associations. HTML is a self-contained
-RunWield page with segment headings, Markdown messages, expandable tools, and collapsed thinking. JSON preserves each
-segment's raw entries in a versioned `runwield.session-export` document. `.jsonl` export is retired; the command points
-to `.json` instead. Reads do not change the Session. During a turn, they include saved entries and omit unsaved
-live output. A new empty Session can export without creating a saved Session.
+**Requirement: Export the complete saved conversation.** Users can export a Session with `/export` as HTML
+or JSON. Both formats preserve the saved conversation in chronological order, including the Session ID and
+name, Project path, timestamps, artifacts, and related Plan references. Export leaves the Session unchanged.
+During a turn, the export includes only saved entries. Exporting an empty Session leaves history empty.
 
-HTML escapes transcript HTML and does not load transcript resources automatically. Markdown images become links;
-links allow only HTTP, HTTPS, and mailto destinations without ASCII controls or spaces. Given an assistant message
-with a remote Markdown image, the export shows a link and makes no image request.
+HTML opens as a self-contained page with expandable tool activity and Thinking collapsed by default.
+Opening the page never loads external content automatically. JSON preserves the original conversation entries.
 
-`/share` uploads HTML and JSON to one secret GitHub Gist and reports the Gist URL and an HTML preview link. Both files
-include thinking and full tool output. Anyone with the link can read them. Current scope excludes in-memory Delegated
-Agent, validation, and AI review transcripts and Background Task logs; results recorded in the parent transcript stay
-included. This Gist path is separate from the undelivered
+**Acceptance scenarios:**
+
+- A user exports a Session that spans planning, execution, and repair. If RunWield cannot verify the complete
+  history, it reports the problem and produces no partial export.
+- A user opens an HTML export containing a remote image. The image appears as a link and loads only if
+  the user follows it.
+
+**Requirement: Share a Session through GitHub Gist.** `/share` publishes the HTML and JSON files to a secret
+GitHub Gist and returns links to the Gist and an HTML preview. **Anyone with the link can read both files,
+including Thinking and full tool output.** RunWield excludes separate Delegated Agent conversations,
+validation and AI review transcripts, and Background Task logs. Results saved in the main conversation
+are included.
+
 [Workspace snapshot sharing](runwield-workspace-prd.md#session-snapshot-sharing) and
-[browser download](runwield-workspace-prd.md#session-export) capabilities.
+[browser downloads](runwield-workspace-prd.md#session-export) remain undelivered.
 
-Given a saved Session whose current repair segment is stored under its execution worktree's Session directory, resuming
-that segment by its Pi transcript ID from the primary Project root continues the same stable Session. The file catalog
-must prove the segment belongs to that Project before accepting a cross-root transcript path. An uncataloged transcript
-in another root's Session directory remains rejected.
+**Requirement: Choose a planning Session by title.** `/load-plan` lists resumable planning Sessions by title
+or first meaningful user message. It omits Sessions with neither. Choosing a Session opens the right conversation
+even when two titles match.
 
-**Requirement: Preserve local history.** Read remote history offline and reconnect to continue saved work.
+**Requirement: Archive without stopping work.** Archive hides a Session from ordinary history and TUI resume
+lists. Linked Plans still show the Session as archived. Users can open it without restoring it or changing
+workflow progress. Archive and Unarchive leave running Agents and live connections alone. Users can
+restore the same Session in [Workspace Project settings](runwield-workspace-prd.md#project-access-and-navigation).
+Stop ends a selected Agent’s work independently of archiving.
 
-Remote history stays laptop-owned but is not offered in local TUI `/resume`, ACP Session lists, Workspace project scans,
-or `/load-plan`. A connected remote `/resume` requires the exact authenticated host identity. A Git Project directory
-can move when trusted inspection matches its previously retained Project, repository, checkout, execution-account
-home and laptop personal-owner identity. This preserves the Session namespace while using the
-current remote cwd. Retain that identity while the original root is authorized, including Guide conversations without
-a laptop Plan owner. Never infer missing historical identity after the original path disappears. Legacy and non-Git
-Sessions without retained identity require the exact [remote project locator](#project-context-and-initialization).
-Resume restores saved Agent,
-model, workflow and tutorial context, and pending segment continuation. It checks remote workflow evidence without
-starting validation, repair, or publication before the user chooses. It never repeats unfinished tool effects.
+**Requirement: Explain resource failures.** If a command hits a system limit on memory, open files, or processes,
+RunWield explains which limit stopped the command and how to continue. It preserves saved work
+and workflow progress. If a submission fails, the user keeps their draft. An abrupt shutdown can lose
+unsaved input.
 
-`wld remote <target>` connects without choosing a saved Session. `wld remote sessions` is a laptop-only read-only
-history command. It lists saved remote Sessions by target, title, and last update without SSH. Selection replays
-saved history in the normal TUI transcript renderer with no composer. One footer names
-the target and says to connect with `wld remote <target>`, then use `/resume`. Reading remains possible with the host
-offline. Opening the remote TUI alone creates no bundle, catalog record, or transcript; the
-first message creates laptop-owned history and is saved before the model request starts.
+**Acceptance:** A command fails because too many files are open. After resolving the problem, the user
+runs `wld --continue` to reopen the last saved Session. The failed command stays stopped.
 
-**Requirement: Read saved settings on explicit open.** A remote execution hydrates from laptop data when it opens or
-resumes a Session. The execution then keeps its own Agent, model, thinking settings, and selected segment across turns.
-Another connection does not force a reload or change the running execution's context.
-
-**Requirement: Paste laptop clipboard images with stable Session references.**
-
-On macOS laptops, Ctrl+V in the connected remote TUI reads the current laptop clipboard image through the authenticated
-connection. Only image bytes cross this boundary, not laptop file paths. The Session saves those bytes on the laptop
-before the transcript records `attachment:<id>` references. Image markers remain stable in offline history and after
-reconnect. Closing the connection does not fall back to the server clipboard. Project-relative image reads still use the
-remote project.
-
-**Remote conversation acceptance scenarios:**
-
-- Given an empty remote composer, connection and exit without a message leave no saved Session. The first message
-  creates history on the laptop before the provider request.
-- Given a saved remote conversation with the host offline, `wld remote sessions` renders the saved transcript without a
-  composer or SSH, and its footer gives the target and reconnect instructions.
-- Given a reconnected target, `/resume` offers only its matching Sessions. Continuing appends to the same Session with
-  saved Agent and model context, without a laptop clone or repetition of earlier model requests, tools, or remote edits.
-- Given a saved managed Git conversation with retained identity, renaming its remote Project and reconnecting offers
-  the same Session. A different host, personal owner, Project, repository or checkout cannot list or continue it.
-- Given a legacy conversation with no retained identity, moving its remote directory does not authorize history at the
-  new path. The transcript remains available offline; reconnecting to its original authorized path remains supported.
-- Given a saved remote Session, local TUI, ACP, Workspace, and `/load-plan` lists omit it and do not inspect its root as
-  a laptop directory.
-- Given an image in the macOS laptop clipboard, Ctrl+V in the remote TUI reads that current image. Submission sends its
-  bytes to the laptop provider and saves stable attachment references for history and resume.
-- Given two remote executions for one saved Session, both can work before either settles. Explicit `/resume` loads saved
-  settings and context; no save from another connection replaces an already-open context.
+**Requirement: Notify users when an Agent stops.** Alerts identify the Session and respect user permissions
+and preferences, including the optional terminal bell. RunWield skips alerts for the Session the user is
+viewing and for events in restored history. Notification failures leave work uninterrupted. ACP clients
+still receive turn completion reports.
 
 #### Laptop-owned remote Session saves
 
-**Scope and maturity:** Current remote transcript and metadata saves, including artifacts, Plan Associations, review
-references, and segment rollover. [Remote connection](#remote-connection) owns matrix qualification.
+**Scope and maturity:** Current for [supported remote connections](#remote-connection). RunWield does not
+guarantee recovery after power loss.
 
-**Requirement: A remote append returns only after its exact bytes are saved on the laptop.** Pi uses an in-memory
-manager on the execution host and does not create a remote transcript file. An authenticated laptop save channel binds
-one execution to its selected transcript. The laptop writes and synchronizes each accepted append before acknowledging
-it. The acknowledgement describes that request's bytes; it makes no claim about the whole file after a concurrent save.
-The personal mount is separate from this save path. Session attachments stay on the laptop; vision reads receive bytes
-and stable references without a connection-specific path.
+**Requirement: Read remote history offline.** The laptop keeps the remote conversation, attachments, artifacts,
+Plan links, and review references. `wld remote sessions` lists Sessions by target, title, and last update.
+Users can read them while the host is offline. Local Session and Plan lists omit remote Sessions.
+Connecting and leaving before sending a message creates no saved conversation.
 
-**Requirement: Report save failure without repeating work.** A save fault stops dependent progress, even if a recorder
-catches the error. A late reply does not clear the fault. Identical retries on the same channel use the request receipt;
-conflicting requests are refused. A fresh open reads the saved laptop evidence without repeating model requests, tool
-calls, or external effects. RunWield does not fall back to a transcript on the execution host.
+**Requirement: Resume on the right host.** Users connect with `wld remote <target>` and choose `/resume` to
+continue a Session for that account, host, and Project without a local clone. After a move, users can resume
+when RunWield recognizes the same Git repository and checkout. Otherwise, the user needs the original authorized
+location. Saved history remains readable offline.
+
+Resuming restores the saved Agent, model, Thinking setting, workflow, and tutorial progress. The user decides
+when to continue validation, repair, or publication. Another connection can work independently in the same
+Session without changing an open Agent’s settings or conversation.
+
+**Requirement: Keep attachments available.** On macOS, `Ctrl+V` in the connected remote TUI pastes an image
+from the laptop clipboard. Saved images remain available offline and after reconnecting. Project file
+references still open images from the remote Project.
+
+**Requirement: Report failed saves.** Work that depends on a save waits for it to succeed. If the save fails,
+RunWield reports the failure and pauses that work. Users can reopen the last saved conversation on the laptop
+without repeating completed requests, tool calls, or remote edits.
 
 **Acceptance scenarios:**
 
-- Given a held save acknowledgement, dependent work waits for that acknowledgement. Given a save error or timeout,
-  dependent work stops and the client reports the error.
-- Given the same save request twice on one channel, the laptop does not append the same bytes twice.
-- Given a saved attachment or review image, a fresh authorized remote runtime reads the original bytes from the laptop.
-  Project-relative image reads still use the remote Project.
-- Given one execution rolls over, its next writes go to its successor. A concurrent execution can still save to its
-  predecessor. A later open selects the manifest's default segment, and history reads the saved segments in order.
-
-**Qualification records:** The [Remote SSH manual QA record](https://github.com/RunWield/runwield/blob/45b2519efcd0b3f96f299a6c3efb572fc835fbff/docs/plans/remote-ssh-development/manual-qa.md) retains
-conversation, image, save-bridge, workflow, and recovery evidence with original build IDs and provider limits. These
-records do not extend the [qualified matrix](#remote-connection) or claim power-loss durability. Run
-`bun run scripts/verify-remote-session-save.ts` for the owned-scratch SSH save qualification.
-
-**Acceptance scenario: Choose a planning Session by its title.**
-
-When a Plan has multiple resumable planning Sessions, `/load-plan` shows their titles from saved history. An unnamed
-Session shows its first meaningful user message instead. A Session with neither is omitted. Selecting a label continues
-the corresponding Session, even when two labels are the same.
-
-**Requirement: Archive a Session without losing saved work.**
-
-Archive is a current, reversible Session state shared by ACP and Workspace. It hides the Session from ordinary history
-and TUI resume lists, not from its associated Plans. Archive and Unarchive preserve the stable Session ID, every Session
-Transcript Segment, Plan Associations, and Plan and workflow state. Older Sessions without archive metadata remain
-active. Direct links and explicit loading remain usable; opening or continuing an archived Session does not silently
-unarchive it. Archive and Unarchive do not cancel or wait for agents, and do not change their live connections. Use
-explicit Stop to stop a selected agent. Workspace Project settings offers
-[Archived Sessions](runwield-workspace-prd.md#project-access-and-navigation).
-
-**Requirement: Explain OS resource failures.** Each CLI command runs under a supervisor. When the working runtime
-aborts, the supervisor restores the terminal, reports a nonzero exit, and explains recognized file-descriptor, memory,
-or process exhaustion on stderr. Protocol stdout stays clean. Catchable submission errors show the same guidance and
-restore the draft. The supervisor forwards termination signals and returns the command's own exit status. It keeps
-saved work and workflow state as they were and never replays the failed command; after the user resolves the limit,
-`wld --continue` reopens the last saved Session. Unsaved input from a native abort can be lost.
-
-**Requirement: Route attention to the latest input surface.** Notifications go to the surface (TUI, Workspace, or ACP)
-of the latest accepted user input: a message, steering, a queued follow-up, or an answer. Opening a Session,
-reconnecting an observer, rejected input, and automated continuation keep the current destination. Workspace-originated
-turns always send an Agent-stop event at settlement. Delivery follows the destination's permission and notification
-settings. ACP reports turn completion through its protocol, and only the destination surface alerts.
-
-**Requirement: Attempt native terminal notifications.** For enabled attention events, the TUI uses Kitty OSC 99,
-iTerm2 OSC 9, or titled OSC 777 for all other terminals, including Warp and unidentified terminals. Focus suppression
-and the optional terminal bell apply to each protocol. Terminal and OS notification permissions still apply. A
-successful write confirms only that RunWield sent the request, not that a desktop alert appeared.
-
-**Acceptance scenario:** Given a Warp or unidentified TUI terminal that is not known to have focus, an enabled
-Agent-stop event sends an OSC 777 notification with the Session name, plus a bell when enabled.
+- A user pastes an image into a remote Session, reads the saved conversation offline, then reconnects and
+  continues the same conversation with the image available.
+- A connection drops after a remote edit. Resuming shows saved progress and leaves the edit in place.
+  The user can decide how to continue.
 
 #### Native turn cancellation
 
-**Requirement: Preserve the canceled outcome.** A canceled native Agent prompt ends any open thinking stream
-and suppresses provider error and retry notices arriving after the prompt is canceled. A later prompt can
-report its own provider failures. [Native Pi Session events](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md#native-pi-session-events)
+**Requirement: Stop the selected Agent.** Users can cancel a request while the Agent is starting or working.
+RunWield stops that work before showing the Agent as idle. The request stays canceled, and users can send
+a new instruction in the same Session.
 
-**Requirement: Settle native Claude execution before returning to idle.** A canceled Claude CLI request reports one
-canceled outcome whether it reaches launch or is canceled during startup. A malformed stream reports a backend
-failure. If Claude exits before completing the turn, Session Runtime reports its observed exit code and diagnoses
-authentication failures from its diagnostics. Session Runtime stops any running child and releases the turn's
-resources before returning the Session to idle. On Linux and macOS, settlement also stops work left in the
-owned process group after Claude exits. [Native Claude CLI execution](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-claude-cli-execution.md)
+**Requirement: Explain failures.** If an Agent cannot sign in, exits unexpectedly, or fails to finish a
+request, RunWield reports what went wrong. Users can distinguish these failures from a cancellation.
 
-**Acceptance scenarios:**
-
-- Given a canceled Pi turn, a provider error arriving during settlement leaves the turn canceled. A later turn in
-  the same Session reports an independent provider failure.
-- Given a Claude CLI turn canceled before launch or while Claude is running, the Session reports one canceled
-  outcome. An already canceled request stays canceled even if its input exceeds the model window. If Claude
-  launched, it has exited when the Session returns to idle.
-- Given Claude exits with an authentication error before reading the request, the Session reports that failure
-  with Claude's exit code, including when a diagnostic arrives before the input is accepted. An explicit
-  authentication failure with no terminal result is reported even when Claude exits zero. A tool deadline is
-  reported as an execution failure.
-- Given Claude CLI emits an invalid terminal result, the Session reports a stream failure. Given Claude exits
-  without a result or visible reply, the failure preserves its observed exit code, including zero.
-- Given Claude CLI closes stdout and keeps running, the Session stops the child and reports a stream failure.
-  This includes blocked replay and a final result followed by stdin closure. Given Claude exits after starting a process in its owned group on Linux or macOS, the Session
-  stops that process before returning to idle. On macOS, a separate cleanup process also releases the group and
-  its private handoff files if RunWield is killed.
+**Acceptance:** A user stops an Agent and sends a new instruction. If the new request fails, the Session
+shows the failure on that request and still shows the earlier request as canceled.
 
 #### Bounded model and tool loops
 
-**Requirement: Stop runaway model and tool loops.** Each Pi-backed request has a durable model request count. The limit comes
-from the Agent, the active preset, global settings, or the default of 100, in that order. A preset-scoped Agent setting
-wins over the base Agent setting. `/settings` can change the global limit. An effective value of `0` turns off the
-model request cap. Tool loop guards and saved stops still apply. Count each Pi turn start, including automatic
-tool continuations. A provider retry counts when its next turn starts; the retry notification is not another request. The count is recorded before each request and remains
-attached to the same request when its controller-owned task resumes after failure or process restart. Automatic retries
-and corrective nudges of one unfinished review also share that review's request budget; a later review round starts a
-new budget. A new user instruction starts a new request budget. Stop before starting another model request once the
-budget is exhausted, preserve the Session, and show the reason and a clear action to send a new instruction. Also stop
-the current request when an exact tool call and result repeats three times consecutively, or an exact cycle of up to
-three tool call/result pairs repeats three times. Persist only hashes of tool names, arguments, and results for this
-check; never duplicate raw tool inputs or outputs into guard records. A status check that confirms its Background Task
-is still running breaks the repeat sequence, but the model request limit still applies. A saved stop blocks that request
-after Session reopen and does not mark the Session or its enclosing workflow complete.
+**Requirement: Limit model calls.** Users can set the global
+[model request limit](../user-documentation/settings.md#maxmodelrequests) for Pi in `/settings`.
+Agent settings override the active preset’s limit, which overrides the global limit.
+An Agent setting specific to the active preset takes precedence over the Agent’s general setting.
+RunWield stops a request before it exceeds its limit, even after a retry or restart.
 
-**Acceptance scenarios:**
+**Requirement: Stop repetitive tool use.** RunWield stops requests that repeat the same tool actions and
+results without progress. Checking on a running Background Task is allowed. Setting the model request limit
+to `0` disables the cap while keeping protection against repetitive tool use.
 
-- Given a model repeatedly requests the same tool with the same result, when the third identical pair completes,
-  RunWield stops before another model request and records a visible, recoverable stop reason.
-- Given a model repeats a cycle of two or three exact tool call/result pairs three times, when the cycle completes,
-  RunWield stops before another model request and records a visible, recoverable stop reason.
-- Given one request reaches the default of 100 model requests, when a retry or process restart continues it, RunWield stops before
-  request 101. A provider retry contributes one count when its next turn starts.
-- Given an effective limit of `0`, RunWield continues without a model request cap and still stops repeated tool loops.
-- Given a configured positive limit, RunWield stops before the next model request would exceed the effective limit. When
-  `workflowMetrics` is enabled, RunWield records one observation for the new limit stop. Reopening does not record another.
-- Given one unfinished automatic review with the default limit, when a controller retry or a regenerated corrective nudge starts another
-  backend attempt, RunWield keeps the same request budget and stops before model request 101; the corrective text still
-  reaches the model. A new review round or a new user instruction starts a new request.
-- Given an interrupted controller-owned task is explicitly resumed after process restart, RunWield keeps its request
-  ID and count even if recovery regenerates the prompt; matching text from fresh user input starts a new request.
-- Given a loop guard stops a request, when the Session is reopened, the stop remains in its transcript and the user can
-  send a new instruction; replaying the stopped request does not call the model or complete successfully.
+RunWield explains why the request stopped and invites the user to send a new instruction. The Session
+keeps the work so far. Stopping a request leaves the workflow unfinished.
+
+**Acceptance:** An Agent repeats the same search and gets the same result until RunWield stops the request.
+The user reopens the Session, sees why the search stopped, and can suggest a different approach. The search
+does not restart on its own.
 
 #### Background tasks
 
-**Requirement: Run bounded background work.** An Agent with shell authority starts an independent command with
-`background_task`, checks its status, or cancels it by task ID while it keeps working. `delegate_agent` with
-`background: true` runs an isolated read-only Background Task; a background request for write delegation fails before
-launch. Background
-shell starts follow the Agent's [shell command limit](#agent-and-skill-customization). Each Session runs up to five
-tasks in its host process; a sixth start fails at once. Task IDs control only their own Session's tasks. Completed
-status includes the outcome, with short output inline and longer output in a local log. Tasks live in their host
-process and end with it.
+**Requirement: Keep working while a task runs.** An Agent with shell access can run a command in the
+background under its usual [shell permissions](#agent-and-skill-customization). Agents can delegate
+background investigations to another Agent, who can read the Project but cannot change it.
 
-**Requirement: Receive task results without another user message.** A completed task sends its result to the parent
-Agent during its turn or starts a managed result turn when the Agent can accept one. The current specialist receives
-results after the starting turn settles. Task output is information for the Agent; questions, reviews, Pair
-checkpoints, Plan approval, and workflow completion keep their own authority. Normal turn settlement and browser tab
-closure keep tasks running. Stop and host shutdown cancel active tasks and their late results.
+Agents can check progress and cancel tasks in their own Session. RunWield limits how many tasks can run
+at once per Session and explains when the limit prevents another task from starting.
 
-**Requirement: Finish cleanly with running tasks.** The first eligible `task_completed` call while tasks run is
-rejected with the running task IDs and kinds and the explanation that the next eligible call cancels them. The Agent
-can wait, cancel tasks, or call again. Accepted completion suppresses pending and queued results. A cancellation is not
-a test result.
+**Requirement: Deliver results automatically.** Users can inspect a task’s outcome and output. The active
+Agent receives the result without another user message, even after the original turn ends. A result cannot
+answer a question, resolve a Pair checkpoint, approve a Plan, decide a review, or complete a workflow.
+
+**Requirement: Account for unfinished tasks.** Ending a turn or closing the browser leaves tasks running.
+Before finishing, the Agent must wait for outstanding tasks or cancel them. Stop cancels the selected
+Agent’s tasks. Shutting down the host cancels all tasks running there. A canceled check cannot count as
+successful verification.
 
 **Acceptance scenarios:**
 
-- Given planning, execution, and repair segments, `/export` includes them in order with Session Manifest facts; JSON
-  preserves their raw entries and HTML shows their messages and expandable activity.
-- Given a changed seal or missing transcript, export fails without publishing a partial Session.
-- Given `/export out.jsonl`, the command writes nothing and explains how to use `.json`.
-- Given an empty Session, export succeeds without creating Session persistence.
-- Given authenticated GitHub CLI access, `/share` creates one secret Gist with HTML and JSON and prints both the Gist
-  URL and its HTML preview URL; recorded parent results stay included but in-memory helper transcripts do not.
-- Given a saved Session archived through ACP or Workspace, ordinary history and TUI resume omit it, its Plans link to
-  it as archived, and its transcript and state are unchanged; Unarchive restores the same Session.
-- Given a fresh empty composer, opening it creates no runtime state; the first submitted work does.
-- Given multiple planning Sessions for a Plan, `/load-plan` shows their titles or first messages, and selecting a
-  label continues that Session.
-- Given an idle open TUI, when the owner sends the next message from a phone, the same Session continues and the TUI
-  shows it on return.
-- Given a browser reload or a follow-up to a completed Plan, history stays usable and drafts survive.
-- Given a resumed Prompt Template or Skill invocation, the follow-up receives the saved expansion and earlier tools
-  stay as history.
-- Given a repeated submission after a connection retry, the work runs once.
-- Given a repair segment saved under its execution worktree, resuming it from the Project root continues the same
-  Session.
-- Given exhausted file descriptors, the supervisor restores the terminal and shows the open-file guidance and the
-  continuation command.
-- Given a detached service that keeps stderr open, the command returns its own status.
-- Given a long command started with `background_task`, the Agent continues at once, status reports the outcome, and a
-  sixth task start fails.
-- Given a read-only background delegate, it finishes and reports after the parent turn ends.
-- Given a task that finishes after the turn, the current specialist receives the result without a user message.
-- Given a pending question or review, task output waits for a safe turn and leaves the notification destination as it
-  was.
-- Given running tasks, the first `task_completed` is rejected with the task list; the next one cancels them and is
-  accepted.
-- Given Stop, active tasks and their child processes end and late results are suppressed.
+- A delegated Agent finishes a read-only investigation after the original turn ends. The active Agent
+  receives the findings while the user’s draft stays intact.
+- A background check finishes while the user is reviewing a Plan. The review still waits for the user’s
+  decision.
+- A user stops an Agent during a background test run. The test run stops and the workflow remains unfinished.
 
 ### Capability-organized product requirements
 
 **Scope and maturity:** Current bundled authoring guidance. Model compliance is not certified.
 
-**Requirement: Write and maintain observable requirements in the user's PRDs.** Ideator, Planner, and Architect describe
-capabilities in a project's PRDs through named observable requirements and representative acceptance scenarios. They
-follow the user's existing document structure and label current, target, and deferred behavior. Each shared requirement
-has one owner; Plans and Epics link to it and carry the verification and document updates that changed behavior needs.
-Each project keeps its own document names and layout, and bounded fixes proceed without a new PRD.
+**Requirement: Describe what users and integrations can do.** Ideator, Planner, and Architect follow the
+project’s PRD structure. Each capability has one owner, a clear status, observable requirements, and
+representative acceptance scenarios. PRDs describe the interactions and accessibility users rely on.
+Agents keep implementation details out of every section.
 
-PRDs hold user needs, outcomes, and scope; ADRs hold architectural decisions; Plans hold implementation; Work Records
-hold delivery evidence. Scenarios guide verification; test coverage is established in Plans.
+**Requirement: Keep PRDs in step with delivery.** Plans and Epics link to relevant capabilities. Only a change
+to a product promise or its availability calls for a PRD update alongside the code. Plans hold implementation
+and verification steps, ADRs record architectural decisions, and Work Records document delivery.
 
 **Acceptance scenarios:**
 
-- Given a project with one PRD, Ideator writes an agreed feature as capability requirements and scenarios within that
-  PRD's convention.
-- Given a changed capability, Planner or Architect links its owner, keeps unaffected behavior, and includes
-  verification and PRD updates in the implementation scope.
-- Given an unimplemented proposal, the revised PRD labels it target.
+- Planning uncovers a new capability. The change that delivers it adds the capability and a representative
+  scenario to the owning PRD.
+- A Plan delivers two proposed capabilities and part of a third. The same change updates each status and
+  adds or revises scenarios where needed. The unfinished behavior stays labeled target or deferred.
+- A fix restores documented behavior. The Plan covers the regression and the PRD stays unchanged.
 
 ### Usage measurement and export
 
 <a id="usage-measurement-and-export"></a>
 
-**Scope and maturity:** Current local recording is opt-in and stays on the device. The v2 observation layer includes
-linked execution, usage, command, and workflow-outcome records. The journal writer implements bounded cross-process
-locking, sync, epoch control, and repair. Core reporting, history deletion, exporter approval, and export coordination
-are current. A first-party [Langfuse exporter package](../../packages/langfuse-exporter/README.md) implements the
-Langfuse Cloud v4 protocol. The personal Workspace usage report and
-[usage settings](runwield-workspace-prd.md#personal-usage-and-outcomes) are current.
+**Scope and maturity:** Current. Users can record usage locally, view
+[Workspace reports and settings](runwield-workspace-prd.md#personal-usage-and-outcomes), clear history,
+and authorize exports, including to [Langfuse Cloud](../../packages/langfuse-exporter/README.md).
 
 Installed exporter discovery and [saved host approval](#metrics-exporter-approval) are separate from destination
 consent. Workspace usage settings manage Export grants and write-only credentials through Core functions. Executable
 code approval remains host-only through `wld install`; there is no command-line destination setup flow.
 
-**Requirement: Record structured workflow observations locally, with opt-in and no sensitive content.** With
-`workflowMetrics` enabled, RunWield records ordered tool usage, token usage, cost, context snapshots, compaction,
-retries, response latency, and slash commands to a local JSONL file under `~/.wld/workflow-metrics/`, one per admitted
-Project ID. Linked worktrees, symlink aliases, and verified checkout moves retain the Project's history. Recording is
-off by default. Passive reporting and recorder startup leave unadmitted checkouts untouched. Core adopts an unshared
-legacy journal from verified checkout roots without changing its bytes or grant offsets. A collided legacy journal
-is left in place; each new history receives only attributable rows and an explicit gap, with existing grant starts moved
-to the new end so copied rows do not export. If another process is adopting the legacy journal, export defers discovery
-until a later cycle without changing consent or delivery positions. Owner reports keep canonical Project identities
-and show unavailable history during that wait; settings remain readable without authorizing a grant. Other discovery
-data errors remain errors.
+**Requirement: Record usage only with consent.** Recording is off by default. Users can enable it globally
+or for individual Projects. A Project’s explicit choice takes precedence. Measurements stay on the device
+unless the user separately [authorizes export](#export-consent). Turning recording off leaves prior history
+readable. Turning it back on records new activity without reconstructing what happened while it was off.
 
-Records hold metadata only: prompts, diffs, tool results, file contents, and credentials stay out. Bash commands are
-reduced to coarse command labels; memory calls record their action and scope. Usage records keep exact token, cache,
-and cost values. Each execution records its available tools. Background tasks and delegates keep links to their
-parent. Missing measurements are marked unavailable or partial.
+**Requirement: Measure resource use and outcomes.** RunWield records token and cache usage, costs, response
+times, retries, context usage, compaction, and workflow outcomes. Measurements show which tools were available,
+which tools and commands ran, their order, duration, and outcome. They distinguish success, failure, rejection,
+cancellation, and unfinished work. Delegated work and Background Tasks stay linked to the work that started them.
 
-Each Code Review decision records a `code_review_decision` event with the decision, prior AI review round count,
-AI approval or human takeover outcome, and Code Review round within the delivery attempt. Feedback presence and
-annotation count are metadata only; feedback text, annotation content, and images stay out of metrics. Missing AI
-review evidence is marked unavailable, not approved.
+**Requirement: Keep work content private.** Measurements exclude prompts, file contents, diffs, tool results,
+credentials, images, review comments, and annotation text. Shell activity shows command categories without
+arguments or paths. Memory activity shows the action and scope without the stored content.
+
+**Requirement: Record review decisions.** For each Code Review decision, RunWield records the AI and human
+review rounds, whether AI approved the work or a person took over, whether reviewers gave feedback, and the
+number of annotations. Missing AI review evidence never counts as approval.
+
+**Requirement: Keep each Project’s history together.** A Project retains its usage history across linked
+worktrees, alternate paths, and verified checkout moves. Other Projects’ activity stays separate. If older
+measurements cannot be attributed reliably, reports flag the gap.
+
+**Requirement: Show incomplete measurements.** Users can distinguish a measured zero from partial or
+unavailable data. A failed turn keeps any usage the provider reported. Recording problems leave saved history
+intact and never block work or delivery. RunWield resumes recording when possible without inventing missing
+activity. Usage figures describe observed activity and do not establish a billing charge.
 
 **Acceptance scenarios:**
 
-- Given `workflowMetrics` off or unset, no metrics records are written.
-- Given a Project with a root-hashed legacy journal, its verified move retains the journal and canonical Project ID.
-- Given it is on, an Agent turn records ordered events with tool exposures, tool durations, model usage, and latency.
-- Given a Bash command with arguments or pipelines, the record holds coarse command labels only.
-- Given background delegated work, records keep the parent tool call, parent execution, and task identity.
-- Given a tool error, rejection, cancellation, or incomplete call, the record shows the observed outcome.
-- Given a template or Skill command that starts Agent work, one invocation ID links it to the execution; a picker
-  closed without a choice records cancellation.
-- Given manual `/compact` outside an Agent turn, the compaction is recorded under the Session and command.
-- Given AI approval followed by Code Review changes requested, one decision event identifies both outcomes and the
-  prior AI review round count without feedback or annotation content.
-- Given human takeover at the AI round limit and a second Code Review request for changes, the event identifies
-  human takeover and Code Review round two. Closing or skipping review records no decision event.
-
-**Requirement: Usage observations describe only content-free Core activity observed while enabled.** A Usage observation
-belongs to one primary Project history and collection epoch. Session and Plan links identify observed relationships;
-they are not substitutes for Session Transcript or Plan Association evidence. A Usage observation is neither a
-transcript nor a billing charge. Missing measurements remain unavailable, not zero.
+- A user disables recording, runs a command, then enables recording again. The command stays out of the history.
+- A reviewer requests changes after AI approval. Measurements capture both decisions and exclude the feedback.
+- A user reopens a Session after reaching the model request limit. With recording enabled, the stop counts once.
 
 **Requirement: Supported backends preserve their measurement detail and upstream limits.** Pi retains native per-request
 measurements linked to assistant turns. Claude CLI retains each result's turn usage once with a distinct source identity;
@@ -2951,71 +2774,18 @@ commands record one turn-basis aggregate per settled job, with unavailable categ
 Every guide job keeps its generation outcome with the start-time epochs. The explicit remote model proof turn is not a
 Usage source; its vision fallback calls are.
 
-**Requirement: Cross-process recording has bounded lock acquisition and truthful persistence.** All writers to the
-primary Project journal take an OS file lock before the same `proper-lockfile` lock, including linked worktrees and
-separate Core processes. The OS lock does not expire while a writer is paused. Current epoch checkpoints avoid scans of
-retained history. If a checkpoint is missing or behind, each lock acquisition reads at most 256 KiB of new journal bytes
-and commits recovery progress. A recording call reports non-persistence while recovery is pending and starts automatic
-recovery without waiting for more observations. Recovery releases the guard between chunks. Export authorization and
-history clear wait for a complete checkpoint before taking their action. Later recording resumes after recovery;
-retained rows stay unchanged and skipped observations are not replayed. Each recording invocation bounds lock
-acquisition to approximately one second. A persistence success requires synchronous append and file sync; it does not
-promise complete coverage. Timeout, compromised lock, storage failure, disabled collection, and
-stale collection boundaries return non-persistence without blocking delivery or claiming saved data. Captured
-observation identity and epoch stay fixed during an acquisition retry. No failed observation is queued for replay.
-Model usage becomes reconciled only after confirmed persistence; a failed append stays explicitly retryable. Once an
-execution loses a usage row, its settlement coverage is partial or unavailable, never a complete zero.
+**Requirement: Count workflow outcomes accurately.** RunWield counts each validation attempt, repair round,
+and confirmed publication once. A publication still counts when cleanup leaves files in place. Recording
+failures leave delivery unchanged and reports show gaps. A review finding alone cannot establish that a defect
+was prevented. Several tools can run during one model request.
 
-**Requirement: Collection epochs reflect observed boundaries, not inferred disabled durations.** The normal Workspace
-recording control commits a fresh host-level generation and the global setting under the recording guard. Disable and
-re-enable therefore preserve a boundary even without intervening appends. Projects with project-scope recording overrides
-keep their epoch across global changes only when they explicitly set enablement (a boolean or their own boolean
-`enabled` field). An empty Project setting inherits global enablement and generation boundaries. Direct settings-file
-edits remain lazily observed. Journal appends hold the journal guard and a shared recording guard from the effective
-settings read through the write, within the existing
-one-second acquisition budget. Invocation consent and epochs are captured before work starts; work started while off or
-in a stale collection epoch cannot settle into a later interval.
+An interrupted Agent turn leaves work ongoing. Only the user’s explicit decision counts as abandonment.
+A Session without a delivery workflow does not count as a failed delivery. See
+[Execution, validation, and recovery](#execution-validation-and-recovery).
 
-A previously enabled history may retain a disabled `collection_epoch` control transition without recording a disabled
-Usage measurement. Unobserved intervals do not prove disabled durations. Re-enablement never replays missed activity or
-reconstructs it from Session Transcripts. History epochs identify local Project histories independently of Session and
-Plan lifecycles. The initial-history alias accepts concurrent first writers only within that first history; any clear
-invalidates older captures, including `initial` captures from another process.
-
-**Requirement: Workflow outcomes count observed operations, not inferred delivery.** Each validation attempt and repair
-round has its own operation identity. Attempt numbers and round numbers are labels, not deduplication keys. A confirmed
-publication observation uses a deterministic identity from the delivery attempt. Repeated cleanup does not count that
-publication twice. Committed transitions keep their transition identity, allowlisted operation, and known stable Plan identity; review findings remain observed findings, not
-claims of prevented defects. Tool fan-out is not model-request fan-out.
-
-**Requirement: Publication recording precedes removal of attempt evidence and cannot gate delivery.** Both cleanup paths
-await a bounded, non-fatal recording attempt before pruning. Confirmed publication is observed even when cleanup keeps
-user files or a branch. A retained controller marker distinguishes complete, incomplete, and unverified observation
-coverage. Recording reuses classification from the retained delivery and its captured history epoch; redundant
-metadata reads do not consume the append budget. Before recording, Core retains incomplete coverage with a content-free
-reason. Only confirmed persistence makes it complete. Failed, timed-out, interrupted, and legacy unverified observations
-are not queued for replay by later cleanup or restart. A recording failure does not block or reverse publication. A
-process interruption cannot invent an observation. Git evidence and Plan Front Matter remain delivery authority under
-[Execution, validation, and recovery](#execution-validation-and-recovery). Confirmed publication and deliberate user
-abandonment remain the only delivery conclusions. An interrupted Agent turn is ongoing work, not abandonment. An open
-Session without an observed delivery workflow is not an undelivered failure.
-
-**Requirement: Plan attribution uses committed, time-scoped associations.** A Session observation links to a Plan only
-when its committed Plan Association covers the observation time and transcript segment. A new association ends the
-previous scope in that segment; a sealed segment ends its scope. General discussion has no Plan link. A Session that
-touches multiple Plans does not assign each observation to every Plan. Model usage uses the known workflow Plan scope
-and observed model time, not delayed reconciliation time. A later association cannot claim an earlier model call.
-A checked implementation checkpoint or a delivery attempt's committed registry association can identify its Plan
-independently of Session ownership. Missing attribution stays absent. Workflow outcomes use the observation time
-supplied by the caller, or the capture time when omitted. The journal rejects an explicitly invalid time. Outcome records
-retain operation, transition, or confirmed delivery identity and exclude free-form errors.
-[Native Session recording](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-execution-recording.md) reads this committed
-Session evidence and sends observations to the Workflow journal.
-
-**Requirement: Repair preserves history and makes measurement gaps explicit.** Existing v1 rows stay unchanged; absent
-v2 links or coverage are not inferred from adjacent rows. Locked repair truncates only an incomplete final line and
-appends explicit `measurement_gap` evidence with reason `incomplete_append`. Interior corruption remains in the journal
-and is surfaced with corrupt line numbers; it is not silently deleted or converted into measured zero.
+**Requirement: Attribute usage to the right Plan.** Usage belongs to the Plan the work concerned when it
+happened, even if RunWield receives the measurement later. General discussion and work without a known Plan
+stay unassigned. Measurements never replace the Session history or the Plan’s delivery evidence.
 
 **Requirement: Report collected usage with one Core query.** The caller provides authorized Project roots, a half-open
 local-date period, and the host reporting time zone. Core reads only journals, including safe legacy fields. It returns
@@ -3057,14 +2827,9 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 
 **Acceptance scenarios:**
 
-- Given roots that differ only by a slash versus a hyphen, their reports, clear actions, and grants remain separate.
-  Legacy adoption retains an unshared journal's bytes and grant offset. A collided legacy journal gives each Project
-  only its attributable report rows, exports none of the copied rows, and leaves the legacy file unchanged. This also
-  holds when the grant predates a legacy clear. A new grant after a later clear retains its own approval position.
-- Given a held legacy adoption guard, export completes the cycle without sending. Owner reports show unavailable
-  history, and settings remain readable without writing a grant. After release, reports show the retained rows and
-  competing hosts adopt the journal and export only eligible observations once, with unchanged journal bytes, state,
-  and grant positions.
+- Two Projects have similar paths. Each keeps its own reports, clear actions, and export permissions. Moving
+  older history does not authorize new exports or resend earlier activity. While history is unavailable, users
+  can still inspect settings.
 - Given known token, cost, and latency observations, a query returns their exact settled values and backend/model
   breakdowns. An incomplete execution is listed separately and contributes no spend or latency total.
 - Given model completion before midnight and cleanup afterward, usage belongs to the earlier completion day and period.
@@ -3085,44 +2850,12 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 - Given repeated queries and a growing retained journal, refresh parses only appended bytes. Cache rebuild leaves
   transcripts, models, Plans, and the journal unchanged.
 
-- Given one Plan with a failed validation, a repair round, and confirmed publication, the journal records separate
-  validation and repair identities and one confirmed-delivery attempt, including after restart.
-- Given a canonical Plan package with a confirmed delivery, full cleanup and cleanup resumed at `cleanup_complete`
-  use the sealed Plan classification and delivery attempt identity. Repeated cleanup produces no second journal row.
-  Stalled coverage writes leave Work Record settlement and attempt pruning available. An older observation cannot
-  replace the coverage or delivery evidence for a newer attempt.
-- Given cleanup that keeps user files, the confirmed-publication observation remains available.
-- Given disabled collection or an unwritable journal, publication still completes and prunes. Where controller evidence
-  can be retained, coverage is incomplete with a content-free reason. A process death before recording leaves
-  incomplete coverage and no invented outcome; restart does not backfill the missed measurement. A death after recording
-  and before prune keeps the durable observation without resending it.
-- Given either cleanup path and slow or failed auxiliary coverage storage, delivery and cleanup do not wait beyond the
-  existing recording budget. Coverage stays incomplete unless its persistence was confirmed. Already retained delivery
-  classification reaches append without another Git metadata read.
-- Given disjoint committed Plan Association time scopes in one Session, observations link only to the matching Plan at
-  that time. Unassigned discussion and uncommitted associations do not create Plan links.
-- Given a completed in-place implementation without a managed Session, the implementation outcome links to the checked
-  Plan. Given a workflow outcome with an empty or invalid observation time, the journal adds no outcome row.
-- Given a model call before a Plan association and delayed usage reconciliation after it, the earlier call stays
-  unlinked. A call in committed implementation links to its observed workflow Plan, even if reconciliation follows
-  a later Plan association.
-- Given an interrupted repair turn or a non-Plan Session, measurements do not label the workflow abandoned or count an
-  open Session as an undelivered failure. A parallel tool batch creates no model-request fan-out claim.
-- Given `workflowMetrics` disabled or unset with no prior enabled history, when turns, tool calls, or slash commands
-  run, RunWield creates no metrics journal. With prior history, it may retain an observed disabled control transition,
-  but writes no Usage measurements while disabled.
-- Given `workflowMetrics` enabled in project or global settings, when an agent turn executes, RunWield records ordered
-  events with monotonic sequences, tool exposures, tool durations, model usage, and latency.
-- Given a bash command with flags, arguments, or pipelines, when recorded, RunWield stores only coarse safe command
-  labels and excludes all raw paths and arguments.
-- Given an execution with more than 40 tools, RunWield records individual tool exposure events without array truncation.
-- Given background delegated work, RunWield preserves parent tool call identity, parent execution identity, and task
-  identity across all recorded observation records.
-- Given an execution that calls no tools, RunWield records its effective tool inventory and a zero call count.
-- Given a returned tool error, rejection, cancellation, or incomplete call, RunWield records the observed outcome or
-  missing end without turning it into a success. A failed turn keeps usage that its provider already reported.
-- Given absent usage, cost, truncation, or context occupancy measurements, RunWield marks each unavailable or partial;
-  it does not replace missing values with zero or add overlapping turn and request costs.
+- A Plan fails validation, goes through repair, and reaches publication. Users see separate counts for each
+  stage. Reopening the Plan or retrying cleanup leaves the publication count unchanged.
+- A Session switches from one Plan to another. A delayed measurement from the first Plan stays with it.
+  Work done before either Plan remains unassigned.
+- An Agent has access to tools but uses none. RunWield records zero calls. If the count is unknown, RunWield
+  marks it unavailable.
 - Given Pi request usage or Claude request, turn, and per-model usage, RunWield retains available detail without
   adding alternatives to a reported turn total. Absent cache categories stay unavailable and supplied zeros stay measured.
 - Given a new Claude CLI usage row, input and cache counts remain non-overlapping. Existing rows with unknown basis
@@ -3148,34 +2881,14 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 - Given a default `wld` guide job, when it settles, its existing runtime measurements and one generation outcome remain
   without a duplicate job total. An external guide job records one aggregate and one outcome. Null categories yield
   partial or unavailable coverage, not zero. Version-1 frames are not accepted as new measurements.
-- Given a template or Skill command that starts Agent work, its one invocation ID links to the execution. A command
-  picker writes an `opened` observation, then a `dispatched` observation only when a choice starts work. Its final
-  result is succeeded, failed, canceled, or rejected under the same invocation ID. Closing a picker without a choice
-  records cancellation, not a completed model change.
+- A user starts work from a template or Skill. The command and resulting work appear together. Closing the
+  picker without choosing anything counts as cancellation.
 - Given manual `/compact` outside an Agent turn, RunWield awaits an auxiliary measurement start before model work and
   records compaction and context under its Session and command. Its auxiliary execution adds no Active day.
-- Given separate Core processes and a linked worktree writing the same Project history, when observations overlap, the
-  shared lock serializes journal mutation; contention ends within approximately one second with a truthful
-  non-persistence result if the lock is not acquired.
-- Given a synchronous append or sync failure, or a compromised lock, when recording settles, it does not claim
-  persistence, stop delivery, or enqueue the observation for replay.
-- Given prior enabled history, when Core observes disabled collection, it records only the disabled control transition.
-  When Core later observes enablement, it starts an observed collection epoch without backfilling missed measurements.
-- Given recording disabled then enabled through the normal control without intervening appends, an older capture is
-  rejected at the committed collection boundary and a new capture persists. An empty Project setting inherits that
-  boundary; an explicit Project enablement override keeps its own epoch.
-- Given a settings-write failure after recording generation commit, the unchanged enabled setting permits fresh work,
-  but captures from before the attempted control change are rejected.
-- Given direct settings-file edits without Core observations, the interval has no recorded measurements and no inferred
-  disabled duration. An observation from a stale observed epoch is not relabeled into the new epoch.
-- Given a journal with v1 rows and a torn final append, when repair runs under the lock, the v1 rows remain unchanged,
-  only the incomplete tail is removed, and an explicit `measurement_gap` records the lost bytes.
-- Given corrupt interior lines, when repair runs, those lines remain and gap evidence surfaces their line numbers;
-  successful persistence of a later observation does not claim complete historical coverage.
-- Given a large history with a missing checkpoint, one recording call starts bounded automatic recovery. Recovery
-  continues without new observations, and later work records without reconstructing skipped activity.
-- Given recovery in progress, export authorization and clear wait for stable history. A clear does not restore removed
-  rows when background recovery continues.
+- A user turns recording off and on while work is running. The new recording period excludes work started
+  before the change and work started while recording was off. Explicit Project overrides still apply.
+- Some saved measurements are unreadable. Reports keep the available history and show the gap even after
+  recording resumes. Export authorization and clearing wait until history is available. Cleared data stays cleared.
 
 #### Export consent
 
@@ -3304,8 +3017,7 @@ collaboration and broader code-intelligence improvements are separate follow-up 
 - [Portable Project storage](../adr/019-home-project-state-and-launch-mode-ownership.md) and
   [execution state](../adr/016-project-runtime-state-under-wld-internal.md)
 - [ACP compatibility](runwield-acp-protocol-prd.md) and [implementation details](../acp-implementation-details.md)
-- [Workspace continuity requirements](runwield-workspace-prd.md#tui-and-phone-continuity) and the archived
-  [continuation readiness Plan](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/archived/workspace-session-continuation-readiness.md)
+- [Workspace continuity requirements](runwield-workspace-prd.md#tui-and-phone-continuity)
 
 ## Success Metrics
 

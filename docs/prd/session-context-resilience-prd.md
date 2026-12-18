@@ -12,19 +12,9 @@ compaction when another attempt would make no useful progress.
 
 ## Problem Statement
 
-RunWield currently checks whether compaction is needed before submitting a prepared User Request. Pi also provides its
-own threshold and overflow compaction paths. Those protections do not guarantee that context is re-evaluated soon enough
-during one long autonomous run that chains many model and tool turns before becoming idle.
-
-This matters particularly for execution, validation repair, research, and other workflows that can perform many tool
-calls under one outer Runtime turn. Context may grow substantially after RunWield's pre-prompt check. If compaction
-happens only after overflow, the Agent Session may lose time, repeat work, or become difficult to recover. Repeated
-automatic compaction can also become harmful when the remaining context is not meaningfully compressible.
-
-The current little-coder architecture demonstrates this failure mode against the same Pi ecosystem. Its wrapper now
-monitors context during autonomous activity, resumes work after mid-run compaction, and pauses automatic compaction when
-a compaction fails or frees too little context. RunWield should verify the failure independently and adopt the product
-semantics that prove necessary rather than copying its implementation verbatim.
+During a long task, an Agent can fill its context before the user sends another message. The user needs the Agent
+to continue the same task after compaction or explain why it has paused. The reported failure still needs to be
+reproduced in RunWield.
 
 ## Resolved Assumptions
 

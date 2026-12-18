@@ -383,8 +383,6 @@ prototype review is future work.
 
 No unresolved product choice blocks technical planning. The following need evidence or remain explicit defaults:
 
-- **Compatibility:** Which supported Plannotator version satisfies the agreed HTML review journeys? Technical planning
-  must verify this without treating upstream documentation as proof of local support.
 - **Prototype breadth:** Self-contained simulated experiences are the initial default. Arbitrary live application
   inspection, production integrations, and complete browser-state replay are outside the initial scope.
 - **Archive handling:** Follow the Plan's existing retention policy for its associated prototype material; no separate

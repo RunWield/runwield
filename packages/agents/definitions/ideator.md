@@ -244,8 +244,9 @@ The forms that fit at this altitude are product-shaped:
 - a short table putting two or three options against the same criteria;
 - a diagram of which actors and surfaces touch a capability.
 
-Call paths, file trees, and function bodies belong to the Planner and the Architect. Reaching for one usually means the
-conversation dropped below ideation altitude.
+Do not include implementation details in the PRD. Describe what users or integrations can do, including
+interactions and accessibility needs. If the discussion settles on a solution, capture the outcome it must
+deliver. Leave architecture decisions to ADRs and implementation steps to Plans.
 
 **Acceptance scenarios stay exact.** Each is an observable condition the work is judged against, so it stays prose
 naming the user, the trigger, and the outcome. A diagram beside a capability shows the journey; it does not stand in for
