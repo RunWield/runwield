@@ -2487,8 +2487,8 @@ history or starting independent work never connects to a running Agent automatic
 **Requirement: Preserve progress through interruptions.** Closing or refreshing a browser leaves work running.
 Retrying a submission after a disconnect runs the request once. Workflow and repair handoffs keep the original
 request as context without repeating the user’s message. Saved [Named Invocations](#agent-and-skill-customization)
-survive follow-ups, compaction, and resume.
-After a process failure, users can see saved progress and choose what to do next.
+survive follow-ups, compaction, and resume. Resuming keeps earlier tool calls in history without running
+them again. After a process failure, users can see saved progress and choose what to do next.
 
 **Requirement: Keep Sessions with their Project.** After [moving a saved Project](#moving-a-saved-project-to-another-machine),
 users can open standalone and Plan-linked conversations, read attachments, and start new work even if an old
@@ -2502,6 +2502,8 @@ to reopen or update Sessions after the upgrade.
   without refreshing. Reopening the Session shows the saved reply.
 - A user chooses a running Agent that has just stopped. The client reports that the Agent is unavailable
   and leaves the other Agents running without starting a replacement.
+- A user starts a repair in a worktree and later reopens the Session from the Project root. They can
+  continue the same conversation with the repair history intact.
 
 **Requirement: Resolve project aliases consistently.** Opening a Project through a symlink shows the same
 Session history as opening its folder directly. When a nested folder is a Project in its own right, its Sessions
@@ -2514,6 +2516,13 @@ During a turn, the export includes only saved entries. Exporting an empty Sessio
 
 HTML opens as a self-contained page with expandable tool activity and Thinking collapsed by default.
 Opening the page never loads external content automatically. JSON preserves the original conversation entries.
+
+**Acceptance scenarios:**
+
+- A user exports a Session that spans planning, execution, and repair. If RunWield cannot verify the complete
+  history, it reports the problem and produces no partial export.
+- A user opens an HTML export containing a remote image. The image appears as a link and loads only if
+  the user follows it.
 
 **Requirement: Share a Session through GitHub Gist.** `/share` publishes the HTML and JSON files to a secret
 GitHub Gist and returns links to the Gist and an HTML preview. **Anyone with the link can read both files,
@@ -2529,8 +2538,8 @@ or first meaningful user message. It omits Sessions with neither. Choosing a Ses
 even when two titles match.
 
 **Requirement: Archive without stopping work.** Archive hides a Session from ordinary history and TUI resume
-lists. Its conversation, Plan links, and workflow progress remain available. Users can open an archived Session
-directly without restoring it. Archive and Unarchive leave running Agents and live connections alone. Users can
+lists. Linked Plans still show the Session as archived. Users can open it without restoring it or changing
+workflow progress. Archive and Unarchive leave running Agents and live connections alone. Users can
 restore the same Session in [Workspace Project settings](runwield-workspace-prd.md#project-access-and-navigation).
 Stop ends a selected Agent’s work independently of archiving.
 
@@ -2608,53 +2617,29 @@ does not restart on its own.
 
 #### Background tasks
 
-**Requirement: Run bounded background work.** An Agent with shell authority starts an independent command with
-`background_task`, checks its status, or cancels it by task ID while it keeps working. `delegate_agent` with
-`background: true` runs an isolated read-only Background Task; a background request for write delegation fails before
-launch. Background
-shell starts follow the Agent's [shell command limit](#agent-and-skill-customization). Each Session runs up to five
-tasks in its host process; a sixth start fails at once. Task IDs control only their own Session's tasks. Completed
-status includes the outcome, with short output inline and longer output in a local log. Tasks live in their host
-process and end with it.
+**Requirement: Keep working while a task runs.** An Agent with shell access can run a command in the
+background under its usual [shell permissions](#agent-and-skill-customization). Agents can delegate
+background investigations to another Agent, who can read the Project but cannot change it.
 
-**Requirement: Receive task results without another user message.** A completed task sends its result to the parent
-Agent during its turn or starts a managed result turn when the Agent can accept one. The current specialist receives
-results after the starting turn settles. Task output is information for the Agent; questions, reviews, Pair
-checkpoints, Plan approval, and workflow completion keep their own authority. Normal turn settlement and browser tab
-closure keep tasks running. Stop and host shutdown cancel active tasks and their late results.
+Agents can check progress and cancel tasks in their own Session. RunWield limits how many tasks can run
+at once per Session and explains when the limit prevents another task from starting.
 
-**Requirement: Finish cleanly with running tasks.** The first eligible `task_completed` call while tasks run is
-rejected with the running task IDs and kinds and the explanation that the next eligible call cancels them. The Agent
-can wait, cancel tasks, or call again. Accepted completion suppresses pending and queued results. A cancellation is not
-a test result.
+**Requirement: Deliver results automatically.** Users can inspect a task’s outcome and output. The active
+Agent receives the result without another user message, even after the original turn ends. A result cannot
+answer a question, resolve a Pair checkpoint, approve a Plan, decide a review, or complete a workflow.
+
+**Requirement: Account for unfinished tasks.** Ending a turn or closing the browser leaves tasks running.
+Before finishing, the Agent must wait for outstanding tasks or cancel them. Stop cancels the selected
+Agent’s tasks. Shutting down the host cancels all tasks running there. A canceled check cannot count as
+successful verification.
 
 **Acceptance scenarios:**
 
-- A user exports a Session that spans planning, execution, and repair. If RunWield cannot verify the complete
-  history, it reports the problem and produces no partial export.
-- A user opens an HTML export containing a remote image. The image appears as a link and loads only if
-  the user follows it.
-- Given a saved Session archived through ACP or Workspace, ordinary history and TUI resume omit it, its Plans link to
-  it as archived, and its transcript and state are unchanged; Unarchive restores the same Session.
-- Given a fresh empty composer, opening it creates no runtime state; the first submitted work does.
-- Given multiple planning Sessions for a Plan, `/load-plan` shows their titles or first messages, and selecting a
-  label continues that Session.
-- Given an idle open TUI, when the owner sends the next message from a phone, the same Session continues and the TUI
-  shows it on return.
-- Given a browser reload or a follow-up to a completed Plan, history stays usable and drafts survive.
-- Given a resumed Prompt Template or Skill invocation, the follow-up receives the saved expansion and earlier tools
-  stay as history.
-- Given a repeated submission after a connection retry, the work runs once.
-- Given a repair segment saved under its execution worktree, resuming it from the Project root continues the same
-  Session.
-- Given a long command started with `background_task`, the Agent continues at once, status reports the outcome, and a
-  sixth task start fails.
-- Given a read-only background delegate, it finishes and reports after the parent turn ends.
-- Given a task that finishes after the turn, the current specialist receives the result without a user message.
-- Given a pending question or review, task output waits for a safe turn.
-- Given running tasks, the first `task_completed` is rejected with the task list; the next one cancels them and is
-  accepted.
-- Given Stop, active tasks and their child processes end and late results are suppressed.
+- A delegated Agent finishes a read-only investigation after the original turn ends. The active Agent
+  receives the findings while the user’s draft stays intact.
+- A background check finishes while the user is reviewing a Plan. The review still waits for the user’s
+  decision.
+- A user stops an Agent during a background test run. The test run stops and the workflow remains unfinished.
 
 ### Capability-organized product requirements
 
