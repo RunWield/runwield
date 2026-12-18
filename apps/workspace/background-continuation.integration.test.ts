@@ -177,6 +177,7 @@ test("Workspace's next Planner operation reads from the saved planning checkout"
             const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
             const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
             try {
+                let draftSaved = false;
                 const send = async (
                     requestId: string,
                     expected: string,
@@ -199,7 +200,18 @@ test("Workspace's next Planner operation reads from the saved planning checkout"
                                 JSON.stringify(result.content).includes(expected);
                             return afterRead();
                         },
-                        () => fauxAssistantMessage(fauxText("Planner turn complete.")),
+                        ({ messages }) => {
+                            if (requestId === "second") {
+                                const result = messages.at(-1);
+                                const text =
+                                    result?.role === "toolResult" && !result.isError
+                                        ? JSON.stringify(result.content)
+                                        : "";
+                                draftSaved =
+                                    text.includes("Saved login-draft") && !text.includes("checkout link failed");
+                            }
+                            return fauxAssistantMessage(fauxText("Planner turn complete."));
+                        },
                     ]);
                     const started = await service.startContinuation({
                         projectId: fixture.project.projectId,
@@ -239,9 +251,13 @@ test("Workspace's next Planner operation reads from the saved planning checkout"
                 await git(projectRoot, ["switch", "main"]);
                 await writeFile(source, "primary workspace edit\n");
                 const second = await send("second", "workspace planning edit", () =>
-                    fauxAssistantMessage(fauxText("I kept planning from the saved files.")),
+                    fauxAssistantMessage(fauxToolCall("write_plan", { name: "login-draft", body: "Improve login." })),
                 );
-                assert(first !== second);
+                assert(draftSaved);
+                const third = await send("third", "workspace planning edit", () =>
+                    fauxAssistantMessage(fauxText("I kept planning after saving the draft.")),
+                );
+                assert(first !== second && second !== third);
             } finally {
                 await service.close();
                 service.store.close();

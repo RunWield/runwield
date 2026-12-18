@@ -96,6 +96,7 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
     private readonly finalSystemPrompt: string;
     private readonly cwd: string;
     private readonly hostedSession?: HostedSession;
+    private readonly guardedPlanning: boolean;
     private readonly bridgedTools: ToolDefinition[];
     private readonly mcpIntegration?: McpIntegration;
     private readonly mcpToolNames: Set<string>;
@@ -118,6 +119,7 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
         this.model = options.model;
         this.sessionManager = options.sessionManager;
         this.hostedSession = options.hostedSession;
+        this.guardedPlanning = options.guardedPlanning === true;
         this.bridgedTools = [...(options.bridgedTools || [])];
         this.mcpIntegration = options.mcpIntegration;
         this.mcpToolNames = new Set(options.mcpIntegration?.getTools().map((tool) => tool.name));
@@ -386,6 +388,7 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
                 systemPrompt: preparedTurn.systemPrompt,
                 ...(bridge ? { mcpConfig: bridge.config } : {}),
                 allowedToolNames: bridge?.allowedToolNames,
+                guardedPlanning: this.guardedPlanning,
             });
             combinedSignal.throwIfAborted();
             try {
@@ -694,7 +697,8 @@ export class NativeClaudeCliSession implements ClaudeCliExecutionSession {
         const userMessage = makeUserMessage(options.userRequest);
         const stdinText = buildClaudeCliInput(this.sessionManager, options.userRequest);
         const systemPrompt =
-            this.finalSystemPrompt + sessionMcpTurn.promptAppendix({ host: "Claude Code", bridgedTools });
+            this.finalSystemPrompt +
+            sessionMcpTurn.promptAppendix({ host: "Claude Code", bridgedTools, guardedPlanning: this.guardedPlanning });
         if (options.requireContextFit) {
             requireContextCapacity({
                 model: this.model,

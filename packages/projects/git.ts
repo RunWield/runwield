@@ -50,6 +50,11 @@ async function folderState(path: string) {
     return folder;
 }
 
+async function registeredWorktreeBranch(project: Project, planId: string) {
+    const registered = await openRegistry(project).get(planId);
+    if (registered?.worktree) return registered.branch ?? planningCheckoutBranch(planId);
+}
+
 async function worktree(project: Project, planId: string) {
     const registered = await openRegistry(project).get(planId);
     if (!registered?.worktree) return;
@@ -59,7 +64,7 @@ async function worktree(project: Project, planId: string) {
         return {
             ...(await inspectWorktree(project, path)),
             planId,
-            ownedBranch: registered.branch ?? `wld/${planId}`,
+            ownedBranch: registered.branch ?? planningCheckoutBranch(planId),
         };
     } catch {
         throw new Error("The saved worktree and its branch could not be verified.");
@@ -91,7 +96,7 @@ async function prepareWorktree(project: Project, planId: string, baseBranch: str
     const start = await branchHead(project.root, baseBranch);
     const path = join(project.path, "worktrees", planId);
     await assertContainedPath(project.path, path);
-    const branch = `wld/${planId}`;
+    const branch = planningCheckoutBranch(planId);
     await mkdir(join(project.path, "worktrees"), { recursive: true, mode: 0o700 });
     const present = await lstat(path).catch((error: Error & { code?: string }) => {
         if (error.code !== "ENOENT") throw error;
@@ -181,7 +186,7 @@ async function planningCheckoutAt(project: Project, path: string) {
 async function planningCheckoutFor(project: Project, planId: string) {
     const registry = openRegistry(project);
     const checkouts = await registry.checkouts();
-    const owned = checkouts.find((checkout) => checkout.planId === planId);
+    const owned = checkouts.find((checkout) => (checkout.planId ?? checkout.pendingPlanId) === planId);
     if (owned) return owned;
     const registered = await registry.get(planId);
     // The registry link is written first. Recover a binding interrupted before the checkout record changed.
@@ -197,6 +202,7 @@ export const projectGit = {
     branchHead,
     startingBranch,
     worktree,
+    registeredWorktreeBranch,
     prepareWorktree,
     createPlanningCheckout,
     openPlanningCheckout,

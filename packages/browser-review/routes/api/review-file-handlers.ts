@@ -63,6 +63,7 @@ export interface ReviewFileContentOptions {
     cwd?: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     headRef?: string;
 }
 
@@ -108,6 +109,7 @@ export async function reviewFileContentApi(
                         options.targetBranch,
                         relative(cwd, candidate).replaceAll("\\", "/"),
                         options.targetBaseRef,
+                        options.initialTargetCommit,
                     );
                     if (oldContent !== null) break;
                 }

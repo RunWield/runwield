@@ -71,6 +71,7 @@ export interface ValidationWorkflowState {
     worktreeBranch?: string;
     worktreeBaseBranch?: string;
     worktreeBaseRef?: string;
+    initialTargetCommit?: string;
     worktreeBaseCommit?: string;
     nonGitInPlace?: boolean;
     validationContinuation?: boolean;

@@ -1,6 +1,10 @@
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { isGitCheckout } from "@runwield/workflow/execution-git";
 import { switchActiveAgent } from "./active-agent.ts";
 import { runRootTurnUntilRootWorkflowEvent } from "./root-workflow-turn.ts";
 import { selectPlanningCheckout } from "./planning-checkout.ts";
+import { withReviewWriter } from "./plan-review.ts";
 import { recoverSequencePlanningOutcome } from "@runwield/session-runtime/host/plan-submission";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -60,40 +64,51 @@ export async function runPlanningAgent({
         );
         if (recovered) return recovered;
     }
-    const turnId = hostedSession.getActiveTurnId?.() || undefined;
-    signal?.throwIfAborted();
-    // Bind tools to the planning checkout before the Agent reads any code. Review never creates one.
-    const planningCwd =
-        (await selectPlanningCheckout(hostedSession, {
-            planId: planId || undefined,
-            create: associationPurpose !== "review",
-        })) ?? cwd;
-    signal?.throwIfAborted();
-    await switchActiveAgent(hostedSession, {
-        agentName,
-        images,
-        sessionManager,
-        triageMeta,
-        ...(planningCwd ? { cwd: planningCwd } : {}),
-    });
-    signal?.throwIfAborted();
-    const { event: terminalEvent } = await runRootTurnUntilRootWorkflowEvent({
-        hostedSession,
-        agentName,
-        userRequest: initialRequest,
-        images,
-        rootAgentSession: hostedSession.getRootAgentSession(),
-        signal,
-    });
-    const event =
-        terminalEvent?.kind === "plan_written"
-            ? terminalEvent
-            : workflowEvents(hostedSession).claim({
-                  kinds: ["plan_written"],
-                  owningSession: null,
-                  ...(turnId ? { turnId } : {}),
-              });
-    if (event?.kind !== "plan_written") return { outcome: "no_call" as const };
-    workflowEvents(hostedSession).settle(event);
-    return event.payload as PlanOutcomeResult;
+    const runTurn = async (): Promise<PlanOutcomeResult> => {
+        const turnId = hostedSession.getActiveTurnId?.() || undefined;
+        signal?.throwIfAborted();
+        // A review response that runs Planner is a planning turn.
+        const planningCwd = (await selectPlanningCheckout(hostedSession, planId || undefined)) ?? cwd;
+        signal?.throwIfAborted();
+        await switchActiveAgent(hostedSession, {
+            agentName,
+            images,
+            sessionManager,
+            triageMeta,
+            ...(planningCwd ? { cwd: planningCwd } : {}),
+        });
+        signal?.throwIfAborted();
+        const { event: terminalEvent } = await runRootTurnUntilRootWorkflowEvent({
+            hostedSession,
+            agentName,
+            userRequest: initialRequest,
+            images,
+            rootAgentSession: hostedSession.getRootAgentSession(),
+            signal,
+        });
+        const event =
+            terminalEvent?.kind === "plan_written"
+                ? terminalEvent
+                : workflowEvents(hostedSession).claim({
+                      kinds: ["plan_written"],
+                      owningSession: null,
+                      ...(turnId ? { turnId } : {}),
+                  });
+        if (event?.kind !== "plan_written") return { outcome: "no_call" as const };
+        workflowEvents(hostedSession).settle(event);
+        return event.payload as PlanOutcomeResult;
+    };
+    const managed = hostedSession.getManagedMetadata();
+    if (!planId || !managed || hostedSession.independentOperation) return runTurn();
+    const project = projects.inspect(hostedSession.cwd);
+    if (!project || project.id !== managed.projectId || !(await isGitCheckout(project.root))) return runTurn();
+    if (hostedSession.getPlanningWriter(project.id, planId)) return runTurn();
+    const { plans } = openPlanStore(project);
+    return withReviewWriter(
+        plans,
+        { id: planId, name: planName ?? planId },
+        `${agentName} Session ${managed.runwieldSessionId}`,
+        () => Promise.resolve(false),
+        (writer, retain) => hostedSession.withPlanningWriter({ projectId: project.id, writer, retain }, runTurn),
+    );
 }

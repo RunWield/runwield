@@ -12,6 +12,7 @@ interface ClaudeCliCommandRequest {
     mcpConfig?: ClaudeMcpTurnConfig;
     /** Claude Code tool names pre-authorized for this non-interactive turn. */
     allowedToolNames?: readonly string[];
+    guardedPlanning?: boolean;
 }
 
 /** Direct subprocess arguments and the temporary files this turn owns. */
@@ -23,6 +24,8 @@ export interface PreparedClaudeCliCommand {
     /** Owner-only temporary MCP config file path, when mcpConfig was supplied. */
     mcpConfigPath?: string;
 }
+
+const CLAUDE_PLANNING_NATIVE_TOOLS = ["Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite"];
 
 const CLAUDE_CLI_PROJECT_TOOL_NAMES = [
     "Read",
@@ -96,9 +99,11 @@ export async function prepareClaudeCliCommand(request: ClaudeCliCommandRequest):
         // `--strict-mcp-config` is deliberately never passed.
         args.push("--mcp-config", mcpConfigPath);
     }
-    const allowedToolNames = [
-        ...new Set([...CLAUDE_CLI_PROJECT_TOOL_NAMES, ...(request.allowedToolNames || [])]),
-    ].filter((name) => name.trim().length > 0);
+    const nativeTools = request.guardedPlanning ? CLAUDE_PLANNING_NATIVE_TOOLS : CLAUDE_CLI_PROJECT_TOOL_NAMES;
+    const allowedToolNames = [...new Set([...nativeTools, ...(request.allowedToolNames || [])])].filter(
+        (name) => name.trim().length > 0,
+    );
+    if (request.guardedPlanning) args.push("--tools", nativeTools.join(","));
     args.push("--allowedTools", ...allowedToolNames);
     return {
         command: "claude",

@@ -235,6 +235,8 @@ export function createTuiInteractionAdapter(
                         executionCwd: meta.executionCwd,
                         targetBranch: typeof meta.targetBranch === "string" ? meta.targetBranch : undefined,
                         targetBaseRef: typeof meta.targetBaseRef === "string" ? meta.targetBaseRef : undefined,
+                        initialTargetCommit:
+                            typeof meta.initialTargetCommit === "string" ? meta.initialTargetCommit : undefined,
                         guidedReview: meta.guidedReview,
                         reviewConversation: meta.reviewConversation,
                         agentLabel: typeof meta.agentLabel === "string" ? meta.agentLabel : undefined,

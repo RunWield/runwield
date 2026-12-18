@@ -8,7 +8,7 @@ import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { HostedSession } from "./hosted-session.ts";
 import { createPlanWrittenTool } from "./plan-written-tool.ts";
-import { openRegistry, projects } from "@runwield/projects";
+import { openRegistry, projectGit, projects } from "@runwield/projects";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { configureFixtureIdentity, git } from "../../test-support/git-test-fixture.ts";
 import {
@@ -213,6 +213,51 @@ test("joint Sequence approval shows each Git target and Run dispatches the first
             } finally {
                 await session.dispose();
             }
+        }
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("submitting an incidental existing draft does not claim a new Plan's checkout", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "review-checkout-owner-"));
+    try {
+        await git(cwd, ["init", "-b", "main"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        const project = await projects.open(cwd);
+        const { plans } = openPlanStore(project);
+        const other = await plans.write({ name: "other", body: "Earlier draft" });
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: await git(cwd, ["rev-parse", "HEAD"]),
+        });
+        const session = new HostedSession({
+            id: "planning-session",
+            cwd,
+            interactionAdapter: {
+                requestInteraction: () => ({ outcome: "accepted", _meta: { approved: true, approvalAction: "save" } }),
+            },
+        });
+        try {
+            const tool = createPlanWrittenTool({ cwd: tree.path, hostedSession: session });
+            const context = {} as ExtensionToolContext;
+            const incidental = await tool.execute("other", { planName: other.id }, undefined, undefined, context);
+            equal(incidental.details?.outcome, "saved");
+            equal(await projectGit.worktree(project, other.id), undefined);
+            const intended = await tool.execute(
+                "new",
+                { planName: "intended", contextMarkdown: "New scope" },
+                undefined,
+                undefined,
+                context,
+            );
+            equal(intended.details?.outcome, "saved");
+            const plan = await plans.get("intended");
+            equal((await projectGit.worktree(project, plan.id))?.path, tree.path);
+        } finally {
+            await session.dispose();
         }
     } finally {
         await rm(cwd, { recursive: true, force: true });

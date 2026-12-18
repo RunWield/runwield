@@ -53,7 +53,7 @@ test("plan_written reads an exact revision and reviews the replacement without r
             assert.equal(updated.initialSettings.executionAgent, "frontend-engineer");
             assert(updated.state.approvedHash);
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -81,7 +81,7 @@ test("plan_written hands back a planning conversation without changing approval"
             assert.equal(plan.state.status, "draft");
             assert.equal(plan.state.approvedHash, null);
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });

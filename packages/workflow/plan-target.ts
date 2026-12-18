@@ -40,10 +40,12 @@ export async function resolvePlanTarget(project: Project, plan: Plan): Promise<s
     if (typeof saved === "string" && saved.trim()) return saved.trim();
     if (plan.parentId) {
         const parent = await openPlanStore(project).plans.get(plan.parentId);
-        const family =
-            parent.type === "epic"
-                ? (await projectGit.worktree(project, parent.id))?.ownedBranch
-                : await resolvePlanTarget(project, parent);
+        if (parent.type === "epic") {
+            const branch = await projectGit.registeredWorktreeBranch(project, parent.id);
+            if (!branch) throw new Error(`Epic ${parent.name} has no registered integration branch.`);
+            return branch;
+        }
+        const family = await resolvePlanTarget(project, parent);
         if (family) return family;
     }
     return (

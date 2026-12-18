@@ -181,9 +181,11 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     throw new Error(
                         `The saved worktree is on ${worktree.branch}. Restore ${worktree.ownedBranch} to continue.`,
                     );
-                if (planningCheckout) {
-                    await refreshPlanningCheckout(project, { ...worktree, checkout: planningCheckout }, baseBranch);
-                }
+                const initialTargetCommit = await refreshPlanningCheckout(
+                    project,
+                    { ...worktree, checkout: planningCheckout },
+                    baseBranch,
+                );
                 await workflowExecutionSetup.prepare(worktree.path, {
                     projectRoot: project.root,
                     interaction: host?.setupInteraction,
@@ -199,6 +201,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                     worktreeBranch: worktree.branch,
                     worktreeBaseBranch: baseBranch,
                     worktreeBaseRef: `refs/heads/${baseBranch}`,
+                    initialTargetCommit,
                     worktreeBaseCommit: baseCommit,
                     landingBranch,
                     baselineTree,
@@ -215,6 +218,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
                       baselineTree: location.baselineTree,
                       baseCommit: location.worktreeBaseCommit,
                       baseBranch: location.worktreeBaseBranch,
+                      targetCommit: location.initialTargetCommit,
                       landingBranch: location.landingBranch,
                   }
                 : { mode: "non_git_in_place" },

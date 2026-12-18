@@ -211,14 +211,17 @@ export function createPlanWrittenTool({
                     order: params.order,
                 };
                 const initialSettings = initialPlanSettings(settings);
-                saved = await plans.write({
-                    name,
-                    body,
-                    type: params.planType,
-                    parentId: parent?.id,
-                    dependencies,
-                    initialSettings,
-                });
+                saved = await plans.createPlanningDraft(
+                    {
+                        name,
+                        body,
+                        type: params.planType,
+                        parentId: parent?.id,
+                        dependencies,
+                        initialSettings,
+                    },
+                    cwd,
+                );
             }
 
             const selected = saved;

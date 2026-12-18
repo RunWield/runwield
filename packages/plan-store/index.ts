@@ -8,7 +8,7 @@ import {
     type PlanExecution,
     type PlanDependency,
 } from "@runwield/plan-lifecycle";
-import type { Project } from "@runwield/projects";
+import { openRegistry, projectGit, type Project } from "@runwield/projects";
 import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { records } from "./work-records.ts";
 import { availableName, resolve, checkBody, withPlanLocks, planRevision, reviewDigest } from "./adapter.ts";
@@ -173,7 +173,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return insert(input);
     }
 
-    function insert(input: NewPlan, sourceKey?: string, archived = false) {
+    function insert(input: NewPlan, sourceKey?: string, archived = false, planningCwd?: string) {
         return storage.runExclusive("catalog", async () => {
             if (sourceKey) {
                 for (const entry of await allPlans()) {
@@ -207,6 +207,15 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 state: initialState(),
             };
             await checkDependencies(plan.id, plan.dependencies);
+            if (planningCwd && !plan.parentId) {
+                const checkout = await projectGit.planningCheckoutAt(project, planningCwd);
+                if (checkout && !checkout.planId) {
+                    const pending = checkout.pendingPlanId;
+                    // A reservation with no saved draft can only come from an interrupted create.
+                    const reserved = pending && (await allPlans()).some(({ id }) => id === pending);
+                    if (!reserved) await openRegistry(project).reserveCheckout(checkout.id, plan.id, pending);
+                }
+            }
             await storage.save(plan);
             return plan;
         });
@@ -449,6 +458,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         summaries: (archived = false) => storage.listPlanSummaries(archived),
         get,
         write,
+        /** Reserve the source checkout before making a new top-level draft visible. */
+        createPlanningDraft: (input: NewPlan, cwd: string) => insert(input, undefined, false, cwd),
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
         attach,
         attachment,

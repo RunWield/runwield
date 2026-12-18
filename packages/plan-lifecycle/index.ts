@@ -45,6 +45,8 @@ export type PlanExecution =
           baselineTree: string;
           baseBranch: string;
           baseCommit: string;
+          /** Target commit incorporated before execution, separate from the checkout baseline. */
+          targetCommit?: string;
           landingBranch?: string;
           implementationCommit?: string;
       };

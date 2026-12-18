@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
-import { captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
+import { captureReviewCandidate, captureWorktreeTree, openRegistry, projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import { startActiveExecutionWorkflow } from "./execution-start.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
@@ -178,6 +178,16 @@ describe("execution with the Plan Store", () => {
             expect(git(tree.path, "ls-files", "--others", "--exclude-standard", "pending.txt")).toBe("pending.txt");
             expect(git(tree.path, "diff", "--name-only", baselineTree!, "--")).toBe("login.txt");
             await attempt.acceptCompletion({});
+            const reopened = await workflow.resumeSavedAttempt({ workflow: attempt.state });
+            for (const state of [attempt.state, reopened.state]) {
+                const candidate = await captureReviewCandidate(tree.path, {
+                    baseRef: state.worktreeBaseRef!,
+                    initialTargetCommit: state.initialTargetCommit,
+                    head: { kind: "worktree" },
+                });
+                expect(candidate.diff).not.toContain("incoming.txt");
+                expect(candidate.diff).toContain("+unstaged login");
+            }
             await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
             await plans.advance(writer!, { type: "set_status", status: "reviewed" });
             const published = await publishValidatedPlan(project, writer!, executionId!, approvalHash(plan.body), {
@@ -192,6 +202,159 @@ describe("execution with the Plan Store", () => {
             await attempt.release();
         });
     }
+
+    test("review after reopening an attempt follows the current target and rejects a deleted target", async () => {
+        const { cwd, plans } = await fixture(true);
+        git(cwd, "switch", "-qc", "target");
+        const plan = await plans.write({
+            name: "live-target",
+            body: "Update source.",
+            initialSettings: { targetBranch: "target" },
+        });
+        await plans.approve(plan.id, approvalHash(plan.body));
+        const workflow = await openCheckoutWorkflow({ cwd, planName: plan.name, planId: plan.id });
+        const attempt = await workflow.startOrResume();
+        try {
+            const checkout = attempt.state.executionCwd!;
+            await writeFile(join(cwd, "target-only.txt"), "Later target change.\n");
+            git(cwd, "add", "target-only.txt");
+            git(cwd, "commit", "-qm", "Advance target during execution");
+            git(checkout, "merge", "--ff-only", "target");
+            await writeFile(join(checkout, "source.txt"), "Implementation change.\n");
+            await attempt.acceptCompletion({});
+            const reopened = await workflow.resumeSavedAttempt({ workflow: attempt.state });
+            const review = () =>
+                captureReviewCandidate(checkout, {
+                    baseRef: reopened.state.worktreeBaseRef!,
+                    initialTargetCommit: reopened.state.initialTargetCommit,
+                    head: { kind: "worktree" },
+                });
+            const { diff } = await review();
+            expect(diff).toContain("+Implementation change.");
+            expect(diff).not.toContain("target-only.txt");
+            git(cwd, "switch", "-q", "main");
+            git(cwd, "branch", "-D", "target");
+            await expect(review()).rejects.toThrow();
+        } finally {
+            await attempt.release();
+        }
+    });
+
+    test("a jointly approved Sequence child starts from its predecessor's remote publication", async () => {
+        const { cwd, project, plans } = await fixture(true);
+        const remote = await mkdtemp(join(tmpdir(), "runwield-sequence-remote-"));
+        directories.push(remote);
+        git(remote, "init", "--bare", "-q", "-b", "main");
+        git(cwd, "remote", "add", "origin", remote);
+        git(cwd, "push", "-qu", "origin", "main");
+        const local = git(cwd, "rev-parse", "main");
+        const parent = await plans.write({
+            name: "sequence",
+            body: "Family",
+            type: "sequence",
+            initialSettings: { targetBranch: "main" },
+        });
+        const first = await plans.write({ name: "first", body: "Publish code", parentId: parent.id });
+        const next = await plans.write({
+            name: "next",
+            body: "Use published code",
+            parentId: parent.id,
+            dependencies: [first.id],
+        });
+        const documents = await Promise.all(
+            [parent, first, next].map(async (plan) => ({
+                writer: await plans.lock(plan.id, "Joint approval"),
+                expectedRevision: planRevision(plan),
+            })),
+        );
+        await plans.saveReview({ documents, approved: true });
+        for (const { writer } of documents) await plans.unlock(writer);
+        const attempt = await (
+            await openCheckoutWorkflow({ cwd, planId: first.id, planName: first.name })
+        ).startOrResume();
+        const { executionCwd, writer, executionId } = attempt.state;
+        await writeFile(join(executionCwd!, "sibling.txt"), "Published by the first child.\n");
+        await attempt.acceptCompletion({});
+        await plans.advance(writer!, { type: "validation", outcome: { status: "passed" } });
+        await plans.advance(writer!, { type: "set_status", status: "reviewed" });
+        await publishValidatedPlan(project, writer!, executionId!, approvalHash(first.body), {
+            expectedTree: await captureWorktreeTree(executionCwd!),
+        });
+        await finishPlanPublication(project, writer!, executionId!, approvalHash(first.body));
+        await attempt.release();
+        expect(git(cwd, "rev-parse", "main")).toBe(local);
+        expect(await projectGit.planningCheckoutFor(project, next.id)).toBeUndefined();
+
+        const started = await startActiveExecutionWorkflow({ project, planId: next.id });
+        expect(started.worktreeBaseCommit).toBe(git(remote, "rev-parse", "main"));
+        expect(git(cwd, "rev-parse", "main")).toBe(local);
+        expect(await readFile(join(started.executionCwd!, "sibling.txt"), "utf8")).toBe(
+            "Published by the first child.\n",
+        );
+        await plans.unlock(started.writer!);
+    });
+
+    test("a missing Epic checkout does not change its child's target", async () => {
+        const { cwd, project, plans } = await fixture(true);
+        const parent = await plans.write({ name: "epic", body: "Family", type: "epic" });
+        const tree = await projectGit.prepareWorktree(project, parent.id, "main");
+        await writeFile(join(tree.path, "integration.txt"), "Epic only\n");
+        git(tree.path, "add", "integration.txt");
+        git(tree.path, "commit", "-qm", "Integration code");
+        git(cwd, "worktree", "remove", tree.path);
+        const child = await plans.write({ name: "child", body: "Use integration code", parentId: parent.id });
+        await plans.approve(child.id, approvalHash(child.body));
+
+        const active = await startActiveExecutionWorkflow({ project, planId: child.id });
+        expect(active.worktreeBaseBranch).toBe(tree.ownedBranch);
+        expect(await readFile(join(active.executionCwd!, "integration.txt"), "utf8")).toBe("Epic only\n");
+        await plans.unlock(active.writer!);
+    });
+
+    test("first start fast-forwards when planning commits have already reached the target", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("already-published");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        await writeFile(join(tree.path, "source.txt"), "published planning edit\n");
+        git(tree.path, "commit", "-qam", "Planning work");
+        git(cwd, "merge", "--ff-only", tree.branch);
+        await writeFile(join(cwd, "source.txt"), "later target edit\n");
+        git(cwd, "commit", "-qam", "Advance target");
+
+        const active = await startActiveExecutionWorkflow({ project, planId: plan.id });
+        expect(active.worktreeBaseCommit).toBe(git(cwd, "rev-parse", "HEAD"));
+        expect(await readFile(join(tree.path, "source.txt"), "utf8")).toBe("later target edit\n");
+        await plans.unlock(active.writer!);
+    });
+
+    test("first start refuses unmerged index entries even when the target is current", async () => {
+        const { cwd, project, plans, approve } = await fixture(true);
+        const plan = await approve("unmerged");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
+        await writeFile(join(tree.path, "source.txt"), "stash edit\n");
+        git(tree.path, "stash", "push");
+        await writeFile(join(tree.path, "source.txt"), "planning commit\n");
+        git(tree.path, "commit", "-qam", "Planning work");
+        expect(() => git(tree.path, "stash", "apply")).toThrow();
+        const unmerged = git(tree.path, "ls-files", "-u");
+        expect(unmerged).toContain("source.txt");
+
+        await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow(
+            "Resolve the unmerged files",
+        );
+        expect((await plans.get(plan.id)).state.execution).toBeUndefined();
+        expect(git(tree.path, "ls-files", "-u")).toBe(unmerged);
+    });
 
     test("retargeting replays only planning commits, even if the new target is an ancestor of the starting branch", async () => {
         const { cwd, project, plans } = await fixture(true);
@@ -219,6 +382,13 @@ describe("execution with the Plan Store", () => {
         expect(active.executionCwd).toBe(tree.path);
         expect(git(tree.path, "log", "--format=%s", "main..HEAD")).toBe("Planning work");
         expect(git(tree.path, "ls-tree", "--name-only", "HEAD")).toBe("planning.txt\nsource.txt");
+        const candidate = await captureReviewCandidate(tree.path, {
+            baseRef: active.worktreeBaseRef!,
+            initialTargetCommit: active.initialTargetCommit,
+            head: { kind: "worktree" },
+        });
+        expect(candidate.diff).toContain("+planning commit");
+        expect(candidate.diff).not.toContain("unrelated.txt");
         await plans.unlock(active.writer!);
     });
 
@@ -338,16 +508,28 @@ describe("execution with the Plan Store", () => {
     test("keeps setup failures resumable without starting execution", async () => {
         const { cwd, project, plans, approve } = await fixture(true);
         const plan = await approve("setup");
+        const tree = await projectGit.createPlanningCheckout(project, {
+            sessionId: "planning-session",
+            targetBranch: "main",
+            startCommit: git(cwd, "rev-parse", "HEAD"),
+            planId: plan.id,
+        });
         setExactProjectCustomSetting("worktree_setup_command", "exit 7", cwd);
         await expect(startActiveExecutionWorkflow({ project, planId: plan.id })).rejects.toThrow("failed (exit 7)");
         expect((await plans.get(plan.id)).state.executionId).toBeUndefined();
+        await writeFile(join(cwd, "incoming.txt"), "Refreshed before setup.\n");
+        git(cwd, "add", "incoming.txt");
+        git(cwd, "commit", "-qm", "Target advanced during setup retry");
         const host = executionHost(cwd, () => Promise.resolve(proceed));
         host.setupInteraction.requestCommand = (request) => {
             expect(request.defaultValue).toBe("exit 7");
-            return Promise.resolve("");
+            return Promise.resolve("test -f incoming.txt");
         };
         const workflow = await startActiveExecutionWorkflow({ project, planId: plan.id, host });
         expect(workflow.executionStarted).toBe(true);
+        expect(workflow.executionCwd).toBe(tree.path);
+        expect(git(tree.path, "show", `${workflow.baselineTree}:incoming.txt`)).toBe("Refreshed before setup.");
+        await plans.unlock(workflow.writer!);
     });
 
     test("keeps reviewed work staged until publication succeeds, then verifies idempotently", async () => {

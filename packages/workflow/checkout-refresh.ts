@@ -1,12 +1,6 @@
 import { lstat, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import {
-    captureWorktreeTree,
-    openRegistry,
-    projectGit,
-    type PlanningCheckoutTree,
-    type Project,
-} from "@runwield/projects";
+import { captureWorktreeTree, openRegistry, projectGit, type PlanningCheckout, type Project } from "@runwield/projects";
 import { atomicWriteTextFile } from "@runwield/resources/fs";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { executionGit } from "./execution-git.ts";
@@ -23,6 +17,13 @@ interface RefreshReceipt {
     worktreeTree: string;
     indexTree: string;
     base: string;
+}
+
+interface RefreshCheckout {
+    id: string;
+    path: string;
+    branch: string;
+    checkout?: PlanningCheckout;
 }
 
 const snapshotIdentity = {
@@ -48,12 +49,12 @@ async function gitResult(cwd: string, args: string[], env?: Record<string, strin
  * The newest committed state of a target branch. A configured upstream is fetched without moving the
  * local branch; local-only and local-ahead commits are kept.
  */
-export async function targetTip(project: Project, target: string, scratchRef: string): Promise<string> {
+async function readTargetTip(project: Project, target: string, scratchRef: string) {
     const local = await projectGit.branchHead(project.root, target).catch(() => {
         throw new Error(`The target branch ${target} does not exist. Create it or choose another target.`);
     });
     const remote = await branchUpstream(project.root, target);
-    if (!remote) return local;
+    if (!remote) return { commit: local };
     let fetched;
     try {
         await executionGit(
@@ -76,11 +77,15 @@ export async function targetTip(project: Project, target: string, scratchRef: st
     } finally {
         await executionGit(project.root, "update-ref", "-d", scratchRef);
     }
-    if (fetched === local || (await gitContains(project.root, fetched, local))) return local;
-    if (await gitContains(project.root, local, fetched)) return fetched;
+    if (fetched === local || (await gitContains(project.root, fetched, local))) return { commit: local };
+    if (await gitContains(project.root, local, fetched)) return { commit: fetched, upstreamCommit: fetched };
     throw new Error(
         `The local ${target} and ${remote.name}/${remote.ref.slice("refs/heads/".length)} have diverged. Reconcile them, then try again. Nothing was changed.`,
     );
+}
+
+export async function targetTip(project: Project, target: string, scratchRef: string) {
+    return (await readTargetTip(project, target, scratchRef)).commit;
 }
 
 async function snapshotCommit(cwd: string, tree: string, parent?: string) {
@@ -102,10 +107,11 @@ async function mergeTree(cwd: string, base: string, ours: string, theirs: string
 async function replay(cwd: string, base: string, head: string, onto: string) {
     if (!(await gitContains(cwd, base, head)))
         throw new Error("The planning branch no longer contains its recorded starting commit. Nothing was changed.");
-    if (await executionGit(cwd, "rev-list", "--merges", `${base}..${head}`))
+    const commits = [head, "--not", base, onto];
+    if (await executionGit(cwd, "rev-list", "--merges", ...commits))
         throw new Error("The planning branch contains merge commits. Rebase them by hand, then try again.");
     let next = onto;
-    for (const commit of (await executionGit(cwd, "rev-list", "--reverse", `${base}..${head}`))
+    for (const commit of (await executionGit(cwd, "rev-list", "--reverse", "--topo-order", ...commits))
         .split("\n")
         .filter(Boolean)) {
         const tree = await mergeTree(cwd, `${commit}^`, next, commit);
@@ -175,7 +181,7 @@ async function protectIgnoredPaths(cwd: string, tree: string) {
 }
 
 /** Move the branch, files and index to the saved result. Repeating it after an interruption is safe. */
-async function applyRefresh(project: Project, tree: PlanningCheckoutTree, file: string, receipt: RefreshReceipt) {
+async function applyRefresh(project: Project, tree: RefreshCheckout, file: string, receipt: RefreshReceipt) {
     const { path: cwd, checkout } = tree;
     const ref = `refs/heads/${receipt.branch}`;
     if ((await executionGit(cwd, "symbolic-ref", "HEAD")) !== ref)
@@ -207,18 +213,18 @@ async function applyRefresh(project: Project, tree: PlanningCheckoutTree, file: 
         (await executionGit(cwd, "write-tree")) !== receipt.indexTree
     )
         throw new Error(`The planning checkout at ${cwd} changed during the refresh. Inspect it before retrying.`);
-    await openRegistry(project).setCheckoutBase(checkout.id, receipt.base);
+    if (checkout) await openRegistry(project).setCheckoutBase(checkout.id, receipt.base);
     await rm(file, { force: true });
-    for (const protection of Object.values(protectionRefs(checkout.id)))
+    for (const protection of Object.values(protectionRefs(tree.id)))
         await executionGit(cwd, "update-ref", "-d", protection);
 }
 
 /**
  * Bring a planning checkout up to date with its target before execution records a baseline.
  * Commits made since the planning base move onto the target; staged, unstaged and untracked edits keep
- * their staging state. A conflict changes nothing.
+ * their staging state. A conflict changes nothing. Returns the upstream commit only if it was ahead of the local target.
  */
-export async function refreshPlanningCheckout(project: Project, tree: PlanningCheckoutTree, target: string) {
+export async function refreshPlanningCheckout(project: Project, tree: RefreshCheckout, target: string) {
     const cwd = tree.path;
     const gitDir = await executionGit(cwd, "rev-parse", "--absolute-git-dir");
     const file = join(gitDir, "runwield-refresh.json");
@@ -231,21 +237,25 @@ export async function refreshPlanningCheckout(project: Project, tree: PlanningCh
     if ((await executionGit(cwd, "symbolic-ref", "HEAD")) !== `refs/heads/${tree.branch}`)
         throw new Error(`The planning checkout at ${cwd} is not on ${tree.branch}. Restore it to continue.`);
     const oldHead = await executionGit(cwd, "rev-parse", "HEAD^{commit}");
-    const tip = await targetTip(project, target, `refs/runwield/refresh-target/${tree.checkout.id}`);
-    const base = saved?.base ?? tree.checkout.baseCommit;
-    if ((await gitContains(cwd, base, tip)) && (await gitContains(cwd, tip, oldHead))) return;
+    if (await executionGit(cwd, "ls-files", "--unmerged"))
+        throw new Error(`Resolve the unmerged files in ${cwd}, then try again.`);
+    const { commit: tip, upstreamCommit } = await readTargetTip(
+        project,
+        target,
+        `refs/runwield/refresh-target/${tree.id}`,
+    );
+    const base = saved?.base ?? tree.checkout?.baseCommit ?? (await executionGit(cwd, "merge-base", tip, oldHead));
+    if ((await gitContains(cwd, base, tip)) && (await gitContains(cwd, tip, oldHead))) return upstreamCommit;
 
-    const indexResult = await gitResult(cwd, ["write-tree"]);
-    if (indexResult.code !== 0)
-        throw new Error(`Resolve the unmerged files in ${cwd}, then try again. ${indexResult.stderr}`);
+    const oldIndexTree = await executionGit(cwd, "write-tree");
     const headTree = await executionGit(cwd, "rev-parse", "HEAD^{tree}");
     const oldWorktreeTree = await captureWorktreeTree(cwd);
     const [indexCommit, worktreeCommit] = await Promise.all([
-        snapshotCommit(cwd, indexResult.stdout, oldHead),
+        snapshotCommit(cwd, oldIndexTree, oldHead),
         snapshotCommit(cwd, oldWorktreeTree, oldHead),
     ]);
     try {
-        const head = await replay(cwd, base, oldHead, tip);
+        const head = (await gitContains(cwd, oldHead, tip)) ? tip : await replay(cwd, base, oldHead, tip);
         const pending = async (snapshot: string) =>
             (await executionGit(cwd, "rev-parse", `${snapshot}^{tree}`)) === headTree
                 ? await executionGit(cwd, "rev-parse", `${head}^{tree}`)
@@ -254,14 +264,14 @@ export async function refreshPlanningCheckout(project: Project, tree: PlanningCh
             branch: tree.branch,
             oldHead,
             oldWorktreeTree,
-            oldIndexTree: indexResult.stdout,
+            oldIndexTree,
             head,
             indexTree: await pending(indexCommit),
             worktreeTree: await pending(worktreeCommit),
             base: tip,
         };
         await protectIgnoredPaths(cwd, receipt.worktreeTree);
-        const protection = protectionRefs(tree.checkout.id);
+        const protection = protectionRefs(tree.id);
         await executionGit(cwd, "update-ref", protection.head, head);
         await executionGit(
             cwd,
@@ -272,6 +282,7 @@ export async function refreshPlanningCheckout(project: Project, tree: PlanningCh
         await executionGit(cwd, "update-ref", protection.index, await snapshotCommit(cwd, receipt.indexTree, head));
         await atomicWriteTextFile(file, JSON.stringify(receipt));
         await applyRefresh(project, tree, file, receipt);
+        return upstreamCommit;
     } catch (error) {
         if (!(error instanceof RefreshConflict)) throw error;
         throw new Error(

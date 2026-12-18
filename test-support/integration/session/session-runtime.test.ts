@@ -3,7 +3,7 @@ import { makeManagedSessionFixture } from "../session-runtime/testing/managed-se
 import { projectAggregateTranscript } from "@runwield/session-runtime/transcript";
 import { approvalHash, openPlanStore, PlanInUse, planRevision } from "@runwield/plan-store";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { projectGit, projects } from "@runwield/projects";
+import { openRegistry, projectGit, projects } from "@runwield/projects";
 import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import type { ExecutionSession } from "@runwield/session-runtime/host/native-agent-turns";
 import { SessionHost, type AgentHandler } from "@runwield/session-runtime/host";
@@ -21,6 +21,7 @@ import {
     readFile as fsReadFile,
     realpath as fsRealpath,
     rm as fsRm,
+    rmdir as fsRmdir,
     stat as fsStat,
     utimes as fsUtimes,
     writeFile as fsWriteFile,
@@ -839,6 +840,165 @@ for (const agentName of ["planner", "router"] as const) {
     });
 }
 
+test("a saved Session cannot write to its former checkout after Plan writer takeover", async () => {
+    await withRuntimeCommandFixture("planning-takeover-", async ({ projectRoot, setModelResponseFactories }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const store = openFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "planner" });
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("write_plan", { name: "original", body: "Draft" })),
+                () => fauxAssistantMessage(fauxText("Draft saved.")),
+            ]);
+            equal((await runtime.promptUserTurn(sessionId, { initialRequest: "Save the original draft." })).ok, true);
+            const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+            assert(managed);
+            const plan = await plans.get("original");
+            const original = await projectGit.worktree(project, plan.id);
+            assert(original);
+            const writer = await plans.lock(plan.id, "New planning Session", () => Promise.resolve(true));
+            await runtime.closeSession(sessionId);
+            const resumed = await runtime.resumeSession({ cwd: projectRoot, sessionId: managed.runwieldSessionId });
+            assert(resumed);
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("bash", { command: "printf preserved > new-task.txt" })),
+                () => fauxAssistantMessage(fauxText("New task notes saved.")),
+            ]);
+            equal(
+                (await runtime.promptUserTurn(resumed.sessionId, { initialRequest: "Start a different task." })).ok,
+                true,
+            );
+            await rejects(fsReadFile(join(original.path, "new-task.txt")), { code: "ENOENT" });
+            await rejects(fsReadFile(join(projectRoot, "new-task.txt")), { code: "ENOENT" });
+            await plans.checkWriter(writer);
+            await plans.unlock(writer);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+        }
+    });
+});
+
+test("a Planner loses file and shell write access when another Session takes over mid-turn", async () => {
+    await withRuntimeCommandFixture(
+        "planning-mid-turn-takeover-",
+        async ({ projectRoot, setModelResponseFactories }) => {
+            await git(projectRoot, ["init", "-b", "main"]);
+            await configureFixtureIdentity(projectRoot);
+            await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+            const project = await projects.open(projectRoot);
+            const { plans } = openPlanStore(project);
+            const store = openFileSessionStore();
+            const runtime = createSessionRuntime({ sessionStore: store });
+            try {
+                const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "planner" });
+                const denied: string[] = [];
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("write_plan", { name: "original", body: "Draft" })),
+                    async () => {
+                        const plan = await plans.get("original");
+                        await plans.lock(plan.id, "New planning Session", () => Promise.resolve(true));
+                        return fauxAssistantMessage(
+                            fauxToolCall("write", { path: "late-write.txt", content: "stale" }),
+                        );
+                    },
+                    ({ messages }) => {
+                        const result = messages.at(-1);
+                        if (result?.role === "toolResult" && result.isError)
+                            denied.push(JSON.stringify(result.content));
+                        return fauxAssistantMessage(fauxToolCall("bash", { command: "printf stale > late-shell.txt" }));
+                    },
+                    ({ messages }) => {
+                        const result = messages.at(-1);
+                        if (result?.role === "toolResult" && result.isError)
+                            denied.push(JSON.stringify(result.content));
+                        return fauxAssistantMessage(fauxText("Finished trying to edit the checkout."));
+                    },
+                ]);
+                equal(
+                    (await runtime.promptUserTurn(sessionId, { initialRequest: "Save and edit the notes." })).ok,
+                    true,
+                );
+                const plan = await plans.get("original");
+                const checkout = await projectGit.worktree(project, plan.id);
+                assert(checkout);
+                await rejects(fsReadFile(join(checkout.path, "late-write.txt")), { code: "ENOENT" });
+                await rejects(fsReadFile(join(checkout.path, "late-shell.txt")), { code: "ENOENT" });
+                equal(denied.length, 2);
+                for (const denial of denied) match(denial, /Plan lock lost/);
+            } finally {
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+            }
+        },
+    );
+});
+
+test("loading a saved Plan after interrupted first binding recovers its original planning files", async () => {
+    await withRuntimeCommandFixture("planning-bind-retry-", async ({ projectRoot, setModelResponseFactories }) => {
+        await git(projectRoot, ["init", "-b", "main"]);
+        await configureFixtureIdentity(projectRoot);
+        await git(projectRoot, ["commit", "--allow-empty", "-m", "Base"]);
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const registry = join(project.path, "registry.json");
+        const store = openFileSessionStore();
+        const runtime = createSessionRuntime({ sessionStore: store });
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "planner" });
+            setModelResponseFactories([
+                () =>
+                    fauxAssistantMessage(
+                        fauxToolCall("write", { path: "original.txt", content: "Original planning file" }),
+                    ),
+                async () => {
+                    await fsMkdir(registry);
+                    return fauxAssistantMessage(fauxToolCall("write_plan", { name: "original", body: "Draft" }));
+                },
+                async ({ messages }) => {
+                    match(JSON.stringify(messages.at(-1)), /checkout link failed/);
+                    await fsRmdir(registry);
+                    return fauxAssistantMessage(fauxText("Draft saved."));
+                },
+            ]);
+            equal(
+                (await runtime.promptUserTurn(sessionId, { initialRequest: "Save a draft and its notes." })).ok,
+                true,
+            );
+            const plan = await plans.get("original");
+            const [original] = await openRegistry(project).checkouts();
+            equal(await projectGit.worktree(project, plan.id), undefined);
+            await runtime.closeSession(sessionId);
+            const next = await runtime.createSession({ cwd: projectRoot, agentName: "planner" });
+            setModelResponseFactories([
+                () => fauxAssistantMessage(fauxToolCall("read", { path: "original.txt" })),
+                ({ messages }) => {
+                    match(JSON.stringify(messages.at(-1)), /Original planning file/);
+                    return fauxAssistantMessage(fauxText("Recovered the notes."));
+                },
+            ]);
+            await runtime.runPlanningAgent(next.sessionId, {
+                agentName: "planner",
+                planName: plan.name,
+                triageMeta: { planId: plan.id },
+                intent: "resume",
+                initialRequest: "Read the saved planning notes.",
+            });
+            equal(await runtime.getLastAssistantText(next.sessionId), "Recovered the notes.");
+            equal((await projectGit.worktree(project, plan.id))?.id, original.id);
+            equal((await openRegistry(project).checkouts()).length, 1);
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+        }
+    });
+});
+
 test("resuming a draft owns its writer before the Agent runs and reuses it for Agent edits and review", async () => {
     await withRuntimeCommandFixture("resume-plan-writer-", async ({ projectRoot, setModelResponseFactories }) => {
         const project = await projects.open(projectRoot);
@@ -991,6 +1151,12 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
         await withRuntimeCommandFixture(
             "review-feedback-writer-",
             async ({ projectRoot, setModelResponseFactories }) => {
+                await git(projectRoot, ["init", "-b", "main"]);
+                await configureFixtureIdentity(projectRoot);
+                await fsWriteFile(join(projectRoot, "source.txt"), "Committed target code\n");
+                await git(projectRoot, ["add", "source.txt"]);
+                await git(projectRoot, ["commit", "-m", "Target code"]);
+                await fsWriteFile(join(projectRoot, "source.txt"), "Unrelated caller edits\n");
                 const project = await projects.open(projectRoot);
                 const { plans } = openPlanStore(project);
                 const plan = await plans.write({ name: "proposal", body: "Draft" });
@@ -1004,6 +1170,7 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                             equal(request.type, "plan_review");
                             equal(request._meta?.planId, plan.id);
                             await rejects(plans.lock(plan.id, "Another Session during review"), PlanInUse);
+                            if (rounds === 0) assertEquals(await openRegistry(project).checkouts(), []);
                             if (++rounds === 2 && entry === "Workspace chat")
                                 return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
                             equal(rounds, 1);
@@ -1014,7 +1181,9 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                         },
                     });
                     setModelResponseFactories([
-                        async () => {
+                        () => fauxAssistantMessage(fauxToolCall("read", { path: "source.txt" })),
+                        async ({ messages }) => {
+                            match(JSON.stringify(messages.at(-1)), /Committed target code/);
                             await rejects(plans.lock(plan.id, "Another Session during Planner turn"), PlanInUse);
                             return fauxAssistantMessage(
                                 fauxToolCall("write_plan", {
@@ -1055,6 +1224,8 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                         });
                     }
                     equal((await plans.get(plan.id)).body, body);
+                    assert(await projectGit.worktree(project, plan.id));
+                    equal(await fsReadFile(join(projectRoot, "source.txt"), "utf8"), "Unrelated caller edits\n");
                     if (entry === "Workspace chat") {
                         equal(rounds, 2);
                         equal((await plans.get(plan.id)).state.approvedHash, approvalHash(body));

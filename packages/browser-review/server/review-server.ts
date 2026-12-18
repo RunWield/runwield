@@ -189,7 +189,12 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
         reviewType === "code" && Boolean(options.readCodeReviewPatch || reviewPayload.targetBranch?.trim());
     const readCodeReviewPatch = () =>
         options.readCodeReviewPatch?.() ??
-        getWorktreeReviewDiff(cwd, reviewPayload.targetBranch ?? "", reviewPayload.targetBaseRef);
+        getWorktreeReviewDiff(
+            cwd,
+            reviewPayload.targetBranch ?? "",
+            reviewPayload.targetBaseRef,
+            reviewPayload.initialTargetCommit,
+        );
     const refreshCodeReviewPage = async () => {
         while (hasLiveCodeReviewPatch()) {
             const revision = reviewPayload.reviewRevision;
@@ -299,6 +304,7 @@ export function createReviewWorkspaceApp(options: ReviewWorkspaceServerOptions) 
                             typeof reviewPayload.targetBranch === "string" ? reviewPayload.targetBranch : undefined,
                         targetBaseRef:
                             typeof reviewPayload.targetBaseRef === "string" ? reviewPayload.targetBaseRef : undefined,
+                        initialTargetCommit: reviewPayload.initialTargetCommit,
                     });
                 }
                 if (request.method === "GET" && url.pathname === "/api/open-in/apps") {
@@ -477,6 +483,7 @@ function currentReviewPagePayload({ cwd, reviewPayload, reviewType, token }: Cur
     }
     delete payload.targetBranch;
     delete payload.targetBaseRef;
+    delete payload.initialTargetCommit;
     delete payload.agentCwd;
     return payload;
 }
@@ -619,6 +626,7 @@ type WorkspaceReviewPayload = Pick<ReviewPayload, keyof ReviewPayload> &
         mode?: string;
         targetBranch?: string;
         targetBaseRef?: string;
+        initialTargetCommit?: string;
         agentCwd?: string;
         surface?: string;
         markdown?: string;

@@ -329,10 +329,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             const selectedDraft =
                 planningPlanId && projectId && hostedSession.getPlanningWriter(projectId, planningPlanId);
             const planningCwd = isPlanningAgent(agentName)
-                ? await selectPlanningCheckout(hostedSession, {
-                      planId: selectedDraft ? planningPlanId : undefined,
-                      create: true,
-                  })
+                ? await selectPlanningCheckout(hostedSession, selectedDraft ? planningPlanId : undefined)
                 : undefined;
             const rootCwd = hostedSession.rootAgentState.readSelection()?.cwd ?? hostedSession.cwd;
             if (planningCwd && planningCwd !== rootCwd)

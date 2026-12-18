@@ -104,3 +104,31 @@ test("a failed checkout link leaves a saved draft that can be bound by ID withou
         await rm(cwd, { recursive: true, force: true });
     }
 });
+
+test("editing an unrelated top-level draft does not claim the current planning checkout", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "write-plan-owner-"));
+    try {
+        await git(cwd, ["init", "-b", "main"]);
+        await configureFixtureIdentity(cwd);
+        await git(cwd, ["commit", "--allow-empty", "-m", "Initial"]);
+        const project = await projects.open(cwd);
+        const { plans } = openPlanStore(project);
+        const unrelated = await plans.write({ name: "unrelated", body: "An older draft" });
+        const checkout = await projectGit.createPlanningCheckout(project, {
+            sessionId: "fixture-session",
+            targetBranch: "main",
+            startCommit: await git(cwd, ["rev-parse", "HEAD"]),
+        });
+        const tool = createWritePlanTool(checkout.path, { recordPlanAssociation() {} });
+        const run = (input: ToolParameters<"write_plan">) =>
+            tool.execute("call", input, undefined, undefined, {} as ExtensionToolContext);
+        const opened = await run({ id: unrelated.id });
+        await run({ id: unrelated.id, expectedHash: opened.details!.hash, body: "Incidental edit" });
+        const intended = await run({ name: "intended", body: "Owns the planning work" });
+        assert.equal((await plans.get(unrelated.id)).body, "Incidental edit");
+        assert.equal(await projectGit.worktree(project, unrelated.id), undefined);
+        assert.equal((await projectGit.worktree(project, intended.details!.id))?.path, checkout.path);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});

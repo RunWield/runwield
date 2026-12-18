@@ -88,20 +88,17 @@ async function snapshot(cwd: string): Promise<SetupSnapshot> {
     };
 }
 
-async function assertUnchanged(cwd: string, before: SetupSnapshot) {
+async function isUnchanged(cwd: string, before: SetupSnapshot) {
     const after = await snapshot(cwd);
-    if (after.head !== before.head || after.tree !== before.tree || after.index !== before.index)
-        throw new Error(
-            `Worktree setup changed project files, staging, or HEAD. Files are preserved at ${cwd}. Review those changes before retrying.`,
-        );
+    return after.head === before.head && after.tree === before.tree && after.index === before.index;
 }
 
 async function prepare(cwd: string, { projectRoot = cwd, interaction }: ExecutionSetupOptions = {}) {
     const file = await receiptPath(cwd);
     const previous = await readReceipt(file);
     if (previous?.state === "prepared") return;
-    if (previous) await assertUnchanged(cwd, previous.snapshot);
-    if (previous?.state === "ready") return;
+    const changed = previous && !(await isUnchanged(cwd, previous.snapshot));
+    if (previous?.state === "ready" && !changed) return;
     const configured = getExactProjectCustomSetting("worktree_setup_command", projectRoot);
     const controller = new AbortController();
     const untrack = interaction?.trackCancellation(controller);
@@ -111,7 +108,7 @@ async function prepare(cwd: string, { projectRoot = cwd, interaction }: Executio
             if (!interaction) throw new Error("Worktree setup needs an approved command in Project settings.");
             const answer = await interaction.requestCommand({
                 prompt: previous
-                    ? `Worktree setup did not finish in ${cwd}. Confirm or correct the command. Leave it empty to skip setup.`
+                    ? `Retry worktree setup in ${cwd}.${changed ? " The checkout changed after the previous setup began. Review those files before continuing." : ""} Confirm or correct the command. Leave it empty to skip setup.`
                     : `This worktree has commit hooks. Enter the Project's setup command for ${cwd}, or leave it empty to skip setup. Your choice will be saved in Project settings.`,
                 defaultValue: previous?.command,
             });
@@ -140,7 +137,10 @@ async function prepare(cwd: string, { projectRoot = cwd, interaction }: Executio
                     `Worktree setup failed (exit ${outcome.exitCode}). Files are preserved at ${cwd}.\n${output}`,
                 );
         }
-        await assertUnchanged(cwd, before);
+        if (!(await isUnchanged(cwd, before)))
+            throw new Error(
+                `Worktree setup changed project files, staging, or HEAD. Files are preserved at ${cwd}. Review those changes before retrying.`,
+            );
         await atomicWriteTextFile(file, JSON.stringify({ ...receipt, state: "ready" }));
     } finally {
         untrack?.();

@@ -62,6 +62,7 @@ interface RunCodeReviewOptions {
     executionCwd: string;
     targetBranch?: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
     guidedReview?: GuidedReviewPolicy;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
@@ -181,6 +182,7 @@ export async function runCodeReview({
     executionCwd,
     targetBranch,
     targetBaseRef,
+    initialTargetCommit,
     guidedReview,
     reviewConversation,
     agentLabel,
@@ -196,6 +198,7 @@ export async function runCodeReview({
         agentCwd: executionCwd,
         targetBranch,
         targetBaseRef,
+        initialTargetCommit,
         planName,
         planTitle: typeof planTitle === "string" && planTitle.trim() ? planTitle.trim() : planName.trim(),
         planContent,

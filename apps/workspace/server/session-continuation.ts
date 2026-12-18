@@ -32,6 +32,7 @@ export interface CodeReviewRefreshContext {
     cwd: string;
     targetBranch: string;
     targetBaseRef?: string;
+    initialTargetCommit?: string;
 }
 import { openPlanStore } from "@runwield/plan-store";
 import { getWorktreeReviewDiff } from "@runwield/projects";
@@ -1252,6 +1253,9 @@ export class WorkspaceSessionContinuationService {
                     cwd: executionCwd,
                     targetBranch,
                     ...(typeof meta.targetBaseRef === "string" ? { targetBaseRef: meta.targetBaseRef } : {}),
+                    ...(typeof meta.initialTargetCommit === "string"
+                        ? { initialTargetCommit: meta.initialTargetCommit }
+                        : {}),
                 });
             }
         }
@@ -2027,7 +2031,12 @@ export class WorkspaceSessionContinuationService {
     private async readLiveCodeReviewPatch(operationId: string, interactionId: string, displayedPatch: string) {
         const refresh = this.codeReviewRefreshContexts.get(`${operationId}:${interactionId}`);
         return refresh
-            ? await getWorktreeReviewDiff(refresh.cwd, refresh.targetBranch, refresh.targetBaseRef)
+            ? await getWorktreeReviewDiff(
+                  refresh.cwd,
+                  refresh.targetBranch,
+                  refresh.targetBaseRef,
+                  refresh.initialTargetCommit,
+              )
             : displayedPatch;
     }
 

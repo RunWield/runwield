@@ -24,6 +24,8 @@ export interface PlanningCheckout {
     createdAt: string;
     /** The Plan that owns the checkout after its first save. */
     planId?: string;
+    /** The Plan ID reserved before saving its first draft. */
+    pendingPlanId?: string;
 }
 
 type SavedCheckout = Omit<PlanningCheckout, "id">;
@@ -87,10 +89,12 @@ async function readCheckouts(file: string) {
             (entry.sourceBranch !== undefined && typeof entry.sourceBranch !== "string") ||
             typeof entry.baseCommit !== "string" ||
             typeof entry.createdAt !== "string" ||
-            (entry.planId !== undefined && typeof entry.planId !== "string")
+            (entry.planId !== undefined && typeof entry.planId !== "string") ||
+            (entry.pendingPlanId !== undefined && typeof entry.pendingPlanId !== "string")
         )
             throw new Error(`Invalid planning checkout "${id}".`);
         if (entry.planId !== undefined) validateId(entry.planId);
+        if (entry.pendingPlanId !== undefined) validateId(entry.pendingPlanId);
         checkouts.set(id, { id, ...entry });
     }
     return checkouts;
@@ -221,6 +225,18 @@ export function openRegistry(project: Project) {
                 await writeCheckouts(checkouts);
             });
         },
+        reserveCheckout(id: string, planId: string, previousPlanId?: string) {
+            validateId(id);
+            validateId(planId);
+            return locked(async () => {
+                const checkouts = await readCheckouts(checkoutFile);
+                const checkout = checkouts.get(id);
+                if (!checkout || checkout.planId || checkout.pendingPlanId !== previousPlanId)
+                    throw new Error("The planning checkout owner changed. Open the draft again.");
+                checkouts.set(id, { ...checkout, pendingPlanId: planId });
+                await writeCheckouts(checkouts);
+            });
+        },
         /** Record a refreshed committed source for a checkout. */
         setCheckoutBase(id: string, baseCommit: string) {
             validateId(id);
@@ -246,7 +262,8 @@ export function openRegistry(project: Project) {
                 const checkouts = await readCheckouts(checkoutFile);
                 const checkout = checkouts.get(id);
                 if (!checkout) throw new Error(`Planning checkout "${id}" is not registered.`);
-                if (checkout.planId && checkout.planId !== planId) return false;
+                const owner = checkout.planId ?? checkout.pendingPlanId;
+                if (owner && owner !== planId) return false;
                 const worktree = planningCheckoutWorktree(id);
                 const previous = registry.get(planId);
                 if (previous?.worktree && previous.worktree !== worktree) return false;
@@ -261,7 +278,8 @@ export function openRegistry(project: Project) {
                     await writeRegistry(registry);
                 }
                 if (checkout.planId !== planId) {
-                    checkouts.set(id, { ...checkout, planId });
+                    const { pendingPlanId: _pending, ...saved } = checkout;
+                    checkouts.set(id, { ...saved, planId });
                     await writeCheckouts(checkouts);
                 }
                 return true;

@@ -30,6 +30,25 @@ async function reviewBase(cwd: string, target: string, explicitRef?: string) {
     }
 }
 
+// The live target must contain the fetched tip before it can replace that tip in the review comparison.
+async function refreshedTarget(cwd: string, current: string, initial?: string) {
+    if (!initial || initial === current) return current;
+    const refreshed = await revision(cwd, `${initial}^{commit}`);
+    const result = await captureForegroundProcess("git", { cwd, args: ["merge-base", current, refreshed] });
+    if (result.success) {
+        const ancestor = new TextDecoder().decode(result.stdout).trim();
+        if (!ancestor)
+            throw new WorktreeReviewComparisonError("Git did not return a merge base for the review target.");
+        if (ancestor === current) return refreshed;
+        if (ancestor === refreshed) return current;
+    } else if (result.code !== 1) {
+        throw new WorktreeReviewComparisonError(new TextDecoder().decode(result.stderr).trim());
+    }
+    throw new WorktreeReviewTargetError(
+        "The review target has diverged from the upstream commit used to start execution. Reconcile the target, then retry review.",
+    );
+}
+
 async function commonBase(cwd: string, base: string, head: string) {
     const result = await captureForegroundProcess("git", { cwd, args: ["merge-base", base, head] });
     if (result.code === 1)
@@ -77,11 +96,13 @@ export function diffTrees(cwd: string, base: string, tree: string) {
 
 interface ReviewComparison {
     baseRef: string;
+    initialTargetCommit?: string;
     head: { kind: "worktree" } | { kind: "ref"; ref: string };
 }
 
 export async function captureReviewCandidate(cwd: string, comparison: ReviewComparison) {
-    const base = await revision(cwd, `${comparison.baseRef}^{commit}`);
+    const current = await revision(cwd, `${comparison.baseRef}^{commit}`);
+    const base = await refreshedTarget(cwd, current, comparison.initialTargetCommit);
     const ref = comparison.head.kind === "worktree" ? "HEAD" : comparison.head.ref;
     const head = await revision(cwd, `${ref}^{commit}`).catch((cause) => {
         throw new WorktreeReviewComparisonError(`The execution ${ref} is unavailable.`, { cause });
@@ -95,13 +116,25 @@ export async function getReviewDiff(cwd: string, comparison: ReviewComparison): 
     return (await captureReviewCandidate(cwd, comparison)).diff;
 }
 
-export async function getWorktreeReviewDiff(cwd: string, target: string, explicitRef?: string) {
+export async function getWorktreeReviewDiff(
+    cwd: string,
+    target: string,
+    explicitRef?: string,
+    initialTargetCommit?: string,
+) {
     const baseRef = await reviewBase(cwd, target, explicitRef);
-    return await getReviewDiff(cwd, { baseRef, head: { kind: "worktree" } });
+    return await getReviewDiff(cwd, { baseRef, initialTargetCommit, head: { kind: "worktree" } });
 }
 
-export async function readWorktreeReviewBaseFile(cwd: string, target: string, path: string, explicitRef?: string) {
-    const base = await reviewBase(cwd, target, explicitRef);
+export async function readWorktreeReviewBaseFile(
+    cwd: string,
+    target: string,
+    path: string,
+    explicitRef?: string,
+    initialTargetCommit?: string,
+) {
+    const current = await reviewBase(cwd, target, explicitRef);
+    const base = await refreshedTarget(cwd, current, initialTargetCommit);
     const tree = await commonBase(cwd, base, await revision(cwd, "HEAD^{commit}"));
     const entry = `${tree}:${path}`;
     try {
