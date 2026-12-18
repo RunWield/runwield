@@ -555,7 +555,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("wr search <query>")}`,
             `${bin("wr search <query> --all")}`,
             `${bin("wr read <record-id-or-name> [--project <project-id>] [--stdout | --no-open]")}`,
-            `${bin("wr import <path>")}`,
+            `${bin("wr import <file-or-folder>")}`,
             `${bin("wr archive <record-id-or-name>")}`,
             `${bin("wr restore <record-id-or-name>")}`,
             `${bin("wr prune [--retention-days <days>] [--dry-run | --yes]")}`,

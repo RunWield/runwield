@@ -207,8 +207,9 @@ path, for example `wld plans import proposals` or `wld plans import docs/plans/e
 - The import does not read the old internal store or resume Sessions, worktrees or unfinished operations.
   Leave those files in place if you still need to finish work with 0.15.0.
 
-Use `wld plans read <id> --stdout` to check a saved Plan. To import a separate Work Record, use
-`wld wr import <path-to-record.md>`.
+Use `wld plans read <id> --stdout` to check a saved Plan. To import Work Records from the repository, run
+`wld wr import docs/work-records`. This copies the Markdown files directly inside the folder and leaves the
+source files in place. To import one file, use `wld wr import <path-to-record.md>`.
 
 Local `wld` and manual SSH use the account that runs the command. Managed `wld remote` keeps Plans and
 Work Records on the laptop and runs Git operations on the remote host.

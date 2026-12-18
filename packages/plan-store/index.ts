@@ -27,7 +27,7 @@ export type {
     WorkRecord,
 } from "./adapter.ts";
 export { planRevision } from "./adapter.ts";
-export { readWorkRecordSource } from "./filesystem.ts";
+export { readWorkRecordSources } from "./filesystem.ts";
 export { approvalHash } from "@runwield/plan-lifecycle";
 export type { PlanEvent, PlanExecution, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
 
