@@ -402,11 +402,26 @@ export function filesystemStorage(
 }
 
 /** Read an explicit import source without inferring a store from its parent folders. */
-export async function readWorkRecordSource(path: string) {
-    const directory = (await lstat(path)).isDirectory();
-    const folder = directory ? path : dirname(path);
-    const body = await readFile(directory ? join(path, BODY_FILE) : path, "utf8");
-    if (directory || basename(path) === BODY_FILE) {
+export async function readWorkRecordSources(path: string) {
+    if (!(await lstat(path)).isDirectory()) return [await readWorkRecordSource(path)];
+
+    const entries = await readdir(path, { withFileTypes: true });
+    if (entries.some((entry) => entry.name === BODY_FILE)) {
+        return [await readWorkRecordSource(join(path, BODY_FILE), basename(path))];
+    }
+
+    const files = entries
+        .filter((entry) => entry.isFile() && extname(entry.name).toLowerCase() === ".md")
+        .map((entry) => entry.name)
+        .sort();
+    if (!files.length) throw new Error(`No Markdown Work Records found in ${path}.`);
+    return Promise.all(files.map((file) => readWorkRecordSource(join(path, file))));
+}
+
+async function readWorkRecordSource(path: string, name = basename(path, extname(path))) {
+    const body = await readFile(path, "utf8");
+    if (basename(path) === BODY_FILE) {
+        const folder = dirname(path);
         const files = (await readdir(folder)).filter((file) => file.endsWith(".json") && validId(file.slice(0, -5)));
         if (files.length > 1) throw new Error("Choose a folder containing one Work Record.");
         if (files.length) {
@@ -424,7 +439,6 @@ export async function readWorkRecordSource(path: string) {
             return { ...meta, body };
         }
     }
-    const name = directory ? basename(folder) : basename(path, extname(path));
     const sourceKey = "markdown:" + createHash("sha256").update(name).update("\0").update(body).digest("hex");
     return { name, body, sourceKey };
 }

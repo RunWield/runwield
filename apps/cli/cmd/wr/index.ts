@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { readWorkRecordSource, type WorkRecord } from "@runwield/plan-store";
+import { readWorkRecordSources, type WorkRecord } from "@runwield/plan-store";
 import { getCwd } from "@runwield/resources/home";
 import { printCommandHelp } from "../help/index.ts";
 import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "../plans/local-store.ts";
@@ -46,12 +46,14 @@ export async function runWorkRecordsCommand(argv: string[], options: WorkRecordC
         }
         case "import": {
             const parsed = parseStoreArgs(rest);
-            if (parsed._.length !== 1) throw new Error("Usage: wld wr import <path>");
+            if (parsed._.length !== 1) throw new Error("Usage: wld wr import <file-or-folder>");
             const path = resolve(getCwd(), String(parsed._[0]));
-            const source = await readWorkRecordSource(path);
+            const sources = await readWorkRecordSources(path);
             const { workRecords } = await openLocalPlanStore();
-            const record = await workRecords.import(source);
-            console.log(`[RunWield] Imported Work Record ${record.name} (${record.id}).`);
+            for (const source of sources) {
+                const record = await workRecords.import(source);
+                console.log(`[RunWield] Imported Work Record ${record.name} (${record.id}).`);
+            }
             return;
         }
         case "list":

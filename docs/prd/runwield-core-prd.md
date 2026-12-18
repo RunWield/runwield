@@ -1703,7 +1703,9 @@ out of search until approved. Archived and superseded records appear on request 
 Search includes new and edited records, including changes saved to the same Project from another host.
 Cross-Project knowledge and browser navigation are [Workspace requirements](runwield-workspace-prd.md).
 
-`wld wr import <path>` imports existing Work Records. Reading and searching never import repository copies.
+`wld wr import <file-or-folder>` imports a Markdown file, a single Work Record folder with `body.md`, or the
+Markdown files directly inside a folder without `body.md`. Repeating an import of unchanged files keeps their saved
+IDs. Reading and searching never import repository copies.
 Every Work Record has a stable ID and links to its source Plans. Renaming, archiving, or deleting a source Plan
 leaves the record available by ID and through search if the record is current.
 
