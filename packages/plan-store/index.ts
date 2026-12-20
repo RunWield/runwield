@@ -444,6 +444,22 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         if (plan.manualQaAttachment)
             return new TextDecoder().decode(await attachment(plan.id, plan.manualQaAttachment));
     }
+    function saveDeliveryReport(writer: PlanWriter, json: string): Promise<Plan> {
+        return mutate(writer.id, writer, async (plan) => {
+            const bytes = new TextEncoder().encode(json);
+            const digest = createHash("sha256").update(bytes).digest("hex");
+            await storage.putAttachment(plan, digest, bytes);
+            if (plan.deliveryReportAttachment === digest) return plan;
+            const next = { ...plan, deliveryReportAttachment: digest };
+            await storage.save(next, plan);
+            return next;
+        });
+    }
+    async function deliveryReport(ref: string): Promise<string | undefined> {
+        const plan = await get(ref);
+        if (plan.deliveryReportAttachment)
+            return new TextDecoder().decode(await attachment(plan.id, plan.deliveryReportAttachment));
+    }
     const listings = (archived = false) => list("plan", archived);
     const plans = {
         list: listings,
@@ -455,6 +471,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         attachment,
         saveManualQa,
         manualQa,
+        saveDeliveryReport,
+        deliveryReport,
         lock,
         unlock,
         clearLock,

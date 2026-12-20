@@ -1083,9 +1083,9 @@ completion](runwield-core-prd.md#workflow-completion-and-automatic-recovery).
 **Requirement: Delivery evidence in the Session.** After confirmed delivery, the Session shows a compact evidence card
 that separates mechanical checks, AI review, Code Review, the owner's verification, publication confirmation, and Work
 Record creation. The TUI summary uses the same facts. Review policy is labeled as policy; the card shows only reviews
-and verification that occurred. The checked candidate and the delivered commit are shown separately. Check receipts
-open in the shared reader, and unavailable history is labeled as unavailable. Run and repair counts describe recorded
-receipts. A failed Work Record keeps the delivery confirmation and offers **Retry Work Record**, with an explanation
+and verification that occurred. The checked candidate and the delivered commit are shown separately. The Delivery
+Report opens in the shared reader. The mechanical checks row names the saved log paths. Run and repair counts
+include only recorded runs and repairs. Use `wld plans report <plan>` to read the same report without the Session. A failed Work Record keeps the delivery confirmation and offers **Retry Work Record**, with an explanation
 that backfill regenerates missing or failed records across completed Plans. On narrow screens, identifiers wrap and
 every action stays available.
 

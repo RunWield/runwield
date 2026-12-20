@@ -548,12 +548,23 @@ export class SystemMessageBlock {
     declare style: SystemMessageStyle;
     declare block: StyledBlock;
 
-    constructor(text: string, isError: boolean = false, header: string = "", style: SystemMessageStyle = {}) {
+    constructor(
+        text: string,
+        isError: boolean = false,
+        header: string = "",
+        style: SystemMessageStyle = {},
+        readonly messageId?: string,
+    ) {
         this.container = new Container();
         this.isError = isError;
         this.style = style;
         this.container.addChild(new Text(formatSystemLine(text, isError, header, style), 0, 0));
         this.block = new StyledBlock("customMessageBg", 2, 1, this.container);
+    }
+
+    replaceText(text: string, header: string) {
+        this.container.clear();
+        this.appendText(text, header);
     }
 
     appendText(text: string, header: string = "", style?: SystemMessageStyle) {
