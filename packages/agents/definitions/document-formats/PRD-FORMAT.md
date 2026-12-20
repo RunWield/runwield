@@ -65,8 +65,9 @@ assign IDs only to scenarios the Plan adds or changes. Leave IDs and text of una
 - An ID combines a capability prefix and a number, such as `CORE-VAL-3`. Declare the prefix once on the capability
   heading: `### Validation (ID prefix: CORE-VAL)`. Start each identified scenario bullet with its bold ID:
   `- **CORE-VAL-3** Given ..., when ..., then ...`.
-- Use the highest scenario number in the PRD file plus one, or start at 1 if the file has no IDs. Do not reuse a
-  number the Plan can see was used before.
+- Use the highest scenario number in the file that declares the scenarios plus one. Start at 1 if that file has no
+  scenario IDs. In a Gherkin project, check the `.feature` file. If the scenarios are written in the PRD, check the
+  PRD file. Do not reuse a number the Plan can see was used before.
 - An ID matches only if no letter, digit, or hyphen comes directly before it and no letter, digit, or hyphen followed
   by a digit comes directly after it. `CORE-VAL-3` does not match `XCORE-VAL-3`, `CORE-VAL-30`, or `CORE-VAL-3-1`.
 - In a Gherkin project, the `.feature` files own the scenarios. Link from the PRD to those files without copying the
