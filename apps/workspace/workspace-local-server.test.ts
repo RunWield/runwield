@@ -55,7 +55,7 @@ test("Workspace wrapper protects page routes and serves public assets without to
         await plans.write({
             name: "workspace-card",
             body: "# Workspace Card\n\n## Context\n\nSSR card",
-            initialSettings: { summary: "SSR card", complexity: "MEDIUM" },
+            settings: { summary: "SSR card", complexity: "MEDIUM" },
         });
         const app = createWorkspaceApp({
             cwd,
@@ -113,7 +113,7 @@ test("PlanBoard SSR renders status column board cards", async () => {
         const saved = await plans.write({
             name: "workspace-card",
             body: "# Workspace Card\n\n## Context\n\nSSR card\n\nBody",
-            initialSettings: { summary: "SSR card", complexity: "MEDIUM" },
+            settings: { summary: "SSR card", complexity: "MEDIUM" },
         });
         const board = await loadBoard(cwd);
         const html = renderToStaticMarkup(
@@ -186,7 +186,7 @@ test("Workspace API and detail route return readable editable Plan body metadata
             name: "detail",
             body: "# Detail\n\nReadable body with [RunWield](https://runwield.dev)",
             dependencies: [dependency.id],
-            initialSettings: { complexity: "HIGH", summary: "Detail summary" },
+            settings: { complexity: "HIGH", summary: "Detail summary" },
         });
         const board = await loadBoard(cwd);
         assertEquals(board.plans.length, 2);
@@ -289,7 +289,7 @@ test("Workspace detail SSR fallback renders visible empty Plan body state", asyn
     const cwd = await fsMkdtemp(join(tmpdir(), "portable-fixture-"));
     try {
         const { plans } = openPlanStore(await projects.open(cwd));
-        const empty = await plans.write({ name: "empty-detail", body: "" });
+        const empty = await plans.import({ name: "empty-detail", body: "" });
         const plan = await loadWorkspaceDetail(cwd, empty.id);
         const html = renderToStaticMarkup(
             React.createElement(PlanDetail, {
@@ -315,7 +315,7 @@ test("Workspace body-save API preserves canonical metadata rejects stale writes 
         const plan = await plans.write({
             name: "api",
             body: "# Original\n",
-            initialSettings: { summary: "Preserved definition" },
+            settings: { summary: "Preserved definition" },
         });
         const directory = join(project.path, "plans", plan.name);
         const canonicalPath = join(directory, "body.md");
@@ -465,7 +465,7 @@ test("Workspace Epic detail SSR-renders child Planned Changes by status", async 
             name: "epic",
             type: "epic",
             body: "# Epic",
-            initialSettings: { summary: "Epic summary" },
+            settings: { summary: "Epic summary" },
         });
         const done = await plans.write({ name: "done", parentId: epic.id, body: "# Done" });
         const doneWriter = await plans.lock(done.id, "fixture");
@@ -476,14 +476,14 @@ test("Workspace Epic detail SSR-renders child Planned Changes by status", async 
             parentId: epic.id,
             body: "# Child",
             dependencies: [done.id],
-            initialSettings: { summary: "Child summary" },
+            settings: { summary: "Child summary" },
         });
         await plans.approve(child.id, approvalHash(child.body));
         const held = await plans.write({
             name: "held",
             parentId: epic.id,
             body: "# Held",
-            initialSettings: { summary: "Held summary" },
+            settings: { summary: "Held summary" },
         });
         const heldWriter = await plans.lock(held.id, "fixture");
         await plans.advance(heldWriter, {
@@ -497,7 +497,7 @@ test("Workspace Epic detail SSR-renders child Planned Changes by status", async 
             name: "held-epic",
             type: "epic",
             body: "# Held Epic",
-            initialSettings: { summary: "Held Epic summary" },
+            settings: { summary: "Held Epic summary" },
         });
         const epicWriter = await plans.lock(heldEpic.id, "fixture");
         await plans.advance(epicWriter, {

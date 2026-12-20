@@ -12,7 +12,7 @@ import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
-import { buildPlanConversationRequest } from "../plan-review.ts";
+import { buildPlanConversationRequest, buildReReviewRevisionRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
 import { emitSystemStatus } from "../event-publication.ts";
 import { RuntimeEventTypes } from "../events.ts";
@@ -300,7 +300,7 @@ export class RuntimeWorkflows {
         runtime: import("../session-runtime.ts").SessionRuntime,
         planName: string,
         planningAgentName: string,
-    ): Promise<import("@runwield/workflow/events").PlanWrittenEventPayload> {
+    ): Promise<import("@runwield/workflow/events").PlanReviewEventPayload> {
         const session = this.services.sessionHost.requireSession(sessionId);
         const plan = await savedPlans(session.cwd).get(planName);
         if (plan.archived) throw new Error("Restore the Plan before opening review.");
@@ -337,7 +337,7 @@ export class RuntimeWorkflows {
     async reviewSavedPlan(sessionId: string, planId: string): Promise<RuntimeValidationResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("Session not found.");
-        const { createPlanWrittenTool } = await import("../plan-written-tool.ts");
+        const { submitPlanForReview } = await import("../plan-review-submission.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
         const plan = await savedPlans(session.cwd).get(planId);
         const agentName = plan.type === "change" ? primaryAgentIds.PLANNER : primaryAgentIds.ARCHITECT;
@@ -357,29 +357,23 @@ export class RuntimeWorkflows {
                 const toolCallId = crypto.randomUUID();
                 const reports = workflowEvents(activeSession);
                 const priorEventIds = reports.pending().map((event) => event.eventId);
-                const tool = createPlanWrittenTool({ hostedSession: activeSession, agentName, intent: "review" });
-                const result = await tool.execute(
+                const result = await submitPlanForReview({
                     toolCallId,
-                    { planName: selected.name },
-                    undefined,
-                    undefined,
-                    {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
-                );
+                    edits: { id: selected.id },
+                    hostedSession: activeSession,
+                    agentName,
+                    intent: "review",
+                });
                 const event = reports.claim({
-                    kinds: ["plan_written"],
+                    kinds: ["plan_review"],
                     owningSession: null,
                     excludeEventIds: priorEventIds,
                 });
-                if (event?.kind !== "plan_written") {
-                    if (result.details?.reason === "sequence_already_started") return { outcome: "saved" as const };
-                    if (result.details?.reason === "approved_plan_unavailable") {
-                        emitSystemStatus(activeSession, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
-                        return { outcome: "repair_required" as const };
-                    }
+                if (event?.kind !== "plan_review") {
                     throw new Error(result.content.map((item) => (item.type === "text" ? item.text : "")).join("\n"));
                 }
                 reports.settle(event);
-                return event.payload as import("@runwield/workflow/events").PlanWrittenEventPayload;
+                return event.payload as import("@runwield/workflow/events").PlanReviewEventPayload;
             },
             { activateAgent: false },
         );
@@ -394,9 +388,7 @@ export class RuntimeWorkflows {
                 intent: "review",
                 initialRequest: conversationTurn
                     ? buildPlanConversationRequest({ planName: plan.name, feedback: outcome.feedback })
-                    : `Use write_plan to revise Plan ${plan.id} (${plan.name}) using this review feedback, then submit it with plan_written.
-
-${outcome.feedback || ""}`,
+                    : buildReReviewRevisionRequest(plan.name, outcome.feedback),
                 images: outcome.images,
             }).catch((error: Error) => {
                 if (!conversationTurn) throw error;
@@ -425,6 +417,7 @@ ${outcome.feedback || ""}`,
                 decompositionApproval: outcome.decompositionApproval,
             });
         }
+        if (outcome.executionBlocker) emitSystemStatus(session, outcome.executionBlocker, { header: "RunWield" });
         if (outcome.outcome !== "approved_execute") return { kind: outcome.outcome };
         const approval = outcome.approval;
         const approvedPlanId = approval?.planId || outcome.triageMeta?.planId || planId;

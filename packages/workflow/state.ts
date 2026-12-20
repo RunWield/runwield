@@ -281,13 +281,13 @@ export {
 } from "./review-ledger.ts";
 export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 
-export function initialPlanSettings(input: TriageMeta): Plan["initialSettings"] {
-    const settings: Plan["initialSettings"] = {};
+export function planSettingsFromTriage(input: TriageMeta): Plan["settings"] {
+    const settings: Plan["settings"] = {};
     for (const [key, value] of Object.entries(input)) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") settings[key] = value;
     }
-    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths.join("\n");
-    if (input.tickets?.length) settings.tickets = input.tickets.map(({ url }) => url).join("\n");
+    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths;
+    if (input.tickets?.length) settings.tickets = input.tickets;
     return settings;
 }
 
@@ -303,7 +303,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         order,
         tickets,
         workKind,
-    } = plan.initialSettings;
+    } = plan.settings;
     let checkpoint;
     try {
         checkpoint = readValidationCheckpoint(plan);
@@ -328,11 +328,14 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         validationCiAttempts: checkpoint?.repairs,
         validationSemanticRounds: checkpoint?.rounds,
         ...(typeof order === "number" && { order }),
-        ...(typeof tickets === "string" && {
-            tickets: tickets
-                .split("\n")
-                .filter(Boolean)
-                .map((url) => ({ url })),
+        ...(tickets && {
+            tickets:
+                typeof tickets === "string"
+                    ? tickets
+                          .split("\n")
+                          .filter(Boolean)
+                          .map((url) => ({ url }))
+                    : tickets,
         }),
         ...(kind && { workKind: kind }),
         ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
@@ -347,6 +350,8 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
             deliveryBranch:
                 plan.state.execution.landingBranch ?? (typeof deliveryBranch === "string" ? deliveryBranch : undefined),
         }),
-        ...(typeof affectedPaths === "string" && { affectedPaths: affectedPaths.split("\n") }),
+        ...(affectedPaths && {
+            affectedPaths: typeof affectedPaths === "string" ? affectedPaths.split("\n") : affectedPaths,
+        }),
     };
 }

@@ -754,7 +754,7 @@ shows the shared dots loader and "Thinking...", which pauses for owner input and
 shows no busy indicator. The composer's accessible name identifies a saved draft.
 
 **Requirement: Session context in a sidebar.** The Session sidebar shows the active Agent, provider and model, and
-Thinking at the top, following the active Session state. When `plan_written` attaches a new Plan, the sidebar follows it
+Thinking at the top, following the active Session state. When a draft save or review submission attaches a new Plan, the sidebar follows it
 at once and selects the Workflow tab once; progress keeps updating through execution and review. Workflow content uses
 the Workflow tab as its heading and the sidebar as its scroll area, with an active stripe on the current step. At 900px
 and narrower, the sidebar starts hidden and the owner can open it; the desktop preference returns when the window
@@ -809,7 +809,7 @@ universal process-memory limit; memory use of live observation remains a targete
 - Given an active model turn or an unanswered browser question, stopping the Workspace server cancels the wait and
   settles accepted work before it closes the coordination store.
 - Given a phone, the composer stays visible above the keyboard and the draft and history position survive closing it.
-- Given a Session switched from Ideator to Planner, the sidebar follows the new Plan as `plan_written` attaches it,
+- Given a Session switched from Ideator to Planner, the sidebar follows the new Plan when the Session links to it,
   without a reload, on local and attached browsers.
 - Given a finished workflow tool, its full report stays readable and its block shows the final status.
 - Given two running agents for one Session, Archive removes the saved row without stopping either agent. Unarchive

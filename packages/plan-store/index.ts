@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
     approvalHash,
+    assertPlanningWrite,
     canResetExecution,
     initialState,
     transition,
@@ -9,9 +10,9 @@ import {
     type PlanDependency,
 } from "@runwield/plan-lifecycle";
 import type { Project } from "@runwield/projects";
-import type { Entry, DocumentKind, Plan, PlanType, PlanWriter, StorageAdapter } from "./adapter.ts";
+import type { Entry, DocumentKind, Plan, PlanType, PlanSettings, PlanWriter, StorageAdapter } from "./adapter.ts";
 import { records } from "./work-records.ts";
-import { availableName, resolve, checkBody, withPlanLocks, planRevision, reviewDigest } from "./adapter.ts";
+import { availableName, resolve, withPlanLocks, planRevision, planBodyHash } from "./adapter.ts";
 import { filesystemStorage } from "./filesystem.ts";
 import { management } from "./management.ts";
 
@@ -21,29 +22,48 @@ export type {
     Plan,
     PlanSummary,
     PlanType,
+    PlanSettings,
     PlanWriter,
     StorageAdapter,
     StoredDocument,
     WorkRecord,
 } from "./adapter.ts";
-export { planRevision } from "./adapter.ts";
+export { planRevision, planBodyHash } from "./adapter.ts";
 export { readWorkRecordSources } from "./filesystem.ts";
 export { approvalHash } from "@runwield/plan-lifecycle";
 export type { PlanEvent, PlanExecution, PlanState, PlanStatus } from "@runwield/plan-lifecycle";
 
-interface WriteDocument {
+export interface WritePlan {
     id?: string;
     name?: string;
-    body: string;
-    expectedBody?: string;
+    body?: string;
+    expectedHash?: string;
+    type?: PlanType;
+    parentId?: string | null;
+    dependencies?: string[];
+    settings?: PlanSettings;
 }
 
-export interface WritePlan extends WriteDocument {
-    type?: PlanType;
-    parentId?: string;
-    dependencies?: string[];
-    initialSettings?: Plan["initialSettings"];
-    review?: boolean;
+export function hasPlanEdits({ name, body, type, parentId, dependencies, settings }: WritePlan): boolean {
+    return (
+        [name, body, type, parentId, dependencies].some((value) => value !== undefined) ||
+        (settings !== undefined && Object.keys(settings).length > 0)
+    );
+}
+
+function checkBodyHash(body: string, expectedHash?: string) {
+    if (expectedHash !== planBodyHash(body))
+        throw new Error("The Plan changed or the hash is missing. Use read_plan and pass its hash as expectedHash.");
+}
+
+function mergeSettings(settings: PlanSettings, edit?: PlanSettings): PlanSettings {
+    if (!edit) return settings;
+    const next = { ...settings };
+    for (const [key, value] of Object.entries(edit)) {
+        if (value === "" || (Array.isArray(value) && !value.length)) delete next[key];
+        else if (value !== undefined) next[key] = value;
+    }
+    return next;
 }
 
 interface ReadPlanOptions {
@@ -99,14 +119,20 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         return document;
     }
     const get = async (ref: string, options?: ReadPlanOptions) => readPlan(await find(ref), options?.refreshTitle);
+    const getById = async (id: string) => readPlan(await find(id, true));
     async function assertWriter(id: string, writer?: PlanWriter) {
         const held = await storage.writer(id);
         if (writer && (writer.id !== id || held?.token !== writer.token)) throw new Error("Plan lock lost");
         if (held && !writer) throw new PlanInUse(id, held.owner);
     }
-    async function mutate<T>(ref: string, writer: PlanWriter | undefined, fn: (plan: Plan) => Promise<T>) {
+    async function mutate<T>(
+        ref: string,
+        writer: PlanWriter | undefined,
+        fn: (plan: Plan) => Promise<T>,
+        relatedIds: string[] = [],
+    ) {
         const { id } = await find(ref);
-        return storage.runExclusive(id, async () => {
+        return withPlanLocks(storage, [id, ...relatedIds], async () => {
             await assertWriter(id, writer);
             const plan = await readPlan(await find(id, true));
             if (plan.archived) throw new Error("Restore the archived Plan before editing.");
@@ -141,36 +167,86 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
     }
 
     async function write(input: WritePlan, writer?: PlanWriter): Promise<Plan> {
-        if (input.id !== undefined) {
-            const current = await find(input.id, true);
-            const update = () =>
-                mutate(current.id, writer, async (plan) => {
-                    checkBody(input, plan.body);
-                    if (
-                        (input.parentId !== undefined && input.parentId !== plan.parentId) ||
-                        (input.type !== undefined && input.type !== plan.type) ||
-                        (input.name !== undefined && input.name !== plan.name) ||
-                        input.initialSettings !== undefined
-                    ) {
-                        throw new Error("Use rename to change the name. Parent, type and initial settings are fixed.");
+        const { id, name, body, expectedHash, dependencies, settings } = input;
+        if (body !== undefined && !body.trim()) throw new Error("Write a nonempty Markdown body.");
+        if (id === undefined) {
+            if (writer || expectedHash !== undefined) throw new Error("Specify the saved Plan ID.");
+            if (!name?.trim() || body === undefined) throw new Error("Give a new Plan a name and Markdown body.");
+            return insert({ ...input, name, body });
+        }
+        if (!hasPlanEdits(input)) throw new Error("No Plan changes supplied. Use read_plan to read a saved Plan.");
+        const update = async (entries: Entry[] = []) => {
+            await find(id, true);
+            const children = entries.filter((entry) => entry.parentId === id);
+            return mutate(
+                id,
+                writer,
+                async (plan) => {
+                    if (body !== undefined || expectedHash !== undefined) checkBodyHash(plan.body, expectedHash);
+                    assertPlanningWrite(plan.state);
+                    const type = input.type ?? plan.type;
+                    const parentId = input.parentId === undefined ? plan.parentId : (input.parentId ?? undefined);
+                    const reshape = type !== plan.type || parentId !== plan.parentId;
+                    if (reshape) {
+                        if (type !== "change" && plan.parentId && type !== plan.type)
+                            throw new Error("Detach the child Plan before changing its type.");
+                        if (type === "change" && children.length)
+                            throw new Error("Remove or move the children before changing the Plan to a change.");
+                        if (plan.type !== "change" && parentId !== plan.parentId)
+                            throw new Error("Only a change can move to another parent.");
+                        if (parentId === id) throw new Error("A Plan cannot be its own parent.");
+                        await checkParent(entries, type, parentId);
                     }
-                    const next = { ...plan, body: input.body, dependencies: input.dependencies ?? plan.dependencies };
-                    if (input.dependencies) await checkDependencies(plan.id, input.dependencies);
-                    if (plan.body !== next.body) {
+                    if (dependencies) await checkDependencies(id, dependencies);
+                    const nextBody = body ?? plan.body;
+                    const edited = nextBody !== plan.body;
+                    let next: Plan = {
+                        ...plan,
+                        type,
+                        parentId,
+                        name:
+                            name !== undefined || parentId !== plan.parentId
+                                ? availableName(
+                                      name ?? plan.name,
+                                      entries.filter((e) => e.id !== id && e.parentId === parentId),
+                                  )
+                                : plan.name,
+                        body: nextBody,
+                        dependencies: dependencies ?? plan.dependencies,
+                        settings: mergeSettings(plan.settings, settings),
+                    };
+                    if (next.name !== plan.name) {
+                        for (const child of children) await assertWriter(child.id);
+                    }
+                    if (reshape || (edited && approvalHash(nextBody) !== approvalHash(plan.body)))
+                        next = transitionPlan(next, { type: "revise_plan" });
+                    if (edited)
                         await storage.setPreviousBody(
-                            plan.id,
-                            input.review
-                                ? JSON.stringify({ body: plan.body, hash: reviewDigest(next.body) })
-                                : undefined,
+                            id,
+                            JSON.stringify({ body: plan.body, hash: planBodyHash(nextBody) }),
                         );
-                    }
                     await storage.save(next, plan);
                     return next;
-                });
-            return input.dependencies ? storage.runExclusive("catalog", update) : update();
+                },
+                children.map((entry) => entry.id),
+            );
+        };
+        if (
+            name !== undefined ||
+            input.type !== undefined ||
+            input.parentId !== undefined ||
+            dependencies !== undefined
+        ) {
+            return storage.runExclusive("catalog", async () => update(await list("plan")));
         }
-        if (writer) throw new Error("A writer must specify the Plan ID.");
-        return insert(input);
+        return await update();
+    }
+
+    async function checkParent(entries: Entry[], type: PlanType, parentId?: string) {
+        if (parentId === undefined) return;
+        const parent = await readPlan(resolve(entries, parentId, true));
+        if (parent.type === "change" || parent.parentId || type !== "change")
+            throw new Error("A child change needs an Epic or Sequence parent.");
     }
 
     function insert(input: NewPlan, sourceKey?: string, archived = false) {
@@ -183,14 +259,11 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             }
             const entries = await list("plan", archived);
             const type = input.type ?? "change";
-            if (input.parentId !== undefined) {
-                const parent = await readPlan(resolve(entries, input.parentId, true));
-                if (parent.type === "change" || parent.parentId || type !== "change")
-                    throw new Error("Only PROJECT Plans can contain child changes.");
-            }
+            const parentId = input.parentId ?? undefined;
+            await checkParent(entries, type, parentId);
             const name = availableName(
                 input.name,
-                entries.filter((e) => e.parentId === input.parentId),
+                entries.filter((e) => e.parentId === parentId),
             );
             const plan: Plan = {
                 id: randomUUID(),
@@ -200,10 +273,10 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 ...(archived && { archivedAt: new Date().toISOString() }),
                 ...(sourceKey && { sourceKey }),
                 type,
-                parentId: input.parentId,
+                parentId,
                 body: input.body,
                 dependencies: input.dependencies ?? [],
-                initialSettings: input.initialSettings ?? {},
+                settings: mergeSettings({}, input.settings),
                 state: initialState(),
             };
             await checkDependencies(plan.id, plan.dependencies);
@@ -226,6 +299,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         }
     }
     async function dependencyStates(plan: Plan): Promise<PlanDependency[]> {
+        if (!plan.dependencies.length) return [];
         const entries = await allPlans();
         return Promise.all(
             plan.dependencies.map(async (id) => {
@@ -233,6 +307,16 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 return { id, name: entry?.name, status: entry ? (await readPlan(entry)).state.status : null };
             }),
         );
+    }
+    async function readContext(plan: Plan) {
+        return {
+            id: plan.id,
+            name: plan.name,
+            hash: planBodyHash(plan.body),
+            status: plan.state.status,
+            parentId: plan.parentId ?? null,
+            dependencies: await dependencyStates(plan),
+        };
     }
     function transitionPlan(plan: Plan, event: PlanEvent) {
         const state = transition(plan.state, event);
@@ -317,7 +401,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     if (edited && !approved)
                         await storage.setPreviousBody(
                             plan.id,
-                            JSON.stringify({ body: plan.body, hash: reviewDigest(next.body) }),
+                            JSON.stringify({ body: plan.body, hash: planBodyHash(next.body) }),
                         );
                     await storage.save(next, plan);
                     if (approved) await storage.setPreviousBody(plan.id);
@@ -336,7 +420,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             plan,
             hash,
             changed: approved !== null && approved !== hash,
-            previousBody: approved !== hash && previous?.hash === reviewDigest(plan.body) ? previous.body : undefined,
+            previousBody: approved !== hash && previous?.hash === planBodyHash(plan.body) ? previous.body : undefined,
         };
     }
     function checkRevision(plan: Plan, expected?: string) {
@@ -448,6 +532,8 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         list: listings,
         summaries: (archived = false) => storage.listPlanSummaries(archived),
         get,
+        getById,
+        readContext,
         write,
         import: (input: ImportPlan) => insert(input, input.sourceKey, input.archived),
         attach,
@@ -461,8 +547,13 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         review,
         saveReview,
         decideDeviation,
-        checkWriter: (writer: PlanWriter) => mutate(writer.id, writer, (plan) => Promise.resolve(plan)),
+        checkWriter: (writer: PlanWriter, expectedHash?: string) =>
+            mutate(writer.id, writer, (plan) => {
+                if (expectedHash !== undefined) checkBodyHash(plan.body, expectedHash);
+                return Promise.resolve(plan);
+            }),
         saveValidationCheckpoint,
+        dependencyStates,
         checkStart,
         start,
         resetExecution,
@@ -477,7 +568,7 @@ interface PreviousBody {
     body: string;
     hash: string;
 }
-type NewPlan = Omit<WritePlan, "id">;
+type NewPlan = Omit<WritePlan, "id" | "name" | "body" | "expectedHash"> & { name: string; body: string };
 export interface ImportPlan extends NewPlan {
     sourceKey?: string;
     archived?: boolean;

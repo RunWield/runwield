@@ -1,3 +1,5 @@
+import { openPlanStore, planBodyHash } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { agentTurnControl } from "@runwield/session-runtime/host/turn-control";
 import { writeRuntimeExecutableFixture } from "../../runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
@@ -725,15 +727,108 @@ test("^Claude CLI MCP lifecycle bridge black-box contract$", async () => {
     });
 });
 
-test("Claude CLI plan_written rejects once when live user steering is pending", async () => {
+test("Claude CLI Planner can read, save and review; a reader-only role cannot write", async () => {
+    await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const plan = await plans.write({ name: "bridge", body: "Original" });
+        const calls = join(cwd, "plan-calls.json");
+        process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = calls;
+        await fsWriteFile(
+            calls,
+            JSON.stringify([
+                { name: "read_plan", arguments: { id: plan.id } },
+                {
+                    name: "write_plan",
+                    arguments: { id: plan.id, body: "Revised", expectedHash: planBodyHash(plan.body) },
+                },
+                { name: "write_plan", arguments: { id: plan.id, mode: "review" } },
+            ]),
+        );
+        const manager = SessionManager.inMemory(cwd);
+        const hosted = createHostedSession(cwd, manager);
+        let reviews = 0;
+        hosted.setInteractionAdapter({
+            requestInteraction(request) {
+                assertEquals(request.type, "plan_review");
+                assertEquals(request._meta?.planContent, "Revised");
+                reviews++;
+                return { outcome: "accepted", _meta: { approved: true, approvalAction: "save" } };
+            },
+        });
+        try {
+            await runIsolatedAgentSession({
+                hostedSession: hosted,
+                agentName: primaryAgentIds.PLANNER,
+                userRequest: "Review a revision",
+                sessionManager: manager,
+            });
+            const log = async () =>
+                (await fsReadFile(logPath, "utf8"))
+                    .trim()
+                    .split("\n")
+                    .map((line) => JSON.parse(line));
+            const first = await log();
+            const tools = first.find((entry) => entry.mcp?.tools).mcp.tools;
+            for (const name of ["read_plan", "write_plan", "init_save_verification_command"])
+                assertEquals(tools.includes(name), true);
+            for (const name of ["plan_written", "runwield_plan_written"]) assertEquals(tools.includes(name), false);
+            const results = first.find((entry) => entry.mcp?.calls).mcp.calls;
+            assertEquals(
+                results.map((result: { isError: boolean }) => result.isError),
+                [false, false, false],
+            );
+            assertStringIncludes(results[0].text, "Original");
+            assertStringIncludes(results[1].text, "Saved bridge");
+            assertEquals(reviews, 1);
+            const version = await plans.getById(plan.id);
+            assertEquals(version.body, "Revised");
+
+            const agents = join(cwd, ".wld", "agents");
+            await fsMkdir(agents, { recursive: true });
+            await fsWriteFile(
+                join(agents, "guide.md"),
+                "---\nname: Guide\ndescription: Read Plans\ntools:\n  - read_plan\n---\nRead Plans.\n",
+            );
+            await fsWriteFile(
+                calls,
+                JSON.stringify([
+                    { name: "read_plan", arguments: { id: plan.id } },
+                    { name: "write_plan", arguments: { id: plan.id, name: "forbidden" } },
+                    { name: "write_plan", arguments: { id: plan.id, mode: "review" } },
+                ]),
+            );
+            await runIsolatedAgentSession({
+                hostedSession: hosted,
+                agentName: primaryAgentIds.GUIDE,
+                userRequest: "Inspect only",
+                sessionManager: manager,
+            });
+            const last = await log();
+            const readOnlyTools = last.findLast((entry) => entry.mcp?.tools).mcp.tools;
+            assertEquals(readOnlyTools.includes("read_plan"), true);
+            assertEquals(readOnlyTools.includes("write_plan"), false);
+            const readOnly = last.findLast((entry) => entry.mcp?.calls).mcp.calls;
+            assertEquals(
+                readOnly.map((result: { isError: boolean }) => result.isError),
+                [false, true, true],
+            );
+            assertEquals(await plans.getById(plan.id), version);
+            assertEquals(reviews, 1);
+        } finally {
+            await hosted.dispose();
+        }
+    });
+});
+
+test("Claude CLI write_plan rejects once when live user steering is pending", async () => {
     await withClaudeExecutionFixture(async (_home, cwd, logPath) => {
         process.env["RUNWIELD_CLAUDE_FIXTURE_BEFORE_MCP_SLEEP_MS"] = "250";
         const manager = SessionManager.inMemory(cwd);
         const hostedSession = createHostedSession(cwd, manager);
-        const callsPath = join(cwd, "mcp-calls-plan-written.json");
+        const callsPath = join(cwd, "mcp-calls-write-plan.json");
         await fsWriteFile(
             callsPath,
-            JSON.stringify([{ name: "runwield_plan_written", arguments: { planName: "draft-plan" } }]),
+            JSON.stringify([{ name: "write_plan", arguments: { id: "draft-plan", mode: "review" } }]),
         );
         process.env["RUNWIELD_CLAUDE_FIXTURE_MCP_CALLS"] = callsPath;
 
@@ -759,7 +854,7 @@ test("Claude CLI plan_written rejects once when live user steering is pending", 
         assertEquals(callsLine.mcp.calls[0].isError, true);
         assertStringIncludes(callsLine.mcp.calls[0].text, "include the timeout case");
         const planResults = messages.filter(
-            (message) => message.role === "toolResult" && message.toolName === "plan_written",
+            (message) => message.role === "toolResult" && message.toolName === "write_plan",
         );
         assertEquals(planResults.length, 1);
         const rejected = planResults[0] as ToolResultMessage;

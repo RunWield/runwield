@@ -274,7 +274,7 @@ tools, records their calls and results in the same Session, and accepts terminat
 | Steering                            | `steerSession(id, text, images)` or `queueNextTurnMessage(id, text, images)`                                                                                                                                  | Runtime steers or queues a follow-up for the selected execution                                    | `queued_message_changed` transitions                                                                                                           | Adapters show input accepted by the selected execution                          |
 | Replay/resume                       | `resumeSession()` returns the initial replay                                                                                                                                                                  | Runtime translates persisted entries without exposing manager                                      | the same normalized message, thinking, tool, usage, and status events used live                                                                | Consumer runs the same event handlers used for live output                      |
 | Agent/model/thinking change         | Runtime setter/switch method                                                                                                                                                                                  | Core rebuilds or updates owned root state                                                          | `agent_changed`, `model_changed`, `thinking_level_changed`                                                                                     | Consumers update labels/protocol metadata                                       |
-| Workflow footer context             | `triage_report`, `plan_written`, or execution start                                                                                                                                                           | Hosted session persists the normalized complete context; segment swaps copy it forward when needed | `workflow_context_changed`; `workflowContext` is also present in the Runtime snapshot and may fall back read-only to active execution metadata | TUI rerenders its footer; other consumers receive the same ready-to-use context |
+| Workflow footer context             | `triage_report`, `plan_review`, or execution start                                                                                                                                                            | Hosted session persists the normalized complete context; segment swaps copy it forward when needed | `workflow_context_changed`; `workflowContext` is also present in the Runtime snapshot and may fall back read-only to active execution metadata | TUI rerenders its footer; other consumers receive the same ready-to-use context |
 | Session rename                      | `renameSession()` or workflow auto-name                                                                                                                                                                       | Runtime/persisted manager                                                                          | `session_renamed`                                                                                                                              | TUI changes terminal title; ACP maps if supported                               |
 | Plan/code review                    | Core requests `plan_review` or `code_review` interaction                                                                                                                                                      | interaction broker tracks request and cancellation                                                 | interaction lifecycle events plus normalized response                                                                                          | TUI opens UI review adapter; ACP maps to protocol elicitation                   |
 
@@ -649,7 +649,7 @@ At invocation time:
 
 1. an explicit `toolNames` list may narrow, but not widen, the agent definition's tool set;
 2. runtime custom tools are added explicitly;
-3. named RunWield tools such as `triage_report`, `plan_written`, `task_completed`, and `user_interview` are wired to
+3. named RunWield tools such as `triage_report`, `read_plan`, `write_plan`, `task_completed`, and `user_interview` are wired to
    concrete implementations;
 4. RunWield adapts selected built-ins, including grep and the single-replacement edit tool. Edit errors propagate
    without appending file contents.
@@ -693,8 +693,8 @@ flowchart TD
     QuickEngineer --> QuickGate{"task_completed?"}
     QuickGate -->|yes| Mechanical["Mechanical Validation"]
 
-    Planner --> PlanOutcome["plan_written outcome"]
-    Architect --> EpicOutcome["plan_written outcome"]
+    Planner --> PlanOutcome["plan_review outcome"]
+    Architect --> EpicOutcome["plan_review outcome"]
     PlanOutcome -->|approved_execute| Execute["Execute PLANNED_CHANGE Plan"]
     PlanOutcome -->|saved, conversation, or feedback| Planner
     EpicOutcome -->|approved_decompose| Slicer["Slicer creates child PLANNED_CHANGE Plans"]
@@ -765,7 +765,7 @@ scenarios.
 ### Plan documents and writers
 
 The filesystem adapter keeps each Plan's Markdown in `body.md` and its metadata in
-`<plan-id>.json`. The JSON file records the stable ID, initial settings, dependencies, approval hash,
+`<plan-id>.json`. The JSON file records the stable ID, editable settings, dependencies, approval hash,
 Plan Deviations, execution progress, validation outcome, and publication outcome. An Epic or Sequence
 can contain one level of child Plans. Each child has its own directory and ID.
 

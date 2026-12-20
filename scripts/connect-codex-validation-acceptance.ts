@@ -119,7 +119,7 @@ child.on("close", code => process.exit(code ?? 1));
     state = await call("start_planning", envelope(state, { actionId: action(state) }));
     check("native-planning-prepared", state.ok === true && kind(state) === "plan");
     state = await call(
-        "plan_written",
+        "write_plan",
         envelope(state, {
             actionId: action(state),
             planName: "validation-fixture",

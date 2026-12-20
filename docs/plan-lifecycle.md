@@ -13,7 +13,7 @@ RunWield assigns an ID on the first import or write. A rename changes the displa
 A new Plan with the same name as a sibling receives a suffix such as `-2`.
 
 The filesystem adapter stores a Plan under `~/.wld/projects/<project-id>/plans/<name>/`. The file
-`<plan-id>.json` holds the ID, type, initial settings, dependencies, and current state. Markdown that looks
+`<plan-id>.json` holds the ID, type, settings, dependencies, and current state. Markdown that looks
 like front matter stays part of the body. An Epic or Sequence can have a `children/` directory. Each child
 has its own body, metadata, ID, and writer. Children cannot contain other Plans.
 
@@ -35,7 +35,8 @@ comparison. RunWield shows the current body and asks whether to accept a materia
 the previous hash, new hash, and reason. Declining puts the Plan on hold and preserves the current text and
 previous approval. The hashes cannot restore an earlier body.
 
-A write can also check the exact bytes the editor opened. This check prevents an older editor from overwriting
+Read with `read_plan`. Save a draft with `write_plan`, or submit changes or the saved Plan with `mode: "review"`.
+Only review emits `plan_review`. A replacement body requires the exact revision from the reader as `expectedHash`. This check prevents an older editor from overwriting
 a newer save, even when the edit only changed formatting. A Sequence review checks the membership, writers,
 and displayed versions of all documents before it applies the first change.
 

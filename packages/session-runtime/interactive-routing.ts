@@ -24,7 +24,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
  * fresh routed thread with /new, or explicitly return to routing with
  * /agent router.
  *
- * Plan-feedback loops stay inside the planning session because plan_written
+ * Plan-feedback loops stay inside the planning session because Plan review
  * returns `feedback` non-terminating — the planner sees the tool result and
  * iterates without rebuilding LLM context.
  */

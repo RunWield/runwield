@@ -69,7 +69,7 @@ for (const choice of ["later", "feedback"] as const) {
                         name: first,
                         body: "# First step",
                         parentId: planId,
-                        initialSettings: {
+                        settings: {
                             order: 1,
                             executionAgent: "engineer",
                             collaborationRecommendation: "autonomous",
@@ -252,7 +252,7 @@ test("Workspace opens saved Plan review without a Session, deduplicates concurre
             const saved = await plans.write({
                 name: "saved",
                 body: "# Saved Plan\n",
-                initialSettings: {
+                settings: {
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
                     targetBranch: "main",

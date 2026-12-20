@@ -9,6 +9,7 @@ import { filesystemStorage } from "./filesystem.ts";
 import { planSummary, planTitle } from "./adapter.ts";
 import {
     approvalHash,
+    planBodyHash,
     planRevision,
     openPlanStore,
     PlanInUse,
@@ -117,7 +118,14 @@ test("a Sequence reply checks all revisions and writers and holds every lock thr
         await expect(plans.saveReview({ documents })).rejects.toThrow("Plan lock lost");
         expect((await plans.get(parent.id)).body).toBe(parent.body);
         documents[1].writer = newWriter;
-        const changed = await plans.write({ id: child.id, body: "Child changed by its new writer" }, newWriter);
+        const changed = await plans.write(
+            {
+                id: child.id,
+                expectedHash: planBodyHash((await plans.get(child.id)).body),
+                body: "Child changed by its new writer",
+            },
+            newWriter,
+        );
         await expect(plans.saveReview({ documents })).rejects.toBeInstanceOf(PlanReviewConflict);
         expect((await plans.get(parent.id)).body).toBe(parent.body);
         expect((await plans.get(child.id)).body).toBe(changed.body);
@@ -166,7 +174,7 @@ for (const backend of ["filesystem", "memory"]) {
             name: "email",
             body: "```sh\n# Comment\n```\n\n# Change **email**\n\n# Another heading",
             parentId: parent.id,
-            initialSettings: { order: 2 },
+            settings: { order: 2 },
         });
         const summaries = await plans.summaries();
         expect(summaries.find((p) => p.id === parent.id)).toMatchObject({ title: "account", type: "epic" });
@@ -179,7 +187,11 @@ for (const backend of ["filesystem", "memory"]) {
             parentId: parent.id,
         });
         expect(summary).not.toHaveProperty("body");
-        await plans.write({ id: child.id, body: "# Revised" });
+        await plans.write({
+            id: child.id,
+            expectedHash: planBodyHash((await plans.get(child.id)).body),
+            body: "# Revised",
+        });
         expect((await plans.summaries()).find((p) => p.id === child.id)?.title).toBe("Revised");
         await plans.archive(parent.id);
         expect(await plans.summaries()).toEqual([]);
@@ -254,7 +266,7 @@ for (const backend of ["filesystem", "memory"]) {
         expect(a.id).toBe(b.id);
         expect(a.archived).toBe(true);
         await plans.restore(a.id);
-        await plans.write({ id: a.id, body: "local" });
+        await plans.write({ id: a.id, expectedHash: planBodyHash((await plans.get(a.id)).body), body: "local" });
         const approved = await plans.approve(a.id, approvalHash("local"));
         expect(await reopen().plans.import({ ...source, body: "new source" })).toMatchObject(approved);
         expect((await plans.import({ ...source, sourceKey: "other/a.md" })).id).not.toBe(a.id);
@@ -291,8 +303,8 @@ for (const backend of ["filesystem", "memory"]) {
             const b = await plans.write({ name: "fix", body: "b" });
             expect(b.name).toBe("fix-2");
             expect(a.id).not.toBe(b.id);
-            await plans.write({ id: a.id, body: "new", review: true });
-            await plans.write({ id: a.id, body: "final", review: true });
+            await plans.write({ id: a.id, expectedHash: planBodyHash((await plans.get(a.id)).body), body: "new" });
+            await plans.write({ id: a.id, expectedHash: planBodyHash((await plans.get(a.id)).body), body: "final" });
             expect((await plans.review(a.id)).previousBody).toBe("new");
             await expect(plans.approve(a.id, approvalHash("a"))).rejects.toThrow();
             await plans.approve(a.id, approvalHash("final"));
@@ -326,7 +338,7 @@ for (const backend of ["filesystem", "memory"]) {
             await checkRecord();
             await plans.delete(a.id);
             await checkRecord();
-            await expect(plans.write({ id: a.id, body: "new" })).rejects.toThrow();
+            await expect(plans.write({ id: a.id, expectedHash: planBodyHash("final"), body: "new" })).rejects.toThrow();
         },
     );
     test(backend + " cannot clear another client's lock if the owner changed during confirmation", async () => {
@@ -335,7 +347,10 @@ for (const backend of ["filesystem", "memory"]) {
         const first = await plans.lock(plan.id, "app");
         const other = reopen().plans;
         await expect(other.lock(plan.id, "editor", () => Promise.resolve(false))).rejects.toBeInstanceOf(PlanInUse);
-        await plans.write({ id: plan.id, body: "still mine" }, first);
+        await plans.write(
+            { id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body: "still mine" },
+            first,
+        );
         await expect(
             other.clearLock(plan.id, async (owner) => {
                 expect(owner).toBe("app");
@@ -348,7 +363,7 @@ for (const backend of ["filesystem", "memory"]) {
     });
 
     test(backend + " checks delivery and writer ownership across clients before advancing", async () => {
-        const { plans, reopen } = await open();
+        const { plans, reopen, adapter } = await open();
         const a = await plans.write({ name: "A", body: "build" });
         const b = await plans.write({ name: "B", body: "ship", dependencies: [a.id] });
         await plans.approve(b.id, approvalHash(b.body));
@@ -356,11 +371,15 @@ for (const backend of ["filesystem", "memory"]) {
         const second = await plans.lock(b.id, "desktop");
         const other = reopen().plans;
         await expect(other.lock(a.id, "desktop")).rejects.toBeInstanceOf(PlanInUse);
-        await expect(other.write({ id: a.id, body: "overwrite" })).rejects.toThrow();
+        await expect(
+            other.write({ id: a.id, body: "overwrite", expectedHash: planBodyHash(a.body) }),
+        ).rejects.toThrow();
         const takeover = await other.lock(a.id, "desktop", () => Promise.resolve(true));
-        await other.write({ id: a.id, body: "saved by desktop" }, takeover);
+        await other.write({ id: a.id, body: "saved by desktop", expectedHash: planBodyHash(a.body) }, takeover);
         await expect(plans.unlock(first)).rejects.toThrow("Plan lock lost");
-        await expect(plans.write({ id: a.id, body: "late" }, first)).rejects.toThrow("Plan lock lost");
+        await expect(
+            plans.write({ id: a.id, expectedHash: planBodyHash((await plans.get(a.id)).body), body: "late" }, first),
+        ).rejects.toThrow("Plan lock lost");
         expect((await reopen().plans.get(a.id)).body).toBe("saved by desktop");
         await expect(plans.checkStart(second)).rejects.toThrow(a.id);
         await expect(plans.start(second)).rejects.toThrow(a.id);
@@ -377,7 +396,10 @@ for (const backend of ["filesystem", "memory"]) {
         const resumed = await plans.start(second);
         expect(resumed.state.executionId).toBe(started.state.executionId);
         expect(resumed.state.execution).toEqual(baseline);
-        await plans.write({ id: b.id, body: "new scope" }, second);
+        await expect(
+            plans.write({ id: b.id, body: "new scope", expectedHash: planBodyHash(b.body) }, second),
+        ).rejects.toThrow("Plan Deviation");
+        await adapter.save({ ...started, body: "new scope" }, started);
         await expect(plans.advance(second, { type: "set_status", status: "implemented" })).rejects.toThrow();
         const review = await plans.review(b.id);
         expect(review.changed).toBe(true);
@@ -392,11 +414,12 @@ for (const backend of ["filesystem", "memory"]) {
         const { plans } = await open();
         const parent = await plans.write({ name: "epic", body: "epic", type: "epic" });
         const child = { name: "child", parentId: parent.id, body: "work" };
-        await expect(plans.write({ ...child, type: "sequence" })).rejects.toThrow();
+        await expect(plans.write({ ...child, type: "sequence" })).rejects.toThrow("child change");
         const [a, b] = await Promise.all([plans.write(child), plans.write(child)]);
         expect(new Set([a.name, b.name]).size).toBe(2);
         const [x, y] = await Promise.all([plans.lock(a.id, "X"), plans.lock(b.id, "Y")]);
         await expect(plans.archive(parent.id)).rejects.toThrow();
+        await expect(plans.write({ id: parent.id, name: "new-name" })).rejects.toBeInstanceOf(PlanInUse);
         await plans.unlock(x);
         await plans.unlock(y);
         await plans.rename(parent.id, "new-name");
@@ -408,13 +431,80 @@ for (const backend of ["filesystem", "memory"]) {
         expect(await plans.prune(0)).toHaveLength(3);
         expect(await plans.list(true)).toEqual([]);
     });
+    test(backend + " planning settings and renames preserve approval; parent and type changes clear it", async () => {
+        const { plans } = await open();
+        const parent = await plans.write({ name: "epic", body: "Parent", type: "epic" });
+        const prerequisite = await plans.write({ name: "prerequisite", body: "First" });
+        await plans.write({ name: "taken", body: "Other Plan" });
+        const draft = await plans.write({
+            name: "feature",
+            body: "Body",
+            settings: {
+                summary: "Original",
+                targetBranch: "main",
+                affectedPaths: ["old.ts"],
+                tickets: [{ url: "https://example.org/1" }],
+            },
+        });
+        const hash = approvalHash(draft.body);
+        await plans.approve(draft.id, hash);
+        const updated = await plans.write({
+            id: draft.id,
+            name: "taken",
+            dependencies: [prerequisite.id],
+            settings: {
+                summary: "Revised",
+                affectedPaths: [],
+                tickets: [],
+            },
+        });
+        expect(updated.name).toBe("taken-2");
+        expect(updated.settings).toEqual({ summary: "Revised", targetBranch: "main" });
+        expect(updated.dependencies).toEqual([prerequisite.id]);
+        expect(updated.state).toMatchObject({ status: "approved", approvedHash: hash });
+        const formatted = await plans.write({ id: draft.id, body: "Body\n", expectedHash: planBodyHash(draft.body) });
+        expect(formatted.state).toEqual(updated.state);
+        await expect(
+            plans.write({ id: draft.id, name: "stale", body: "Other", expectedHash: planBodyHash(draft.body) }),
+        ).rejects.toThrow("changed");
+        expect((await plans.getById(draft.id)).name).toBe(updated.name);
+
+        const moved = await plans.write({ id: draft.id, parentId: parent.id });
+        expect(moved).toMatchObject({
+            id: draft.id,
+            parentId: parent.id,
+            state: { status: "draft", approvedHash: null },
+        });
+        await expect(plans.write({ id: parent.id, type: "change" })).rejects.toThrow("children");
+        expect((await plans.getById(draft.id)).parentId).toBe(parent.id);
+        await plans.write({ id: draft.id, parentId: null });
+        expect((await plans.getById(draft.id)).parentId).toBeUndefined();
+
+        await plans.approve(draft.id, hash);
+        const writer = await plans.lock(draft.id, "ready test");
+        const ready = await plans.advance(writer, { type: "set_status", status: "ready_for_work" });
+        expect(ready.state.status).toBe("ready_for_work");
+        const sequence = await plans.write({ id: draft.id, type: "sequence" }, writer);
+        expect(sequence).toMatchObject({
+            id: draft.id,
+            type: "sequence",
+            state: { status: "draft", approvedHash: null },
+        });
+        expect((await plans.write({ id: draft.id, type: "change" }, writer)).type).toBe("change");
+        await plans.unlock(writer);
+    });
+
     test(backend + " guards bulk archive status and retains a conflicting archived name", async () => {
         const { plans } = await open();
         const plan = await plans.write({ name: "tasks", body: "first" });
         await plans.approve(plan.id, approvalHash(plan.body));
         await expect(plans.archive(plan.id, plan)).rejects.toThrow("Plan changed");
         const observed = await plans.get(plan.id);
-        const edited = await plans.write({ id: plan.id, body: "edited outside the archive menu" });
+        const edited = await plans.write({
+            id: plan.id,
+            expectedHash: planBodyHash((await plans.get(plan.id)).body),
+            body: "first\n",
+        });
         expect(edited.state.status).toBe(observed.state.status);
         await expect(plans.archive(plan.id, observed)).rejects.toThrow("Plan changed");
         expect((await plans.get(plan.id)).archived).toBe(false);
@@ -448,7 +538,7 @@ for (const backend of ["filesystem", "memory"]) {
         expect(await plans.prune(0)).toEqual([]);
         expect((await plans.get(b.id)).dependencies).toEqual([a.id]);
         expect((await plans.get(a.id)).archived).toBe(true);
-        await plans.write({ id: b.id, body: b.body, dependencies: [] });
+        await plans.write({ id: b.id, dependencies: [] });
         expect(await plans.prune(0)).toEqual([a.id]);
     });
 
@@ -486,7 +576,11 @@ test("external edits and unpublished work survive stale saves and canceled delet
     const a = await plans.write({ name: "plan", body: "first" });
     await plans.approve(a.id, approvalHash(a.body));
     const path = join(project.path, "plans", a.name, "body.md");
-    await plans.write({ id: a.id, body: "review draft", review: true });
+    const writer = await plans.lock(a.id, "browser review");
+    await plans.saveReview({
+        documents: [{ writer, expectedRevision: planRevision(await plans.checkWriter(writer)), body: "review draft" }],
+    });
+    await plans.unlock(writer);
     expect((await plans.review(a.id)).previousBody).toBe("first");
     await writeFile(path, "outside");
     expect(await plans.review(a.id)).toMatchObject({
@@ -495,7 +589,7 @@ test("external edits and unpublished work survive stale saves and canceled delet
         changed: true,
         previousBody: undefined,
     });
-    await expect(plans.write({ id: a.id, body: "bad", expectedBody: "review draft" })).rejects.toThrow();
+    await expect(plans.write({ id: a.id, body: "bad", expectedHash: planBodyHash("review draft") })).rejects.toThrow();
     expect(await readFile(path, "utf8")).toBe("outside");
     const tree = join(project.path, "worktrees", a.id);
     await mkdir(tree, { recursive: true });
@@ -532,20 +626,42 @@ async function startClient(source: string, args: string[]) {
 function startWriter(root: string, id: string) {
     const source = `
         import { projects } from ${JSON.stringify(projectsModule)};
-        import { openPlanStore } from ${JSON.stringify(storeModule)};
+        import { openPlanStore, planBodyHash } from ${JSON.stringify(storeModule)};
         const [, root, id] = Bun.argv;
         const { plans } = openPlanStore(await projects.open(root));
         const writer = await plans.lock(id, "child process");
-        await plans.write({ id, body: "saved by child" }, writer);
+        await plans.write({ id, body: "saved by child", expectedHash: planBodyHash((await plans.get(id)).body) }, writer);
         process.send("ready");
         await Bun.stdin.text();
-        await plans.write({ id, body: "late save" }, writer).then(
+        await plans.write({ id, body: "late save", expectedHash: planBodyHash("saved by child") }, writer).then(
             () => { throw new Error("The previous writer saved after takeover."); },
             (error) => { if (error.message !== "Plan lock lost") throw error; },
         );
     `;
     return startClient(source, [root, id]);
 }
+
+test("filesystem reads legacy settings and moves a stable Plan ID to and from a parent's folder", async () => {
+    const project = await fixture();
+    const { plans } = openPlanStore(project);
+    const epic = await plans.write({ name: "epic", body: "Parent", type: "epic" });
+    const draft = await plans.write({ name: "feature", body: "Scope", settings: { order: 3 } });
+    const top = join(project.path, "plans", draft.name);
+    const child = join(project.path, "plans", epic.name, "children", draft.name);
+    const metadata = `${draft.id}.json`;
+    const legacy = (await readFile(join(top, metadata), "utf8")).replace('"settings":', '"initialSettings":');
+    await writeFile(join(top, metadata), legacy);
+    expect((await plans.getById(draft.id)).settings).toEqual({ order: 3 });
+    expect(await readFile(join(top, metadata), "utf8")).toBe(legacy);
+    await plans.write({ id: draft.id, parentId: epic.id, settings: { summary: "Moved" } });
+    const saved = await readFile(join(child, metadata), "utf8");
+    expect(JSON.parse(saved).settings).toEqual({ order: 3, summary: "Moved" });
+    expect(saved).not.toContain('"initialSettings"');
+    await expect(access(top)).rejects.toThrow();
+    await plans.write({ id: draft.id, parentId: null });
+    await expect(access(child)).rejects.toThrow();
+    expect(await readFile(join(top, "body.md"), "utf8")).toBe(draft.body);
+});
 
 test("filesystem excludes concurrent operations for the same lock across processes", async () => {
     const project = await fixture();
@@ -582,9 +698,16 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
     try {
         await expect(plans.lock(plan.id, "parent process")).rejects.toMatchObject({ owner: "child process" });
         expect((await plans.get(plan.id)).body).toBe("saved by child");
-        await plans.write({ id: other.id, body: "independent edit" });
+        await plans.write({
+            id: other.id,
+            expectedHash: planBodyHash((await plans.get(other.id)).body),
+            body: "independent edit",
+        });
         const takeover = await plans.lock(plan.id, "parent process", () => Promise.resolve(true));
-        await plans.write({ id: plan.id, body: "saved after takeover" }, takeover);
+        await plans.write(
+            { id: plan.id, expectedHash: planBodyHash((await plans.get(plan.id)).body), body: "saved after takeover" },
+            takeover,
+        );
         child.stdin.end();
         expect(await child.exited).toBe(0);
         expect((await plans.get(plan.id)).body).toBe("saved after takeover");
@@ -601,7 +724,10 @@ test("filesystem keeps takeover and crash recovery consistent across processes",
     expect((await recovered.get(plan.id)).body).toBe("saved by child");
     await expect(recovered.lock(plan.id, "recovery")).rejects.toBeInstanceOf(PlanInUse);
     const writer = await recovered.lock(plan.id, "recovery", () => Promise.resolve(true));
-    await recovered.write({ id: plan.id, body: "resumed after crash" }, writer);
+    await recovered.write(
+        { id: plan.id, body: "resumed after crash", expectedHash: planBodyHash("saved by child") },
+        writer,
+    );
     await recovered.unlock(writer);
     expect((await plans.get(plan.id)).body).toBe("resumed after crash");
 }, 15_000);
@@ -687,7 +813,7 @@ for (const marker of [false, true]) {
 
             const program = `
                 import { projects, openRegistry } from ${JSON.stringify(projectsModule)};
-                import { openPlanStore } from ${JSON.stringify(storeModule)};
+                import { openPlanStore, planBodyHash } from ${JSON.stringify(storeModule)};
                 const [, folder, draftId, runningId, pendingId, recordId, action] = Bun.argv;
                 const project = await projects.open(folder);
                 const { plans, workRecords } = openPlanStore(project);
@@ -702,7 +828,7 @@ for (const marker of [false, true]) {
                     entries: await plans.list(),
                 };
                 if (action === "edit") {
-                    await plans.write({ id: draftId, body: "edited after move" });
+                    await plans.write({ id: draftId, body: "edited after move", expectedHash: planBodyHash(snapshot.draft.body) });
                     snapshot.created = await plans.write({ name: "new-plan", body: "new after move" });
                 }
                 console.log(JSON.stringify(snapshot));

@@ -58,7 +58,7 @@ for (const scenario of [
                         {
                             name: "effect-gate",
                             body: "# Effect gate\n\nKeep project effects bounded.\n",
-                            initialSettings: { classification: "QUICK_FIX", executionAgent: "engineer" },
+                            settings: { classification: "QUICK_FIX", executionAgent: "engineer" },
                         },
                         true,
                     );
@@ -203,7 +203,7 @@ for (const boundary of ["handoff", "validation", "repair", "publication"] as con
                 {
                     name: "effect-gate",
                     body: "# Local effect gate\n",
-                    initialSettings: { classification: "QUICK_FIX", executionAgent: "engineer" },
+                    settings: { classification: "QUICK_FIX", executionAgent: "engineer" },
                 },
                 true,
             );

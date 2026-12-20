@@ -313,8 +313,9 @@ entrypoints instead of invented Agent switches.
 
 A saved document or conversational answer starts no Plan, implementation, commit, or publication. An explicit planning
 request starts a new normal Connect request with the agreed task and relevant artifact references, never the host
-transcript. Preserve Router, `start_planning`, Plan review, and execution gates; do not submit an `INQUIRY` or `IDEATION`
-outcome to `plan_written`.
+transcript. Preserve Router, `start_planning`, Plan review, and execution gates. Agents use `read_plan` for authorized
+reads and `write_plan` to save a draft. Draft saves keep the pending planning action. Only `write_plan` with
+`mode: "review"` submits a linked Plan or new Plan for review. Inquiry and Ideation do not write Plans.
 
 **Acceptance scenarios: Role conversations.**
 

@@ -144,7 +144,7 @@ class Journey {
         body = await this.expect(
             (body) =>
                 body.ok === true &&
-                body.operation === "plan_written" &&
+                body.operation === "write_plan" &&
                 action(body) === "review" &&
                 Number(round(body)) > Number(firstRound),
         );
@@ -159,7 +159,7 @@ class Journey {
         body = await this.expect(
             (body) =>
                 body.ok === true &&
-                body.operation === "plan_written" &&
+                body.operation === "write_plan" &&
                 action(body) === "review" &&
                 Number(round(body)) > Number(changedRound),
         );

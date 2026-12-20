@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
 import { executionGit, isGitCheckout } from "@runwield/workflow/execution-git";
 import { projectGit, projects } from "@runwield/projects";
 import { planTriage } from "@runwield/workflow/state";
@@ -95,28 +95,28 @@ export async function finalizeEpic(cwd: string, name: string, drafts: Draft[], e
             const saved = children.find((child) => child.name === draft.title);
             if (saved && saved.state.status !== "draft") throw new Error("Only child drafts can be changed by Slicer.");
             const dependencies = draft.dependencies.map((dep) => ids.get(dep)!);
-            const settings: Plan["initialSettings"] = {
+            const settings: Plan["settings"] = {
                 order: draft.order,
                 summary: draft.summary,
-                affectedPaths: draft.affectedPaths.join("\n"),
+                affectedPaths: draft.affectedPaths,
                 executionAgent: draft.executionAgent,
                 collaborationRecommendation: draft.collaborationRecommendation,
             };
             const branch = draft.targetBranch === undefined ? tree?.branch : draft.targetBranch;
             if (branch) settings.targetBranch = branch;
-            if (draft.tickets) settings.tickets = draft.tickets.map((ticket) => ticket.url).join("\n");
+            if (draft.tickets) settings.tickets = draft.tickets;
             if (draft.workKind) settings.workKind = draft.workKind;
             if (draft.devServerCommand) settings.devServerCommand = draft.devServerCommand;
             if (draft.devServerUrl) settings.devServerUrl = draft.devServerUrl;
             if (draft.devServerHmr !== undefined) settings.devServerHmr = draft.devServerHmr;
             const child = await plans.write(
                 saved
-                    ? { id: saved.id, expectedBody: saved.body, body: draft.content, dependencies }
+                    ? { id: saved.id, expectedHash: planBodyHash(saved.body), body: draft.content, dependencies }
                     : {
                           parentId: epic.id,
                           name: draft.title,
                           body: draft.content,
-                          initialSettings: settings,
+                          settings,
                           dependencies,
                       },
             );

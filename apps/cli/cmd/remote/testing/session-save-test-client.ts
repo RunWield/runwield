@@ -16,7 +16,7 @@ import { openFileSessionStore } from "@runwield/session-runtime/persistence/file
 import { HostedSession } from "@runwield/session-runtime/host";
 import { recordManualModelSelection } from "@runwield/session-runtime/transcript";
 import { configureRemotePersonalResources } from "../personal-resources.ts";
-import { workflowEvents } from "@runwield/workflow/events";
+import { workflowEvents, WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import { MAX_SESSION_BYTES, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { type RemotePlanReviewAttachmentQuery, type RemoteSessionConnection } from "@runwield/session-runtime/remote";
 import type { RemoteModelConnection } from "@runwield/pi-ai/remote-models";
@@ -386,7 +386,7 @@ try {
         hostedSession.setRootAgentSession(root);
         const event = workflowEvents(hostedSession).publish({
             toolCallId: "before-fault",
-            kind: "plan_written",
+            kind: "plan_review",
             payload: { outcome: "approved_execute", planName: "remote-plan" },
         });
         // This production recorder deliberately swallows persistence failures.
@@ -396,7 +396,7 @@ try {
         const progressStopped = denied(() =>
             workflowEvents(hostedSession).publish({
                 toolCallId: "after-fault",
-                kind: "plan_written",
+                kind: "plan_review",
                 payload: { outcome: "approved_execute", planName: "remote-plan" },
             }),
         );
@@ -414,8 +414,7 @@ try {
             }),
         );
     } else if (input.mode === "sequence-handoff") {
-        const { createPlanWrittenTool, recoverSequencePlanningOutcome } =
-            await import("@runwield/session-runtime/host/plan-submission");
+        const { recoverSequencePlanningOutcome } = await import("@runwield/session-runtime/host/plan-submission");
         const { openCheckoutWorkflow } = await import("@runwield/workflow/checkout");
         const { SessionManager } = await import("@earendil-works/pi-coding-agent");
         const cwd = input.cwd;
@@ -423,28 +422,29 @@ try {
         authoring.setRootAgentSession({ dispose() {} });
         authoring.beginTurn("author");
         authoring.setInteractionAdapter({ requestInteraction: () => ({ outcome: "canceled" }) });
-        const author = createPlanWrittenTool({ hostedSession: authoring });
+        const { createWritePlanTool } = await import("@runwield/session-runtime/host/native-tools/write-plan");
+        const author = createWritePlanTool(cwd, authoring);
         const context = {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext;
-        await author.execute(
+        const parent = await author.execute(
             "author-parent",
             {
-                planName: "sequence",
-                contextMarkdown: "# Sequence",
-                planType: "sequence",
+                name: "sequence",
+                body: "# Sequence",
+                type: "sequence",
             },
             undefined,
             undefined,
             context,
         );
+        const parentId = parent.details?.id;
+        if (!parentId) throw new Error("The parent Plan was not saved.");
         await author.execute(
             "author-child",
             {
-                planName: "first",
-                contextMarkdown: "# First child",
-                parentPlan: "sequence",
-                order: 1,
-                executionAgent: "engineer",
-                collaborationRecommendation: "autonomous",
+                name: "first",
+                body: "# First child",
+                parentId,
+                settings: { order: 1, executionAgent: "engineer", collaborationRecommendation: "autonomous" },
             },
             undefined,
             undefined,
@@ -474,24 +474,38 @@ try {
             },
         });
         const submit = (session: HostedSession, toolCallId: string) =>
-            createPlanWrittenTool({ hostedSession: session }).execute(
+            createWritePlanTool(cwd, session).execute(
                 toolCallId,
-                { planName: "sequence" },
+                { id: parentId, mode: "review" },
                 undefined,
                 undefined,
                 {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
             );
         manager.appendMessage({ role: "user", content: "Approve the Sequence.", timestamp: Date.now() });
         const approved = await submit(original, "original");
-        const abandoned = workflowEvents(original).claim({ kinds: ["plan_written"], owningSession: null });
+        const abandoned = workflowEvents(original).claim({ kinds: ["plan_review"], owningSession: null });
         if (!abandoned || approved.details?.outcome !== "approved_execute")
             throw new Error("Sequence was not approved.");
         writeFileSync(input.marker, "Sequence approved");
         if ((await readInputByte()) !== 1) throw new Error("The test did not release the Sequence handoff.");
+        const entries = manager.getEntries().map((entry) => {
+            if (
+                entry.type === "custom" &&
+                entry.customType === WORKFLOW_TOOL_EVENT_CUSTOM_TYPE &&
+                entry.data &&
+                typeof entry.data === "object" &&
+                "eventId" in entry.data &&
+                entry.data.eventId === abandoned.eventId &&
+                "state" in entry.data &&
+                entry.data.state === "accepted"
+            )
+                return { ...entry, data: { ...entry.data, kind: "plan_written" } };
+            return entry;
+        });
         const fresh = new HostedSession({
             id: "fresh-after-remote",
             cwd,
-            sessionManager: SessionManager.inMemory(cwd, undefined, [manager.getHeader()!, ...manager.getEntries()]),
+            sessionManager: SessionManager.inMemory(cwd, undefined, [manager.getHeader()!, ...entries]),
         });
         fresh.setRootAgentSession({ dispose() {} });
         fresh.beginTurn("recover");
@@ -504,6 +518,8 @@ try {
         const recovered = await recoverSequencePlanningOutcome(fresh, "sequence", cwd, "planner");
         const evidence = recovered?.outcome === "approved_execute" && recovered.approval;
         if (!evidence) throw new Error("The saved Session lost its approved execution request.");
+        if (await recoverSequencePlanningOutcome(fresh, "sequence", cwd, "planner"))
+            throw new Error("The saved approval was recovered twice.");
         const workflow = await openCheckoutWorkflow({ cwd, planName: evidence.planName, planId: evidence.planId });
         const attempt = await workflow.startOrResume({
             hostedSession: fresh,
@@ -523,10 +539,10 @@ try {
         const hostedSession = new HostedSession({ id: "remote-workflow", cwd: input.cwd, sessionManager: manager });
         const root = { dispose() {} };
         hostedSession.setRootAgentSession(root);
-        const waited = workflowEvents(hostedSession).wait({ kinds: ["plan_written"], owningSession: root });
+        const waited = workflowEvents(hostedSession).wait({ kinds: ["plan_review"], owningSession: root });
         workflowEvents(hostedSession).publish({
             toolCallId: "remote-plan-call",
-            kind: "plan_written",
+            kind: "plan_review",
             payload: { outcome: "approved_execute", planName: "remote-plan" },
         });
         const event = await waited;

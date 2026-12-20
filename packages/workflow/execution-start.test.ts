@@ -143,11 +143,12 @@ describe("execution with the Plan Store", () => {
         const { cwd, project, plans, approve } = await fixture();
         const plan = await approve("deviation");
         const writer = await plans.lock(plan.id, "test client");
-        await plans.write({ id: plan.id, body: "# First changed requirement" }, writer);
+        const bodyPath = join(project.path, "plans", plan.name, "body.md");
+        await writeFile(bodyPath, "# First changed requirement");
         const prompts: string[] = [];
         const host = executionHost(cwd, async (request) => {
             prompts.push(request.prompt);
-            if (prompts.length === 1) await plans.write({ id: plan.id, body: "# Second changed requirement" }, writer);
+            if (prompts.length === 1) await writeFile(bodyPath, "# Second changed requirement");
             return request.prompt.startsWith("The Plan") ? proceed : cancel;
         });
         await expect(startActiveExecutionWorkflow({ project, planId: plan.id, host, writer })).rejects.toThrow(
@@ -373,7 +374,7 @@ describe("execution with the Plan Store", () => {
         const plan = await plans.write({
             name: "review-branch",
             body: "Update the source.",
-            initialSettings: { classification: "PLANNED_CHANGE", targetBranch: "main" },
+            settings: { classification: "PLANNED_CHANGE", targetBranch: "main" },
         });
         const hash = approvalHash(plan.body);
         await plans.approve(plan.id, hash);

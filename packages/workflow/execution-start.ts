@@ -149,7 +149,7 @@ export async function startActiveExecutionWorkflow(options: ExecutionStartOption
             location = { executionCwd: project.root, executionMode: "non_git_in_place" as const, nonGitInPlace: true };
         } else {
             const settingsBranch = getExactProjectCustomSetting("targetBranch", project.root);
-            const planBranch = plan.initialSettings.targetBranch;
+            const planBranch = plan.settings.targetBranch;
             const parent = plan.parentId && (await plans.get(plan.parentId));
             const parentCheckout =
                 parent && parent.type === "epic" ? await projectGit.worktree(project, parent.id) : undefined;

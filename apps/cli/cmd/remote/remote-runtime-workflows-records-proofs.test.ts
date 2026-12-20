@@ -33,7 +33,7 @@ for (const proof of ["missing", "mismatch", "exact"] as const) {
                 {
                     name: planName,
                     body: "# Named Quick Fix\n",
-                    initialSettings: { classification: "QUICK_FIX" },
+                    settings: { classification: "QUICK_FIX" },
                 },
                 true,
             );
@@ -152,7 +152,7 @@ test("remote reconnect reconciles confirmed legacy completion from remote Plan e
             {
                 name: "laptop-only",
                 body: "# Confirmed remote delivery\n",
-                initialSettings: { classification: "QUICK_FIX" },
+                settings: { classification: "QUICK_FIX" },
             },
             true,
         );
@@ -200,7 +200,7 @@ test("remote reconnect releases only the active owner of the current settled del
                 {
                     name: planName,
                     body: "# Current Plan\n",
-                    initialSettings: { classification: "PLANNED_CHANGE", executionAgent: "engineer" },
+                    settings: { classification: "PLANNED_CHANGE", executionAgent: "engineer" },
                 },
                 true,
             );
@@ -221,7 +221,7 @@ test("remote reconnect releases only the active owner of the current settled del
                 {
                     name: "newer-plan",
                     body: "# Newer Plan",
-                    initialSettings: { classification: "PLANNED_CHANGE" },
+                    settings: { classification: "PLANNED_CHANGE" },
                 },
                 true,
             );

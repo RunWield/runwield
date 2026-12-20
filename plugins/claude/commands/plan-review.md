@@ -49,7 +49,7 @@ With no parent Plan ID, resume the existing workflow.
    follow the Planner instructions and returned `context` (feedback, image paths, project setup, and note). Use
    `context.requestText` and `context.triageOutcome` when the conversation does not contain the request. After a
    cancellation, tell the user that review was canceled and ask what to do next; the workflow remains open.
-   For feedback, revise and call `plan_written` with the new
+   For feedback, revise and submit with `write_plan` in review mode using the new
    action ID and current workflow revision.
 4. For `plan_saved` with a Sequence, report the group saved and tell the user how to reopen the parent ID. For an
    individual `plan_saved` Plan, report that it is Ready For Work, saved for later, and stop. Tell the user
@@ -70,8 +70,7 @@ workflow ID and revision, a new operation ID, and `review_reply` with `payload: 
 In a saved Sequence review, discuss the requested changes in chat. The reviewer can edit each tab or save grouped
 feedback in the browser. A chat reply keeps the round open.
 
-For a change to an individual Plan, add `change: { summary }`, fetch Planner instructions and `context` with `get_instructions`, revise the Plan, and call
-`plan_written`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core requests
+For a change to an individual Plan, add `change: { summary }`, fetch Planner instructions and `context` with `get_instructions`, revise the Plan, and submit with `write_plan` using `mode: "review"`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core requests
 and submit its report. Core re-verifies the repair and opens the new diff. Write `summary` as a short description of the
 change, not a quote of the user's message. Never put raw chat in the Plan, a worker report, or recording evidence.
 

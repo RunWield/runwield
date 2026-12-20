@@ -26,10 +26,14 @@ A normal FEATURE flow is:
 Plannotator is the browser Plan review surface. Approve & Run authorizes execution; Approve for Later prepares the Plan
 without starting it. FEATURE review exposes `executionAgent` and `collaborationRecommendation` controls.
 
-During review, reply in chat to explain, clarify, or ask back. Revise the Plan and call `plan_written` when the answer
-changes scope, behavior, a decision, or verification. When in doubt, revise. Do not call `plan_written` for an unchanged
-Plan. RunWield keeps the same review open after a reply, including after an Agent error or canceled turn. Canceling the
-review itself ends it without reopening.
+Read a saved Plan with `read_plan`. Save a draft quietly with `write_plan` and include verification in the Markdown
+`body`. Put metadata under `settings` and pass the body revision from `read_plan` as `expectedHash` when replacing the
+body. Submit with `write_plan` using `mode: "review"`. To review a saved Plan without edits, supply only its selector
+and review mode. If a dependency is incomplete or missing, Approve & Run saves approval and explains why work did not start.
+
+During review, reply in chat to explain, clarify, or ask back. Revise and submit in review mode when the answer changes
+scope, behavior, a decision, or verification. RunWield keeps the same review open after a reply, including after an
+Agent error or canceled turn. Canceling the review itself ends it without reopening.
 
 Opening review or discussing a Plan preserves its status. A meaningful revision to an `approved`, `ready_for_work`, or
 `ready_for_decomposition` Plan returns it to `draft`; formatting-only changes preserve the status.

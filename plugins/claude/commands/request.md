@@ -26,12 +26,14 @@ closed routing record. An unknown handoff role requires compatible Core/plugin u
    returned instructions, feedback, image paths, project setup, and note. Use `context.requestText` and
    `context.triageOutcome` when the conversation does not contain the request. Use `workflow.workflowId`,
    `workflow.revision`, and `workflow.nextAction.actionId` in each lifecycle call. Check that the action contract is `runwield.attached.triage/1`
-   for the Router or `runwield.attached.planner/1` for the Planner. If another contract is returned, stop and tell the
+   for the Router or `runwield.attached.planner/2` for the Planner. If another contract is returned, stop and tell the
    user to update local RunWield Core and the Claude Code RunWield plugin: Core returned an unsupported role contract.
-3. Call `triage_report` after Triage. For a Planned Change, show the setup preview before writing the Plan, then call
-   `plan_written` with the Plan name. Follow the next result. A rejection with a pending action lets you repair the
+3. Call `triage_report` after Triage. For a Planned Change, show the setup preview before writing the Plan, call `start_planning`, and use the prepared action.
+   Read a linked Plan with `read_plan`. Call `write_plan` with the full Markdown `body` (including verification),
+   `name` on create, and optional `settings`. For a replacement body, send `planRevision` from `read_plan` as
+   `expectedHash`. Omit `mode` to save a draft. Use `mode: "review"` to submit with or without edits. Follow the next result. A rejection with a pending action lets you repair the
    input and retry with a new `operationId`; reuse an ID only when retrying a call that returned no result.
-4. When `workflow.nextAction.kind` is `review`, show `review.url`. Wait with MCP `status` using `{ workflowId, waitForRevision: <current revision>, timeoutMs: 30000 }` while the browser review is pending. Core returns compact status when the revision or action changes, or when the wait times out; repeat with the returned revision if still pending. Do not poll with shell sleep or request full status. After feedback, dispatch the Planner with the new action ID and tell that worker to fetch its own complete instructions with `get_instructions`; revise the Plan and call `plan_written` with the current revision. The live browser page is reused for the next round. Browser edits are already saved; do not apply them twice.
+4. When `workflow.nextAction.kind` is `review`, show `review.url`. Wait with MCP `status` using `{ workflowId, waitForRevision: <current revision>, timeoutMs: 30000 }` while the browser review is pending. Core returns compact status when the revision or action changes, or when the wait times out; repeat with the returned revision if still pending. Do not poll with shell sleep or request full status. After feedback, dispatch the Planner with the new action ID and tell that worker to fetch its own complete instructions with `get_instructions`; revise the Plan and submit with `write_plan` in review mode using the current workflow revision. The live browser page is reused for the next round. Browser edits are already saved; do not apply them twice.
 5. After cancellation, tell the user review was canceled and ask what to do next. The workflow remains open.
    `/runwield:plan-review` restores it in a fresh conversation. For `plan_ready`, immediately call `start_execution`
    with a new `operationId`, current `workflowId` and `expectedRevision`, and `payload: {}`. No separate confirmation is
@@ -68,8 +70,7 @@ When compact status reports `chatPending`, call `get_pending_chat` with the work
 workflow ID and revision, a new operation ID, and `review_reply` with `payload: { turnId, text }`. Read `message` and
 `selections` in this conversation. Answer questions directly; do not dispatch a worker or make a review decision.
 
-For a Plan change, add `change: { summary }`, fetch Planner instructions and `context` with `get_instructions`, revise the Plan, and call
-`plan_written`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core requests
+For a Plan change, add `change: { summary }`, fetch Planner instructions and `context` with `get_instructions`, revise the Plan, and submit with `write_plan` using `mode: "review"`. For a code change, add `change: { summary }`, then dispatch the fresh repair subagent that Core requests
 and submit its report. Core re-verifies the repair and opens the new diff. Write `summary` as a short description of the
 change, not a quote of the user's message. Never put raw chat in the Plan, a worker report, or recording evidence.
 

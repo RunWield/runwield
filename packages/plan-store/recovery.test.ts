@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { projects } from "@runwield/projects";
-import { approvalHash, openPlanStore, planRevision } from "./index.ts";
+import { planBodyHash, approvalHash, openPlanStore, planRevision } from "./index.ts";
 
 async function fixture() {
     const project = await projects.open(await mkdtemp(join(tmpdir(), "plan-recovery-")));
@@ -18,7 +18,11 @@ test("summaries read only metadata and opening refreshes the title without chang
     const folder = join(project.path, "plans", draft.name);
     const path = join(folder, draft.id + ".json");
     const body = join(folder, "body.md");
-    const written = await plans.write({ id: draft.id, body: "# Original" });
+    const written = await plans.write({
+        id: draft.id,
+        expectedHash: planBodyHash((await plans.get(draft.id)).body),
+        body: "# Original",
+    });
     const saved = JSON.parse(await readFile(path, "utf8"));
     expect(saved.title).toBe("Original");
     await rename(body, body + ".away");
@@ -60,7 +64,12 @@ test("a restart recovers the metadata corresponding to the last complete body", 
     await writeFile(join(folder, "body.md"), "second");
     expect((await plans.summaries()).find((p) => p.id === draft.id)?.title).toBe("Pending");
     expect((await openPlanStore(project).plans.get(draft.id)).dependencies).toEqual([dep.id]);
-    await plans.write({ id: draft.id, body: "third", dependencies: [] });
+    await plans.write({
+        id: draft.id,
+        expectedHash: planBodyHash((await plans.get(draft.id)).body),
+        body: "third",
+        dependencies: [],
+    });
     expect(await readFile(path, "utf8")).not.toContain("pendingEdit");
     expect((await plans.get(draft.id)).dependencies).toEqual([]);
 });
@@ -69,10 +78,15 @@ test("a later dependency or restore invalidates an earlier deletion decision", a
     const { plans, draft } = await fixture();
     const expected = await plans.previewDelete(draft.id);
     const other = await plans.write({ name: "more", body: "more" });
-    await plans.write({ id: other.id, body: "more", dependencies: [draft.id] });
+    await plans.write({
+        id: other.id,
+        expectedHash: planBodyHash((await plans.get(other.id)).body),
+        body: "more",
+        dependencies: [draft.id],
+    });
     await expect(plans.delete(draft.id, { expected, cascade: true })).rejects.toThrow("changed");
     expect(await plans.list()).toHaveLength(2);
-    await plans.write({ id: other.id, body: other.body, dependencies: [] });
+    await plans.write({ id: other.id, dependencies: [] });
     await plans.archive(draft.id);
     const expired = await plans.previewPrune(0);
     await plans.restore(draft.id);
@@ -90,8 +104,8 @@ test("a new client can read saved execution progress and distinguish a formattin
     await plans.start(writer);
     await plans.advance(writer, { type: "progress", description: "Finished the first two steps" });
     expect((await openPlanStore(project).plans.get(draft.id)).state.progress).toBe("Finished the first two steps");
-    await plans.write({ id: draft.id, body: "new work", review: true }, writer);
-    expect((await plans.review(draft.id)).previousBody).toBe("first");
+    await writeFile(join(project.path, "plans", draft.name, "body.md"), "new work");
+    expect((await plans.review(draft.id)).changed).toBe(true);
     await writeFile(join(project.path, "plans", draft.name, "body.md"), "new\nwork");
     const review = await plans.review(draft.id);
     expect(review.previousBody).toBeUndefined();

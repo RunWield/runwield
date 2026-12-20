@@ -12,7 +12,7 @@ import {
     writeTextAtomically,
 } from "@runwield/resources/fs";
 import { getCwd } from "@runwield/resources/home";
-import { planSummary, planTitle } from "./adapter.ts";
+import { planBodyHash, planSummary, planTitle } from "./adapter.ts";
 import type {
     DocumentKind,
     Entry,
@@ -24,7 +24,16 @@ import type {
     WorkRecord,
 } from "./adapter.ts";
 
-type Metadata = (Omit<Plan, "body"> & { title?: string }) | Omit<WorkRecord, "body">;
+type PlanMetadata = Omit<Plan, "body" | "settings"> & {
+    title?: string;
+    settings?: Plan["settings"];
+    initialSettings?: Plan["settings"];
+};
+type Metadata = PlanMetadata | Omit<WorkRecord, "body">;
+
+function currentPlanMetadata({ initialSettings, settings, ...metadata }: PlanMetadata) {
+    return { ...metadata, settings: settings ?? initialSettings ?? {} };
+}
 
 const BODY_FILE = "body.md";
 const CHILDREN_DIR = "children";
@@ -121,14 +130,10 @@ interface PendingEdit {
     digest: string;
     next: Metadata;
 }
-function bodyDigest(body: string) {
-    return createHash("sha256").update(body).digest("hex");
-}
-
 type SavedMetadata = Metadata & { pendingEdit?: PendingEdit };
 
 function readMetadata({ pendingEdit, ...saved }: SavedMetadata, body: string): Metadata {
-    return pendingEdit && pendingEdit.digest === bodyDigest(body) ? pendingEdit.next : saved;
+    return pendingEdit && pendingEdit.digest === planBodyHash(body) ? pendingEdit.next : saved;
 }
 
 function serializeMetadata(document: StoredDocument): string {
@@ -157,7 +162,7 @@ async function readSummary(root: string, { entry, path }: ListedFile): Promise<P
         )
             throw new Error("Invalid Plan metadata");
         const title = typeof metadata.title === "string" && metadata.title.trim();
-        return planSummary(entry, metadata, title || entry.name);
+        return planSummary(entry, currentPlanMetadata(metadata), title || entry.name);
     } catch {
         return { ...entry, kind: "plan", title: entry.name, type: null, status: null };
     }
@@ -265,21 +270,20 @@ export function filesystemStorage(
                     throw new Error("Metadata ID or document kind does not match the directory listing");
                 }
                 const { id, name, parentId, archived } = entry;
-                if (metadata.kind === "plan") {
-                    if (refreshTitle && !archived && !saved.pendingEdit) {
-                        const title = planTitle(body, name);
-                        if (title !== metadata.title) {
-                            const updated = JSON.stringify({ ...metadata, title }, null, 2) + "\n";
-                            // Cache repair is optional on a busy or read-only store.
-                            await this.runExclusive(id, async () => {
-                                if (!(await this.writer(id))) await updateFile(metadataPath, updated, text);
-                            }).catch(() => {});
-                        }
-                    }
-                    delete metadata.title;
-                }
                 if (!archived) delete metadata.archivedAt;
-                return { ...metadata, id, name, ...(parentId && { parentId }), archived, body };
+                if (metadata.kind !== "plan") return { ...metadata, id, name, archived, body };
+                const { title: savedTitle, ...plan } = currentPlanMetadata(metadata);
+                if (refreshTitle && !archived && !saved.pendingEdit) {
+                    const title = planTitle(body, name);
+                    if (title !== savedTitle) {
+                        const updated = JSON.stringify({ ...plan, title }, null, 2) + "\n";
+                        // Cache repair is optional on a busy or read-only store.
+                        await this.runExclusive(id, async () => {
+                            if (!(await this.writer(id))) await updateFile(metadataPath, updated, text);
+                        }).catch(() => {});
+                    }
+                }
+                return { ...plan, id, name, parentId, archived, body };
             } catch (error) {
                 throw new Error(`Cannot read ${entry.kind} ${entry.id} in ${directory}`, { cause: error });
             }
@@ -313,11 +317,12 @@ export function filesystemStorage(
                     const currentText = await readFile(metadataPath, "utf8");
                     if (currentText !== metadataText) {
                         const pendingEdit: PendingEdit = {
-                            digest: bodyDigest(document.body),
+                            digest: planBodyHash(document.body),
                             next: JSON.parse(metadataText),
                         };
                         const before = readMetadata(JSON.parse(currentText), previousBody);
-                        await updateFile(metadataPath, JSON.stringify({ ...before, pendingEdit }), currentText);
+                        const current = before.kind === "plan" ? currentPlanMetadata(before) : before;
+                        await updateFile(metadataPath, JSON.stringify({ ...current, pendingEdit }), currentText);
                     }
                 }
                 await updateFile(bodyPath, document.body, previousBody);

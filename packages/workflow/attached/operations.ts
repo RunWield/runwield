@@ -1,20 +1,10 @@
-import type { WorkRecord } from "@runwield/plan-store";
+import type { WorkRecord, WritePlan, PlanSettings } from "@runwield/plan-store";
 import type {
     ValidationCheckpointPhase,
     ValidationCheckpointState,
     ValidationRecoveryResult,
 } from "../validation-checkpoint.ts";
 import type { ValidationInteractionResponse } from "../host-contract.ts";
-
-export interface PlanAuthoringDefinition {
-    summary?: string;
-    affectedPaths?: string[];
-    targetBranch?: string;
-    frontend?: boolean;
-    devServerCommand?: string;
-    devServerUrl?: string;
-    devServerHmr?: boolean;
-}
 
 /**
  * @module @runwield/workflow/attached-operations
@@ -59,7 +49,7 @@ export type AttachedOperationName =
     | "get_role_instructions"
     | "triage_report"
     | "status"
-    | "plan_written"
+    | "write_plan"
     | "start_planning"
     | "start_execution"
     | "task_completed"
@@ -120,8 +110,8 @@ export interface AttachedActionReadEnvelope extends StatusEnvelope {
 
 /** Version of the Triage role and outcome contract the host receives with a Triage action. */
 export const ATTACHED_TRIAGE_CONTRACT_VERSION = "runwield.attached.triage/1";
-/** Version of the Planner role and `plan_written` contract the host receives with a planning action. */
-export const ATTACHED_PLANNER_CONTRACT_VERSION = "runwield.attached.planner/1";
+/** Version of the Planner role and `read_plan` and `write_plan` contract the host receives with a planning action. */
+export const ATTACHED_PLANNER_CONTRACT_VERSION = "runwield.attached.planner/2";
 
 export const ATTACHED_IMPLEMENTER_CONTRACT_VERSION = "runwield.attached.implementation/1";
 
@@ -198,16 +188,9 @@ export interface TriageReportPayload {
     outcome: TriageOutcomeInput;
 }
 
-/** The Core `plan_written` arguments. Values are checked by the Plan execution policy, not here. */
-export interface PlanWrittenPayload {
-    definition?: PlanAuthoringDefinition;
-    contextMarkdown?: string;
-    validationMarkdown?: string;
-    expectedRevision?: string;
+export interface WritePlanPayload extends Pick<WritePlan, "name" | "body" | "expectedHash" | "settings"> {
     actionId: string;
-    planName: string;
-    executionAgent?: string;
-    collaborationRecommendation?: string;
+    mode?: "review";
 }
 
 export interface StartExecutionPayload {
@@ -246,7 +229,7 @@ export interface WorkflowOperationEnvelope<Payload> extends AttachedOperationEnv
 }
 
 export type TriageReportEnvelope = WorkflowOperationEnvelope<TriageReportPayload>;
-export type PlanWrittenEnvelope = WorkflowOperationEnvelope<PlanWrittenPayload>;
+export type WritePlanEnvelope = WorkflowOperationEnvelope<WritePlanPayload>;
 
 export interface StatusEnvelope {
     evidence?: HostEvidence;
@@ -478,7 +461,7 @@ export type AttachedOperationResult =
           /** Transient browser delivery only; never retained in an operation receipt. */
           reviewReply?: AttachedChatReply;
           compatibility?: CompatibilityAssessment;
-          operation: AttachedOperationName;
+          operation: AttachedOperationName | "plan_written"; // Stored acceptance receipts.
           workflow: AttachedWorkflowView;
           instructions?: AttachedRoleInstructions;
           diff?: import("@runwield/workflow/review").ReviewDiffRead;
@@ -708,91 +691,88 @@ export function parseTriageReportInput(projectRoot: string, input: AttachedJsonV
     );
 }
 
-function readAuthoringDefinition(value: AttachedJsonValue | undefined): PlanAuthoringDefinition | undefined {
+const { executionAgents, collaborationModes } = toolRegistry.get("write_plan");
+const writePlanSettingValues: Record<string, readonly string[]> = {
+    workKind: workKinds,
+    complexity: complexities,
+    executionAgent: executionAgents,
+    collaborationRecommendation: collaborationModes,
+};
+const attachedPlanSettingsProperties: AttachedJsonObject = {
+    summary: { type: "string" },
+    targetBranch: { type: "string" },
+    affectedPaths: { type: "array", items: { type: "string" } },
+    tickets: {
+        type: "array",
+        items: {
+            type: "object",
+            required: ["url"],
+            additionalProperties: false,
+            properties: { url: { type: "string", minLength: 1 } },
+        },
+    },
+    ...Object.fromEntries(
+        Object.entries(writePlanSettingValues).map(([key, values]) => [key, { type: "string", enum: [...values, ""] }]),
+    ),
+};
+const planHashPattern = "^[a-f0-9]{64}$";
+const planHash = new RegExp(planHashPattern);
+const attachedPlanWriteProperties: AttachedJsonObject = {
+    mode: { type: "string", enum: ["review"] },
+    name: { type: "string", minLength: 1, maxLength: MAX_SHORT_TEXT_LENGTH },
+    body: { type: "string", minLength: 1 },
+    expectedHash: { type: "string", pattern: planHashPattern },
+    settings: { type: "object", additionalProperties: false, properties: attachedPlanSettingsProperties },
+};
+
+function readPlanSettings(value: AttachedJsonValue | undefined): PlanSettings | undefined {
     if (value === undefined) return undefined;
-    const input = readObject(value, "payload.definition", [
-        "summary",
-        "affectedPaths",
-        "targetBranch",
-        "frontend",
-        "devServerCommand",
-        "devServerUrl",
-        "devServerHmr",
-    ]);
-    const paths = input.affectedPaths;
-    if (paths !== undefined && (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")))
-        reject("invalid_input", "payload.definition.affectedPaths", "affectedPaths must be strings.");
-    const frontend = input.frontend;
-    const hmr = input.devServerHmr;
-    if (frontend !== undefined && typeof frontend !== "boolean")
-        reject("invalid_input", "payload.definition.frontend", "frontend must be boolean.");
-    if (hmr !== undefined && typeof hmr !== "boolean")
-        reject("invalid_input", "payload.definition.devServerHmr", "devServerHmr must be boolean.");
-    return {
-        summary: readOptionalText(input, "summary", "payload.definition.summary", MAX_SHORT_TEXT_LENGTH),
-        targetBranch: readOptionalText(input, "targetBranch", "payload.definition.targetBranch", MAX_SHORT_TEXT_LENGTH),
-        devServerCommand: readOptionalText(
-            input,
-            "devServerCommand",
-            "payload.definition.devServerCommand",
-            MAX_SHORT_TEXT_LENGTH,
-        ),
-        devServerUrl: readOptionalText(input, "devServerUrl", "payload.definition.devServerUrl", MAX_SHORT_TEXT_LENGTH),
-        affectedPaths: Array.isArray(paths)
-            ? paths.filter((path): path is string => typeof path === "string")
-            : undefined,
-        frontend,
-        devServerHmr: hmr,
-    };
+    const field = "payload.settings";
+    const input = readObject(value, field, Object.keys(attachedPlanSettingsProperties));
+    const settings: PlanSettings = {};
+    for (const [key, value] of Object.entries(input)) {
+        const path = `${field}.${key}`;
+        if (key === "affectedPaths") {
+            if (!Array.isArray(value)) reject("invalid_input", path, "affectedPaths must be an array of strings.");
+            settings.affectedPaths = value.map((item) => {
+                if (typeof item !== "string")
+                    reject("invalid_input", path, "affectedPaths must be an array of strings.");
+                return item;
+            });
+        } else if (key === "tickets") {
+            if (!Array.isArray(value)) reject("invalid_input", path, "tickets must be an array of URL references.");
+            settings.tickets = value.map((item) => ({
+                url: readText(readObject(item, path, ["url"]), "url", `${path}.url`, MAX_SUMMARY_LENGTH),
+            }));
+        } else {
+            if (typeof value !== "string") reject("invalid_input", path, `${path} must be a string.`);
+            const choices = writePlanSettingValues[key];
+            if (value && choices && !choices.some((choice) => choice === value))
+                reject("invalid_input", path, `${path} must be one of ${choices.join(", ")}.`);
+            settings[key] = value;
+        }
+    }
+    return settings;
 }
 
-export function parsePlanWrittenInput(projectRoot: string, input: AttachedJsonValue | undefined) {
-    const keys = [
-        "actionId",
-        "planName",
-        "executionAgent",
-        "collaborationRecommendation",
-        "contextMarkdown",
-        "definition",
-        "validationMarkdown",
-        "expectedRevision",
-    ];
-    return parse(input, (): PlanWrittenEnvelope =>
-        readWorkflowEnvelope(projectRoot, input, keys, (payload) => ({
-            actionId: readIdentifier(payload, "actionId", "payload.actionId"),
-            planName: readText(payload, "planName", "payload.planName", MAX_SHORT_TEXT_LENGTH),
-            definition: readAuthoringDefinition(payload.definition),
-            contextMarkdown: readOptionalText(
-                payload,
-                "contextMarkdown",
-                "payload.contextMarkdown",
-                MAX_ATTACHED_INPUT_BYTES,
-            ),
-            validationMarkdown: readOptionalText(
-                payload,
-                "validationMarkdown",
-                "payload.validationMarkdown",
-                MAX_ATTACHED_INPUT_BYTES,
-            ),
-            expectedRevision: readOptionalText(
-                payload,
-                "expectedRevision",
-                "payload.expectedRevision",
-                MAX_SHORT_TEXT_LENGTH,
-            ),
-            executionAgent: readOptionalText(
-                payload,
-                "executionAgent",
-                "payload.executionAgent",
-                MAX_SHORT_TEXT_LENGTH,
-            ),
-            collaborationRecommendation: readOptionalText(
-                payload,
-                "collaborationRecommendation",
-                "payload.collaborationRecommendation",
-                MAX_SHORT_TEXT_LENGTH,
-            ),
-        })),
+export function parseWritePlanInput(projectRoot: string, input: AttachedJsonValue | undefined) {
+    const keys = ["actionId", ...Object.keys(attachedPlanWriteProperties)];
+    return parse(input, (): WritePlanEnvelope =>
+        readWorkflowEnvelope(projectRoot, input, keys, (payload) => {
+            const { mode, expectedHash } = payload;
+            if (mode !== undefined && mode !== "review")
+                reject("invalid_input", "payload.mode", 'Use mode: "review" or omit mode.');
+            if (expectedHash !== undefined && (typeof expectedHash !== "string" || !planHash.test(expectedHash)))
+                reject("invalid_input", "payload.expectedHash", "Copy the exact Plan revision from read_plan.");
+            return {
+                actionId: readIdentifier(payload, "actionId", "payload.actionId"),
+                mode,
+                name: readOptionalText(payload, "name", "payload.name", MAX_SHORT_TEXT_LENGTH),
+                body: readOptionalText(payload, "body", "payload.body", MAX_ATTACHED_INPUT_BYTES),
+                expectedHash,
+                settings: readPlanSettings(payload.settings),
+            };
+        }),
     );
 }
 
@@ -1128,41 +1108,14 @@ export const ATTACHED_OPERATIONS: AttachedOperationDescriptor[] = [
         },
     },
     {
-        name: "plan_written",
+        name: "write_plan",
         description:
-            "Submit Markdown for the pending Planner action. RunWield assigns a stable ID to each new Plan. " +
+            "Save a draft for the pending Planner action. The workflow selects the Plan. Create with name and full Markdown body, including verification. " +
+            "For replacement bodies, pass read_plan's planRevision as expectedHash. Use mode: review to open review after any changes, or to review the linked Plan unchanged. " +
             "Repeating an accepted operationId returns the saved result.",
-        inputSchema: workflowOperationSchema(["actionId", "planName"], {
-            definition: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    summary: { type: "string" },
-                    affectedPaths: { type: "array", items: { type: "string" } },
-                    targetBranch: { type: "string" },
-                    frontend: { type: "boolean" },
-                    devServerCommand: { type: "string" },
-                    devServerUrl: { type: "string" },
-                    devServerHmr: { type: "boolean" },
-                },
-            },
-            contextMarkdown: {
-                type: "string",
-                description: "Plan body in Markdown. Required for new Plans.",
-            },
-            validationMarkdown: { type: "string", description: "Verification Markdown without front matter." },
-            expectedRevision: {
-                type: "string",
-                description: "Required current Plan revision when replacing existing prose.",
-            },
+        inputSchema: workflowOperationSchema(["actionId"], {
             actionId: IDENTIFIER_SCHEMA,
-            planName: {
-                type: "string",
-                maxLength: MAX_SHORT_TEXT_LENGTH,
-                description: "Display name of the Plan.",
-            },
-            executionAgent: { type: "string", enum: ["engineer", "frontend-engineer"] },
-            collaborationRecommendation: { type: "string", enum: ["autonomous", "pair"] },
+            ...attachedPlanWriteProperties,
         }),
     },
     {

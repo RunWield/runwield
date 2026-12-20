@@ -82,26 +82,26 @@ export async function reviewFileContentApi(
     const url = new URL(request.url);
     const filePath = stripLineReference(url.searchParams.get("path")?.trim() || "");
     const oldPath = url.searchParams.get("oldPath")?.trim();
-    const baseDir = url.searchParams.get("base")?.trim() || "";
+    const baseDirs = url.searchParams.getAll("base").map((base) => base.trim());
     if (!filePath) return Response.json({ error: "File path required." }, { status: 400 });
 
     const cwd = resolve(options.cwd || getCwd());
     if (
-        !hasSafeCandidate(filePath, baseDir, cwd) ||
-        (oldPath && !hasSafeCandidate(stripLineReference(oldPath), baseDir, cwd))
+        !hasSafeCandidate(filePath, baseDirs, cwd) ||
+        (oldPath && !hasSafeCandidate(stripLineReference(oldPath), baseDirs, cwd))
     ) {
         return Response.json({ error: "File path is outside this review workspace." }, { status: 403 });
     }
 
     try {
         const file = options.headRef
-            ? await readRefTextFile(cwd, options.headRef, filePath, baseDir)
-            : await readWorkspaceTextFile(cwd, filePath, baseDir);
+            ? await readRefTextFile(cwd, options.headRef, filePath, baseDirs)
+            : await readWorkspaceTextFile(cwd, filePath, baseDirs);
         let oldContent: string | null = null;
         if (options.targetBranch) {
             try {
                 const basePath = oldPath ? stripLineReference(oldPath) : file?.path || filePath;
-                for (const candidate of candidatePaths(cwd, basePath, baseDir)) {
+                for (const candidate of candidatePaths(cwd, basePath, baseDirs)) {
                     if (!isPathInside(candidate, cwd)) continue;
                     oldContent = await readWorktreeReviewBaseFile(
                         cwd,
@@ -165,15 +165,15 @@ function stripLineReference(value: string): string {
     return value.replace(/#.*$/, "").replace(/:\d+(?:-\d+)?$/, "");
 }
 
-function hasSafeCandidate(path: string, baseDir: string, cwd: string): boolean {
+function hasSafeCandidate(path: string, baseDirs: string[], cwd: string): boolean {
     if (!path || path.includes("\0") || isAbsolute(path)) return false;
-    return candidatePaths(cwd, path, baseDir).some((candidate) => isPathInside(candidate, cwd));
+    return candidatePaths(cwd, path, baseDirs).some((candidate) => isPathInside(candidate, cwd));
 }
 
-function candidatePaths(cwd: string, filePath: string, baseDir: string): string[] {
+function candidatePaths(cwd: string, filePath: string, baseDirs: string[]): string[] {
     const candidates = [resolve(cwd, filePath)];
-    if (baseDir && !baseDir.includes("\0") && !isAbsolute(baseDir)) {
-        candidates.push(resolve(cwd, baseDir, filePath));
+    for (const base of baseDirs) {
+        if (base && !base.includes("\0") && !isAbsolute(base)) candidates.push(resolve(cwd, base, filePath));
     }
     return [...new Set(candidates)];
 }
@@ -182,9 +182,9 @@ async function readRefTextFile(
     cwd: string,
     headRef: string,
     filePath: string,
-    baseDir: string,
+    baseDirs: string[],
 ): Promise<WorkspaceTextFile | null> {
-    for (const candidate of candidatePaths(cwd, filePath, baseDir)) {
+    for (const candidate of candidatePaths(cwd, filePath, baseDirs)) {
         if (!isPathInside(candidate, cwd)) continue;
         const path = relative(cwd, candidate).replaceAll("\\", "/");
         const result = await captureForegroundProcess("git", {
@@ -199,10 +199,10 @@ async function readRefTextFile(
 async function readWorkspaceTextFile(
     cwd: string,
     filePath: string,
-    baseDir: string,
+    baseDirs: string[],
 ): Promise<WorkspaceTextFile | null> {
     const realCwd = await realpath(cwd);
-    for (const candidate of candidatePaths(realCwd, filePath, baseDir)) {
+    for (const candidate of candidatePaths(realCwd, filePath, baseDirs)) {
         if (!isPathInside(candidate, realCwd)) continue;
         const file = await readCandidate(realCwd, candidate);
         if (file) return file;

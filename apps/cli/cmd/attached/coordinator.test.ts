@@ -44,7 +44,7 @@ for (const workKind of toolRegistry.get("triage_report").workKinds) {
             const action = submitted.workflow.nextAction;
             assert(action.kind === "plan", JSON.stringify(action));
             assertEquals(action.role, "planner");
-            assertEquals(action.contractVersion, "runwield.attached.planner/1");
+            assertEquals(action.contractVersion, "runwield.attached.planner/2");
             assertEquals(action.projectSetup, []);
             assertEquals(submitted.workflow.triageOutcome?.workKind, workKind);
             assertEquals(submitted.workflow.closure, null);

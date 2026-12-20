@@ -80,6 +80,7 @@ export type PlanEvent =
     | { type: "begin_execution_reset"; executionId: string }
     | { type: "finish_execution_reset" }
     | { type: "return_to_planning" }
+    | { type: "revise_plan" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
     | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
@@ -118,6 +119,13 @@ export function isComplete(status: PlanStatus): boolean {
 
 export function blockingDependencies(dependencies: readonly PlanDependency[]): PlanDependency[] {
     return dependencies.filter(({ status }) => status === null || !isComplete(status));
+}
+
+export function incompleteDependenciesMessage(dependencies: readonly PlanDependency[]): string | undefined {
+    const blockers = blockingDependencies(dependencies);
+    if (!blockers.length) return;
+    const details = blockers.map(({ id, name, status }) => (name ? name + " " : "") + `${id} (${status ?? "missing"})`);
+    return `Plan dependencies are incomplete: ${details.join(", ")}.`;
 }
 
 const nextStatuses: Readonly<Record<PlanStatus, readonly PlanStatus[]>> = {
@@ -179,13 +187,8 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     if (approvalHash(event.body) !== state.approvedHash) {
         throw new Error("The Plan changed after approval. Confirm the deviation before starting execution.");
     }
-    const blockers = blockingDependencies(event.dependencies);
-    if (blockers.length > 0) {
-        const details = blockers.map(
-            ({ id, name, status }) => (name ? name + " " : "") + `${id} (${status ?? "missing"})`,
-        );
-        throw new Error(`Plan dependencies are incomplete: ${details.join(", ")}.`);
-    }
+    const dependencyBlocker = incompleteDependenciesMessage(event.dependencies);
+    if (dependencyBlocker) throw new Error(dependencyBlocker);
     return {
         ...state,
         status: "in_progress",
@@ -211,6 +214,14 @@ export function canResetExecution(state: PlanState): boolean {
             (state.status === "on_hold" && state.executionResetPending)) &&
         !publicationComplete(state.publication),
     );
+}
+
+export function assertPlanningWrite(state: PlanState) {
+    if (["draft", "approved", "ready_for_work", "ready_for_decomposition"].includes(state.status)) return;
+    const next = ["in_progress", "implemented", "reviewed"].includes(state.status)
+        ? "Use a Plan Deviation or pair checkpoint to change active work."
+        : "Use Reset status to draft before editing.";
+    throw new Error(`Cannot edit a Plan in ${state.status}. ${next}`);
 }
 
 export function transition(state: PlanState, event: PlanEvent): PlanState {
@@ -284,6 +295,9 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
             return { ...next, status: "in_progress", heldFromStatus: null };
         }
+        case "revise_plan":
+            assertPlanningWrite(state);
+            return { ...initialState(), deviations: state.deviations };
         case "return_to_planning": {
             if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
                 throw new Error("Only a ready Plan can return to planning.");

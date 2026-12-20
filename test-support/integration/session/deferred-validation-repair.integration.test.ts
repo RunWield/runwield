@@ -30,7 +30,7 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
             const draft = await plans.write({
                 name: "deferred-repair",
                 body: "# Deferred repair\n\nThe file must contain the reviewed setting.",
-                initialSettings: { targetBranch: "main", humanReviewMode: "none" },
+                settings: { targetBranch: "main", humanReviewMode: "none" },
             });
             await plans.approve(draft.id, approvalHash(draft.body));
             setExactProjectCustomSetting("verification_command", "printf 'mechanical check passed'", projectRoot);

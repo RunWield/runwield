@@ -368,7 +368,7 @@ async function runSteps(
         const mode = getCodeReviewMode(project.root);
         return mode === "none" ? "publish" : mode === "ask" ? "offer" : "human";
     };
-    const isQuickFix = () => attempt.plan.initialSettings.classification === "QUICK_FIX";
+    const isQuickFix = () => attempt.plan.settings.classification === "QUICK_FIX";
     const settled = (outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery">) => {
         if (!digest) return {};
         const saved = { response: { digest, outcome } };

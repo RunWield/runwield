@@ -82,7 +82,7 @@ function containsAcceptedExecution(contents: string) {
                 entry.type === "custom" &&
                 entry.customType === WORKFLOW_TOOL_EVENT_CUSTOM_TYPE &&
                 entry.data?.state === "accepted" &&
-                entry.data.kind === "plan_written" &&
+                entry.data.kind === "plan_review" &&
                 entry.data.payload?.outcome === "approved_execute"
             );
         });
@@ -105,28 +105,29 @@ function scriptInitialExecution(f: RuntimeFixture, agentName = "planner", contex
                       ),
               ]
             : []),
-        () =>
+        async () =>
             fauxAssistantMessage(
-                fauxToolCall("plan_written", {
-                    planName: "remote-delivery",
-                    ...(contextMarkdown === undefined
-                        ? {}
+                fauxToolCall(
+                    "write_plan",
+                    contextMarkdown === undefined
+                        ? { id: (await deliveryStore(f).plans.get("remote-delivery")).id, mode: "review" }
                         : {
-                              contextMarkdown,
-                              validationMarkdown: deliveryValidationMarkdown,
-                              targetBranch: "main",
-                              definition: {
+                              name: "remote-delivery",
+                              mode: "review",
+                              body: `${contextMarkdown.trim()}\n\n${deliveryValidationMarkdown}`,
+                              settings: {
+                                  targetBranch: "main",
                                   summary: "Deliver a remote-only sentinel change",
                                   affectedPaths: ["sentinel.txt"],
+                                  executionAgent: "engineer",
+                                  collaborationRecommendation: "autonomous",
                               },
-                          }),
-                    executionAgent: "engineer",
-                    collaborationRecommendation: "autonomous",
-                }),
+                          },
+                ),
             ),
         (context) => {
             engineerInput = JSON.stringify(context.messages.findLast(({ role }) => role === "user"));
-            // The accepted plan_written stops planning; the next provider turn belongs to execution.
+            // The accepted review stops planning; the next provider turn belongs to execution.
             executionProviderRequests++;
             return fauxAssistantMessage(fauxText("Execution stopped at the model boundary."));
         },

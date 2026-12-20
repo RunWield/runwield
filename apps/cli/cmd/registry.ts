@@ -143,7 +143,8 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("attached activate < input.json")}`,
             `${bin("attached triage_report < input.json")}`,
             `${bin("attached status < input.json")}`,
-            `${bin("attached plan_written < input.json")}`,
+            `${bin("attached read_plan < input.json")}`,
+            `${bin("attached write_plan < input.json")}`,
             `${bin("attached mcp")}`,
         ],
         notes: [

@@ -43,7 +43,7 @@ test("Workspace Resume continues a paused validation repair in its existing work
             const plan = await plans.write({
                 name,
                 body,
-                initialSettings: { executionAgent: "engineer", targetBranch: "main" },
+                settings: { executionAgent: "engineer", targetBranch: "main" },
             });
             await plans.approve(plan.id, approvalHash(plan.body));
             await workflowValidationCommand.save(root, "true");

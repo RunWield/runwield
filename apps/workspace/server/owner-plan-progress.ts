@@ -236,7 +236,7 @@ export async function loadOwnerPlanProgress(
             status: state.status,
             classification: plan.type === "change" ? "PLANNED_CHANGE" : "PROJECT",
             type: plan.type,
-            executionAgent: plan.initialSettings.executionAgent,
+            executionAgent: typeof plan.settings.executionAgent === "string" ? plan.settings.executionAgent : undefined,
             updatedAt: state.completion?.at ?? state.closedAt ?? state.heldAt,
             validationPhase:
                 state.status === "implemented"

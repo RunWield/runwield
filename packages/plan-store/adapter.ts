@@ -13,12 +13,21 @@ export interface Entry {
     archived: boolean;
 }
 
+export interface PlanTicket {
+    url: string;
+}
+
+export type PlanSettings = Record<string, string | number | boolean | string[] | PlanTicket[]> & {
+    affectedPaths?: string | string[];
+    tickets?: string | PlanTicket[];
+};
+
 export interface Plan extends Entry {
     kind: "plan";
     body: string;
     type: PlanType;
     dependencies: string[];
-    initialSettings: Record<string, string | number | boolean>;
+    settings: PlanSettings;
     state: PlanState;
     validationCheckpoint?: string;
     manualQaAttachment?: string;
@@ -47,7 +56,7 @@ export function planTitle(body: string, name: string) {
 }
 
 export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: string): PlanSummary {
-    const order = metadata.initialSettings?.order;
+    const order = metadata.settings?.order;
     return {
         ...entry,
         kind: "plan",
@@ -58,12 +67,13 @@ export function planSummary(entry: Entry, metadata: Omit<Plan, "body">, title: s
     };
 }
 
-export function reviewDigest(body: string) {
+export function planBodyHash(body: string): string {
     return createHash("sha256").update(body).digest("hex");
 }
 
-export function planRevision(plan: Plan): string {
-    return reviewDigest(canonicalJson(JSON.stringify(plan)));
+export function planRevision({ settings, ...plan }: Plan): string {
+    // Preserve the revision recorded by existing reviews and execution handoffs.
+    return planBodyHash(canonicalJson(JSON.stringify({ ...plan, initialSettings: settings })));
 }
 
 export interface WorkRecordProposal {

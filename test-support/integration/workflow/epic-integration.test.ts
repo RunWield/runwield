@@ -83,7 +83,7 @@ test("Slicer resolves forward child dependencies and publishes a child to the Ep
     const second = await plans.get("second");
     assert.equal(first.parentId, epic.id);
     assert.deepEqual(second.dependencies, [first.id]);
-    assert.equal(first.initialSettings.targetBranch, tree.branch);
+    assert.equal(first.settings.targetBranch, tree.branch);
     assert.equal((await plans.get(epic.id)).state.status, "in_progress");
     assert.equal((await reconcileEpicDelivery(root, epic.id)).gateReady, false);
     assert.equal((await slicer.execute("retry", submitted, undefined, undefined, context)).details.error, "");

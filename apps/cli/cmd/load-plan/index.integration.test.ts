@@ -142,7 +142,7 @@ test("the picker and completions order by status, group and H1, and the child pi
             ["apple", 2],
             ["zebra", 1],
         ] as const)
-            await plans.write({ name, parentId: epic.id, body: "# " + name, initialSettings: { order } });
+            await plans.write({ name, parentId: epic.id, body: "# " + name, settings: { order } });
         const flow = scenario([epic.id, "children"]);
         const menus = new Map<string, string[]>();
         const promptSelect: UiAPI["promptSelect"] = (prompt, options) => {
@@ -280,7 +280,8 @@ test("continuing a changed Plan asks about the current text and saves its approv
         const { plans } = openPlanStore(project);
         const plan = await plans.write({ name: "change", body: "Support both platforms." });
         await plans.approve(plan.id, approvalHash(plan.body));
-        const changed = await plans.write({ id: plan.id, body: "Support only Linux." });
+        await writeFile(join(project.path, "plans", plan.name, "body.md"), "Support only Linux.");
+        const changed = await plans.get(plan.id);
         const declined = scenario(["execute", "cancel"]);
         await runSavedPlanMenu(project, plan.name, declined.ui, declined.workflows);
         expect(declined.executed).toEqual([]);

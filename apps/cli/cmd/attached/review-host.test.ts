@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { openRegistry, projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -19,7 +19,7 @@ import {
     activateInput,
     pendingTriage,
     triageReportInput,
-    planWrittenInput,
+    writePlanInput,
     runOperation,
     spawnAttachedCli,
     submitReview,
@@ -41,7 +41,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
                     name: String(name),
                     body: `# ${name}\n\nOriginal child text.\n`,
                     parentId: parent.id,
-                    initialSettings: { order },
+                    settings: { order },
                 }),
             ),
         );
@@ -98,6 +98,7 @@ test("Attached Sequence review hosts ordered tabs, restores chat, and refreshes 
             const changed = children[0];
             await plans.write({
                 id: changed.id,
+                expectedHash: planBodyHash((await plans.get(changed.id)).body),
                 body: changed.body.replace("Original child text.", "Revised outside the page."),
             });
             const stale = await post("decision", { ...submission(initial), approvalAction: "later" });
@@ -135,12 +136,12 @@ test("Codex browser review and restored chat identify the coordinating host", as
                 payload: { actionId: nextAction.actionId },
             });
             assert(started.ok);
-            const submitted = await runOperation("plan_written", root, {
+            const submitted = await runOperation("write_plan", root, {
                 operationId: "write-plan",
                 workflowId,
                 expectedRevision: started.workflow.revision,
                 evidence,
-                payload: { actionId: nextAction.actionId, planName: "dark-mode-toggle", contextMarkdown: "# Toggle" },
+                payload: { actionId: nextAction.actionId, name: "dark-mode-toggle", mode: "review", body: "# Toggle" },
             });
             assert(submitted.ok);
             for (let round = 0; round < 2; round++) {
@@ -211,14 +212,19 @@ test("the production decision route acknowledges only a committed Attached outco
                 payload: { actionId: planning.actionId },
             });
             assert(started.ok);
-            await plans.write({ id: oldPlan.id, body: oldPlan.body.replace("Add a toggle.", "Add a selector.") });
+            await plans.write({
+                id: oldPlan.id,
+                expectedHash: planBodyHash((await plans.get(oldPlan.id)).body),
+                body: oldPlan.body.replace("Add a toggle.", "Add a selector."),
+            });
             const next = await runOperation(
-                "plan_written",
+                "write_plan",
                 root,
-                planWrittenInput({
+                writePlanInput({
                     ...planning,
                     expectedRevision: started.workflow.revision,
                     operationId: "second-review",
+                    mode: "review",
                 }),
             );
             assert(next.ok);
@@ -315,7 +321,11 @@ test("the production stale-review response preserves the pending durable round",
             assert(plan);
             const url = new URL(hosted.url);
             const oldView = await readReviewPagePayload(url);
-            await plans.write({ id: plan.id, body: plan.body.replace("Add a toggle.", "Delete the toggle.") });
+            await plans.write({
+                id: plan.id,
+                expectedHash: planBodyHash((await plans.get(plan.id)).body),
+                body: plan.body.replace("Add a toggle.", "Delete the toggle."),
+            });
             const newView = await readReviewPagePayload(url);
             assertStringIncludes(newView.plan, "Delete the toggle.");
             assert(newView.documentRevision !== oldView.documentRevision);

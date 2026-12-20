@@ -8,7 +8,7 @@ status: accepted
 
 RunWield previously treated Router as both an Agent and a workflow entrypoint.
 The runtime had a Router-specific handler that consumed `triage_report`, while
-other Agents used a separate handler that consumed `plan_written` and
+other Agents used a separate handler that consumed Plan review outcomes and
 `task_completed`.
 
 That split made Agent activation shallow and fragile. Boot, `/agent`,
@@ -35,7 +35,7 @@ tool acceptance alone is not proof of publication.
 
 - `triage_report` publishes routing data and starts post-triage workflow
   dispatch.
-- `plan_written` publishes the Plan review outcome and starts execution, starts
+- `write_plan` in review mode publishes `plan_review`. The outcome starts execution, starts
   decomposition, or keeps planning active.
 - `task_completed` publishes the accepted completion and continues active
   execution or Workflow Validation when execution context exists. During Pair

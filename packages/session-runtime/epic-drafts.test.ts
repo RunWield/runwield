@@ -33,7 +33,7 @@ test("Epic drafts resolve dependencies by ID, reject cycles and wait for verifie
     const first = await plans.get("a");
     const second = await plans.get("b");
     assert.deepEqual(second.dependencies, [first.id]);
-    await assert.rejects(plans.write({ id: first.id, body: first.body, dependencies: [second.id] }), /indirectly/);
+    await assert.rejects(plans.write({ id: first.id, dependencies: [second.id] }), /indirectly/);
     const next = () => resolveEpicContinuation({ cwd, completedPlanName: first.name, completedPlanId: first.id });
     assert.equal((await next()).kind, "none");
     const active = await plans.lock(first.id, "verify");

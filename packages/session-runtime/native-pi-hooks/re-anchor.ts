@@ -50,7 +50,7 @@ const EXECUTION_AGENTS = new Set<string>([
  * Resolve the artifact pointer from live session state.
  *
  * Execution and repair turns carry the Plan on the active execution workflow;
- * planning turns resumed through `load-plan` or settled by `plan_written` carry
+ * planning turns resumed through `load-plan` or settled by `Plan review` carry
  * it on the workflow context. Execution wins because a repair turn has both and
  * only one of them is the Plan currently being worked.
  */

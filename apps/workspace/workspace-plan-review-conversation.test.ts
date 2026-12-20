@@ -21,12 +21,12 @@ for (const source of ["new", "saved"] as const)
                     const draft = await plans.write({
                         name: "target",
                         body: "# Target\n\n## Context\n\nKeep the reviewed scope.\n",
-                        initialSettings: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
+                        settings: { executionAgent: "engineer", collaborationRecommendation: "autonomous" },
                     });
                     const plan = await plans.approve(draft.id, approvalHash(draft.body));
                     setModelResponseFactories([
                         ...(source === "new"
-                            ? [() => fauxAssistantMessage(fauxToolCall("plan_written", { planName: "target" }))]
+                            ? [() => fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }))]
                             : []),
                         () => {
                             if (fails) throw new Error("The planning provider is unavailable.");

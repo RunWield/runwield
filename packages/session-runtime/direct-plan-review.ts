@@ -2,7 +2,7 @@ import { openPlanStore, PlanInUse, type Plan, type PlanWriter } from "@runwield/
 import { projects } from "@runwield/projects";
 import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
 import type { TriageMeta } from "@runwield/workflow/state";
-import type { PlanWrittenEventPayload } from "@runwield/workflow/events";
+import type { PlanReviewEventPayload } from "@runwield/workflow/events";
 import type { RuntimeInteractionOption } from "./interactions.ts";
 import {
     buildPlanConversationRequest,
@@ -21,7 +21,7 @@ import {
     type PlanReviewRequest,
 } from "./plan-review.ts";
 import { requestRecoverablePlanReview } from "./plan-review-recovery.ts";
-import { approvedPlanOutcome } from "./plan-written-tool/sequence-review-handoff.ts";
+import { approvedPlanOutcome } from "./plan-review-submission/sequence-review-handoff.ts";
 import type { SessionRuntime } from "./session-runtime.ts";
 import type {
     RuntimeExecutePlanOptions,
@@ -145,7 +145,7 @@ export async function reviewLoadedPlanDirectly({
     }
     const children = await sequenceChildren(plans, plan);
     let answered = false;
-    let outcome: PlanWrittenEventPayload | undefined;
+    let outcome: PlanReviewEventPayload | undefined;
     try {
         outcome = await withReviewWriter(
             plans,
@@ -252,7 +252,7 @@ export async function reviewLoadedPlanDirectly({
 }
 
 async function finishPlanning(
-    outcome: PlanWrittenEventPayload,
+    outcome: PlanReviewEventPayload,
     plans: ReturnType<typeof openPlanStore>["plans"],
     session: DirectReviewSession,
     uiAPI: DirectReviewPresentation,
@@ -267,6 +267,7 @@ async function finishPlanning(
             reviewImages: outcome.images,
         });
     }
+    if (outcome.executionBlocker) uiAPI.appendSystemMessage(outcome.executionBlocker, false, "RunWield");
     if (outcome.outcome === "repair_required" && outcome.feedback) {
         uiAPI.appendSystemMessage(outcome.feedback, true, "RunWield");
     }
