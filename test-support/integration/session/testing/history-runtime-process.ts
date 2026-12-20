@@ -57,7 +57,7 @@ async function main() {
             console.log(JSON.stringify({ sessionId: session.runwieldSessionId, transcriptPath }));
         } else if (action === "orphan-receipt") {
             const session = store.getSessionById(identity)!;
-            const generation = store.inspectSessionActivation(identity).generation!.generation;
+
             const receipt = store.createOrGetOperationReceipt({
                 projectId: session.projectId,
                 runwieldSessionId: identity,
@@ -67,31 +67,20 @@ async function main() {
                         JSON.stringify({
                             kind: "continuation",
                             session: identity,
-                            expectedGeneration: generation,
+
                             text: "Keep uncertain draft.",
                             images: [],
                         }),
                     )
                     .digest("hex"),
-                expectedGeneration: generation,
+
                 kind: "continuation",
             })!;
             store.updateOperationReceipt(receipt.operationId, { status: "running" });
             console.log(receipt.operationId);
         } else if (action === "inspect") {
-            console.log(JSON.stringify(store.inspectSessionActivation(identity)));
-        } else if (action === "hold") {
             const session = store.getSessionById(identity)!;
-            const proof = store.acquireSessionActivation({
-                runwieldSessionId: identity,
-                projectId: session.projectId,
-                ownerInstanceId: "history-conflicting-writer",
-                ownerProcessKind: "tui",
-                phase: "bootstrap",
-            });
-            console.log(JSON.stringify(proof));
-            for await (const _chunk of process.stdin) break;
-            store.releaseUnchangedActivation(proof);
+            console.log(JSON.stringify(store.readSessionManifest(identity, session.projectId)));
         } else throw new Error("Unsupported history fixture command.");
     } finally {
         store.close();

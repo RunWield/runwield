@@ -1,22 +1,12 @@
-import { assertEquals } from "../../../../test-support/assertions.ts";
+import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ok as assert } from "node:assert/strict";
-import {
-    buildPullRevisionRequest,
-    formatPullCommentsForPrompt,
-    selectPullPlanningAgent,
-} from "./collaboration-pull.ts";
+import { formatPullComments } from "./collaboration-pull.ts";
 
-test("selectPullPlanningAgent routes Projects to Architect and Planned Changes to Planner", () => {
-    assertEquals(selectPullPlanningAgent({ classification: "PROJECT" }), "architect");
-    assertEquals(selectPullPlanningAgent({ type: "epic" }), "planner");
-    assertEquals(selectPullPlanningAgent({ classification: "PLANNED_CHANGE" }), "planner");
-});
-
-test("formatPullCommentsForPrompt preserves global, inline, resolved, and unreadable comment context", () => {
-    const prompt = formatPullCommentsForPrompt([
+test("pull displays comments, selected text and unreadable comment IDs", () => {
+    const output = formatPullComments([
         {
             id: "c1",
+            schemaVersion: 1,
             createdAt: "now",
             resolved: false,
             readable: true,
@@ -26,61 +16,36 @@ test("formatPullCommentsForPrompt preserves global, inline, resolved, and unread
         },
         {
             id: "c2",
+            schemaVersion: 1,
             createdAt: "later",
             resolved: true,
             readable: true,
             type: "comment",
             displayName: "Bob",
             body: "Inline note.",
-            originalText: "selected text",
-            anchor: { blockId: "b1", startOffset: 1, endOffset: 4 },
+            originalText: "selected part of the Plan",
         },
         { id: "c3", createdAt: "bad", resolved: false, readable: false, error: "tampered" },
     ]);
 
-    assert(prompt.includes("c1") && prompt.includes("global"));
-    assert(prompt.includes("selected text") && prompt.includes("blockId"));
-    assert(prompt.includes("unreadable") && prompt.includes("tampered"));
+    assert.match(output, /Alice\nClarify scope/);
+    assert.match(output, /Bob \(resolved\)\nSelected text: selected part of the Plan\nInline note/);
+    assert.match(output, /Unreadable comment c3/);
 });
 
-test("buildPullRevisionRequest includes structured metadata and redacts secret-looking URL fragments", () => {
-    const request = buildPullRevisionRequest({
-        planName: "demo",
-        title: "Demo Plan",
-        attrs: {
-            classification: "PLANNED_CHANGE",
-            summary: "Demo summary",
-            status: "draft",
-            affectedPaths: ["src/demo.js", "src/demo.test.js"],
+test("pull redacts credentials from review comments before printing", () => {
+    const output = formatPullComments([
+        {
+            id: "c1",
+            schemaVersion: 1,
+            createdAt: "now",
+            resolved: false,
+            readable: true,
+            type: "global_comment",
+            displayName: "Alice",
+            body: "See https://plans.example/p/demo#key=secret-key&cap=secret-cap&role=maintainer",
         },
-        remote: {
-            serverUrl:
-                "https://plans.example/p/s#key=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&cap=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&role=maintainer",
-            spaceId: "s",
-            revision: 2,
-        },
-        comments: [
-            {
-                id: "c1",
-                createdAt: "now",
-                resolved: false,
-                readable: true,
-                type: "global_comment",
-                displayName: "Alice",
-                body: "Feedback",
-            },
-        ],
-    });
-
-    assert(request.includes("Title: Demo Plan"));
-    assert(request.includes("Summary: Demo summary"));
-    assert(request.includes("Status: draft"));
-    assert(request.includes("Classification: PLANNED_CHANGE"));
-    assert(!request.includes("Classification: FEATURE"));
-    assert(request.includes("Affected paths: src/demo.js, src/demo.test.js"));
-    assert(request.includes("Pulled revision: 2"));
-    assert(request.includes("Feedback"));
-    assert(!request.includes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
-    assert(!request.includes("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
-    assert(request.includes("wld plans push <plan>"));
+    ]);
+    assert.ok(!output.includes("secret-key"));
+    assert.ok(!output.includes("secret-cap"));
 });

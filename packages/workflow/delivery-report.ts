@@ -1,10 +1,6 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { PublicationAttempt } from "./publication.ts";
+import type { ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { GuidedReviewMode } from "./guided-review.ts";
-import type { DeliveryReport, DeliveryReportArtifact, DeliveryReportRow } from "./delivery-report-view.ts";
-export type { DeliveryReport, DeliveryReportRow, DeliveryReportArtifact } from "./delivery-report-view.ts";
-export { deliveryRowArtifacts } from "./delivery-report-view.ts";
 
 export type DeliveryEvidenceKind = "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
 
@@ -21,13 +17,60 @@ export interface DeliveryEvidenceSummary {
     entries: DeliveryEvidenceEntry[];
     artifacts: DeliveryReportArtifact[];
 }
+export interface DeliveryReportArtifact {
+    title: string;
+    kind: ArtifactKind;
+    path: string;
+    artifactId?: string;
+}
+export interface DeliveryReportRow {
+    label: string;
+    outcome: string;
+    detail: string;
+    tone: "success" | "warning" | "neutral";
+}
+export interface DeliveryReport {
+    version: 1;
+    planName: string;
+    planId?: string;
+    heading: string;
+    checkedCommit?: string;
+    deliveredCommit?: string;
+    targetBranch?: string;
+    rows: DeliveryReportRow[];
+    artifacts: DeliveryReportArtifact[];
+    settings: string;
+    workRecordFailed: boolean;
+}
+interface DeliveryReportAttributes {
+    planId?: string;
+    targetBranch?: string;
+    deliveryBranch?: string;
+    parentPlan?: string;
+    executionMode?: "worktree" | "non_git_in_place";
+    validatedCommit?: string;
+    humanReviewMode?: string;
+    humanReviewDecision?: string;
+    humanReviewedAt?: string;
+    userVerifiedAt?: string;
+    userVerificationNote?: string;
+    workRecord?: { status: string; path?: string };
+}
+
+interface DeliveryReportPublication {
+    landingBranch: string;
+    publishedCommit: string;
+    validatedCommit?: string;
+    verifiedAt: string;
+}
+
 export interface DeliveryReportInput {
     planName: string;
-    attrs: Partial<PlanFrontMatter>;
+    attrs: DeliveryReportAttributes;
     planPath?: string;
-    publication?: PublicationAttempt;
+    publication?: DeliveryReportPublication;
     guidedReview: GuidedReviewMode;
-    codeReview: NonNullable<PlanFrontMatter["humanReviewMode"]>;
+    codeReview: string;
     workRecordFailed: boolean;
     semanticRequired: boolean;
     evidence?: DeliveryEvidenceSummary;
@@ -36,7 +79,7 @@ export interface DeliveryReportInput {
 export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport {
     const { attrs, publication } = input;
     const confirmed = Boolean(publication?.verifiedAt && publication.publishedCommit);
-    const landingBranch = publication?.targetBranch || attrs.deliveryBranch || attrs.targetBranch;
+    const landingBranch = publication?.landingBranch || attrs.deliveryBranch || attrs.targetBranch;
     const intendedTarget = attrs.targetBranch?.trim();
     const readyForMerge =
         confirmed &&
@@ -170,4 +213,17 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         }; guidedReview = ${input.guidedReview} (effective). Policy does not mean verification was performed.`,
         workRecordFailed: input.workRecordFailed,
     };
+}
+export function deliveryRowArtifacts(report: DeliveryReport, label: string): DeliveryReportArtifact[] {
+    const titles: Record<string, string[]> = {
+        "Mechanical tests / CI": ["Test results"],
+        "AI Code Review": ["Reviewer findings"],
+        "Code Review": ["Review decisions", "Human decisions"],
+        // Saved delivery reports retain their original row labels.
+        "Human code review": ["Review decisions", "Human decisions"],
+        "Semantic AI review": ["Reviewer findings"],
+        Merge: ["Merge confirmation"],
+        "Work Record": ["Work Record"],
+    };
+    return report.artifacts.filter((artifact) => titles[label]?.includes(artifact.title));
 }

@@ -1,13 +1,8 @@
-import { planActionEvidenceMismatch } from "@runwield/plans/workflow-observations";
-/** Workflow state persisted for execution and repair segment handoffs. */
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { realpath } from "node:fs/promises";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 import { projects } from "@runwield/projects";
-import { resolveCurrentCheckoutBranch } from "@runwield/project-runtime/retained-worktree-git";
-import { observePlanAction, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
-
-import type { ReviewLedger } from "@runwield/plans/controller-state";
+import { planActionEvidenceMismatch, loadPlanActionEvidence, type PlanActionEvidence } from "./plan-actions.ts";
+import type { ReviewLedger } from "./review-ledger.ts";
 import type { PlanRuntimeAgent } from "./execution-roles.ts";
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./state.ts";
 
@@ -62,7 +57,7 @@ export type SegmentHandoffContinuation = ExecutionSegmentContinuation | Semantic
 
 export type SegmentHandoffPayload = JsonValue | SegmentHandoffContinuation;
 
-type WorkflowWorktree = Pick<ActiveExecutionWorkflow, "executionMode" | "worktreeId" | "packageAttemptId">;
+type WorkflowWorktree = Pick<ActiveExecutionWorkflow, "executionMode" | "worktreeId">;
 
 const HANDOFF_EXECUTION_OWNERS: ReadonlySet<string> = new Set<HandoffExecutionOwner>([
     "engineer",
@@ -235,7 +230,7 @@ async function resolvePendingSegmentHandoff({
     const continuation = parsed.continuation;
     if (expectedPlanName && continuation.plan.planName !== expectedPlanName)
         return { kind: "recovery_required", message: "Segment handoff belongs to a different Plan." };
-    const current = await observePlanAction(projectRoot, continuation.plan.planId);
+    const current = await loadPlanActionEvidence(projectRoot, continuation.plan.planId);
     if (current.kind === "invalid_action") return { kind: "refresh_required", message: current.message };
     if (current.kind === "recovery_required") return { kind: "recovery_required", message: current.message };
     if (planActionEvidenceMismatch(current.evidence, continuation.preparedEvidence)) {
@@ -248,27 +243,16 @@ async function resolvePendingSegmentHandoff({
     const savedWorkflow = continuation.activeWorkflow;
     if (
         savedWorkflow.projectRoot &&
-        !(await sameDirectory(
-            projects.checkout.primaryRoot(savedWorkflow.projectRoot),
-            projects.checkout.primaryRoot(projectRoot),
-        ))
+        !(await sameDirectory(projects.primaryRoot(savedWorkflow.projectRoot), projects.primaryRoot(projectRoot)))
     )
         return { kind: "recovery_required", message: "Segment handoff belongs to a different Project checkout." };
     if (savedWorkflow.executionCwd && !(await sameDirectory(savedWorkflow.executionCwd, current.cwd)))
         return { kind: "recovery_required", message: "Segment handoff execution checkout has changed." };
 
-    const worktree = current.evidence.worktree;
-    if (worktree.kind === "attempt" && (await resolveCurrentCheckoutBranch(current.cwd)) !== worktree.branch)
-        return { kind: "recovery_required", message: "Segment handoff execution branch has changed." };
     const savedAttemptId = recordedExecutionAttemptId(savedWorkflow);
-    if (worktree.kind === "none" && savedAttemptId) {
-        const attemptId =
-            current.attrs.inPlaceAttemptId ??
-            current.attrs.retainedReviewExecution?.attemptId ??
-            (await checkoutPlanAccess.readExecutionAttemptId(projectRoot, continuation.plan.planId));
-        if (attemptId !== savedAttemptId)
-            return { kind: "recovery_required", message: "Segment handoff execution attempt has changed." };
-    }
+    const currentAttempt = current.evidence.executionId;
+    if (savedAttemptId && savedAttemptId !== currentAttempt)
+        return { kind: "recovery_required", message: "Segment handoff execution attempt has changed." };
     return {
         kind: "pending",
         continuation: {
@@ -408,21 +392,11 @@ function validPreparedWorktree(
     const worktreeBacked = workflow?.executionMode === "worktree" || Boolean(recordedAttemptId);
     if (worktree.kind === "none") return !worktreeBacked;
     if (worktree.kind !== "attempt" || worktree.planId !== planId) return false;
-    if (
-        workflow?.executionMode === "non_git_in_place" ||
-        (worktreeBacked && worktree.id !== recordedAttemptId) ||
-        (workflow?.packageAttemptId && workflow.packageAttemptId !== worktree.id)
-    )
+    if (workflow?.executionMode === "non_git_in_place" || (worktreeBacked && worktree.id !== recordedAttemptId))
         return false;
-    return [
-        worktree.id,
-        worktree.planId,
-        worktree.status,
-        worktree.branch,
-        worktree.baseBranch,
-        worktree.baseRef,
-        worktree.baseCommit,
-    ].every((value) => typeof value === "string" && value.trim().length > 0);
+    return [worktree.id, worktree.planId, worktree.branch].every(
+        (value) => typeof value === "string" && value.trim().length > 0,
+    );
 }
 
 /** The transcript owns launch acceptance as soon as it records the first turn entry. */

@@ -46,7 +46,7 @@ flowchart TD
 
 Electron packages the local renderer and owns windows, native menus/dialogs, notifications, process supervision, and
 desktop preferences. Its main process uses Electron's Node runtime. It does not import Bun-dependent Core execution
-modules, construct `SessionRuntime`, acquire Session writer locks, or mutate Plan lifecycle files.
+modules, construct `SessionRuntime`, or mutate Plan lifecycle files.
 
 The `wld` runtime owns execution and canonical storage through existing Core services. Project
 registration and access grants are runtime-side facts; window state, drafts, and connection preferences can remain
@@ -72,8 +72,9 @@ continuation service owns saved history, receipt recovery, and operation settlem
 in `apps/desktop` do not open Session storage.
 
 Use supported standard ACP messages for initialization, Sessions, prompts, cancellation, configuration, and streamed
-updates. Implement standard Session discovery where the negotiated baseline supports it instead of inventing a
-RunWield-only list method. Preserve existing generic interactions and the negotiated `_session/steering` extension.
+updates. Reuse the CLI's `session/list`, `session/load`, and `session/resume` contract from
+[ADR-021](021-detachable-acp-operations.md). Preserve existing generic interactions and the negotiated `_session/steering`
+extension. The workbench integration and extensions in this ADR remain proposed.
 
 Expose remaining workbench capabilities through explicitly advertised, versioned ACP extensions: Project admission and
 discovery, richer history/observation, Plan and artifact reads, revision-checked saves and workflow decisions, search,
@@ -86,7 +87,7 @@ unimplemented methods or reinterpret a standard method to carry incompatible sem
 
 Map extensions to existing Core owners. Move reusable domain orchestration out of `apps/workspace/server/` when the
 ACP server needs it; never introduce a dependency from Core or ACP back into the Workspace UI. Preserve request
-receipts, expected generations/revisions, access checks, and cancellation settlement at the authoritative owner.
+receipts, Plan revision checks, access checks, and cancellation settlement at the responsible service.
 Transport request IDs alone do not provide durable mutation deduplication.
 
 The development Session client uses the persistent SDK 2.12.0 client and ACP v1 over stdio. It implements
@@ -147,6 +148,10 @@ question, configuration, observation cursor, and queue; switching never requires
 A second launch focuses or recreates the existing window instead of starting another runtime.
 All operations carry explicit Project and Session identity; neither process cwd nor the currently selected UI tab
 authorizes an operation. The runtime remains the writer authority when a separate TUI or browser is also open.
+One desktop instance per user supervises its local runtime connection, which can serve multiple Projects and Sessions.
+Operations carry explicit Project and Session identity. Live input and Stop also target the selected execution.
+Neither the launch directory nor the selected tab grants access. Desktop can open saved history for independent work
+or attach to a chosen live operation. A separate TUI or browser does not block either choice.
 
 Closing a window keeps running local work and the desktop supervisor alive. Reopening reattaches the renderer. Explicit
 Quit with active work offers staying open or stopping and quitting; stopping waits for Core cancellation and durable
@@ -155,6 +160,9 @@ Renderer failure replaces only the view. Runtime Restart or main relaunch re-adm
 Core history and receipt evidence. Reattachment refreshes snapshots and history before live updates. Generation checks,
 event-eviction sequences, and a Core-owned commit boundary keep stale or already committed live output from duplicating
 history. Recovery never automatically resubmits a prompt, answer, decision, or publication action.
+Restarting the connection can reattach to a reachable live operation or reopen saved history. The supervisor must
+preserve the execution process if reattachment is intended. The client never automatically resubmits an uncertain prompt,
+decision, or publication action. An always-on service remains outside this proposal's initial delivery.
 
 Main owns a private, atomic, owner-only draft store for unsent text, image bytes, queues, and original request identities.
 It is client intent, not a second transcript or execution authority. Persisted intent survives view and process changes;

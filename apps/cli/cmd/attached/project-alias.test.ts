@@ -1,8 +1,6 @@
-import { projects } from "@runwield/projects";
 import { test } from "node:test";
-import { ok as assert, deepStrictEqual as assertEquals, throws } from "node:assert/strict";
-import { rename, symlink, rm, stat, mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { ok as assert, deepStrictEqual as assertEquals } from "node:assert/strict";
+import { rename, symlink, rm } from "node:fs/promises";
 import { git } from "../../../../test-support/git-test-fixture.ts";
 import { locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
 import {
@@ -29,7 +27,7 @@ test("a retained checkout alias resumes the original workflow and lock namespace
             assertEquals(status.workflow.recovery, null);
             assertEquals(status.workflow.revision, 1);
             assertEquals(await readRecordBytes(projectRoot, triage.workflowId), before);
-            assertEquals(locateAttachedWorkflows(movedRoot), original);
+            assertEquals(locateAttachedWorkflows(movedRoot).workflowsDir, original.workflowsDir);
             const latest = await run("status", movedRoot, { inspectOnly: true });
             assert(latest.ok, JSON.stringify(latest));
             assertEquals(latest.workflow.workflowId, triage.workflowId);
@@ -38,18 +36,6 @@ test("a retained checkout alias resumes the original workflow and lock namespace
             assertEquals(submitted.workflow.revision, 2);
             assertEquals(await run("triage_report", projectRoot, triageReportInput(triage)), submitted);
             assertEquals(await run("activate", movedRoot, activateInput()), activation);
-            const duplicateDirectory = join(
-                original.homeBaseDir,
-                projects.directory.sessionKey(movedRoot),
-                "workflows",
-            );
-            assertEquals(
-                await stat(duplicateDirectory).then(
-                    () => true,
-                    () => false,
-                ),
-                false,
-            );
         } finally {
             await rm(projectRoot);
             await rename(movedRoot, projectRoot);
@@ -67,7 +53,7 @@ test("alias and linked-worktree callers serialize competing revisions in the ori
         await rename(projectRoot, movedRoot);
         await symlink(movedRoot, projectRoot, "dir");
         try {
-            assertEquals(locateAttachedWorkflows(linkedRoot), original);
+            assertEquals(locateAttachedWorkflows(linkedRoot).workflowsDir, original.workflowsDir);
             const results = await Promise.all([
                 run("triage_report", movedRoot, triageReportInput({ ...triage, operationId: "first-writer" })),
                 run("triage_report", linkedRoot, triageReportInput({ ...triage, operationId: "second-writer" })),
@@ -83,30 +69,6 @@ test("alias and linked-worktree callers serialize competing revisions in the ori
             await rm(projectRoot);
             await rename(movedRoot, projectRoot);
             await rm(linkedRoot, { recursive: true, force: true });
-        }
-    });
-});
-
-test("competing persisted alias namespaces are rejected without rewriting either record", async () => {
-    await withProject(async (projectRoot) => {
-        const triage = pendingTriage(await run("activate", projectRoot, activateInput()));
-        const original = locateAttachedWorkflows(projectRoot);
-        const before = await readRecordBytes(projectRoot, triage.workflowId);
-        const movedRoot = `${projectRoot}-moved`;
-        await rename(projectRoot, movedRoot);
-        await symlink(movedRoot, projectRoot, "dir");
-        const duplicateDirectory = join(original.homeBaseDir, projects.directory.sessionKey(movedRoot), "workflows");
-        try {
-            await mkdir(duplicateDirectory, { recursive: true });
-            const duplicate = { ...JSON.parse(before), projectRoot: movedRoot };
-            await writeFile(join(duplicateDirectory, `${triage.workflowId}.json`), JSON.stringify(duplicate));
-            throws(() => locateAttachedWorkflows(movedRoot), /project_alias_conflict/);
-            throws(() => locateAttachedWorkflows(projectRoot), /project_alias_conflict/);
-        } finally {
-            await rm(duplicateDirectory, { recursive: true, force: true });
-            assertEquals(await readRecordBytes(projectRoot, triage.workflowId), before);
-            await rm(projectRoot);
-            await rename(movedRoot, projectRoot);
         }
     });
 });

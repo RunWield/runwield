@@ -70,7 +70,7 @@ test("Codex planning workers return structured outcomes and leave lifecycle subm
             const worker = text.split("## Attached planning worker")[1];
             assert(worker);
             assertStringIncludes(worker, "Fetch your own current get_instructions and context");
-            assertStringIncludes(worker, "return context.projectSetup paths to the coordinator");
+            assertStringIncludes(worker, "For revisions include the current expectedRevision");
             assertStringIncludes(worker, "structured triage_report outcome");
             assertStringIncludes(worker, "contextMarkdown");
             assertStringIncludes(worker, "planName");
@@ -143,7 +143,7 @@ test("Planner instructions keep initial submission and feedback review in Claude
             assertStringIncludes(text, "show `review.url` and wait with MCP `status`");
             assertStringIncludes(text, "waitForRevision");
             assertStringIncludes(text, "timeoutMs: 30000");
-            assertStringIncludes(text, "context.projectSetup");
+            assertStringIncludes(text, "send the returned `planRevision` as `expectedRevision`");
             assertStringIncludes(text, "read its feedback, image paths, and note");
             assertStringIncludes(text, "Browser edits are already saved; do not apply them twice.");
             assertStringIncludes(text, "Stay in Claude Code and the browser; use no RunWield CLI or TUI commands.");
@@ -159,13 +159,21 @@ test("Planner instructions keep initial submission and feedback review in Claude
                 });
             } else {
                 assert(handoff.workflow.nextAction.kind === "plan");
+                const started = await runOperation("start_planning", projectRoot, {
+                    operationId: "start-revision",
+                    workflowId: workflow.workflowId,
+                    expectedRevision: handoff.workflow.revision,
+                    evidence: EVIDENCE,
+                    payload: { actionId: handoff.workflow.nextAction.actionId },
+                });
+                assert(started.ok);
                 const submitted = await runOperation(
                     "plan_written",
                     projectRoot,
                     planWrittenInput({
                         workflowId: workflow.workflowId,
                         actionId: handoff.workflow.nextAction.actionId,
-                        expectedRevision: handoff.workflow.revision,
+                        expectedRevision: started.workflow.revision,
                         operationId: "resubmit",
                     }),
                 );

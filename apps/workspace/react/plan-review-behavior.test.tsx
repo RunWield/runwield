@@ -5,22 +5,19 @@ import { act } from "react";
 import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { withReview } from "../../../test-support/browser-review/plan-review-dom.tsx";
 
-test("review history selects an older base without replacing the current Plan", async () => {
+test("review compares the preceding draft while approval submits the current Plan", async () => {
     const plan = "# Plan\n\nCurrent scope.\n";
     await withReview(
         async ({ container, button, submitted }) => {
-            await act(() => button("Versions").click());
-            assertStringIncludes(container.textContent, "Version 3 of 3");
-            const initial = [...container.querySelectorAll("button")].find((node) => node.textContent.trim() === "v1");
-            await act(() => initial.click());
-            assertStringIncludes(container.textContent, "Comparing current revision with version 1");
-            assertStringIncludes(container.textContent, "Original");
+            assertEquals(button("Versions"), undefined);
+            await act(() => button("Changes").click());
+            assertStringIncludes(container.textContent, "Comparing current revision with the previous Plan");
             assertStringIncludes(container.textContent, "Current scope");
             await act(() => button("Approve & Run").click());
             assertEquals(submitted[0].plan, plan);
         },
         plan,
-        { planVersions: [{ plan: "# Plan\n\nOriginal scope.\n" }, { plan: "# Plan\n\nMiddle scope.\n" }, { plan }] },
+        { previousPlan: "# Plan\n\nPreceding scope.\n" },
     );
 });
 
@@ -158,7 +155,7 @@ test("a live Plan approval reuses its ID until the decision changes or Workspace
             await approveForLater();
             assertEquals(posts.length, 4);
             assertEquals(posts[3].requestId === posts[0].requestId, false);
-            assertEquals(posts[3].response._meta.approvalAction, "later");
+            assertEquals(posts[3].response._meta.approvalAction, "save");
             assertEquals(posts[3].response._meta.documentRevision, "displayed-plan-revision");
             assertEquals(posts[3].runwieldSessionId, "session-1");
             assertEquals(destinations, ["/return-to-session"]);
@@ -178,40 +175,26 @@ test("a live Plan approval reuses its ID until the decision changes or Workspace
     );
 });
 
-test("recovery-required approval withholds success and recovers using the displayed Session generation", async () => {
+test("recovery-required approval keeps the review open and lets the next decision use a new request ID", async () => {
     await withReview(
-        async ({ container, button, confirm }) => {
-            const requests = [];
-            globalThis.fetch = (url, options) => {
-                requests.push({ url: String(url), body: JSON.parse(options.body), headers: options.headers });
+        async ({ container, button }) => {
+            const requests: OwnerPlanApprovalPost[] = [];
+            globalThis.fetch = (_url, options) => {
+                requests.push(JSON.parse(options.body));
                 return Promise.resolve(
                     Response.json(
-                        String(url) === "/recover"
-                            ? { ok: true }
-                            : { status: "recovery_required", message: "The Session owner was interrupted." },
+                        { status: "recovery_required", message: "The saved Plan source needs recovery." },
+                        { status: 409 },
                     ),
                 );
             };
             await act(() => button("Approve & Run").click());
             assertStringIncludes(container.textContent, "Recovery needed");
             assertEquals(container.textContent.includes("Approved & Run"), false);
-            await act(() => button("Recover in Workspace").click());
-            assertEquals(requests.length, 1);
-            confirm(true);
-            await act(() => button("Recover in Workspace").click());
-            assertEquals(requests[1], {
-                url: "/recover",
-                body: { expectedGeneration: 7, expectedCurrentSegmentId: "segment-7" },
-                headers: { "content-type": "application/json", "x-runwield-csrf": "csrf-fixture" },
-            });
-            assertStringIncludes(container.textContent, "Recovery finished. Refresh the review");
-            assertEquals(container.textContent.includes("Approved & Run"), false);
             await act(() => button("Approve & Run").click());
-            assertEquals(requests.length, 3);
-            const firstApproval: OwnerPlanApprovalPost = requests[0].body;
-            const laterApproval: OwnerPlanApprovalPost = requests[2].body;
-            assertEquals(firstApproval.response, laterApproval.response);
-            assertEquals(firstApproval.requestId === laterApproval.requestId, false);
+            assertEquals(requests.length, 2);
+            assertEquals(requests[1].response, requests[0].response);
+            assertEquals(requests[1].requestId === requests[0].requestId, false);
         },
         "# Plan\n\nPreserve this Plan.\n",
         {
@@ -220,10 +203,65 @@ test("recovery-required approval withholds success and recovers using the displa
             interactionAnswerUrl: "/answers/review-1/answer",
             documentRevision: "displayed-plan-revision",
             runwieldSessionId: "session-1",
-            recoveryUrl: "/recover",
-            recoveryExpectedGeneration: 7,
-            recoveryExpectedCurrentSegmentId: "segment-7",
-            csrfToken: "csrf-fixture",
+        },
+    );
+});
+
+test("a Plan changed during approval opens the new review without clearing notes", async () => {
+    const newPlan = "# Plan\n\nScope from an external edit.\n";
+    await withReview(
+        async ({ container, button, addNote }) => {
+            const posts = [];
+            const opener = container.querySelector('[aria-label="Open annotations sidebar"]');
+            if (opener) await act(() => opener.click());
+            await addNote("Keep this review note.");
+            globalThis.fetch = (url, options) => {
+                if (String(url) === "/operation") {
+                    return Promise.resolve(
+                        Response.json({
+                            status: "running",
+                            liveInteraction: {
+                                interactionId: "review-2",
+                                request: {
+                                    type: "plan_review",
+                                    planReview: {
+                                        plan: newPlan,
+                                        documentRevision: "external-edit-hash",
+                                        changed: true,
+                                    },
+                                },
+                            },
+                        }),
+                    );
+                }
+                posts.push({ url: String(url), ...JSON.parse(options.body) });
+                return Promise.resolve(
+                    posts.length === 1
+                        ? Response.json({ status: "review_changed" }, { status: 409 })
+                        : Response.json({ status: "accepted" }, { status: 202 }),
+                );
+            };
+            await act(() => button("Approve & Run").click());
+            assertStringIncludes(container.textContent, "Scope from an external edit.");
+            assertStringIncludes(container.textContent, "The Plan changed during review.");
+            assertEquals(button("Changes"), undefined);
+            assertEquals(Boolean(button("Decline changes")), true);
+            await act(() => button("Approve & Run").click());
+            assertEquals(posts[0].url, "/answers/review-1/answer");
+            assertEquals(posts[1].url, "/answers/review-2/answer");
+            assertEquals(posts[1].response._meta.documentRevision, "external-edit-hash");
+            assertEquals(posts[1].response._meta.plan, newPlan);
+            assertStringIncludes(posts[1].response._meta.feedback, "Keep this review note.");
+        },
+        "# Plan\n\nScope at the start of review.\n",
+        {
+            mode: "workspace",
+            interactionId: "review-1",
+            interactionAnswerUrl: "/answers/review-1/answer",
+            interactionAnswerBaseUrl: "/answers",
+            operationStatusUrl: "/operation",
+            documentRevision: "original-hash",
+            runwieldSessionId: "session-1",
         },
     );
 });

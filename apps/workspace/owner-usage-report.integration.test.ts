@@ -1,12 +1,11 @@
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 
 import process from "node:process";
 import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
-import { addEntry } from "@runwield/project-runtime/test-fixtures";
 import {
     mkdir as fsMkdir,
     writeFile as fsWriteFile,
@@ -146,7 +145,7 @@ test("primary and worktree registration labels share one Project and one set of 
         const a = store.projects.register({ root: primary, displayName: "Primary" });
         const b = store.projects.register({ root: worktree, displayName: "Worktree" });
         assertEquals(b.projectId, a.projectId);
-        assertEquals(b.displayName, "Primary");
+        assertEquals(b.displayName, "Worktree");
         await journal(store.projects.requireActiveRoot(a.projectId), [usage()]);
         const app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: origin, store });
         try {
@@ -157,8 +156,8 @@ test("primary and worktree registration labels share one Project and one set of 
             assertEquals(result.totals.estimatedCostUsd.value, 0.5);
             assertEquals(result.projects.length, 1);
             assertEquals(result.projects[0].aliases, [
-                { projectId: a.projectId, label: "Primary" },
                 { projectId: a.projectId, label: "Worktree" },
+                { projectId: a.projectId, label: "Primary" },
             ]);
             for (const project of [a, b]) {
                 const selected: OwnerUsageReport = await (
@@ -252,12 +251,8 @@ test("usage links use managed Session and Plan IDs and omit missing or foreign t
             dbPath: join(homeDir, "foreign.sqlite3"),
         });
         store.projects.register({ root: foreign.projectRoot });
-        const planId = crypto.randomUUID();
-        const planPath = await seedPlan(projectRoot, "usage-example", "# Usage Example\n", {
-            planId,
-            status: "draft",
-            classification: "PLANNED_CHANGE",
-        });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const { id: planId } = await plans.write({ name: "usage-example", body: "# Usage Example" });
         await journal(store.projects.requireActiveRoot(fixture.project.projectId), [
             usage({ managedSessionId: fixture.session.runwieldSessionId, planId }),
             usage({ managedSessionId: "missing-session", planId: "missing-plan" }),
@@ -280,7 +275,7 @@ test("usage links use managed Session and Plan IDs and omit missing or foreign t
             assert(foreignLink);
             assertEquals(foreignLink.sessionHref, undefined);
             assertEquals(result.totals.tokens.value, 57);
-            await fsRm(planPath);
+            await plans.delete(planId);
             const deleted: OwnerUsageReport = await (await app.handler()(new Request(reportUrl(), { headers }))).json();
             assertEquals(
                 deleted.projects.flatMap((project) => project.links).some((link) => link.planHref),
@@ -334,35 +329,15 @@ test("usage history links resolve targets from a Project execution worktree", as
             0,
         );
         const store = openOwnerCoordinationStore({ dbPath: join(homeDir, "owner.sqlite3") });
-        await enterProjectRuntime(primary);
-        await enterProjectRuntime(worktree);
+
         const primaryProject = store.projects.register({ root: primary, displayName: "Primary" });
         const fixture = await makeManagedSessionFixture({
             home: homeDir,
             projectRoot: worktree,
             dbPath: join(homeDir, "owner.sqlite3"),
         });
-        const planId = crypto.randomUUID();
-        await seedPlan(worktree, "worktree-only", "# Worktree-only Plan\n", {
-            planId,
-            status: "in_progress",
-            classification: "PLANNED_CHANGE",
-        });
-        const head = await captureForegroundProcess("git", { cwd: primary, args: ["rev-parse", "HEAD"] });
-        const now = "2026-09-03T16:00:00Z";
-        await addEntry(primary, {
-            id: "usage-worktree",
-            planName: "worktree-only",
-            planId,
-            baseBranch: "main",
-            baseRef: "refs/heads/main",
-            baseCommit: new TextDecoder().decode(head.stdout).trim(),
-            branch: "usage-links",
-            path: worktree,
-            status: "active",
-            createdAt: now,
-            updatedAt: now,
-        });
+        const { plans } = openPlanStore(await projects.open(worktree));
+        const { id: planId } = await plans.write({ name: "worktree-only", body: "# Worktree-only Plan" });
         await journal(store.projects.requireActiveRoot(primaryProject.projectId), [
             usage({ managedSessionId: fixture.session.runwieldSessionId, planId }),
         ]);
@@ -372,7 +347,7 @@ test("usage history links resolve targets from a Project execution worktree", as
                 await app.handler()(new Request(reportUrl(), { headers: pairedHeaders(fixture.store) }))
             ).json();
             assertEquals(result.projects.length, 1);
-            assertEquals(result.projects[0].aliases.length, 2);
+            assertEquals(result.projects[0].aliases.length, 1);
             assertEquals(result.totals.tokens.value, 19);
             const link = result.projects[0].links[0];
             const prefix = `/projects/${primaryProject.projectId}`;

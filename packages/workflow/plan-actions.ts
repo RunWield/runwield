@@ -1,30 +1,26 @@
-import type { PlanFrontMatter } from "@runwield/plans";
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
-import {
-    getPlanLifecycleActionMetadata,
-    samePlanWorktreeExpectation,
-    type BasicPlanEvent,
-    type PlanEventDetails,
-    type PlanStatus,
-    type PlanWorktreeExpectation,
-} from "@runwield/plans/lifecycle";
-import { checkoutPlanLifecycle } from "@runwield/plans/project-lifecycle";
-import { PlanningNotStartedError } from "@runwield/plans/retained-plan-location";
-import { StalePlanWriteError } from "@runwield/plans/store";
-import { RegisteredPlanDocumentUnavailableError } from "@runwield/plans/store-errors";
-import {
-    loadPlanActionEvidence,
-    observePlanAction,
-    planActionAttemptExpectation,
-    planActionStatus,
-    readPlanActionCandidate,
-    sanitizePlanActionMessage,
-    type PlanActionEvidence,
-    type PlanActionRecovery,
-} from "@runwield/plans/workflow-observations";
-import { WorktreeRegistryAmbiguityError } from "@runwield/project-runtime/registry-inspection";
-import { readPlanActionWorktreeEvidence } from "@runwield/project-runtime/retained-registry";
+import { openPlanStore, PlanInUse, planRevision, type PlanStatus, type PlanWriter } from "@runwield/plan-store";
+import { projects, projectGit, captureWorktreeTree, type Project } from "@runwield/projects";
+import { captureWorkflowOutcome } from "./outcome-observations.ts";
+import { confirmPlanWorktreeReset } from "./worktree-reset.ts";
+
+export { preparePlanWorktreeReset } from "./worktree-reset.ts";
+
+export type PlanWorktreeExpectation =
+    { kind: "none" } | { kind: "attempt"; id: string; planId: string; branch: string };
+export interface PlanActionEvidence {
+    planId: string;
+    planName: string;
+    revision: string;
+    status: PlanStatus;
+    worktree: PlanWorktreeExpectation;
+    executionId?: string;
+    reviewOperationId?: string;
+}
+interface PlanActionRecovery {
+    kind: "recovery_required";
+    message: string;
+    entryIds: string[];
+}
 
 export type PlanActionName =
     | "move_status"
@@ -32,7 +28,9 @@ export type PlanActionName =
     | "close_without_verification"
     | "put_on_hold"
     | "resume_from_hold"
-    | "reset_to_draft";
+    | "reset_to_draft"
+    | "reset_worktree"
+    | "return_to_planning";
 
 export type PlanActionRequest = {
     planId: string;
@@ -45,6 +43,7 @@ export type PlanActionRequest = {
     acceptResumeWarnings?: boolean;
     userVerificationNote?: string;
     closedWithoutVerificationReason?: string;
+    confirmedWorktreeRevision?: string;
 };
 
 export type PlanActionResult =
@@ -54,13 +53,13 @@ export type PlanActionResult =
     | { kind: "invalid_action"; message: string }
     | { kind: "activation_unavailable"; message: string };
 
-const SETTLED_WORKTREE_STATUSES = new Set(["abandoned", "none"]);
-
 export function validatePlanActionRequest(request: PlanActionRequest): string | null {
     if (!request.planId || !request.expectedRevision || !request.expectedStatus) {
         return "Plan action requires current Plan evidence.";
     }
     if (!request.expectedWorktree) return "Plan action requires explicit worktree evidence.";
+    if (request.action === "reset_worktree" && !request.confirmedWorktreeRevision)
+        return "Confirm the current execution worktree before resetting it.";
     if (request.action === "move_status" && !request.targetStatus) return "Manual status move requires targetStatus.";
     if (request.action === "user_verify" && !request.userVerificationNote?.trim()) {
         return "A User Verification note is required.";
@@ -71,201 +70,213 @@ export function validatePlanActionRequest(request: PlanActionRequest): string | 
     return null;
 }
 
-export function planActionEvent(
-    request: PlanActionRequest,
-    attrs: PlanFrontMatter,
-):
-    | { event: BasicPlanEvent; details: PlanEventDetails; message: string }
-    | {
-          error: string;
-      } {
-    const status = planActionStatus(attrs);
-    const metadata = getPlanLifecycleActionMetadata(status, attrs);
-    const details: PlanEventDetails = { triageMeta: attrs };
-    if (request.action === "move_status") {
-        const targetStatus = String(request.targetStatus || "");
-        if (!metadata.allowedManualTargetStatuses.includes(targetStatus as PlanStatus)) {
-            return { error: metadata.blockedReasons.move_status || `Manual move to ${targetStatus} is blocked.` };
-        }
-        details.manualTargetStatus = targetStatus as PlanStatus;
-        return { event: "manual_status_change", details, message: `Plan moved to ${targetStatus}.` };
-    }
-    if (request.action === "user_verify") {
-        if (!metadata.canUserVerify) return { error: metadata.blockedReasons.user_verify };
-        details.userVerificationNote = request.userVerificationNote?.trim();
-        return {
-            event: "manual_user_verified",
-            details,
-            message: "Plan marked User Verified. RunWield Workflow Validation was not claimed.",
-        };
-    }
-    if (request.action === "close_without_verification") {
-        if (!metadata.canCloseWithoutVerification) return { error: metadata.blockedReasons.close_without_verification };
-        details.closedWithoutVerificationReason = request.closedWithoutVerificationReason?.trim();
-        return {
-            event: "manual_closed_without_verification",
-            details,
-            message: "Plan closed without Workflow Validation.",
-        };
-    }
-    if (request.action === "put_on_hold") {
-        if (!metadata.canPutOnHold) return { error: metadata.blockedReasons.put_on_hold };
-        details.holdReason = request.holdReason;
-        details.heldFromStatus = status;
-        details.holdStalenessBaseline =
-            typeof attrs.executionBaselineTree === "string" ? attrs.executionBaselineTree : undefined;
-        return {
-            event: "plan_held",
-            details,
-            message:
-                attrs.classification === "PROJECT"
-                    ? "Epic put on hold. Child Plan statuses were not changed."
-                    : "Plan put on hold.",
-        };
-    }
-    if (request.action === "resume_from_hold") {
-        if (!metadata.canResumeFromHold) return { error: metadata.blockedReasons.resume_from_hold };
-        details.heldFromStatus = typeof attrs.heldFromStatus === "string" ? attrs.heldFromStatus : undefined;
-        return { event: "hold_resumed", details, message: `Plan resumed to ${details.heldFromStatus}.` };
-    }
-    if (request.action === "reset_to_draft") {
-        if (!metadata.canResetToDraft) return { error: metadata.blockedReasons.reset_to_draft };
-        const worktreeStatus = typeof attrs.worktreeStatus === "string" ? attrs.worktreeStatus : "none";
-        if (!SETTLED_WORKTREE_STATUSES.has(worktreeStatus)) {
-            return { error: "Reset to draft is blocked until the recorded worktree attempt is abandoned or settled." };
-        }
-        return {
-            event: "hold_reset_to_draft",
-            details,
-            message: "Held Plan reset to draft after worktree attempt resolution.",
-        };
-    }
-    return { error: "Unknown lifecycle action." };
+function sameWorktree(a: PlanWorktreeExpectation, b: PlanWorktreeExpectation) {
+    if (a.kind === "none" || b.kind === "none") return a.kind === b.kind;
+    return a.id === b.id && a.planId === b.planId && a.branch === b.branch;
 }
 
-/** Prepare the journal and commit the Workflow's action through the public lifecycle. */
-export async function executePlanAction(projectRoot: string, request: PlanActionRequest): Promise<PlanActionResult> {
-    const invalid = validatePlanActionRequest(request);
-    if (invalid) return { kind: "invalid_action", message: invalid };
+export function planActionEvidenceMismatch(current: PlanActionEvidence, expected: PlanActionEvidence) {
+    if (current.planId !== expected.planId || current.planName !== expected.planName) return "identity";
+    if (current.revision !== expected.revision) return "revision";
+    if (current.status !== expected.status) return "status";
+    if (!sameWorktree(current.worktree, expected.worktree) || current.executionId !== expected.executionId)
+        return "worktree";
+    return null;
+}
+
+type Observation =
+    | { kind: "success"; evidence: PlanActionEvidence; cwd: string }
+    | PlanActionRecovery
+    | { kind: "invalid_action"; message: string };
+
+export async function loadPlanActionEvidence(root: string, id: string): Promise<Observation> {
     try {
-        await prepareWorktreeRegistry(projectRoot);
-        const candidate = await readPlanActionCandidate(projectRoot, request.planId);
-        if (candidate.kind !== "ok") return candidate;
-        const { registry, requiresOriginalCheckout, source } = candidate;
-        if (requiresOriginalCheckout && registry.live)
-            return {
-                kind: "recovery_required",
-                message: "Open the original execution checkout before applying this Plan action.",
-                entryIds: [registry.live.id],
-            };
-        if (
-            request.expectedWorktree.kind === "attempt" &&
-            (!registry.live ||
-                !samePlanWorktreeExpectation(request.expectedWorktree, planActionAttemptExpectation(registry.live)))
-        ) {
-            return {
-                kind: "recovery_required",
-                message:
-                    "The worktree attempt changed after this action loaded. Review recovery before mutating the Plan.",
-                entryIds: [request.expectedWorktree.id, ...(registry.live ? [registry.live.id] : [])],
-            };
-        }
-        await checkoutWorkflowPreparation.prepareWorkflow(projectRoot, source.plan.planName);
+        const project = projects.inspect(root);
+        if (!project) return { kind: "invalid_action", message: "No saved Project for this folder." };
+        const plan = await openPlanStore(project).plans.get(id);
+        if (plan.archived || plan.id !== id) return { kind: "invalid_action", message: "Select an active Plan by ID." };
+        const saved = await projectGit.worktree(project, id);
+        const worktree: PlanWorktreeExpectation = saved
+            ? { kind: "attempt", id: saved.id, planId: id, branch: saved.branch }
+            : { kind: "none" };
+        const cwd = saved?.path ?? project.root;
+        return {
+            kind: "success",
+            cwd,
+            evidence: {
+                planId: id,
+                planName: plan.name,
+                status: plan.state.status,
+                revision: planRevision(plan),
+                ...(plan.state.executionId && { executionId: plan.state.executionId }),
+                worktree,
+            },
+        };
     } catch (error) {
-        let registry;
-        try {
-            registry = await readPlanActionWorktreeEvidence(projectRoot, request.planId);
-        } catch {
-            return {
-                kind: "invalid_action",
-                message: sanitizePlanActionMessage(error instanceof Error ? error.message : String(error)),
-            };
-        }
-        if (
-            error instanceof WorktreeRegistryAmbiguityError ||
-            error instanceof RegisteredPlanDocumentUnavailableError ||
-            registry.kind !== "ok" ||
-            registry.live
-        ) {
-            return {
-                kind: "recovery_required",
-                message: sanitizePlanActionMessage(
-                    registry.kind !== "ok"
-                        ? registry.message
-                        : error instanceof WorktreeRegistryAmbiguityError
-                          ? "Worktree registry evidence changed. Review recovery before continuing."
-                          : error instanceof Error
-                            ? error.message
-                            : String(error),
-                ),
-                entryIds: registry.kind !== "ok" ? registry.entryIds : registry.live ? [registry.live.id] : [],
-            };
-        }
-        return {
-            kind: "invalid_action",
-            message: sanitizePlanActionMessage(error instanceof Error ? error.message : String(error)),
-        };
-    }
-    const resolved = await observePlanAction(projectRoot, request.planId);
-    if (resolved.kind !== "ok") return resolved;
-    const { cwd, attrs, evidence: currentEvidence } = resolved;
-    const { planId, planName, status, revision, worktree } = currentEvidence;
-    if (revision !== request.expectedRevision || status !== request.expectedStatus) {
-        return {
-            kind: "refresh_required",
-            message: "Plan changed after this action loaded. Refresh the Plan and retry.",
-            evidence: currentEvidence,
-        };
-    }
-    const live = worktree.kind === "attempt" ? worktree : null;
-    if (request.expectedWorktree.kind === "none" && live) {
         return {
             kind: "recovery_required",
-            message: "A worktree attempt appeared after this action loaded. Review recovery before mutating the Plan.",
-            entryIds: [live.id],
+            entryIds: [id],
+            message: error instanceof Error ? error.message : String(error),
         };
     }
-    if (request.expectedWorktree.kind === "attempt") {
-        if (!live) {
-            return {
-                kind: "recovery_required",
-                message: "The expected worktree attempt is no longer active. Review recovery before mutating the Plan.",
-                entryIds: [request.expectedWorktree.id],
-            };
-        }
-        if (!samePlanWorktreeExpectation(request.expectedWorktree, live)) {
-            return {
-                kind: "recovery_required",
-                message:
-                    "The worktree attempt changed after this action loaded. Review recovery before mutating the Plan.",
-                entryIds: [live.id, request.expectedWorktree.id],
-            };
-        }
-    }
-    const dispatch = planActionEvent(request, attrs);
-    if ("error" in dispatch) return { kind: "invalid_action", message: dispatch.error };
+}
+
+async function worktreeSnapshot(project: Project, planId: string) {
+    const tree = await projectGit.worktree(project, planId);
+    if (!tree) return;
+    return {
+        branch: tree.branch,
+        head: await projectGit.branchHead(project.root, tree.branch),
+        tree: await captureWorktreeTree(tree.path),
+    };
+}
+
+export async function checkPlanResume(project: Project, planId: string) {
+    const warnings: string[] = [];
+    const failures: string[] = [];
     try {
-        await checkoutPlanLifecycle.applyObservedEvent(
-            cwd,
-            { planId, planName, status: attrs.status || "draft", revision },
-            dispatch.event,
-            dispatch.details,
-        );
+        const plan = await openPlanStore(project).plans.get(planId);
+        const { state } = plan;
+        const held = state.heldWorktree;
+        if (state.status !== "on_hold" || !state.heldFromStatus) failures.push("The Plan is not on hold.");
+        if (state.executionResetPending)
+            failures.push("Confirm the unfinished worktree reset before resuming execution.");
+        const current = await worktreeSnapshot(project, planId);
+        if (!current && (held || state.execution?.mode === "worktree")) {
+            failures.push("The saved worktree is missing. Recover the worktree before resuming.");
+        } else if (
+            current &&
+            (!held || held.branch !== current.branch || held.head !== current.head || held.tree !== current.tree)
+        ) {
+            warnings.push(
+                "The worktree may have changed while the Plan was on hold. Confirm the current work before resuming.",
+            );
+        }
+    } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+    }
+    return { ok: !failures.length, warnings, failures, message: failures[0] ?? warnings[0] ?? "Resume Check passed." };
+}
+
+export async function executePlanAction(
+    projectRoot: string,
+    request: PlanActionRequest,
+    confirmTakeover?: (owner: string) => Promise<boolean>,
+    retainedWriter?: PlanWriter,
+): Promise<PlanActionResult> {
+    const error = validatePlanActionRequest(request);
+    if (error) return { kind: "invalid_action", message: error };
+    const project = projects.inspect(projectRoot);
+    if (!project) return { kind: "invalid_action", message: "No saved Project for this folder." };
+    const { plans } = openPlanStore(project);
+    try {
+        const writer = retainedWriter ?? (await plans.lock(request.planId, "Plan action", confirmTakeover));
+        try {
+            if (writer.id !== request.planId) throw new Error("The Plan writer does not match the selected Plan.");
+            const observed = await loadPlanActionEvidence(projectRoot, request.planId);
+            if (observed.kind !== "success") return observed;
+            const { evidence } = observed;
+            if (
+                evidence.status !== request.expectedStatus ||
+                evidence.revision !== request.expectedRevision ||
+                !sameWorktree(evidence.worktree, request.expectedWorktree)
+            )
+                return {
+                    kind: "refresh_required",
+                    evidence,
+                    message: "Plan or worktree changed. Refresh the Plan before continuing.",
+                };
+            const at = new Date().toISOString();
+            const advance = (event: Parameters<typeof plans.advance>[1]) =>
+                plans.advance(writer, event, evidence.revision);
+            const update = async () => {
+                switch (request.action) {
+                    case "user_verify":
+                        return advance({
+                            type: "user_verify",
+                            at,
+                            note: request.userVerificationNote!.trim(),
+                        });
+                    case "close_without_verification":
+                        return advance({
+                            type: "set_status",
+                            status: "closed_without_verification",
+                            at,
+                            reason: request.closedWithoutVerificationReason!.trim(),
+                        });
+                    case "put_on_hold":
+                        return advance({
+                            type: "set_status",
+                            status: "on_hold",
+                            at,
+                            reason: request.holdReason?.trim(),
+                            heldWorktree: await worktreeSnapshot(project, writer.id),
+                        });
+                    case "resume_from_hold": {
+                        const check = await checkPlanResume(project, writer.id);
+                        if (!check.ok || (check.warnings.length && !request.acceptResumeWarnings))
+                            throw new Error(check.message);
+                        const { state } = await plans.get(writer.id);
+                        if (state.status !== "on_hold" || !state.heldFromStatus)
+                            throw new Error("The Plan is not on hold.");
+                        return state.heldFromStatus === "in_progress"
+                            ? plans.start(writer, evidence.revision)
+                            : advance({ type: "set_status", status: state.heldFromStatus });
+                    }
+                    case "reset_to_draft":
+                        if (evidence.worktree.kind === "attempt")
+                            throw new Error("Resolve the Plan worktree before resetting this Plan.");
+                        return advance({ type: "reset_to_draft" });
+                    case "return_to_planning":
+                        return advance({ type: "return_to_planning" });
+                    case "reset_worktree":
+                        return plans.resetExecution(writer, evidence.revision, (plan) =>
+                            confirmPlanWorktreeReset(project, plan, request.confirmedWorktreeRevision!),
+                        );
+                    case "move_status":
+                        return advance({ type: "manual_move", status: request.targetStatus as PlanStatus });
+                    default:
+                        throw new Error("Unsupported Plan action.");
+                }
+            };
+            const plan = await update();
+            const executionId = plan.state.executionId;
+            if (
+                request.action === "close_without_verification" &&
+                evidence.status !== "closed_without_verification" &&
+                plan.state.status === "closed_without_verification" &&
+                executionId
+            ) {
+                await captureWorkflowOutcome(project.root, {
+                    category: "recovery",
+                    event: "workflow_abandoned",
+                    operationId: executionId,
+                    attemptId: executionId,
+                    planId: plan.id,
+                    ts: at,
+                    outcome: "abandoned",
+                }).catch(() => {});
+            }
+            return {
+                kind: "success",
+                message:
+                    request.action === "reset_worktree"
+                        ? "The execution worktree is back at its saved baseline. Resume execution to start again."
+                        : `Plan is now ${plan.state.status}.`,
+                evidence: {
+                    ...evidence,
+                    revision: planRevision(plan),
+                    status: plan.state.status,
+                    ...(plan.state.executionId && { executionId: plan.state.executionId }),
+                },
+            };
+        } finally {
+            if (!retainedWriter) await plans.unlock(writer);
+        }
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (error instanceof StalePlanWriteError || message.includes("changed on disk")) {
-            return {
-                kind: "refresh_required",
-                message: "Plan changed before the lifecycle mutation committed. Refresh the Plan and retry.",
-                evidence: currentEvidence,
-            };
-        }
-        return {
-            kind: "invalid_action",
-            message: error instanceof PlanningNotStartedError ? error.message : sanitizePlanActionMessage(message),
-        };
+        return error instanceof PlanInUse
+            ? { kind: "activation_unavailable", message }
+            : { kind: "invalid_action", message };
     }
-    const next = await loadPlanActionEvidence(projectRoot, planId);
-    if (next.kind !== "success") return next;
-    return { kind: "success", message: dispatch.message, evidence: next.evidence };
 }

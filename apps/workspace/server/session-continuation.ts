@@ -11,6 +11,7 @@ export type {
     WorkspaceInteractionFields,
     WorkspaceInteractionRequest,
     WorkspaceLiveInteraction,
+    WorkspaceLiveSelection,
     WorkspaceOperationRecord,
     WorkspacePlanReviewStarted,
     WorkspaceSessionArchiveRequest,

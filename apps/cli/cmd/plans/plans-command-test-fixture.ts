@@ -1,41 +1,25 @@
-import { getCwd } from "@runwield/resources/home";
-import { mkdtemp as fsMkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import process from "node:process";
-import { mkdir as fsMkdir, realpath as fsRealpath, rm as fsRm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { env, execPath } from "node:process";
+import { getHomeDir } from "@runwield/resources/home";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 
-export interface PlanCommandFixture {
-    homeDir: string;
-    projectRoot: string;
-}
+const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
 
-export async function withPlanCommandFixture(
-    prefix: string,
-    run: (fixture: PlanCommandFixture) => Promise<void>,
-): Promise<void> {
-    await withProcessGlobalTestLock(async () => {
-        const previousHome = process.env["HOME"];
-        const previousSandboxHome = process.env["WLD_TEST_SANDBOX_HOME"];
-        const previousCwd = getCwd();
-        const fixtureRoot = await fsMkdtemp(join(tmpdir(), prefix));
-        const homeDir = join(fixtureRoot, "home");
-        const projectRoot = join(fixtureRoot, "project");
-        await Promise.all([fsMkdir(homeDir, { recursive: true }), fsMkdir(projectRoot, { recursive: true })]);
-
-        try {
-            process.env["HOME"] = homeDir;
-            process.env["WLD_TEST_SANDBOX_HOME"] = homeDir;
-            process.chdir(await fsRealpath(projectRoot));
-            await run({ homeDir, projectRoot: getCwd() });
-        } finally {
-            process.chdir(previousCwd);
-            if (previousHome === undefined) delete process.env["HOME"];
-            else process.env["HOME"] = previousHome;
-            if (previousSandboxHome === undefined) delete process.env["WLD_TEST_SANDBOX_HOME"];
-            else process.env["WLD_TEST_SANDBOX_HOME"] = previousSandboxHome;
-            await fsRm(fixtureRoot, { recursive: true }).catch(() => {});
-        }
-    });
+export async function planCommandFixture() {
+    const root = await mkdtemp(join(getHomeDir(), "cli-plans-"));
+    const project = await projects.open(root);
+    async function run(...args: string[]) {
+        const { stdout } = await promisify(execFile)(
+            execPath,
+            ["--no-env-file", "--no-install", cli, "plans", ...args],
+            { cwd: root, env: { ...env, HOME: getHomeDir(), WLD_TEST_SANDBOX_HOME: getHomeDir() } },
+        );
+        return stdout;
+    }
+    return { root, project, run, ...openPlanStore(project) };
 }

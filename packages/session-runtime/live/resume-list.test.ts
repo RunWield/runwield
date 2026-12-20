@@ -14,7 +14,6 @@ import { getHomeDir } from "@runwield/resources/home";
 import { withProcessGlobalTestLock } from "../../../test-support/process-global-lock.ts";
 import { openLocalFileSessionStore } from "../persistence.ts";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
 import { listRecentResumableSessions, RECENT_SESSION_LIMIT } from "./resume-list.ts";
 
 function transcriptText(id: string, cwd: string, timestamp: string, index: number): string {
@@ -70,60 +69,6 @@ test("resume listing reads only the 30 newest transcripts and returns them newes
     });
 });
 
-test("resume listing hides a conversation while another TUI holds its lock", async () => {
-    await withProcessGlobalTestLock(async () => {
-        const previousHome = getHomeDir();
-        const home = await fsMkdtemp(join(tmpdir(), "runwield-active-session-list-"));
-        process.env["HOME"] = home;
-        const cwd = join(home, "project");
-        await fsMkdir(cwd, { recursive: true });
-        const holderStore = openLocalFileSessionStore();
-        const listingStore = openLocalFileSessionStore();
-        try {
-            const project = holderStore.ensureRuntimeProject({ root: cwd });
-            const sessionDir = getRunWieldSessionDir(cwd);
-            await fsMkdir(sessionDir, { recursive: true });
-            const timestamp = "2026-01-01T00:00:00.000Z";
-            const piSessionId = "pi-active-tui";
-            const transcriptPath = join(sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`);
-            await fsWriteFile(transcriptPath, transcriptText(piSessionId, cwd, timestamp, 1));
-            const session = await holderStore.ensureSessionCatalogRecord({
-                projectId: project.projectId,
-                piSessionId,
-                transcriptPath,
-                transcriptCwd: cwd,
-                source: "created",
-            });
-            const segment = holderStore.getCurrentSessionSegment(session.runwieldSessionId);
-            if (!segment) throw new Error("Fixture Session segment is unavailable");
-            const proof = holderStore.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "older-tui",
-                ownerProcessKind: "tui",
-                expectedGeneration: null,
-                expectedCurrentSegmentId: segment.segmentId,
-                phase: "turning",
-            });
-
-            const whileActive = await listRecentResumableSessions(cwd, listingStore);
-            assertEquals(whileActive, []);
-
-            holderStore.releaseUnchangedActivation(proof);
-            const afterRelease = await listRecentResumableSessions(cwd, listingStore);
-            assertEquals(
-                afterRelease.map((entry) => entry.id),
-                [piSessionId],
-            );
-        } finally {
-            listingStore.close();
-            holderStore.close();
-            process.env["HOME"] = previousHome;
-            await fsRm(home, { recursive: true });
-        }
-    });
-});
-
 test("resume listing shows the top-level session but not semantic repair segments", async () => {
     await withProcessGlobalTestLock(async () => {
         const previousHome = getHomeDir();
@@ -149,16 +94,6 @@ test("resume listing shows the top-level session but not semantic repair segment
             });
             const parentSegment = store.getCurrentSessionSegment(session.runwieldSessionId);
             if (!parentSegment) throw new Error("Top-level Session segment is unavailable");
-            const parentEvidence = await captureTranscriptEvidence({
-                transcriptPath: parentPath,
-                transcriptCwd: cwd,
-            });
-            store.sealSessionTranscriptSegment({
-                runwieldSessionId: session.runwieldSessionId,
-                segmentId: parentSegment.segmentId,
-                evidence: parentEvidence,
-            });
-
             const repairTimestamp = "2026-08-16T18:00:00.000Z";
             const repairId = "pi-semantic-repair";
             const repairPath = join(sessionDir, `${repairTimestamp.replace(/[:.]/g, "-")}_${repairId}.jsonl`);
@@ -222,7 +157,7 @@ test("resume listing ignores an unrelated parent Project record", async () => {
     });
 });
 
-test("resume listing excludes archived Sessions and keeps active and legacy Sessions", async () => {
+test("resume listing excludes archived Sessions and keeps cataloged and legacy Sessions", async () => {
     await withProcessGlobalTestLock(async () => {
         const previousHome = getHomeDir();
         const home = await fsMkdtemp(join(tmpdir(), "runwield-archive-resume-"));
@@ -234,7 +169,7 @@ test("resume listing excludes archived Sessions and keeps active and legacy Sess
             const project = store.ensureRuntimeProject({ root: cwd });
             const sessionDir = getRunWieldSessionDir(cwd);
             await fsMkdir(sessionDir, { recursive: true });
-            for (const [index, id] of ["archived", "active", "legacy"].entries()) {
+            for (const [index, id] of ["archived", "cataloged", "legacy"].entries()) {
                 const timestamp = new Date(Date.UTC(2026, 0, index + 1)).toISOString();
                 const transcriptPath = join(sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
                 await fsWriteFile(transcriptPath, transcriptText(id, cwd, timestamp, index));
@@ -249,7 +184,7 @@ test("resume listing excludes archived Sessions and keeps active and legacy Sess
                 }
             }
             assertEquals((await listRecentResumableSessions(cwd, store)).map((item) => item.id).sort(), [
-                "active",
+                "cataloged",
                 "legacy",
             ]);
         } finally {

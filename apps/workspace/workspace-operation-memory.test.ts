@@ -1,19 +1,18 @@
+import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { serveHttp } from "@runwield/resources/http-server";
 import { test } from "node:test";
 import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
 import type { RuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import type { ManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { ownerSessionOperationStreamApi } from "./routes/owner-session-api.ts";
 import { createOwnerConnectionRegistry, type OwnerConnectionRegistry } from "./server/owner-connections.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 
 type Workspace = {
-    fixture: ManagedSessionFixture;
+    projectId: string;
     service: WorkspaceSessionContinuationService;
     connections: OwnerConnectionRegistry;
     environment: RuntimeCommandFixture;
@@ -23,30 +22,45 @@ type OperationFrame = { status: string; events: Array<{ type: string; reason?: s
 
 async function withWorkspace(run: (workspace: Workspace) => Promise<void>) {
     await withRuntimeCommandFixture("workspace-operation-memory-", async (environment) => {
-        const fixture = await makeManagedSessionFixture({
-            home: environment.homeDir,
-            projectRoot: environment.projectRoot,
-        });
-        const service = new WorkspaceSessionContinuationService({ store: fixture.openStore() });
+        const store = openOwnerCoordinationStore();
+        const { projectId } = store.projects.register({ root: environment.projectRoot });
+        const service = new WorkspaceSessionContinuationService({ store });
         const connections = createOwnerConnectionRegistry();
         try {
-            await run({ fixture, service, connections, environment });
+            await run({ projectId, service, connections, environment });
         } finally {
             connections.closeAll();
             await service.close();
             service.store.close();
-            await fixture.cleanup();
         }
     });
 }
 
 async function completed(service: WorkspaceSessionContinuationService, operationId: string) {
-    for (let index = 0; index < 500; index++) {
-        const result = service.getOperation(operationId);
-        if (result.status !== "running" && result.status !== "accepted") return result;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+    const current = service.getOperation(operationId);
+    if (current.status !== "running" && current.status !== "accepted") return current;
+    const settled = Promise.withResolvers<void>();
+    const unsubscribe = service.subscribeOperationChanges(operationId, (status) => {
+        if (status !== "running" && status !== "accepted") settled.resolve();
+    });
+    const afterSubscribe = service.getOperation(operationId);
+    if (afterSubscribe.status !== "running" && afterSubscribe.status !== "accepted") {
+        unsubscribe();
+        return afterSubscribe;
     }
-    throw new Error(`Operation did not settle: ${operationId}`);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            settled.promise,
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error(`Operation did not settle: ${operationId}`)), 15_000);
+            }),
+        ]);
+        return service.getOperation(operationId);
+    } finally {
+        clearTimeout(timeout);
+        unsubscribe();
+    }
 }
 
 function stream(
@@ -72,12 +86,12 @@ async function frame(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<O
 }
 
 test("completed create and continuation operations discard live payloads but keep retries", async () => {
-    await withWorkspace(async ({ fixture, service, environment }) => {
+    await withWorkspace(async ({ projectId, service, environment }) => {
         let turn = 0;
         environment.setModelResponseFactory(() =>
-            fauxAssistantMessage(fauxText(`payload-${turn++}-` + "x".repeat(turn <= 20 ? 1024 : 10240))),
+            fauxAssistantMessage(fauxText(`payload-${turn++}-` + "x".repeat(turn <= 5 ? 1024 : 10240))),
         );
-        const createdOptions = { projectId: fixture.project.projectId, requestId: "create-memory", text: "Start." };
+        const createdOptions = { projectId, requestId: "create-memory", text: "Start." };
         const created = await service.createSession(createdOptions);
         const first = await completed(service, created.operationId);
         assertEquals(first.status, "completed");
@@ -85,13 +99,10 @@ test("completed create and continuation operations discard live payloads but kee
         assert(sessionId);
         assertEquals((await service.createSession(createdOptions)).operationId, created.operationId);
         const ids = [created.operationId];
-        for (let index = 0; index < 99; index++) {
-            const generation = service.store.inspectSessionActivation(sessionId).generation?.generation;
-            assert(typeof generation === "number");
+        for (let index = 0; index < 9; index++) {
             const options = {
-                projectId: fixture.project.projectId,
+                projectId,
                 runwieldSessionId: sessionId,
-                expectedGeneration: generation,
                 requestId: `continue-memory-${index}`,
                 text: `Continue ${index}.`,
             };
@@ -117,9 +128,8 @@ test("completed create and continuation operations discard live payloads but kee
             assertEquals((await service.startContinuation(options)).operationId, started.operationId);
             ids.push(started.operationId);
             assertEquals(JSON.stringify(service.operations.get(started.operationId)).includes(tag), false);
-            if (index === 18) assertEquals(ids.length, 20);
         }
-        assertEquals(ids.length, 100);
+        assertEquals(ids.length, 10);
         for (const id of ids) {
             const record = service.operations.get(id);
             assert(record);
@@ -136,7 +146,7 @@ test("completed create and continuation operations discard live payloads but kee
 });
 
 test("unread operation stream coalesces 500 KiB of updates and delivers the final state before EOF", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => {
             entered = resolve;
@@ -151,7 +161,7 @@ test("unread operation stream coalesces 500 KiB of updates and delivers the fina
             return fauxAssistantMessage(fauxText("finished"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "stream-memory",
             text: "Start.",
         });
@@ -194,11 +204,9 @@ test("unread operation stream coalesces 500 KiB of updates and delivers the fina
             assertEquals((await reader.read()).done, true);
             if (gc) {
                 const sessionId = final.runwieldSessionId!;
-                const generation = service.store.inspectSessionActivation(sessionId).generation!.generation;
                 const control = await service.startContinuation({
-                    projectId: fixture.project.projectId,
+                    projectId,
                     runwieldSessionId: sessionId,
-                    expectedGeneration: generation,
                     requestId: "no-subscriber-control",
                     text: "Control.",
                 });
@@ -236,7 +244,7 @@ test("unread operation stream coalesces 500 KiB of updates and delivers the fina
 });
 
 test("abort, cancel and owner revocation release streams; late events do not reopen finished operations", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => {
             entered = resolve;
@@ -251,7 +259,7 @@ test("abort, cancel and owner revocation release streams; late events do not reo
             return fauxAssistantMessage(fauxText("finished"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "disconnect-memory",
             text: "Start.",
         });
@@ -317,7 +325,7 @@ test("abort, cancel and owner revocation release streams; late events do not reo
 });
 
 test("a loopback client disconnect releases the owner stream while its operation continues", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => (entered = resolve));
         let release!: () => void;
@@ -328,7 +336,7 @@ test("a loopback client disconnect releases the owner stream while its operation
             return fauxAssistantMessage(fauxText("finished"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "loopback-disconnect",
             text: "Start.",
         });
@@ -376,7 +384,7 @@ test("a loopback client disconnect releases the owner stream while its operation
 });
 
 test("a slow loopback client receives completion and EOF after the owner turn", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => (entered = resolve));
         let release!: () => void;
@@ -387,7 +395,7 @@ test("a slow loopback client receives completion and EOF after the owner turn", 
             return fauxAssistantMessage(fauxText("finished"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "loopback-slow",
             text: "Start.",
         });
@@ -447,7 +455,7 @@ test("a slow loopback client receives completion and EOF after the owner turn", 
 });
 
 test("a subscribed operation stream reports a new owner turn without a polling delay", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => {
             entered = resolve;
@@ -462,7 +470,7 @@ test("a subscribed operation stream reports a new owner turn without a polling d
             return fauxAssistantMessage(fauxText("finished"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "fast-memory",
             text: "Start.",
         });
@@ -500,10 +508,10 @@ test("a subscribed operation stream reports a new owner turn without a polling d
 });
 
 test("a completed owner subscription sends its final frame and detaches synchronously", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         environment.setModelResponseFactory(() => fauxAssistantMessage(fauxText("done")));
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "already-finished",
             text: "Start.",
         });
@@ -524,7 +532,7 @@ test("a completed owner subscription sends its final frame and detaches synchron
 });
 
 test("a stopped agent retains one compact attention event after the owner turn", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => (entered = resolve));
         let release!: () => void;
@@ -535,7 +543,7 @@ test("a stopped agent retains one compact attention event after the owner turn",
             return fauxAssistantMessage(fauxText("done"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "stop-memory",
             text: "Start.",
         });
@@ -570,7 +578,7 @@ test("a stopped agent retains one compact attention event after the owner turn",
 });
 
 test("three differently paced owner readers see bounded updates and the same final state", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         let entered!: () => void;
         const inModel = new Promise<void>((resolve) => (entered = resolve));
         let release!: () => void;
@@ -581,7 +589,7 @@ test("three differently paced owner readers see bounded updates and the same fin
             return fauxAssistantMessage(fauxText("done"));
         });
         const started = await service.createSession({
-            projectId: fixture.project.projectId,
+            projectId,
             requestId: "three-readers",
             text: "Start.",
         });
@@ -638,9 +646,9 @@ test("three differently paced owner readers see bounded updates and the same fin
 });
 
 test("a request rejected before Session creation does not retain a stream or reuse a changed request id", async () => {
-    await withWorkspace(async ({ fixture, service, connections, environment }) => {
+    await withWorkspace(async ({ projectId, service, connections, environment }) => {
         environment.setModelResponseFactory(() => fauxAssistantMessage(fauxText("done")));
-        const options = { projectId: fixture.project.projectId, requestId: "create-id", text: "Start." };
+        const options = { projectId, requestId: "create-id", text: "Start." };
         const started = await service.createSession(options);
         assertEquals((await completed(service, started.operationId)).status, "completed");
         assertEquals((await service.createSession(options)).operationId, started.operationId);

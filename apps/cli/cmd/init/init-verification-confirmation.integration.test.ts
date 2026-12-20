@@ -53,7 +53,7 @@ test("init confirms verification and setup and saves both through the existing t
     await withRuntimeCommandFixture(
         "init-verification-confirm-",
         async ({ projectRoot, settingsPath, setModelMessages }) => {
-            await fsWriteFile(join(projectRoot, "deno.json"), JSON.stringify({ tasks: { ci: "deno task test" } }));
+            await fsWriteFile(join(projectRoot, "package.json"), JSON.stringify({ scripts: { ci: "bun run test" } }));
             await fsMkdir(join(projectRoot, ".wld"));
             await fsWriteFile(join(projectRoot, ".wld", "settings.json"), '{ "codereview": "ask" }\n');
             const originalGlobalSettings = await fsReadFile(settingsPath, "utf8");
@@ -66,11 +66,11 @@ test("init confirms verification and setup and saves both through the existing t
                             type: "multiple_choice",
                             prompt: "Which command should RunWield use to verify this project?",
                             choices: [
-                                { value: "deno task ci", label: "deno task ci" },
-                                { value: "deno task test", label: "deno task test" },
+                                { value: "bun run ci", label: "bun run ci" },
+                                { value: "bun run test", label: "bun run test" },
                                 { value: "no_verification", label: "No verification command" },
                             ],
-                            default: "deno task ci",
+                            default: "bun run ci",
                         },
                     }),
                 ),
@@ -89,7 +89,7 @@ test("init confirms verification and setup and saves both through the existing t
                 ),
                 fauxAssistantMessage(
                     fauxToolCall("init_save_verification_command", {
-                        command: "deno task ci",
+                        command: "bun run ci",
                         setupCommand: "bun run install:locked",
                     }),
                 ),
@@ -109,7 +109,7 @@ test("init confirms verification and setup and saves both through the existing t
                 requestInteraction: (request) => {
                     if (request.id === "init-project-files") return choose("yes");
                     requests.push(request);
-                    return choose(requests.length === 1 ? "deno task ci" : "bun run install:locked");
+                    return choose(requests.length === 1 ? "bun run ci" : "bun run install:locked");
                 },
             });
             const ui = createUi();
@@ -125,11 +125,11 @@ test("init confirms verification and setup and saves both through the existing t
                 assertEquals(requests.length, 2);
                 assertStringIncludes(requests[1].prompt, "fresh worktrees");
                 assertStringIncludes(requests[0].prompt, "verify this project");
-                assert(requests[0].options?.some((option) => option.value === "deno task ci"));
+                assert(requests[0].options?.some((option) => option.value === "bun run ci"));
                 assert(requests[0].options?.some((option) => option.label === "No verification command"));
                 assertEquals(await readJsonFile(join(projectRoot, ".wld", "settings.json")), {
                     codereview: "ask",
-                    verification_command: "deno task ci",
+                    verification_command: "bun run ci",
                     worktree_setup_command: "bun run install:locked",
                 });
                 assertEquals(await fsReadFile(settingsPath, "utf8"), originalGlobalSettings);
@@ -216,7 +216,7 @@ test("init cancellation leaves verification unset and init incomplete", async ()
                         type: "multiple_choice",
                         prompt: "Which command should RunWield use to verify this project?",
                         choices: [
-                            { value: "deno task ci", label: "deno task ci" },
+                            { value: "bun run ci", label: "bun run ci" },
                             { value: "no_verification", label: "No verification command" },
                         ],
                     },

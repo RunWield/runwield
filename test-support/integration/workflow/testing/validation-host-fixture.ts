@@ -1,277 +1,110 @@
-import { workflowMetrics } from "@runwield/workflow/metrics";
-import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { recordPlanEvent, seedPlanState, seedPlan } from "../../plans/testing/plan-state-fixture.ts";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { startActiveExecutionWorkflow } from "@runwield/workflow/execution-start";
-
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import {
-    mkdtemp as fsMkdtemp,
-    writeFile as fsWriteFile,
-    realpath as fsRealpath,
-    mkdir as fsMkdir,
-    chmod as fsChmod,
-    stat as fsStat,
-    readFile as fsReadFile,
-    rm as fsRm,
-} from "node:fs/promises";
 import { join } from "node:path";
-import { getCwd } from "@runwield/resources/home";
-import { captureForegroundProcess } from "@runwield/resources/process";
-import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertExists } from "../../../assertions.ts";
-import { fileURLToPath as fromFileUrl } from "node:url";
-import { defineGitFixture, git } from "../../../git-test-fixture.ts";
-
-import { withRetainedPlanFixture } from "../../plans/testing/retained-plan-fixture.ts";
-
-import { selectedPackage } from "@runwield/plans/lifecycle-metadata";
-import { readPlanPackageControllerState } from "@runwield/plans/package-storage";
-import { currentPackageProject } from "@runwield/plans/project-workflow-scope";
-import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
-import { parseDiffFiles } from "@runwield/workflow/review";
-import {
-    type HostTurnValidationResult,
-    type ValidationHostRequest,
-    type ValidationHostResume,
-} from "@runwield/workflow/host-contract";
-import { runHostValidation } from "./run-host-validation.ts";
-import { recordedExecutionAttemptId } from "@runwield/workflow/state";
-import { readDeliveryEvidence } from "@runwield/workflow/delivery-evidence";
-
+import { fileURLToPath } from "node:url";
 import process from "node:process";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { setCustomSetting, setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { projects } from "@runwield/projects";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import type {
+    HostTurnValidationResult,
+    ValidationHostRequest,
+    ValidationHostResume,
+} from "@runwield/workflow/host-contract";
+import { parseDiffFiles } from "@runwield/workflow/review";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
+import { defineGitFixture, git } from "../../../git-test-fixture.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
+import { runHostValidation } from "./run-host-validation.ts";
 
-const base = defineGitFixture(async (root) => {
-    await fsWriteFile(join(root, ".gitignore"), "marker\nci-count\n");
-    await fsWriteFile(join(root, "implementation.ts"), "export const value = 0;\n");
-    await fsWriteFile(join(root, "verify.sh"), "#!/bin/sh\nprintf ci\\n >> ci-count\ntest -f marker\n");
-    await git(root, ["add", "."]);
-    await git(root, ["commit", "-m", "base"]);
+const base = defineGitFixture(async (cwd) => {
+    await writeFile(join(cwd, ".gitignore"), ".wld/\nmarker\nci-count\n");
+    await writeFile(join(cwd, "implementation.ts"), "export const value = 0;\n");
+    await writeFile(join(cwd, "verify.sh"), "#!/bin/sh\nprintf 'ci\\n' >> ci-count\ntest -f marker\n");
+    await git(cwd, ["add", "."]);
+    await git(cwd, ["commit", "-m", "Base"]);
 });
-export type HostFixtureOptions = {
+
+interface HostFixtureOptions {
     nonGit?: boolean;
-    retained?: boolean;
     command?: string | null;
-    attrs?: Partial<import("@runwield/plans/format").PlanFrontMatter>;
-    planOnly?: boolean;
+    codeReview?: "none" | "ask" | "always";
     planMarkdown?: string;
-};
+    autoMerge?: boolean;
+    recordMetrics?: boolean;
+}
+
 export async function hostFixture(options: HostFixtureOptions = {}) {
-    const attrs = {
-        planId: "plan-host",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        classification: "PLANNED_CHANGE" as const,
-        workKind: "REFACTOR" as const,
-        executionAgent: "engineer" as const,
-        collaborationRecommendation: "autonomous" as const,
-        status: "implemented" as const,
-        humanReviewMode: "always" as const,
-        targetBranch: "main",
-        ...options.attrs,
-    };
-    const root = await fsRealpath(
-        options.nonGit ? await fsMkdtemp(join(tmpdir(), "host-validation-non-git-")) : await base.checkout(),
-    );
-    const parent = await fsRealpath(await fsMkdtemp(join(tmpdir(), "host-validation-worktree-")));
-    let cwd = root;
-    let id = options.nonGit ? "in-place" : "wt-host";
-    const prepare = async () => {
-        if (attrs.parentPlan) {
-            await seedPlan(
-                root,
-                attrs.parentPlan,
-                "# Epic\n\n## Objective\n\nIntegrate the value.\n\n## Verification Plan\n\nCheck children.\n",
-                {
-                    planId: "plan-epic",
-                    createdAt: "2026-01-01T00:00:00.000Z",
-                    classification: "PROJECT",
-                    status: "in_progress",
-                    targetBranch: "main",
-                },
-            );
-        }
-        if (options.command !== null) {
-            setExactProjectCustomSetting("verification_command", options.command || "sh verify.sh", root);
-        }
-        await setCustomSetting("workflowMetrics", true, "project", root);
-        await seedPlan(
-            root,
-            "p",
-            (options.planMarkdown || "# Approved Plan\n\nImplement the value.\n") +
-                (options.planOnly ? "\nPlan change.\n" : ""),
-            {
-                ...attrs,
-                status: "draft",
-            },
-        );
-        if (!options.nonGit) {
-            await git(root, ["add", ".wld/settings.json", ".gitignore"]);
-            await git(root, ["commit", "-m", "verification settings"]);
-        }
-        if (options.nonGit) workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
-        return await checkoutPlanAccess.withWorkflow(root, "p", async () => {
-            await recordPlanEvent({ cwd: root, planName: "p", event: "review_approved", currentStatus: "draft" });
-            await recordPlanEvent({ cwd: root, planName: "p", event: "readiness_passed", currentStatus: "approved" });
-            const ready = await checkoutPlanDocuments.open(root).load("p");
-            assertExists(ready);
-            const execution = await startActiveExecutionWorkflow({
-                cwd: root,
-                planName: "p",
-                currentStatus: "ready_for_work",
-                triageMeta: ready.attrs,
-            });
-            assert(execution.executionCwd && (options.nonGit || execution.worktreeId), JSON.stringify(execution));
-            cwd = await fsRealpath(execution.executionCwd);
-            const issuedPlan = await checkoutPlanDocuments.open(cwd).load("p");
-            assertExists(issuedPlan);
-            id = execution.worktreeId || "in-place";
-            if (!options.planOnly)
-                await fsWriteFile(join(cwd, "implementation.ts"), "export const value = 1; // implemented\n");
-            await (
-                await (
-                    await openCheckoutWorkflow({ cwd: root, planName: "p" })
-                ).resumeAttempt({
-                    attemptId: recordedExecutionAttemptId(execution),
-                })
-            ).acceptCompletion({ executionReport: attrs.executionReport ?? undefined });
-            const implemented = await checkoutPlanDocuments.open(root).load("p");
-            assertExists(implemented);
-            await seedPlanState(
-                root,
-                "p",
-                {
-                    humanReviewMode: attrs.humanReviewMode,
-                    ...(attrs.humanReviewDecision !== undefined
-                        ? { humanReviewDecision: attrs.humanReviewDecision }
-                        : {}),
-                    ...(options.attrs?.status ? { status: options.attrs.status } : {}),
-                    ...(options.attrs?.executionReport ? { executionReport: options.attrs.executionReport } : {}),
-                    ...(options.attrs?.validationCiAttempts !== undefined
-                        ? { validationCiAttempts: options.attrs.validationCiAttempts }
-                        : {}),
-                    ...(attrs.validationCheckpoint
-                        ? { validationCheckpoint: { ...attrs.validationCheckpoint, attemptId: id } }
-                        : {}),
-                },
-                implemented.attrs,
-                {
-                    expectedRevision: implemented.revision,
-                },
-            );
-            return { execution, issuedPlan };
+    const folder = options.nonGit ? await mkdtemp(join(tmpdir(), "host-validation-")) : await base.checkout();
+    const project = await projects.open(folder);
+    const root = project.root;
+    const store = openPlanStore(project);
+    const plan = await store.plans.write({
+        name: "host",
+        body: options.planMarkdown ?? "# Host delivery\n\nSet the implementation value to 1.\n",
+    });
+    const approved = await store.plans.approve(plan.id, approvalHash(plan.body));
+    if (options.recordMetrics) await setCustomSetting("workflowMetrics", true, "project", root);
+    setExactProjectCustomSetting("codereview", options.codeReview ?? "always", root);
+    if (options.command !== null)
+        await workflowValidationCommand.save(root, options.command ?? "sh verify.sh", "exact-project");
+    if (options.nonGit) workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
+    if (options.autoMerge)
+        await workflowExecutionPreferences.update(root, "project", {
+            key: "autoMergePlansIntoTargetBranch",
+            enabled: true,
         });
-    };
-    const { execution, issuedPlan } = options.retained ? await withRetainedPlanFixture(root, prepare) : await prepare();
-    if (options.nonGit) {
-        await fsWriteFile(join(cwd, "verify.sh"), "#!/bin/sh\nprintf ci\\n >> ci-count\ntest -f marker\n");
-    }
-    if (options.command !== null) {
-        setExactProjectCustomSetting("verification_command", options.command || "sh verify.sh", cwd);
-    }
-    await setCustomSetting("workflowMetrics", true, "project", root);
-    const bin = join(parent, "bin");
-    await fsMkdir(bin);
-    const modelMarker = join(bin, "model-started");
-    for (const model of ["claude", "pi"]) {
-        await fsWriteFile(join(bin, model), `#!/bin/sh\nprintf model > '${modelMarker}'\nexit 99\n`);
-        await fsChmod(join(bin, model), 0o755);
-    }
+    const workflow = await openCheckoutWorkflow({ cwd: root, planId: approved.id, planName: approved.name });
+    const attempt = await workflow.startOrResume();
+    const cwd = attempt.state.executionCwd!;
+    await writeFile(join(cwd, "implementation.ts"), "export const value = 1; // implemented\n");
+    if (options.nonGit) await writeFile(join(cwd, "verify.sh"), "printf 'ci\\n' >> ci-count; test -f marker\n");
+    await attempt.acceptCompletion({ executionReport: "Set the value to one." });
+    await attempt.release();
+    const ref = { projectRoot: root, planName: plan.name };
     return {
         root,
+        project,
+        store,
+        planId: plan.id,
+        planName: plan.name,
+        attemptId: attempt.state.executionId!,
         cwd,
-        id,
-        parent,
-        bin,
-        modelMarker,
-        execution,
-        issuedPlan,
-        async turn(resume?: ValidationHostResume) {
-            return await runHostValidation({ projectRoot: root, planName: "p", resume });
-        },
-        async processTurn(resume?: ValidationHostResume): Promise<HostTurnValidationResult> {
-            const output = await captureForegroundProcess(process.execPath, {
-                args: runtimeSourceArgs([
-                    "run",
-                    "-A",
-                    "--no-check",
-                    "--config",
-                    fromFileUrl(new URL("../../../../deno.json", import.meta.url)),
-                    fromFileUrl(new URL("./validation-host-process.ts", import.meta.url)),
-                    JSON.stringify({ projectRoot: root, planName: "p", resume }),
-                ]),
-                // Keep runtime compilation outside the product write-footprint assertion.
-                env: { PATH: `${bin}:${process.env["PATH"] || ""}`, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
-                cwd: getCwd(),
+        turn: (resume?: ValidationHostResume) => runHostValidation({ ...ref, resume }),
+        async processTurn(resume?: ValidationHostResume) {
+            const path = fileURLToPath(new URL("./validation-host-process.ts", import.meta.url));
+            const result = await captureForegroundProcess(process.execPath, {
+                cwd: root,
+                args: bunRunArgs(path, JSON.stringify({ ...ref, resume })),
             });
-            assert(output.success, new TextDecoder().decode(output.stderr));
-            assertEquals(
-                await fsStat(modelMarker).then(
-                    () => true,
-                    () => false,
-                ),
-                false,
-            );
-            const text = new TextDecoder().decode(output.stdout);
-            const result: HostTurnValidationResult = JSON.parse(text.slice(text.lastIndexOf("HOST_RESULT=") + 12));
-            return result;
+            const stdout = new TextDecoder().decode(result.stdout);
+            assert.equal(result.code, 0, stdout + new TextDecoder().decode(result.stderr));
+            const line = stdout.split("\n").find((entry) => entry.startsWith("HOST_RESULT="));
+            assert.ok(line, stdout);
+            return JSON.parse(line.slice("HOST_RESULT=".length)) as HostTurnValidationResult;
         },
-        async plan() {
-            const plan = await checkoutPlanDocuments.open(options.retained ? cwd : root).load("p");
-            assertExists(plan);
-            return plan;
-        },
-        async checkpointBytes() {
-            return await checkoutPlanAccess.withWorkflow(root, "p", async () =>
-                JSON.stringify(
-                    await readPlanPackageControllerState(
-                        currentPackageProject()!,
-                        (await selectedPackage("p")).metadata,
-                    ),
-                ),
-            );
-        },
-        evidence() {
-            return readDeliveryEvidence(root, "p", id);
-        },
-        async ciCount() {
-            return (await fsReadFile(join(cwd, "ci-count"), "utf8").catch(() => "")).match(/ci/g)?.length || 0;
-        },
-        async metrics() {
-            return await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8").catch(() => "");
-        },
-        async lifecycle() {
-            const text = await fsReadFile(workflowMetrics.projects.journalPath(root), "utf8").catch(() => "");
-            return text
-                .trim()
-                .split("\n")
-                .filter(Boolean)
-                .map((line) => {
-                    const metric: HostValidationMetric = JSON.parse(line);
-                    return metric;
-                })
-                .filter((metric) => metric.event === "workflow_transition_committed" && metric.outcome === "succeeded")
-                .map((metric) => metric.operation || "")
-                .filter((operation) => operation.startsWith("plan_event:"));
-        },
-        async close() {
+        async dispose() {
             if (!options.nonGit) await git(root, ["worktree", "remove", "--force", cwd]).catch(() => {});
-            await fsRm(parent, { recursive: true });
-            await fsRm(root, { recursive: true });
+            await rm(folder, { recursive: true, force: true });
         },
     };
 }
+
 export type HostFixture = Awaited<ReturnType<typeof hostFixture>>;
+
 export function hostRequest<K extends ValidationHostRequest["kind"]>(
     result: HostTurnValidationResult,
     kind: K,
 ): Extract<ValidationHostRequest, { kind: K }> {
-    assert(result.kind === "host_request", JSON.stringify(result));
-    assertEquals(result.request.kind, kind);
+    assert.equal(result.kind, "host_request", JSON.stringify(result));
+    assert.equal(result.request.kind, kind);
     return result.request as Extract<ValidationHostRequest, { kind: K }>;
 }
+
 export function coverage(request: Extract<ValidationHostRequest, { kind: "reviewer" }>) {
     return parseDiffFiles(request.requiredScope === "full" ? request.fullDiff : request.repairDiff).map((file) => ({
         scope: request.requiredScope,
@@ -280,25 +113,7 @@ export function coverage(request: Extract<ValidationHostRequest, { kind: "review
         end: file.byteLength,
     }));
 }
+
 export function complete(request: Extract<ValidationHostRequest, { kind: "repair" }>): ValidationHostResume {
     return { kind: "task_completed", identity: request.identity, report: "Fixed the finding." };
-}
-
-export interface HostValidationMetric {
-    v?: number;
-    category: string;
-    event: string;
-    operation?: string;
-    outcome?: string;
-    phase?: string;
-    attempt?: number;
-    findingCount?: number;
-    advisoryCount?: number;
-    initialFindingCount?: number;
-    missedOriginalCount?: number;
-    repairRegressionCount?: number;
-    unclassifiedNewCount?: number;
-    existingStillOpenCount?: number;
-    fixConfirmedCount?: number;
-    details?: Record<string, string | number | boolean>;
 }

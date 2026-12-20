@@ -1,4 +1,4 @@
-/** OS-backed advisory locks shared with Deno and other POSIX flock writers. */
+/** OS-backed advisory locks shared with other POSIX flock / Win32 lock writers. */
 import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, openSync, readSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { platform, versions } from "node:process";

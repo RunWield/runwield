@@ -1,5 +1,3 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-
 import { captureForegroundProcess } from "@runwield/resources/process";
 import process from "node:process";
 /**
@@ -7,14 +5,14 @@ import process from "node:process";
  * Hosts human Plan, code, and artifact review surfaces in Workspace.
  */
 
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
 import { startReviewWorkspaceServer } from "./server/review-server.ts";
-import { parsePlanFrontMatter, resolvePlanExecutionPolicy, type PlanExecutionPolicy } from "@runwield/plans/format";
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { TriageMeta } from "@runwield/workflow/state";
+import { readPlanReviewExecutionPolicy, buildPlanReviewExecutionPolicyPayload } from "./react/plan-review-policy.ts";
 import type {
     ReviewConversation,
     ReviewDecisionValue,
     ReviewServerOutput,
+    SequenceReviewPresentation,
 } from "@runwield/session-runtime/interactions";
 import { attachPlanReviewSurface } from "@runwield/session-runtime/plan-review";
 import type { BrowserPort } from "@runwield/resources/browser";
@@ -47,11 +45,12 @@ interface PlanReviewPayload {
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
     plan: string;
     planPath?: string;
+    planId?: string;
+    planName?: string;
     previousPlan?: string;
-    planVersions?: Array<{ plan: string; timestamp: string }>;
-    classification?: PlanFrontMatter["classification"];
-    frontmatter: PlanFrontMatter;
-    executionPolicy?: PlanExecutionPolicy;
+    changed?: boolean;
+    classification?: TriageMeta["classification"];
+    frontmatter: TriageMeta;
     agentLabel?: string;
     conversationStatusUrl?: string;
     savedConversation?: boolean;
@@ -74,23 +73,27 @@ interface PlanReviewSurfaceOptions {
     cwd: string;
     plan: string;
     planPath?: string;
+    planId?: string;
+    planName?: string;
     previousPlan?: string;
-    planVersions?: Array<{ plan: string; timestamp: string }>;
+    changed?: boolean;
+    frontmatter?: TriageMeta;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
     token?: string;
     browser: BrowserPort;
     onOutput?(output: ReviewServerOutput): void;
-    onSurfaceReady?(surface: ReviewSurfaceReady): void;
+    onSurfaceReady?(surface: ReviewSurfaceReady): void | Promise<void>;
     signal?: AbortSignal;
 }
 
 interface PlanReviewSurfaceContent {
     plan: string;
-    planPath: string;
-    planRevision: string;
+    planPath?: string;
+    previousPlan?: string;
+    changed?: boolean;
     documentRevision: string;
-    frontmatter: PlanFrontMatter;
+    frontmatter: TriageMeta;
     sequenceDocuments?: SequenceReviewPresentation[];
     onDecision: ReviewDecisionSink;
 }
@@ -152,7 +155,7 @@ interface CodeReviewSurfaceOptions {
     agentLabel?: string;
     token?: string;
     browser: BrowserPort;
-    onSurfaceReady?(surface: ReviewSurfaceReady): void;
+    onSurfaceReady?(surface: ReviewSurfaceReady): void | Promise<void>;
 }
 
 interface CodeReviewPayload extends Record<string, unknown> {
@@ -176,7 +179,11 @@ interface CodeReviewPayload extends Record<string, unknown> {
 const activeReviewSurfaces = new Set<{ stop(): void | Promise<void> }>();
 const activePlanReviewConversations = new Map<
     string,
-    { server: ReviewSurfaceServer<ReviewDecisionValue>; pageUrl: string; stop(): Promise<void> }
+    {
+        server: ReviewSurfaceServer<ReviewDecisionValue>;
+        pageUrl: string;
+        stop(): Promise<void>;
+    }
 >();
 
 const activeCodeReviewConversations = new Map<
@@ -184,7 +191,10 @@ const activeCodeReviewConversations = new Map<
     { server: ReviewSurfaceServer<ReviewDecisionValue>; pageUrl: string }
 >();
 let processExitCleanupInstalled = false;
-let processExitCleanupSignalHandlers: Array<{ signal: "SIGINT" | "SIGTERM"; handler: () => void }> = [];
+let processExitCleanupSignalHandlers: Array<{
+    signal: "SIGINT" | "SIGTERM";
+    handler: () => void;
+}> = [];
 let stoppingActiveReviewSurfaces = false;
 
 export async function stopActiveReviewSurfaces(): Promise<void> {
@@ -281,9 +291,16 @@ export interface CodeReviewStatus {
 }
 
 async function loadCodeReviewStatus(cwd: string): Promise<CodeReviewStatus> {
-    const empty: CodeReviewStatus = { stagedFiles: [], unstagedFiles: [], untrackedFiles: [] };
+    const empty: CodeReviewStatus = {
+        stagedFiles: [],
+        unstagedFiles: [],
+        untrackedFiles: [],
+    };
     try {
-        const output = await captureForegroundProcess("git", { args: ["status", "--porcelain=v1", "-z"], cwd });
+        const output = await captureForegroundProcess("git", {
+            args: ["status", "--porcelain=v1", "-z"],
+            cwd,
+        });
         if (!output.success) return empty;
         return parseGitPorcelainStatus(new TextDecoder().decode(output.stdout));
     } catch {
@@ -330,13 +347,29 @@ function workspaceServer<TDecision>(options: Parameters<typeof startReviewWorksp
     );
 }
 
+function displayedSequenceDocuments(documents: SequenceReviewPresentation[] | undefined) {
+    return documents?.map(({ planId, planName, planPath, plan, revision, previousPlan, changed, frontmatter }) => ({
+        planId,
+        planName,
+        planPath,
+        plan,
+        revision,
+        previousPlan,
+        changed,
+        frontmatter,
+    }));
+}
+
 export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     cwd,
     sequenceDocuments,
     plan,
     planPath,
+    planId,
+    planName,
     previousPlan,
-    planVersions,
+    changed,
+    frontmatter = {},
     reviewConversation,
     agentLabel,
     token = crypto.randomUUID(),
@@ -351,65 +384,55 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
     refreshPlanReview,
 }: PlanReviewSurfaceOptions): Promise<ReviewSurface<TDecision>> {
     if (!cwd) throw new Error("startPlanReviewSurface: cwd is required");
-    const presentation = await checkoutPlanDocuments.readReviewPresentation();
-    const attrs = presentation?.frontmatter || parsePlanFrontMatter(plan).attrs;
-    const policy = resolvePlanExecutionPolicy(attrs);
-    const executionPolicy = policy.ok ? policy.policy : undefined;
+
     const resolvedAgentLabel = agentLabel || reviewConversation?.agentLabel || "Planner";
     const reviewPayload = {
-        sequenceDocuments: sequenceDocuments?.map(({ body: _body, ...document }) => document),
+        sequenceDocuments: displayedSequenceDocuments(sequenceDocuments),
         ...(sequenceDocuments && reviewConversation?.turns && { agentTurnOwner: "host" as const }),
         plan,
         planPath,
-        ...(previousPlan && { previousPlan }),
-        ...(planVersions && { planVersions }),
-        classification: attrs.classification,
-        frontmatter: attrs,
-        ...(presentation
-            ? {
-                  planId: presentation.planId,
-                  documentRevision: presentation.documentRevision,
-              }
-            : {}),
-        ...(documentRevision && { documentRevision }),
-        ...(executionPolicy && { executionPolicy }),
-        ...((agentLabel || reviewConversation) && { agentLabel: resolvedAgentLabel }),
-        ...(reviewConversation && { conversationStatusUrl: "/api/review/conversation" }),
+        planId,
+        planName,
+        previousPlan,
+        changed,
+        classification: frontmatter.classification,
+        frontmatter,
+        documentRevision,
+        executionPolicy: buildPlanReviewExecutionPolicyPayload(readPlanReviewExecutionPolicy({ frontmatter }, null)),
+        ...((agentLabel || reviewConversation) && {
+            agentLabel: resolvedAgentLabel,
+        }),
+        ...(reviewConversation && {
+            conversationStatusUrl: "/api/review/conversation",
+        }),
         ...(reviewConversation?.turns && { savedConversation: true }),
-        ...(surfaceId && { reviewRevisionUrl: "/api/review/revision", reviewRevision: 0 }),
+        ...(surfaceId && {
+            reviewRevisionUrl: "/api/review/revision",
+            reviewRevision: 0,
+        }),
     };
     const refresh =
         refreshPlanReview &&
         (async () => {
             const source = await refreshPlanReview();
             if (source instanceof Response) return source;
-            const currentPresentation =
-                presentation && (await checkoutPlanDocuments.readReviewPresentation(presentation.planId));
-            const policy = resolvePlanExecutionPolicy(source.frontmatter);
             return {
                 onDecision: source.onDecision,
                 payload: {
                     plan: source.plan,
                     planPath: source.planPath,
+                    previousPlan: source.previousPlan,
+                    changed: source.changed,
                     documentRevision: source.documentRevision,
                     classification: source.frontmatter.classification,
                     frontmatter: source.frontmatter,
-                    executionPolicy: policy.ok ? policy.policy : undefined,
-                    sequenceDocuments: source.sequenceDocuments?.map(({ body: _body, ...document }) => document),
-                    linkedFiles:
-                        currentPresentation?.documentRevision === source.planRevision
-                            ? currentPresentation?.linkedFiles
-                            : undefined,
+                    executionPolicy: buildPlanReviewExecutionPolicyPayload(
+                        readPlanReviewExecutionPolicy({ frontmatter: source.frontmatter }, null),
+                    ),
+                    sequenceDocuments: displayedSequenceDocuments(source.sequenceDocuments),
                 },
             };
         });
-    const externalDecision = onDecision;
-    if (presentation && !externalDecision)
-        onDecision = async (decision) => {
-            const current = await checkoutPlanDocuments.readReviewPresentation(presentation.planId);
-            if (!decision.exit && !decision.canceled && current?.documentRevision !== reviewPayload.documentRevision)
-                throw new Error("Plan documents changed. Refresh the review; your draft was kept.");
-        };
     const reuseId = reviewConversation?.id ?? surfaceId;
     const existing = reuseId ? activePlanReviewConversations.get(reuseId) : null;
     if (reuseId && existing?.server.beginReviewRound) {
@@ -420,7 +443,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
             onReviewOpen,
             refreshPlanReview: refresh,
         });
-        onSurfaceReady?.({ url: existing.pageUrl, opened: false });
+        await onSurfaceReady?.({ url: existing.pageUrl, opened: false });
         return {
             url: existing.pageUrl,
             opened: false,
@@ -464,7 +487,7 @@ export async function startPlanReviewSurface<TDecision = ReviewDecisionValue>({
         });
     }
     try {
-        onSurfaceReady?.({ url, opened: false });
+        await onSurfaceReady?.({ url, opened: false });
         const opened = await browser.open(url);
         if (stopping) throw new DOMException("Plan review surface closed while opening", "AbortError");
         return { ...server, url, opened, stop };
@@ -545,7 +568,10 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
         planName,
         planTitle,
         reviewStatus,
-        ...(surfaceId && { reviewRevisionUrl: "/api/review/revision", reviewRevision: 0 }),
+        ...(surfaceId && {
+            reviewRevisionUrl: "/api/review/revision",
+            reviewRevision: 0,
+        }),
         planContent,
         planAttrs,
         guidedReview,
@@ -566,7 +592,7 @@ export async function startCodeReviewSurface<TDecision = ReviewDecisionValue>({
             onDecision,
             onReviewOpen,
         });
-        onSurfaceReady?.({ url: existing.pageUrl, opened: false });
+        await onSurfaceReady?.({ url: existing.pageUrl, opened: false });
         return {
             url: existing.pageUrl,
             opened: false,

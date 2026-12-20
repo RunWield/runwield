@@ -2,7 +2,7 @@
 
 import type { JsonValue } from "@runwield/parsing/jsonc";
 import { getCustomSetting } from "@runwield/pi-ai/settings";
-import type { ValidationRecoveryResult } from "@runwield/plans/controller-state";
+import type { ValidationRecoveryResult } from "./validation-checkpoint.ts";
 import type { ValidationSessionPort } from "./host-contract.ts";
 import {
     classifyValidationOperationalError,
@@ -40,7 +40,7 @@ const DEFAULT_VALIDATION_RETRY_POLICY: ValidationRetryPolicy = Object.freeze({
     maxDelayMs: 60_000,
 });
 
-const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
+export const VALIDATION_PROTOCOL_CORRECTION_LIMIT = 3;
 
 /** Describe a paused validation phase the host can try again. */
 function retryValidationLater(

@@ -79,7 +79,7 @@ function parsePositiveInteger(value: string | null | undefined): number | null {
     const text = String(value ?? "").trim();
     if (!text) return null;
     const parsed = Number(text.replaceAll(",", ""));
-    return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
 }
 
 function getContextUsage(session: ContextSession): ContextUsage | undefined {
@@ -152,7 +152,7 @@ function getCompactionSettings(settingsManager: SettingsManager): CompactionSett
     return settingsManager.getCompactionSettings();
 }
 
-async function editTokenSetting(
+async function editPositiveIntegerSetting(
     label: string,
     currentValue: number,
     uiAPI: SettingsCommandUi,
@@ -213,6 +213,10 @@ async function reloadActiveSessionForPresetChange(
     }
 }
 
+function formatModelRequestLimit(limit: number): string {
+    return limit === 0 ? "off" : limit.toLocaleString();
+}
+
 function formatModelPresetDescription(preset: ModelPreset): string {
     if (preset.description) return preset.description;
     const parts: string[] = [];
@@ -225,6 +229,8 @@ function formatModelPresetDescription(preset: ModelPreset): string {
                 : `${agentEntries.length} agent override${agentEntries.length === 1 ? "" : "s"}`,
         );
     }
+    if (preset.maxModelRequests !== undefined)
+        parts.push(`model request limit: ${formatModelRequestLimit(preset.maxModelRequests)}`);
     if (typeof preset.visionFallback?.model === "string") parts.push("vision fallback");
     const image = preset.imageGeneration;
     if (image && typeof image === "object" && !Array.isArray(image) && typeof image.model === "string") {
@@ -263,6 +269,7 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
         const session = getActiveSession();
         const settings = getCompactionSettings(settingsManager);
         const mascotEnabled = isMascotEnabled(projectRoot);
+        const maxModelRequests = modelPreferences.globalMaxModelRequests(projectRoot);
         const policies = getPolicySettings(projectRoot);
         const selection = await uiAPI.promptSelect("Settings", [
             ...policies.map((policy) => ({
@@ -287,6 +294,11 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
                 label: "Model presets",
                 description: formatModelPresetsMenuDescription(projectRoot),
             },
+            {
+                value: "maxModelRequests",
+                label: `Model request limit: ${formatModelRequestLimit(maxModelRequests)}`,
+                description: "Global limit per Pi-backed request; an Agent or preset can override it",
+            },
             { value: "done", label: "Done" },
         ]);
 
@@ -304,6 +316,26 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
             await setCustomSetting("mascot", !mascotEnabled, "global", projectRoot);
             uiAPI.appendSystemMessage(`Mascot ${!mascotEnabled ? "on" : "off"} (global setting).`);
             uiAPI.requestRender?.();
+            continue;
+        }
+        if (selection === "maxModelRequests") {
+            try {
+                const input = await uiAPI.promptText("Global model request limit:", {
+                    defaultValue: String(maxModelRequests),
+                    placeholder: "0 to turn off, or a positive whole number",
+                    allowEmpty: false,
+                });
+                if (input === null) continue;
+                const limit = input.trim() === "0" ? 0 : parsePositiveInteger(input);
+                if (limit === null) {
+                    uiAPI.appendSystemMessage("Enter 0 to turn off the limit, or a positive whole number.");
+                    continue;
+                }
+                await setCustomSetting("maxModelRequests", limit, "global", projectRoot);
+                uiAPI.appendSystemMessage(`Global model request limit set to ${formatModelRequestLimit(limit)}.`);
+            } catch (error) {
+                uiAPI.appendSystemMessage(error instanceof Error ? error.message : String(error));
+            }
             continue;
         }
         if (selection === "model-presets") {
@@ -391,7 +423,7 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
                     uiAPI.appendSystemMessage(`Auto-compact ${enabled ? "enabled" : "disabled"}.`);
                     uiAPI.requestRender?.();
                 } else if (compactionChoice === "reserve") {
-                    await editTokenSetting(
+                    await editPositiveIntegerSetting(
                         "Reserve tokens",
                         activeSettings.reserveTokens,
                         uiAPI,
@@ -399,7 +431,7 @@ export async function runSettingsCommand(argv: string[], options: SettingsComman
                     );
                     await settingsManager.reload();
                 } else if (compactionChoice === "keep-recent") {
-                    await editTokenSetting(
+                    await editPositiveIntegerSetting(
                         "Keep recent tokens",
                         activeSettings.keepRecentTokens,
                         uiAPI,

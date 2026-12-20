@@ -4,35 +4,23 @@ import {
     startReopenedPlanExecution,
     type ReopenPlanReviewResult,
 } from "./saved-plan-review.ts";
-import {
-    AcceptedPlanReviewSupersededError,
-    SAVED_APPROVAL_CHANGED,
-    checkoutPlanApproval,
-    checkoutPlanReview,
-} from "@runwield/plans/checkout-plan-review";
+import { projects } from "@runwield/projects";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { planTriage } from "../plan-review.ts";
 import type { EpicContinuationResolution } from "@runwield/workflow/host-contract";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
-import { checkoutPlanLocations } from "@runwield/plans/checkout-plan-locations";
-import { claimPendingValidationRepairCompletion } from "@runwield/workflow/completion-outbox";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordedExecutionAttemptId, updateValidationProgress } from "@runwield/workflow/state";
+import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { retrySessionWorkRecord } from "./work-record-retry.ts";
 import { buildPlanConversationRequest } from "../plan-review.ts";
 import { agentRegistry } from "@runwield/agents";
-import { runActiveAgentTurn } from "../active-agent.ts";
 import { emitSystemStatus } from "../event-publication.ts";
-import { createReviewDiffTool } from "../review-diff-tool.ts";
-import { emitRunWieldSystemStatus, getCurrentValidationProgress } from "../validation-progress.ts";
 import { RuntimeEventTypes } from "../events.ts";
 import { readPersistedPendingSegmentContinuationEntry } from "../workflow-context-session.ts";
-import { hasRecordedRequestDispatch } from "../request-attempts.ts";
-import { readPlanAssociations } from "../plan-association.ts";
-import { checkoutPlanning } from "@runwield/plans/checkout-planning";
-import { loadPlanActionEvidence, type PlanActionEvidence } from "@runwield/plans/workflow-observations";
+import { loadPlanActionEvidence, planActionEvidenceMismatch } from "@runwield/workflow/plan-actions";
 import { executePlanAction, type PlanActionRequest, type PlanActionResult } from "@runwield/workflow/plan-actions";
 
-import { buildSemanticRepairCiState, isRuntimeRootSessionManager } from "./support.ts";
+import { isRuntimeRootSessionManager } from "./support.ts";
 import {
     isEpicGateReadyAfterChildren,
     runEpicGateInSession,
@@ -45,21 +33,25 @@ import type { RuntimeEvents } from "./events.ts";
 import type { RuntimeLifecycle } from "./lifecycle.ts";
 import type { RuntimeManagedOperations } from "./managed-operations.ts";
 import type { RuntimeQueues } from "./queues.ts";
-import type { RuntimeReads } from "./reads.ts";
 import type { RuntimeAgentSettings } from "./agent-settings.ts";
-import type { RuntimeManagedSync } from "./managed-sync.ts";
 import type { RuntimeTurns } from "./turns.ts";
-import { isValidationTriageMeta, nativePlanningTriage } from "./workflow-options.ts";
+import { nativePlanningTriage } from "./workflow-options.ts";
 import type {
     RuntimeValidationResult,
     SemanticRepairHandoffResult,
-    SemanticRepairContinuation,
     RuntimeSemanticRepairOptions,
     RuntimeExecutePlanOptions,
     RuntimePlanningOptions,
     RuntimeSlicerOptions,
     RuntimeValidationOptions,
 } from "./workflow-options.ts";
+
+const SAVED_APPROVAL_CHANGED = "The saved Plan changed. Review the current Plan before starting.";
+function savedPlans(root: string) {
+    const project = projects.inspect(root);
+    if (!project) throw new Error("This folder has no saved Project.");
+    return openPlanStore(project).plans;
+}
 
 const { primary: primaryAgentIds } = agentRegistry.ids;
 
@@ -85,19 +77,9 @@ type RuntimeManagedOperationsDependency = Pick<
     | "runManagedStandaloneMutation"
 >;
 type RuntimeQueuesDependency = Pick<RuntimeQueues, "removeAllQueueSourceSubscriptions">;
-type RuntimeReadsDependency = Pick<RuntimeReads, "getSessionSnapshot">;
 type RuntimeAgentSettingsDependency = Pick<RuntimeAgentSettings, "activateSessionAgent" | "renameSession">;
-type RuntimeManagedSyncDependency = Pick<
-    RuntimeManagedSync,
-    "ensureInitialSessionGeneration" | "synchronizeManagedSession"
->;
 interface SettledSemanticRepair {
     nextValidation: RuntimeValidationOptions;
-}
-
-interface RolledRepairSegment {
-    segmentId: string;
-    repairGeneration: string;
 }
 
 type RuntimeTurnsDependency = Pick<RuntimeTurns, "rollManagedSessionSegment">;
@@ -107,9 +89,7 @@ export class RuntimeWorkflows {
     private lifecycle!: RuntimeLifecycleDependency;
     private managedOperations!: RuntimeManagedOperationsDependency;
     private queues!: RuntimeQueuesDependency;
-    private reads!: RuntimeReadsDependency;
     private settings!: RuntimeAgentSettingsDependency;
-    private sync!: RuntimeManagedSyncDependency;
     private turns!: RuntimeTurnsDependency;
 
     constructor(private readonly services: RuntimeServices) {}
@@ -119,18 +99,14 @@ export class RuntimeWorkflows {
         lifecycle: RuntimeLifecycleDependency,
         managedOperations: RuntimeManagedOperationsDependency,
         queues: RuntimeQueuesDependency,
-        reads: RuntimeReadsDependency,
         settings: RuntimeAgentSettingsDependency,
-        sync: RuntimeManagedSyncDependency,
         turns: RuntimeTurnsDependency,
     ) {
         this.events = events;
         this.lifecycle = lifecycle;
         this.managedOperations = managedOperations;
         this.queues = queues;
-        this.reads = reads;
         this.settings = settings;
-        this.sync = sync;
         this.turns = turns;
     }
     async retryWorkRecord(sessionId: string, planName: string) {
@@ -157,16 +133,12 @@ export class RuntimeWorkflows {
         const managed = session.getManagedMetadata?.();
         if (!managed) return await this.events.runBusyOperation(session.id, operation);
         const currentCapability = this.managedOperations.currentCapability(session.id);
-        if (currentCapability) {
-            if (this.managedOperations.isCurrentContext(session.id, currentCapability)) {
+        if (this.managedOperations.hasOperation(session.id)) {
+            if (currentCapability && this.managedOperations.isCurrentContext(session.id, currentCapability)) {
                 return await this.events.runBusyOperation(session.id, operation);
             }
             await this.managedOperations.awaitSettlement(session.id);
             return await this.runWorkflowOperation(session, _operationName, options, operation, activateAgent);
-        }
-        await this.restoreDormantManagedInvariant(session);
-        if (session.getRootSessionManager?.()) {
-            throw new Error("managed_operation_in_progress");
         }
         const result = await this.managedOperations.runManagedOperation(
             session.id,
@@ -174,8 +146,8 @@ export class RuntimeWorkflows {
                 name: "workflow_operation",
                 emitPromptEvents: false,
                 options: {
-                    ...options,
-                    expectedGeneration: managed.generation ?? undefined,
+                    agentName: "agentName" in options ? options.agentName : undefined,
+                    initialRequest: "initialRequest" in options ? options.initialRequest : undefined,
                 },
                 activateAgent,
             },
@@ -193,7 +165,10 @@ export class RuntimeWorkflows {
         if (!managed) return undefined;
         return this.services.remotePersistence
             ? (owned ? this.services.remotePersistence.records(session) : managed.remoteRecords)?.lastPlanReview
-            : this.services.sessionStore?.getLastPlanReview(managed.runwieldSessionId, managed.projectId);
+            : (session.lastSavedPlanReview ??
+                  (session.getRootSessionManager()
+                      ? null
+                      : this.services.sessionStore?.getLastPlanReview(managed.runwieldSessionId, managed.projectId)));
     }
 
     private recordHandledPlanReview(
@@ -219,7 +194,7 @@ export class RuntimeWorkflows {
         const managed = session?.getManagedMetadata();
         if (!session || !managed || this.managedOperations.hasOperation(sessionId)) return "absent";
         const recovery = async (): Promise<"absent" | "handled"> => {
-            // Reattachment already synchronized its records. A later explicit reopen can follow a different writer.
+            // Reattachment already loaded the saved review. An explicit reopen can follow a later review.
             const reference =
                 refreshRemote && this.services.remotePersistence
                     ? (await this.services.remotePersistence.readSessionRecords(session)).lastPlanReview
@@ -239,220 +214,21 @@ export class RuntimeWorkflows {
 
     private async continueAcceptedPlanReview(
         session: import("../host.ts").HostedSession,
-        submission: import("@runwield/plans/lifecycle").ReviewAnswerReference,
+        submission: import("@runwield/plan-lifecycle").ReviewAnswerReference,
     ): Promise<"absent" | "handled"> {
-        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-        const settled = await this.runWorkflowOperation(
-            session,
-            "recoverAcceptedPlanReview",
-            {},
-            async () => {
-                const reference = this.lastPlanReview(session, true);
-                const currentSubmission = reference?.submission;
-                if (
-                    !reference ||
-                    !currentSubmission ||
-                    reference.handledOperationId === submission.operationId ||
-                    currentSubmission.operationId !== submission.operationId ||
-                    currentSubmission.planId !== submission.planId ||
-                    currentSubmission.documentRevision !== submission.documentRevision ||
-                    currentSubmission.decisionDigest !== submission.decisionDigest
-                )
-                    return undefined;
-                const result = await checkoutPlanReview.recoverAccepted(session.cwd, submission, reference.planName);
-                if (!result) return undefined;
-                if (!result.approved) return { result };
-                const sequence = result.sequence;
-                const planName = sequence?.planName || reference.planName;
-                const planId = sequence?.planId || submission.planId;
-                const manager = session.getRootSessionManager?.();
-                if (
-                    result.approvalAction === "decompose" &&
-                    isRuntimeRootSessionManager(manager) &&
-                    hasRecordedRequestDispatch(manager, submission.operationId)
-                ) {
-                    this.recordHandledPlanReview(session, reference, submission.operationId);
-                    return { result, slicerDispatched: true };
-                }
-                const marker = isRuntimeRootSessionManager(manager)
-                    ? readPersistedPendingSegmentContinuationEntry(manager)
-                    : null;
-                const payload = marker?.payload;
-                if (
-                    result.approvalAction === "run" &&
-                    payload &&
-                    typeof payload === "object" &&
-                    "reviewOperationId" in payload &&
-                    payload.reviewOperationId === submission.operationId
-                )
-                    return { result, planName, resumeHandoff: true };
-                const managed = session.getManagedMetadata()!;
-                const associations = this.services.remotePersistence
-                    ? this.services.remotePersistence.records(session).planAssociations
-                    : this.services.sessionStore?.listSessionPlanAssociations(
-                          managed.runwieldSessionId,
-                          managed.projectId,
-                      );
-                const currentAssociations = isRuntimeRootSessionManager(manager)
-                    ? readPlanAssociations(manager.getEntries())
-                    : [];
-                const admission = [...(associations || []), ...currentAssociations].findLast(
-                    (entry) =>
-                        entry.planId === planId &&
-                        entry.purpose === "execution" &&
-                        entry.reviewOperationId === submission.operationId,
-                );
-                const reserved = admission && (await checkoutPlanAccess.readExecutionAttemptId(session.cwd, planId));
-                if (admission?.reviewAttemptId && !reserved && result.approvalAction === "run") {
-                    try {
-                        await checkoutPlanApproval.finishRetainedExecutionStart({
-                            cwd: session.cwd,
-                            planName,
-                            planId,
-                            reviewOperationId: submission.operationId,
-                            attemptId: admission.reviewAttemptId,
-                        });
-                    } catch (error) {
-                        if (!(error instanceof AcceptedPlanReviewSupersededError)) throw error;
-                        emitSystemStatus(session, error.message, { header: "RunWield" });
-                        return { result };
-                    }
-                }
-                let current = await loadPlanActionEvidence(session.cwd, planId);
-                if (reserved && reserved === admission?.reviewAttemptId && current.kind === "recovery_required") {
-                    const { reconcileExecutionPreparationLocation } =
-                        await import("@runwield/workflow/execution-start");
-                    await reconcileExecutionPreparationLocation(session.cwd, planName, { expectedPlanId: planId });
-                    current = await loadPlanActionEvidence(session.cwd, planId);
-                }
-                const observedAttempt =
-                    reserved ||
-                    (current.kind === "success" && current.evidence.worktree.kind === "attempt"
-                        ? current.evidence.worktree.id
-                        : undefined);
-                const retainedPlan =
-                    admission &&
-                    !observedAttempt &&
-                    current.kind === "success" &&
-                    current.evidence.status === "in_progress"
-                        ? await checkoutPlanDocuments.open(session.cwd).load(planName)
-                        : undefined;
-                const admittedHere =
-                    admission &&
-                    (observedAttempt
-                        ? admission.reviewAttemptId === observedAttempt
-                        : admission.reviewAttemptId &&
-                          retainedPlan?.attrs.planId === planId &&
-                          checkoutPlanApproval.isRetainedExecutionCurrent(
-                              retainedPlan,
-                              submission.operationId,
-                              admission.reviewAttemptId,
-                          ));
-                let evidence: PlanActionEvidence | undefined;
-                if (
-                    result.approvalAction === "run" &&
-                    admittedHere &&
-                    current.kind === "success" &&
-                    (current.evidence.status === "ready_for_work" || current.evidence.status === "in_progress")
-                ) {
-                    evidence = { ...current.evidence, reviewOperationId: submission.operationId };
-                } else if (sequence?.approval) {
-                    const handoff = await checkoutPlanApproval.readSequenceHandoff(
-                        session.cwd,
-                        reference.planName,
-                        sequence,
-                    );
-                    if (handoff) evidence = { ...handoff.evidence, reviewOperationId: submission.operationId };
-                } else if (!sequence) {
-                    try {
-                        evidence = (
-                            await checkoutPlanApproval.finishReadiness(
-                                session.cwd,
-                                planName,
-                                result,
-                                submission.operationId,
-                            )
-                        )?.evidence;
-                    } catch (error) {
-                        if (!(error instanceof AcceptedPlanReviewSupersededError)) throw error;
-                        emitSystemStatus(session, error.message, { header: "RunWield" });
-                        return { result };
-                    }
-                }
-                if (!evidence || (result.approvalAction !== "run" && result.approvalAction !== "decompose"))
-                    return { result };
-                const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
-                if (evidence.sequenceReview) {
-                    if (!plan) throw new Error("The accepted Sequence child is temporarily unavailable.");
-                } else if (!plan || plan.revision !== evidence.revision) return { result };
-                return {
-                    result,
-                    planName,
-                    evidence,
-                    attrs: plan.attrs,
-                    reviewImages: result.sequence?.images,
-                    planningAgentName: reference.planningAgentName,
-                };
-            },
-            false,
-        );
-        if (!settled) return "absent";
-        if (settled.slicerDispatched) return "handled";
-        const { result, planName, evidence, attrs, reviewImages, planningAgentName } = settled;
-        if (settled.resumeHandoff && planName) {
-            const resumed = await this.resumePendingExecutionSegmentHandoff(
-                session,
-                { planName },
-                submission.operationId,
-            );
-            if (resumed?.error) throw new Error(resumed.error);
-            if (resumed?.executionComplete)
-                await this.runValidation(session.id, {
-                    planName,
-                    executionContext: resumed.executionContext,
-                    trigger: "execution_completion",
-                });
-        } else if (evidence && planName && attrs) {
-            if (result.approvalAction === "run") {
-                const execution = await this.executeApprovedPlan(session.id, {
-                    planName,
-                    triageMeta: attrs,
-                    approvalEvidence: evidence,
-                    reviewFeedback: result.feedback,
-                    reviewImages,
-                });
-                if (execution.error) throw new Error(execution.error);
-                if (this.lastPlanReview(session)?.handledOperationId !== submission.operationId) return "absent";
-            } else if (result.approvalAction === "decompose" && planningAgentName) {
-                const slicer = await this.runSlicerAgent(session.id, {
-                    planName,
-                    triageMeta: attrs,
-                    reviewFeedback: result.feedback,
-                    reviewImages,
-                    decompositionApproval: {
-                        planId: submission.planId,
-                        revision: evidence.revision,
-                        review: { submission, planningAgentName },
-                    },
-                });
-                if (this.lastPlanReview(session)?.handledOperationId === submission.operationId) return "handled";
-                if (!slicer.ok) throw new Error(slicer.error || "The accepted Slicer handoff is pending.");
-                return "absent";
-            }
+        const reference = this.lastPlanReview(session);
+        if (reference?.submission?.operationId !== submission.operationId) return "absent";
+        // Only a persisted handoff can authorize resuming an interrupted launch.
+        const resumed = await this.resumePendingExecutionSegmentHandoff(session, {}, submission.operationId);
+        if (!resumed) return "absent";
+        if (resumed.error) throw new Error(resumed.error);
+        if (resumed.executionComplete) {
+            await this.runValidation(session.id, {
+                planName: resumed.executionContext?.planName ?? reference.planName,
+                executionContext: resumed.executionContext,
+                trigger: "execution_completion",
+            });
         }
-        if ((evidence && result.approvalAction === "run") || settled.resumeHandoff)
-            return this.lastPlanReview(session)?.handledOperationId === submission.operationId ? "handled" : "absent";
-        await this.runWorkflowOperation(
-            session,
-            "settleAcceptedPlanReview",
-            {},
-            () => {
-                const latest = this.lastPlanReview(session, true);
-                if (latest) this.recordHandledPlanReview(session, latest, submission.operationId);
-                return Promise.resolve();
-            },
-            false,
-        );
         return "handled";
     }
 
@@ -488,30 +264,17 @@ export class RuntimeWorkflows {
         try {
             if ((await this.recoverAcceptedPlanReview(sessionId, true)) === "handled")
                 return { kind: "complete", message: "The accepted Plan review was recovered." };
-            await this.restoreDormantManagedInvariant(session);
-            if (session.getRootSessionManager?.()) {
-                return { kind: "busy", message: "This Session is busy with other work." };
-            }
             const result = await this.runWorkflowOperation(
                 session,
                 "reopenPlanReview",
                 {},
                 async () => {
-                    const current = this.services.remotePersistence
-                        ? this.services.remotePersistence.records(session).lastPlanReview
-                        : managed
-                          ? this.services.sessionStore?.getLastPlanReview(managed.runwieldSessionId, managed.projectId)
-                          : null;
+                    const current = this.lastPlanReview(session, true);
                     if (!current) {
                         return { kind: "no_reference" as const, message: "This Session has no previous Plan review." };
                     }
                     const existing = await resolveSavedPlanReview(session.cwd, current);
                     if (existing.kind !== "found") return existing;
-                    const prepared = await checkoutPlanning.prepareSession({
-                        projectRoot: session.cwd,
-                        planName: current.planName,
-                    });
-                    session.rebindProjectRoot(prepared.documentRoot);
                     return await reopenSavedPlanReview(runtime, session, current);
                 },
                 false,
@@ -521,10 +284,7 @@ export class RuntimeWorkflows {
             }
             return { kind: result.kind, message: result.message };
         } catch (error) {
-            if (
-                error instanceof Error &&
-                (error.message === "managed_operation_in_progress" || error.message === "refresh_required")
-            ) {
+            if (error instanceof Error && error.message === "managed_operation_in_progress") {
                 return { kind: "busy", message: "This Session is busy with other work. Try again when it is idle." };
             }
             session.planReviewConversations.failActive(error instanceof Error ? error.message : String(error));
@@ -534,7 +294,7 @@ export class RuntimeWorkflows {
         }
     }
 
-    /** Re-arm inside the current managed writer, not through the idle-only command guard. */
+    /** Continue a Plan review inside the current managed operation. */
     async continuePlanReviewConversation(
         sessionId: string,
         runtime: import("../session-runtime.ts").SessionRuntime,
@@ -542,32 +302,22 @@ export class RuntimeWorkflows {
         planningAgentName: string,
     ): Promise<import("@runwield/workflow/events").PlanWrittenEventPayload> {
         const session = this.services.sessionHost.requireSession(sessionId);
-        const location = await checkoutPlanLocations.inspect(session.cwd, planName);
-        if (!location.plan?.attrs.planId) throw new Error(`Plan ${planName} is unavailable for review.`);
+        const plan = await savedPlans(session.cwd).get(planName);
+        if (plan.archived) throw new Error("Restore the Plan before opening review.");
         const result = await reopenSavedPlanReview(runtime, session, {
             planName,
-            planId: location.plan.attrs.planId,
+            planId: plan.id,
             planningAgentName,
         });
-        // Hand execution back to the workflow owner. Segment rollover must run
-        // only after the current review writer has released its activation.
+        // Return approval to the workflow owner so the workflow can roll over the segment after review.
         if (result.executionToStart) {
             const options = result.executionToStart.options;
             const evidence = options.approvalEvidence;
-            const { plans } = await import("@runwield/plans");
-            const approvedId = plans.identity.parse(evidence?.planId);
-            if (!approvedId || !evidence) throw new Error("The reopened review has no approved execution evidence.");
+            if (!evidence) throw new Error("The reopened review has no approved execution evidence.");
             return {
                 outcome: "approved_execute",
                 planName: options.planName,
-                approval: {
-                    planId: approvedId,
-                    revision: evidence.revision,
-                    worktree: evidence.worktree,
-                    ...(evidence.controllerEvidence && { controllerEvidence: evidence.controllerEvidence }),
-                    ...(evidence.reviewOperationId && { reviewOperationId: evidence.reviewOperationId }),
-                    ...(evidence.sequenceReview && { sequenceReview: evidence.sequenceReview }),
-                },
+                approval: evidence,
                 triageMeta: options.triageMeta,
                 feedback: options.reviewFeedback,
                 images: options.reviewImages,
@@ -580,61 +330,7 @@ export class RuntimeWorkflows {
     async runPlanAction(sessionId: string, request: PlanActionRequest): Promise<PlanActionResult> {
         const session = this.services.sessionHost.getSession(sessionId);
         if (!session) throw new Error("SessionRuntime.runPlanAction: session not found");
-        const managed = session.getManagedMetadata?.();
-        if (!managed) return await executePlanAction(session.cwd, request);
-        await this.restoreDormantManagedInvariant(session);
-        if (session.getRootSessionManager?.()) throw new Error("managed_operation_in_progress");
-        const result = await this.managedOperations.runManagedOperation(
-            session.id,
-            {
-                name: "workflow_operation",
-                options: { expectedGeneration: managed.generation ?? undefined },
-                activateAgent: false,
-                hydrate: false,
-                emitPromptEvents: false,
-            },
-            async () => await executePlanAction(session.cwd, request),
-        );
-        if (isManagedOperationFailure(result) && result.error === "refresh_required") {
-            return {
-                kind: "refresh_required",
-                message: "Session generation changed. Refresh and retry.",
-                evidence: {
-                    planId: request.planId,
-                    planName: "",
-                    revision: request.expectedRevision,
-                    status: request.expectedStatus,
-                    worktree: request.expectedWorktree,
-                },
-            };
-        }
-        if (isManagedOperationFailure(result) && result.error === "managed_operation_in_progress") {
-            return {
-                kind: "activation_unavailable",
-                message: "Session activation is not available for this Plan action.",
-            };
-        }
-        if (isManagedOperationFailure(result)) throw new Error(result.error);
-        return result;
-    }
-
-    async restoreDormantManagedInvariant(session: import("../host.ts").HostedSession) {
-        const managed = session.getManagedMetadata?.();
-        if (
-            !managed ||
-            !session.getRootSessionManager?.() ||
-            this.managedOperations.hasOperation(session.id) ||
-            session.isTurnActive()
-        )
-            return false;
-        const activation = this.services.sessionStore?.inspectSessionActivation(managed.runwieldSessionId);
-        if (activation?.activation?.state === "active") return false;
-        console.error("[RunWield] recovered_orphaned_managed_hydration");
-        session.dehydrateManagedSession();
-        this.queues.removeAllQueueSourceSubscriptions(session.id);
-        await this.sync.ensureInitialSessionGeneration(managed.runwieldSessionId);
-        await this.sync.synchronizeManagedSession(session.id, { emitEvents: false });
-        return true;
+        return await executePlanAction(session.cwd, request);
     }
 
     /** Deliberately open a saved Plan for a new review through the usual review tool. */
@@ -643,29 +339,28 @@ export class RuntimeWorkflows {
         if (!session) throw new Error("Session not found.");
         const { createPlanWrittenTool } = await import("../plan-written-tool.ts");
         const { workflowEvents } = await import("@runwield/workflow/events");
-        const plan = await checkoutPlanDocuments.open(session.cwd).evidenceById(planId);
-        const agentName = plan.attrs.classification === "PROJECT" ? primaryAgentIds.ARCHITECT : primaryAgentIds.PLANNER;
+        const plan = await savedPlans(session.cwd).get(planId);
+        const agentName = plan.type === "change" ? primaryAgentIds.PLANNER : primaryAgentIds.ARCHITECT;
         const reviewed = await this.managedOperations.runManagedStandaloneMutation(
             sessionId,
             "workflow_operation",
             async (activeSession) => {
-                const selected = await checkoutPlanDocuments.open(activeSession.cwd).evidenceById(planId);
-                const prepared = await checkoutPlanning.prepareSession({
-                    projectRoot: activeSession.cwd,
-                    planName: selected.planName,
-                });
-                const current = prepared.plan;
-                if (!current || !["approved", "ready_for_work"].includes(current.attrs.status || "")) {
+                if (this.services.ownerProcessKind === "workspace") activeSession.localInputSurface = "workspace";
+                const selected = await savedPlans(activeSession.cwd).get(planId);
+                if (
+                    selected.archived ||
+                    planRevision(selected) !== planRevision(plan) ||
+                    !["approved", "ready_for_work", "ready_for_decomposition"].includes(selected.state.status)
+                ) {
                     throw new Error("Plan changed. Refresh before opening review.");
                 }
-                activeSession.rebindProjectRoot(prepared.documentRoot);
                 const toolCallId = crypto.randomUUID();
                 const reports = workflowEvents(activeSession);
                 const priorEventIds = reports.pending().map((event) => event.eventId);
                 const tool = createPlanWrittenTool({ hostedSession: activeSession, agentName, intent: "review" });
                 const result = await tool.execute(
                     toolCallId,
-                    { planName: selected.planName },
+                    { planName: selected.name },
                     undefined,
                     undefined,
                     {} as import("@earendil-works/pi-coding-agent").ExtensionToolContext,
@@ -694,12 +389,12 @@ export class RuntimeWorkflows {
         if (outcome.outcome === "feedback" || conversationTurn) {
             outcome = await this.runPlanningAgent(sessionId, {
                 agentName,
-                planName: plan.planName,
-                triageMeta: outcome.triageMeta || plan.attrs,
+                planName: plan.name,
+                triageMeta: outcome.triageMeta || planTriage(plan),
                 intent: "review",
                 initialRequest: conversationTurn
-                    ? buildPlanConversationRequest({ planName: plan.planName, feedback: outcome.feedback })
-                    : `Revise docs/plans/${plan.planName}.md using this review feedback, then submit it with plan_written.
+                    ? buildPlanConversationRequest({ planName: plan.name, feedback: outcome.feedback })
+                    : `Use write_plan to revise Plan ${plan.id} (${plan.name}) using this review feedback, then submit it with plan_written.
 
 ${outcome.feedback || ""}`,
                 images: outcome.images,
@@ -715,7 +410,7 @@ ${outcome.feedback || ""}`,
                     {},
                     async () => {
                         const { rearmPlanReviewConversation } = await import("../session-runtime.ts");
-                        return await rearmPlanReviewConversation(session, plan.planName, agentName);
+                        return await rearmPlanReviewConversation(session, plan.name, agentName);
                     },
                     false,
                 );
@@ -723,7 +418,7 @@ ${outcome.feedback || ""}`,
         }
         if (outcome.outcome === "approved_decompose") {
             return await this.runSlicerAgent(sessionId, {
-                planName: outcome.planName || plan.planName,
+                planName: outcome.planName || plan.name,
                 triageMeta: outcome.triageMeta,
                 reviewFeedback: outcome.feedback,
                 reviewImages: outcome.images,
@@ -733,30 +428,22 @@ ${outcome.feedback || ""}`,
         if (outcome.outcome !== "approved_execute") return { kind: outcome.outcome };
         const approval = outcome.approval;
         const approvedPlanId = approval?.planId || outcome.triageMeta?.planId || planId;
-        const approved = await checkoutPlanDocuments
-            .open(session.cwd)
-            .evidenceById(approvedPlanId)
-            .catch((error) => {
-                if (approval && !approval.sequenceReview) return null;
-                throw error;
-            });
-        const evidence = approval
-            ? await checkoutPlanApproval.readExecutionEvidence(session.cwd, outcome.planName || plan.planName, approval)
-            : await loadPlanActionEvidence(session.cwd, approvedPlanId).then((result) => {
-                  if (result.kind !== "success") throw new Error(result.message);
-                  return result.evidence;
-              });
+        const approved = await savedPlans(session.cwd).get(approvedPlanId);
+        const current = await loadPlanActionEvidence(session.cwd, approvedPlanId);
         if (
-            !approved ||
-            !evidence ||
-            (approval && !approval.sequenceReview && approved.revision !== evidence.revision)
+            !approval ||
+            current.kind !== "success" ||
+            planActionEvidenceMismatch(current.evidence, approval) ||
+            planRevision(approved) !== current.evidence.revision ||
+            approvalHash(approved.body) !== approved.state.approvedHash
         ) {
             emitSystemStatus(session, SAVED_APPROVAL_CHANGED, { header: "RunWield" });
             return { kind: "repair_required" as const };
         }
+        const evidence = approval;
         const result = await this.executeApprovedPlan(sessionId, {
-            planName: approved.planName,
-            triageMeta: approved.attrs,
+            planName: approved.name,
+            triageMeta: planTriage(approved),
             approvalEvidence: evidence,
             reviewFeedback: outcome.feedback,
             reviewImages: outcome.images,
@@ -806,30 +493,21 @@ ${outcome.feedback || ""}`,
             const prepared = await this.runWorkflowOperation(session, "prepareExecutePlan", options, async () => {
                 session.getManagedOperationCapability?.()?.assertLive();
                 const { executePlan } = await import("../interactive-workflow.ts");
-                const { checkoutPlanLifecycle } = await import("@runwield/plans/project-lifecycle");
-                const location = await checkoutPlanLocations.inspect(session.cwd, planName);
-                if (options.triageMeta?.planId && location.plan?.attrs.planId !== options.triageMeta.planId) {
+                const plan = await savedPlans(session.cwd).get(options.triageMeta?.planId ?? planName);
+                if (
+                    plan.archived ||
+                    plan.name !== planName ||
+                    (options.triageMeta?.planId && plan.id !== options.triageMeta.planId)
+                ) {
                     throw new Error("Plan identity changed. Refresh before continuing execution.");
                 }
-                const interrupted = ["in_progress", "failed"].includes(location.plan?.attrs.status || "");
+                const interrupted = ["in_progress", "failed"].includes(plan.state.status);
                 const acceptedPreparation =
                     interrupted &&
                     options.approvalEvidence?.status === "in_progress" &&
                     Boolean(options.approvalEvidence.reviewOperationId);
                 if (interrupted && reviewOperationId && !acceptedPreparation)
                     throw new Error("The accepted Plan changed before execution could start.");
-                if (interrupted && !acceptedPreparation && location.plan) {
-                    // Resume the saved attempt in this segment. The execution runner restores
-                    // its worktree and tools; an ordinary user turn cannot establish that context.
-                    await checkoutPlanLifecycle.applyWorkflowEvent({
-                        cwd: location.documentRoot,
-                        planName,
-                        event: "recovery_continue",
-                        currentStatus: location.plan.attrs.status,
-                        expectedRevision: location.plan.revision,
-                        details: { triageMeta: location.plan.attrs },
-                    });
-                }
                 const reference = reviewOperationId ? this.lastPlanReview(session) : null;
                 const approvalImageSegmentId =
                     reference?.submission?.operationId === reviewOperationId
@@ -850,11 +528,9 @@ ${outcome.feedback || ""}`,
                 }
                 return prepared;
             }
-            const latestManaged = session.getManagedMetadata?.() || managed;
             await this.turns.rollManagedSessionSegment(sessionId, {
                 kind: "execution",
                 continuation: prepared.executionSegmentHandoff,
-                expectedGeneration: latestManaged.generation,
             });
             return (await this.resumePendingExecutionSegmentHandoff(session, options, reviewOperationId)) || prepared;
         });
@@ -864,7 +540,6 @@ ${outcome.feedback || ""}`,
         session: import("../host.ts").HostedSession,
         options: RuntimeExecutePlanOptions & Pick<RuntimeSemanticRepairOptions, "suppressEpicContinuation">,
         reviewOperationId?: string,
-        rolledRepair?: RolledRepairSegment,
     ): Promise<RuntimeValidationResult | null> {
         const managed = session.getManagedMetadata?.();
         if (!managed) return null;
@@ -872,8 +547,6 @@ ${outcome.feedback || ""}`,
             session.id,
             "workflow_operation",
             async (activeSession) => {
-                if (rolledRepair && activeSession.getManagedMetadata()?.currentSegmentId !== rolledRepair.segmentId)
-                    return null;
                 const manager = activeSession.getRootSessionManager?.();
                 const marker = isRuntimeRootSessionManager(manager)
                     ? readPersistedPendingSegmentContinuationEntry(manager)
@@ -912,52 +585,14 @@ ${outcome.feedback || ""}`,
                 if (resolved.kind === "absent") return null;
                 if (resolved.kind === "consumed") {
                     recordLaunch();
-                    const repair = resolved.repair;
-                    const active = activeSession.getActiveExecutionWorkflow();
-                    if (
-                        !repair ||
-                        (rolledRepair && repair.repair.repairGeneration !== rolledRepair.repairGeneration) ||
-                        (options.planName && options.planName !== repair.plan.planName) ||
-                        active?.planName !== repair.plan.planName ||
-                        active.triageMeta.planId !== repair.plan.planId ||
-                        recordedExecutionAttemptId(active) !== recordedExecutionAttemptId(repair.activeWorkflow) ||
-                        active.validationRepairGeneration !== repair.repair.repairGeneration
-                    )
-                        return null;
-                    return await this.runSemanticRepairContinuation(
-                        activeSession,
-                        {
-                            planName: repair.plan.planName,
-                            planContent: options.planContent,
-                            triageMeta: active.triageMeta,
-                            suppressEpicContinuation: options.suppressEpicContinuation,
-                        },
-                        { ...repair, activeWorkflow: active },
-                        "saved_report",
-                    );
+                    if (!resolved.repair) return null;
+                    return this.resumeSavedValidationRepair(activeSession.cwd, resolved.repair, options);
                 }
                 if (resolved.kind === "refresh_required" || resolved.kind === "recovery_required") {
                     throw new Error(resolved.message);
                 }
-                if (
-                    rolledRepair &&
-                    (resolved.continuation.kind !== "semantic_repair" ||
-                        resolved.continuation.repair.repairGeneration !== rolledRepair.repairGeneration)
-                )
-                    throw new Error("The rolled segment no longer contains its saved semantic repair.");
                 if (resolved.continuation.kind === "semantic_repair") {
-                    const activeWorkflow = resolved.continuation.activeWorkflow;
-                    return await this.runSemanticRepairContinuation(
-                        activeSession,
-                        {
-                            planName: options.planName || resolved.continuation.plan.planName,
-                            planContent: options.planContent,
-                            triageMeta: activeWorkflow.triageMeta,
-                            suppressEpicContinuation: options.suppressEpicContinuation,
-                        },
-                        resolved.continuation,
-                        "managed",
-                    );
+                    return this.resumeSavedValidationRepair(activeSession.cwd, resolved.continuation, options);
                 }
                 const { executePreparedPlanSegmentHandoff } = await import("../interactive-workflow.ts");
                 let continuation = resolved.continuation;
@@ -986,7 +621,7 @@ ${outcome.feedback || ""}`,
             },
             { activateAgent: false },
         );
-        // A following review may roll another segment after this writer releases.
+        // The next review may roll another segment once this operation settles.
         return await this.continueAfterSemanticRepair(session.id, result);
     }
 
@@ -1002,15 +637,29 @@ ${outcome.feedback || ""}`,
             const { runPlanningAgent } = await import("../interactive-workflow.ts");
             const manager = session.getRootSessionManager();
             try {
-                const result = await runPlanningAgent({
-                    ...options,
-                    agentName,
-                    initialRequest,
-                    triageMeta: nativePlanningTriage(triageMeta),
-                    hostedSession: session,
-                    sessionManager: isRuntimeRootSessionManager(manager) ? manager : undefined,
-                });
-                return session.planReviewConversations.canceled ? { outcome: "canceled" as const } : result;
+                const runTurn = () =>
+                    runPlanningAgent({
+                        ...options,
+                        agentName,
+                        initialRequest,
+                        triageMeta: nativePlanningTriage(triageMeta),
+                        hostedSession: session,
+                        sessionManager: isRuntimeRootSessionManager(manager) ? manager : undefined,
+                    });
+                const { planningWriter } = options;
+                const project = planningWriter && projects.inspect(options.cwd ?? session.cwd);
+                if (planningWriter) {
+                    if (!project || project.id !== planningWriter.projectId)
+                        throw new Error("The planning Session belongs to a different Project.");
+                    await openPlanStore(project).plans.checkWriter(planningWriter.writer);
+                }
+                const result = planningWriter
+                    ? await session.withPlanningWriter(planningWriter, runTurn)
+                    : await runTurn();
+                if (session.planReviewConversations.canceled) return { outcome: "canceled" as const };
+                if (planningWriter && project && ["no_call", "feedback", "conversation"].includes(result.outcome))
+                    await session.keepDraftOpen(project, planningWriter);
+                return result;
             } catch (error) {
                 if (session.planReviewConversations.canceled) return { outcome: "canceled" as const };
                 throw error;
@@ -1067,24 +716,24 @@ ${outcome.feedback || ""}`,
         }
         const result = await this.runWorkflowOperation(session, "runValidation", options, async () => {
             // Resume uses the current document authority, never an old sidebar snapshot's body or status.
-            const { plan } = await checkoutPlanLocations.resolve(session.cwd, planName);
-            if (!plan || !isValidationTriageMeta(plan.attrs)) {
-                throw new Error("The saved Plan is unavailable for validation.");
-            }
-            if (options.triageMeta?.planId && options.triageMeta.planId !== plan.attrs.planId) {
+            const plan = await savedPlans(session.cwd).get(options.triageMeta?.planId ?? planName);
+            if (
+                plan.archived ||
+                plan.name !== planName ||
+                (options.triageMeta?.planId && options.triageMeta.planId !== plan.id)
+            ) {
                 throw new Error("The saved Plan identity changed. Reopen the Plan before continuing.");
             }
-            planContent = plan.markdown;
-            triageMeta = plan.attrs;
+            if (approvalHash(plan.body) !== plan.state.approvedHash) throw new Error(SAVED_APPROVAL_CHANGED);
+            planContent = plan.body;
+            triageMeta = planTriage(plan);
             const { SYSTEM_SEMANTIC_REVIEW_PORT } = await import("../validation-reviewer.ts");
             const { runWorkflowValidationToStableBoundary } = await import("../interactive-validation.ts");
-            const { createGitPort } = await import("@runwield/project-runtime/git-port");
+            const { projectGit } = await import("@runwield/projects");
             const { sessionMechanicalValidation } = await import("../mechanical-validation.ts");
-            const { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } = await import("@runwield/plans/work-record-mnemoteca");
             const validationPorts = {
-                git: createGitPort(),
+                git: projectGit,
                 localCI: sessionMechanicalValidation,
-                workRecordMnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
             };
             const latestResult = await runWorkflowValidationToStableBoundary({
                 ...options,
@@ -1115,66 +764,74 @@ ${outcome.feedback || ""}`,
         validationResult: SemanticRepairHandoffResult,
     ): Promise<RuntimeValidationResult | null> {
         const session = this.services.sessionHost.getSession(sessionId);
-        if (!session) throw new Error("SessionRuntime.runSemanticRepairSegmentHandoff: session not found");
-        const managed = session.getManagedMetadata?.();
-        const activeWorkflow = session.getActiveExecutionWorkflow?.() || null;
-        if (!activeWorkflow) throw new Error("Semantic repair handoff requires an active execution workflow.");
-        const workflow = {
-            ...activeWorkflow,
-            ...validationResult.semanticRepairHandoff.activeWorkflow,
-        };
-        const { getPlanRevisionForText } = await import("@runwield/plans/format");
-
-        const planId = workflow.triageMeta?.planId || options.triageMeta?.planId;
-        if (!planId) throw new Error("Semantic repair handoff requires Plan identity.");
-        const evidence = await loadPlanActionEvidence(workflow.projectRoot || session.cwd, planId);
-        if (evidence.kind !== "success") throw new Error(evidence.message);
+        const managed = session?.getManagedMetadata();
+        const workflow = session?.getActiveExecutionWorkflow();
+        const planId = workflow?.triageMeta.planId;
         const handoff = validationResult.semanticRepairHandoff;
-        const builtContinuation = workflowSegmentHandoffs.prepareRepair({
-            runwieldSessionId: managed?.runwieldSessionId || session.id,
+        if (!session || !managed || !workflow || !planId)
+            throw new Error("The semantic repair requires its saved Session and Plan.");
+        const root = workflow.projectRoot || session.cwd;
+        const plan = await savedPlans(root).get(planId);
+        const checkpoint = readValidationCheckpoint(plan);
+        if (
+            plan.archived ||
+            plan.name !== options.planName ||
+            checkpoint?.step !== "repair" ||
+            checkpoint.repair?.generation !== handoff.repairGeneration ||
+            plan.state.executionId !== workflow.executionId ||
+            approvalHash(plan.body) !== plan.state.approvedHash
+        )
+            throw new Error("The saved Plan or semantic repair changed. Reopen the Plan to continue.");
+        const current = await loadPlanActionEvidence(root, planId);
+        if (current.kind !== "success") throw new Error(current.message);
+        if (current.evidence.revision !== planRevision(plan) || current.evidence.executionId !== workflow.executionId)
+            throw new Error("The recorded execution changed before semantic repair.");
+
+        // The continuation records execution facts. The current operation reacquires its own Plan writer.
+        const { writer: _writer, ...execution } = workflow;
+        const continuation = workflowSegmentHandoffs.prepareRepair({
+            runwieldSessionId: managed.runwieldSessionId,
             planId,
-            planName: options.planName,
-            approvedRevision: await getPlanRevisionForText(options.planContent || ""),
-            approvedStatus: workflow.triageMeta?.status || "implemented",
-            approvedMarkdown: options.planContent || "",
-            preparedEvidence: evidence.evidence,
-            activeWorkflow: { ...workflow, ...handoff.activeWorkflow },
-            // The handoff names the Agent that resumes the repair; `activeWorkflow`
-            // above still carries the canonical `engineer` owner.
+            planName: plan.name,
+            approvedRevision: current.evidence.revision,
+            approvedStatus: current.evidence.status,
+            approvedMarkdown: plan.body,
+            preparedEvidence: current.evidence,
+            activeWorkflow: { ...execution, validationRepairGeneration: handoff.repairGeneration },
             executionOwner: executionRoles.planRuntimeAgent(workflow.executionAgent),
-            semanticRound: handoff.semanticRound,
+            semanticRound: checkpoint.rounds,
             repairGeneration: handoff.repairGeneration,
-            reviewLedger: handoff.reviewLedger,
+            reviewLedger: checkpoint.ledger,
             repairBaselineTree: handoff.repairBaselineTree,
             lastRepairReport: handoff.lastRepairReport,
-            executionState: {
-                ...(workflow.executionCwd ? { executionCwd: workflow.executionCwd } : {}),
-                ...(workflow.baselineTree ? { baselineTree: workflow.baselineTree } : {}),
-            },
-            ciState: buildSemanticRepairCiState(options, workflow, handoff),
-            priorRepairClaims: workflow.lastRepairReport ? [workflow.lastRepairReport] : [],
             diffText: handoff.diffText,
             findingsSection: handoff.findingsSection,
         });
-        const continuation: SemanticRepairContinuation = {
-            ...builtContinuation,
-            activeWorkflow: workflow,
+        await this.turns.rollManagedSessionSegment(sessionId, {
+            kind: "semantic_repair",
+            continuation,
+        });
+        return this.runValidation(sessionId, { ...options, trigger: "repair", skipPendingSegmentResume: true });
+    }
+
+    private async resumeSavedValidationRepair(
+        root: string,
+        continuation: import("@runwield/workflow/segment-handoff").SemanticRepairSegmentContinuation,
+        options: RuntimeExecutePlanOptions & Pick<RuntimeSemanticRepairOptions, "suppressEpicContinuation">,
+    ): Promise<SettledSemanticRepair | null> {
+        const plan = await savedPlans(root).get(continuation.plan.planId);
+        const checkpoint = readValidationCheckpoint(plan);
+        if (checkpoint?.repair?.generation !== continuation.repair.repairGeneration) return null;
+        return {
+            nextValidation: {
+                ...options,
+                planName: continuation.plan.planName,
+                triageMeta: continuation.activeWorkflow.triageMeta,
+                executionContext: continuation.activeWorkflow,
+                trigger: "repair",
+                skipPendingSegmentResume: true,
+            },
         };
-        if (managed) {
-            const latestManaged = session.getManagedMetadata?.() || managed;
-            const { successorSegmentId } = await this.turns.rollManagedSessionSegment(sessionId, {
-                kind: "semantic_repair",
-                transcriptCwd: workflow.executionCwd,
-                continuation,
-                expectedGeneration: latestManaged.generation,
-            });
-            return await this.resumePendingExecutionSegmentHandoff(session, options, undefined, {
-                segmentId: successorSegmentId,
-                repairGeneration: continuation.repair.repairGeneration,
-            });
-        }
-        const result = await this.runSemanticRepairContinuation(session, options, continuation);
-        return await this.continueAfterSemanticRepair(sessionId, result);
     }
 
     private async continueAfterSemanticRepair(
@@ -1184,147 +841,6 @@ ${outcome.feedback || ""}`,
         return result && "nextValidation" in result
             ? await this.runValidation(sessionId, result.nextValidation)
             : result;
-    }
-
-    private async runSemanticRepairContinuation(
-        session: import("../host.ts").HostedSession,
-        options: RuntimeSemanticRepairOptions,
-        continuation: SemanticRepairContinuation,
-        mode: "start" | "managed" | "saved_report" = "start",
-    ): Promise<RuntimeValidationResult | SettledSemanticRepair | null> {
-        const workflow = continuation.activeWorkflow || {};
-        const projectRoot = workflow.projectRoot || session.cwd;
-        const executionCwd = workflow.executionCwd || session.cwd;
-        const runRepair = async () => {
-            session.getManagedOperationCapability?.()?.assertLive();
-            if (mode !== "saved_report") {
-                const planId = continuation.plan?.planId || workflow.triageMeta?.planId || options.triageMeta?.planId;
-                const planName = continuation.plan?.planName || options.planName;
-                if (planId && planName && session.getManagedOperationCapability?.()) {
-                    session.recordPlanAssociation({ planId, planName, purpose: "recovery" });
-                }
-                session.setActiveExecutionWorkflow({
-                    ...continuation.activeWorkflow,
-                    validationRepairGeneration: continuation.repair.repairGeneration,
-                });
-            }
-            const claimRepairCompletion = () =>
-                claimPendingValidationRepairCompletion(session, continuation.repair.repairGeneration);
-            let acceptedCompletion = claimRepairCompletion();
-            if (!acceptedCompletion && mode === "saved_report") return null;
-            if (!acceptedCompletion) {
-                const { validationHostEvidence } = await import("@runwield/workflow/validation-host-evidence");
-                const { getWorktreeReviewDiff } = await import("@runwield/project-runtime/git-snapshot");
-                const { buildDiffInspectionSection } = await import("@runwield/workflow/review");
-                const diffText =
-                    workflow.executionMode === "non_git_in_place" || workflow.nonGitInPlace
-                        ? continuation.repair.diffText
-                        : await getWorktreeReviewDiff(
-                              executionCwd,
-                              workflow.worktreeBaseBranch || "",
-                              workflow.worktreeBaseRef,
-                          );
-                session.getManagedOperationCapability?.()?.assertLive();
-                await runActiveAgentTurn({
-                    hostedSession: session,
-                    agentName: primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER,
-                    userRequest: validationHostEvidence.repair.prompt({
-                        executionCwd,
-                        repairCwd: executionCwd,
-                        worktreeId: workflow.worktreeId,
-                        worktreeBranch: workflow.worktreeBranch,
-                        worktreeBaseBranch: workflow.worktreeBaseBranch,
-                        ciStateSummary: JSON.stringify(continuation.repair.ciState),
-                        authorityNote: "A code reviewer found these issues. Fix every finding.",
-                        repairsNeeded: [
-                            " Findings",
-                            "",
-                            continuation.repair.findingsSection || "(no findings text supplied)",
-                            "",
-                            buildDiffInspectionSection(diffText),
-                        ].join("\n"),
-                        completionInstruction:
-                            "Report a disposition for every finding, then call task_completed. If a finding is still open because something blocked you, stop in plain text instead and name it.",
-                    }),
-                    cwd: executionCwd,
-                    dispatchKind: "validation_repair",
-                    resumePreviousRequest: mode === "managed",
-                    taskId: continuation.activeWorkflow.planName,
-                    subAgentDefinition: { id: agentRegistry.ids.isolated.REVIEWER_FEEDBACK_ENGINEER },
-                    customTools: [createReviewDiffTool({ full: diffText }, { hostedSession: session })],
-                });
-                acceptedCompletion = claimRepairCompletion();
-            }
-            if (!acceptedCompletion) {
-                const progress = getCurrentValidationProgress(session);
-                if (progress) {
-                    emitRunWieldSystemStatus(
-                        session,
-                        "Semantic repair paused before completion.",
-                        "warning",
-                        updateValidationProgress(progress, { outcome: "paused", stage: "engineer_repair" }),
-                    );
-                }
-                return {
-                    kind: "paused",
-                    planName: continuation.plan.planName || options.planName,
-                    projectRoot,
-                    reason: "Semantic repair segment paused before task_completed.",
-                };
-            }
-            const { validationAttempt } = await import("@runwield/workflow/validation-attempt");
-            await validationAttempt.settleClaimedRepair(
-                {
-                    projectRoot: executionCwd,
-                    planName: continuation.plan.planName,
-                    repairGeneration: continuation.repair.repairGeneration,
-                    session,
-                },
-                session,
-                acceptedCompletion,
-            );
-            session.setActiveExecutionWorkflow({
-                ...continuation.activeWorkflow,
-                lastRepairReport: acceptedCompletion.report,
-            });
-            return {
-                kind: "semantic_repair_completed",
-                planName: continuation.plan.planName || options.planName,
-                projectRoot,
-            };
-        };
-        const repairResult =
-            mode === "start"
-                ? await this.runWorkflowOperation(session, "semanticRepairSegment", options, runRepair)
-                : await runRepair();
-        if (repairResult?.kind === "semantic_repair_completed") {
-            const completedPlan = await checkoutPlanDocuments
-                .open(executionCwd)
-                .load(continuation.plan.planName || options.planName);
-            if (!completedPlan) throw new Error("Completed semantic repair Plan is unavailable.");
-            const refreshedWorkflow = {
-                ...(session.getActiveExecutionWorkflow?.() || continuation.activeWorkflow),
-                triageMeta: {
-                    ...(continuation.activeWorkflow?.triageMeta || options.triageMeta),
-                    ...completedPlan.attrs,
-                    revision: completedPlan.revision,
-                },
-            };
-            session.setActiveExecutionWorkflow(refreshedWorkflow);
-            return {
-                nextValidation: {
-                    ...options,
-                    planName: continuation.plan.planName || options.planName,
-                    planContent: completedPlan.markdown || options.planContent,
-                    triageMeta: refreshedWorkflow.triageMeta,
-                    executionContext: refreshedWorkflow,
-                    trigger: "repair",
-                    taskCompletionId: continuation.repair.repairGeneration,
-                    skipPendingSegmentResume: true,
-                },
-            };
-        }
-        return repairResult;
     }
 
     async continueEpicAfterValidation(
@@ -1343,6 +859,7 @@ ${outcome.feedback || ""}`,
                 (await resolveEpicContinuation({
                     cwd: currentContinuation.projectRoot,
                     completedPlanName: currentContinuation.completedPlanName,
+                    completedPlanId: currentContinuation.completedPlanId,
                 }));
             const epicName = resolution.reason === "no_remaining_children" ? resolution.parentPlanName : undefined;
             const root = currentContinuation.projectRoot;
@@ -1379,7 +896,6 @@ ${outcome.feedback || ""}`,
             }
             const action = resolution.kind;
 
-            const adapter = currentOldSession.getInteractionAdapter();
             const created = await this.lifecycle.createSession({
                 cwd: currentContinuation.projectRoot,
                 deferPersistenceUntilFirstMessage: true,
@@ -1390,7 +906,7 @@ ${outcome.feedback || ""}`,
             try {
                 newSession.notificationSurface = currentOldSession.notificationSurface;
                 newSession.localInputSurface = currentOldSession.localInputSurface;
-                newSession.setInteractionAdapter(adapter);
+                newSession.inheritInteractionAdapter(currentOldSession);
                 await this.settings.activateSessionAgent(newSession, {
                     agentName: action === "plan" ? primaryAgentIds.PLANNER : primaryAgentIds.ENGINEER,
                     mcpRootTools: currentOldSession.getMcpRootTools?.() || [],
@@ -1422,7 +938,6 @@ ${outcome.feedback || ""}`,
                     newSessionId,
                     {
                         name: "workflow_operation",
-                        options: { expectedGeneration: nextManaged.generation ?? undefined },
                         activateAgent: true,
                     },
                     async () =>
@@ -1448,29 +963,18 @@ ${outcome.feedback || ""}`,
         },
     ) {
         try {
-            const before = this.reads.getSessionSnapshot(sessionId)?.managed?.generation ?? null;
-            const result = await this.managedOperations.runManagedStandaloneMutation(
+            return await this.managedOperations.runManagedStandaloneMutation(
                 sessionId,
                 "workflow_operation",
-                (session, capability) => {
-                    const association = session.recordPlanAssociation(entry);
-                    return {
-                        ok: true,
-                        association,
-                        committedGeneration: capability ? null : null,
-                        operationId: capability?.operationId || null,
-                    };
-                },
+                (session, capability) => ({
+                    ok: true as const,
+                    association: session.recordPlanAssociation(entry),
+                    operationId: capability?.operationId || null,
+                }),
                 { activateAgent: false },
             );
-            if (result?.ok === false) return result;
-            const after = this.reads.getSessionSnapshot(sessionId)?.managed?.generation ?? null;
-            return {
-                ...result,
-                committedGeneration: before === after ? null : after,
-            };
         } catch (error) {
-            return { ok: false, error: error instanceof Error ? error.message : String(error) };
+            return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
         }
     }
 }

@@ -1,4 +1,3 @@
-import { projects } from "@runwield/projects";
 import { delimiter } from "node:path";
 import { doesNotMatch, equal, ok } from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -40,7 +39,6 @@ for (const hasRequest of [false, true])
                             MNEMOTECA_DB_PATH: join(home, "mnemoteca.db"),
                             TMPDIR: root,
                             PATH: `${bin}${delimiter}${env.PATH || ""}`,
-                            DENO_DIR: env.DENO_DIR,
                             NO_COLOR: "1",
                         },
                         stdio: ["pipe", "pipe", "pipe"],
@@ -70,20 +68,10 @@ for (const hasRequest of [false, true])
                     equal(await finished, 0, output.slice(-4000));
                     equal(timedOut, false);
                     ok(reachedPicker, output.slice(-4000));
-                    doesNotMatch(output, /Deno is not defined|Fatal error|ReferenceError/);
+                    doesNotMatch(output, /Fatal error|ReferenceError/);
                     ok(output.includes("\x1b[?1049l")); // Leave the alternate screen.
                     ok(output.includes("\x1b[?25h")); // Restore the cursor.
-                    equal(
-                        projects.checkout.inspect(project, {
-                            context: {
-                                executionAccountHome: home,
-                                personalOwner: { kind: "execution-account", identity: home },
-                            },
-                        }).kind,
-                        hasRequest ? "existing" : "fresh",
-                    );
-                    // Startup can admit identity for a supplied request; runtime migration still belongs to submitted work.
-                    equal((await readdir(project)).includes(".wld"), false);
+                    ok((await readdir(join(project, ".wld"))).includes("project.json"));
                     await assertWorkflowBinaryCallsSupported(root);
                 } finally {
                     clearTimeout(timeout);

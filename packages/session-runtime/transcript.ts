@@ -1,22 +1,17 @@
-export { captureTranscriptEvidence } from "./persistence/transcript-evidence.ts";
 export {
     buildProjectedSessionInfo,
     createReplayEvents,
-    getCommittedTranscriptAuthorityFacts,
-    projectCommittedTranscript,
-    selectProjectedEventsAfterCursor,
     summarizeProjectedEntries,
     summarizeResumableTranscript,
-    validateExpiredControlTranscriptEvidence,
 } from "./session-transcript-projection.ts";
 export type { ProjectedRuntimeEvent, ResumableTranscriptSummary } from "./session-transcript-projection.ts";
 export type { TranscriptEntry, TranscriptRecord } from "./transcript-records.ts";
 export {
     projectAggregateTranscript,
     projectSegmentReplayEvents,
-    readVerifiedTranscriptSegments,
+    readSavedTranscriptSegments,
 } from "./session-transcript-manifest.ts";
-export type { ProjectedSessionSnapshot, VerifiedTranscriptSegment } from "./session-transcript-manifest.ts";
+export type { ProjectedSessionSnapshot, SavedTranscriptSegment } from "./session-transcript-manifest.ts";
 
 export {
     findExecutionPlanAssociationIndex,
@@ -65,7 +60,7 @@ export {
     verifyPlanAssociatedSession,
     type PlanAssociatedSession,
 } from "./plan-session-lookup.ts";
-export { readCommittedSessionExport } from "./session-export.ts";
+export { readSavedSessionExport } from "./session-export.ts";
 export type { SessionExport, SessionExportDocument, SessionExportTimelineEvent } from "./session-export.ts";
 export {
     extractAssistantOutput,

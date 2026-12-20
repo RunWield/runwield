@@ -55,7 +55,7 @@ export interface RunnerArguments {
     shard: string | undefined;
     /** Directory for per-test JUnit reports. */
     reportDir: string | undefined;
-    /** Deno-compatible test name substring or /regular expression/. */
+    /** Test name substring or /regular expression/. */
     filter: string | undefined;
     /** Every remaining argument, in the order it was given. */
     rest: string[];
@@ -94,13 +94,6 @@ const SKIP_DIRS = new Set([
     ".history",
     ".wld",
 ]);
-const DENO_SNIP_FILTER_FILES = [
-    "deno-check.yaml",
-    "deno-fmt.yaml",
-    "deno-lint.yaml",
-    "deno-test.yaml",
-    "deno-task.yaml",
-];
 
 async function* findTestFiles(dir: string): AsyncGenerator<string> {
     for await (const entry of await fsReaddir(dir, { withFileTypes: true })) {
@@ -119,25 +112,16 @@ async function* findTestFiles(dir: string): AsyncGenerator<string> {
 export async function createSandboxEnv(sandboxRoot: string, name: string): Promise<TestSandboxEnvironment> {
     const home = join(sandboxRoot, name);
     const temp = join(home, "tmp");
-    const snipFiltersDir = join(home, ".config", "snip", "filters");
     await Promise.all([
         fsMkdir(join(home, ".wld"), { recursive: true }),
         fsMkdir(join(home, "AppData", "Roaming"), { recursive: true }),
         fsMkdir(join(home, "AppData", "Local"), { recursive: true }),
         fsMkdir(join(home, "ProgramData"), { recursive: true }),
         fsMkdir(temp, { recursive: true }),
-        fsMkdir(snipFiltersDir, { recursive: true }),
+        fsMkdir(join(home, ".config"), { recursive: true }),
         fsMkdir(join(home, ".cache"), { recursive: true }),
         fsMkdir(join(home, ".local", "share"), { recursive: true }),
     ]);
-    await Promise.all(
-        DENO_SNIP_FILTER_FILES.map((fileName) =>
-            fsCopyFile(
-                join(REPO_ROOT, "packages", "bundled-assets", "snip-filters", fileName),
-                join(snipFiltersDir, fileName),
-            ),
-        ),
-    );
     // Reuse installed ML dependencies unless running in FTS-only mode.
     // Otherwise each isolated file downloads the same models before it can index a Work Record.
     const ftsOnly = /^(1|true|yes|on)$/i.test((process.env.MNEMOTECA_FTS_ONLY || "").trim());
@@ -240,17 +224,6 @@ export function selectTestShard(files: string[], shard: string | undefined) {
     return [...files].sort().filter((_file, position) => position % count === index - 1);
 }
 
-/**
- * Prepare shared immutable repositories when the selected suite has Golden scenarios.
- */
-export async function prepareGoldenFixtures(files: string[], sandboxRoot: string) {
-    if (!files.some((file) => file.replaceAll("\\", "/").includes("/apps/tui/golden-scenarios/"))) return "";
-    const { prepareGoldenRepositoryTemplates } = await import("../apps/tui/testing/isolated-environment.ts");
-    const root = join(sandboxRoot, "golden-fixtures");
-    await prepareGoldenRepositoryTemplates(root);
-    return root;
-}
-
 function isPathAtOrBelow(root: string, file: string) {
     if (file === root) return true;
     const child = relative(root, file);
@@ -336,8 +309,6 @@ async function runIsolatedSuite(
     const previousTimings = options.timingsFile ? await readTestTimings(options.timingsFile) : {};
     const files = orderTestsByTiming(selectTestShard(discoveredFiles, options.shard), REPO_ROOT, previousTimings);
 
-    const goldenFixtureRoot = await prepareGoldenFixtures(files, sandboxRoot);
-
     // Most integration work waits on Git and other subprocesses. Keep enough
     // independent files in flight to use the machine, with an explicit override
     // for smaller CI runners and concurrent local workloads.
@@ -389,7 +360,6 @@ async function runIsolatedSuite(
 
             // Nested runner tests must exercise their entire fixture suite.
             env.WLD_TEST_SHARD = "";
-            if (goldenFixtureRoot) env.WLD_GOLDEN_FIXTURE_ROOT = goldenFixtureRoot;
             slotRuns += 1;
             const reportPath = join(reportDir, `${name.replace(/[^a-zA-Z0-9.-]/g, "_")}.xml`);
             // Each child writes into its fresh sandbox; report files from other
@@ -510,10 +480,7 @@ export async function main(args = process.argv.slice(2)) {
         (arg, index) => arg.startsWith("-") && !(index === 0 && arg === "--isolated"),
     );
     if (unsupported.length) {
-        throw new Error(
-            `Unsupported Bun test runner options: ${unsupported.join(", ")}. ` +
-                "Deno runtime flags cannot be ignored. See docs/contributing.md#task-compatibility.",
-        );
+        throw new Error(`Unsupported Bun test runner options: ${unsupported.join(", ")}.`);
     }
 
     // Worktree paths encode the project path again; keep Windows sandboxes below Git's path limit.
@@ -522,11 +489,7 @@ export async function main(args = process.argv.slice(2)) {
     );
     // Return through finally so every isolated sandbox is cleaned before exit.
     let exitCode = 0;
-    const suite =
-        runnerArgs.some((arg) => arg.includes("apps/tui/golden-scenarios")) &&
-        !excludedPaths.some((path) => path.endsWith("apps/tui/golden-scenarios"))
-            ? "golden"
-            : "tests";
+    const suite = "tests";
     const reportsRoot = process.env["WLD_TEST_SANDBOX_HOME"] ? sandboxRoot : join(REPO_ROOT, ".ci-cache");
     const suffix = shard ? `-${shard.replace("/", "-of-")}` : "";
     const reportDir = requestedReportDir || join(reportsRoot, `${suite}${suffix}-report`);

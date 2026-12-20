@@ -1,12 +1,9 @@
 import { escapeHtml } from "@runwield/browser-review/server/astro-renderer";
 import { hasWorkspaceToken, withWorkspaceCwdHeader } from "@runwield/browser-review/server/request";
 import { parseProjectId } from "@runwield/projects";
-import type { WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
 import type { OwnerCoordinationStore } from "@runwield/owner-coordination";
-import type { WorkspaceApiState, WorkspaceLifecycleApiState } from "./routes/api/handlers.ts";
+import type { WorkspaceApiState } from "./routes/api/handlers.ts";
 import type { OwnerRouteContext, OwnerSessionState, OwnerStoreState, ProjectParams } from "./routes/owner-api.ts";
-
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
 
 import { ownerPlanContinuationApi } from "./routes/owner-plan-continuation.ts";
 import { serveHttp } from "@runwield/resources/http-server";
@@ -24,7 +21,6 @@ import {
     workspaceApi,
 } from "./routes/api/handlers.ts";
 import { withAccessLogger } from "./server-access-logger.ts";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 import { reviewImageApi, reviewImageUploadApi } from "@runwield/browser-review/routes/api/review-image-handlers";
 import {
     reviewFileContentApi,
@@ -68,11 +64,10 @@ import {
     ownerProjectCommandMetricsApi,
     ownerProjectSessionsApi,
     ownerSessionArchiveApi,
-    ownerSessionBootstrapApi,
+    ownerSessionAttachApi,
     ownerSessionConfigureApi,
     ownerSessionContinuationStartApi,
     ownerSessionCreateApi,
-    ownerSessionForceRecoverApi,
     ownerSessionInteractionAnswerApi,
     ownerSessionLiveApi,
     ownerSessionOperationCancelApi,
@@ -114,7 +109,7 @@ export type { RemoteWorkspaceApp, RemoteWorkspaceAppOptions } from "../plan-serv
  *
  * Local Workspace serving is RunWield-owned: token checks, cwd state,
  * static/theme routes, and JSON APIs stay in this wrapper while page SSR can
- * delegate to the Astro Deno adapter output when it is available.
+ * delegate to the compiled Astro server adapter output when it is available.
  */
 
 const WORKSPACE_PLAN_ADAPTER_URL_KEY = Symbol.for("runwield.workspace.plan-adapter-url");
@@ -173,7 +168,6 @@ export interface LocalWorkspaceAppOptions {
     cwd: string;
     token: string;
     skipTokenCheck?: boolean;
-    mnemotecaPort: WorkRecordMnemotecaPort;
 }
 
 export function createWorkspaceApp(
@@ -185,8 +179,6 @@ export function createWorkspaceApp(
 }
 
 export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
-    const admissionRoot = checkoutPlanAccess.controllerRoot("") || undefined;
-    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
     const app = createWorkspaceRouter<OwnerWorkspaceRouterState>();
     const store = options.store;
     setAstroOwnerWorkspaceStore(store);
@@ -249,14 +241,7 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
                           ),
                       );
             }
-            const responseRoot = projectRoute
-                ? projectId
-                    ? store.projects.get(projectId)?.currentRoot
-                    : undefined
-                : admissionRoot;
-            // Handlers enforce availability; settings and recovery actions must work without a usable root.
-            const registrationRoute = settingsRoute || /^\/api\/owner\/projects\/[^/]+\/action$/.test(path);
-            let response = await packageAccess(registrationRoute ? undefined : responseRoot, () => ctx.next());
+            let response = await ctx.next();
             if (
                 ctx.state.ownerDevice &&
                 ctx.req.method === "GET" &&
@@ -355,12 +340,11 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/unarchive", ownerSessionUnarchiveApi);
     app.get("/api/owner/projects/:projectId/sessions/:runwieldSessionId/timeline", ownerSessionTimelineApi);
     app.get("/api/owner/projects/:projectId/sessions/:runwieldSessionId/live", ownerSessionLiveApi);
-    app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/bootstrap", ownerSessionBootstrapApi);
+    app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/live/attach", ownerSessionAttachApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/continue", ownerSessionContinuationStartApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/plan-review", ownerSessionPlanReviewApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/plan-workflow", ownerSessionPlanWorkflowApi);
     app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/configure", ownerSessionConfigureApi);
-    app.post("/api/owner/projects/:projectId/sessions/:runwieldSessionId/force-recovery", ownerSessionForceRecoverApi);
     app.post(
         "/api/owner/projects/:projectId/session-operations/:operationId/interactions/:interactionId/answer",
         ownerSessionInteractionAnswerApi,
@@ -397,8 +381,7 @@ export function createOwnerWorkspaceApp(options: OwnerWorkspaceAppOptions) {
     });
 }
 
-function createLocalWorkspaceApp({ cwd, token, skipTokenCheck = false, mnemotecaPort }: LocalWorkspaceAppOptions) {
-    const packageAccess = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
+function createLocalWorkspaceApp({ cwd, token, skipTokenCheck = false }: LocalWorkspaceAppOptions) {
     return {
         handler() {
             return async (request: Request) => {
@@ -407,13 +390,13 @@ function createLocalWorkspaceApp({ cwd, token, skipTokenCheck = false, mnemoteca
                 if (!skipTokenCheck && !hasWorkspaceToken(request, token)) {
                     return new Response("Workspace token required.", { status: 401 });
                 }
-                return await packageAccess(cwd, () => handleLocalWorkspaceRequest(request, { cwd, mnemotecaPort }));
+                return await handleLocalWorkspaceRequest(request, { cwd });
             };
         },
     };
 }
 
-async function handleLocalWorkspaceRequest(request: Request, state: WorkspaceLifecycleApiState) {
+async function handleLocalWorkspaceRequest(request: Request, state: WorkspaceApiState) {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const apiResponse = await handleLocalApiRequest(request, state, pathname);
@@ -432,7 +415,7 @@ function isAstroPageRoute(pathname: string) {
     return pathname === "/" || pathname === "/closed" || pathname === "/on-hold" || pathname.startsWith("/plans/");
 }
 
-async function handleLocalApiRequest(request: Request, state: WorkspaceLifecycleApiState, pathname: string) {
+async function handleLocalApiRequest(request: Request, state: WorkspaceApiState, pathname: string) {
     if (request.method === "GET" && pathname === "/api/workspace") return await workspaceApi(ctx(request, state));
     if (request.method === "GET" && pathname === "/api/plans") return await plansApi(ctx(request, state));
     if (request.method === "GET" && pathname === "/api/board") return await boardApi(ctx(request, state));
@@ -710,7 +693,6 @@ export function startWorkspaceServer(options: StartWorkspaceServerOptions) {
               : createLocalWorkspaceApp({
                     cwd: options.cwd ?? getCwd(),
                     token: options.token ?? "",
-                    mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
                 });
     const server = serveHttp(
         {

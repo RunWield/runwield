@@ -37,8 +37,6 @@ interface ReleaseState {
     kind: string;
     published: string;
     ciResult: string;
-    goldenResult: string;
-    releaseCheckResult: string;
     buildResult: string;
     assetsResult: string;
     homebrewResult: string;
@@ -56,8 +54,6 @@ function evaluateReleaseCondition(condition: string, state: ReleaseState): boole
         "needs.metadata.outputs.qualification_only": state.qualificationOnly,
         "needs.metadata.outputs.published": state.published,
         "needs.ci.result": state.ciResult,
-        "needs.golden.result": state.goldenResult,
-        "needs.release-check.result": state.releaseCheckResult,
         "needs.build.result": state.buildResult,
         "needs.assets.result": state.assetsResult,
         "needs.homebrew-check.result": state.homebrewResult,
@@ -80,8 +76,6 @@ const successfulRelease: ReleaseState = {
     kind: "stable",
     published: "false",
     ciResult: "success",
-    goldenResult: "success",
-    releaseCheckResult: "success",
     buildResult: "success",
     assetsResult: "success",
     homebrewResult: "success",
@@ -128,22 +122,20 @@ test("fresh and existing releases traverse the actual qualification conditions",
     assertEquals(evaluateReleaseCondition(jobCondition(assets), recovery), true);
     assertEquals(evaluateReleaseCondition(jobCondition(release), recovery), true);
     assertEquals(evaluateReleaseCondition(jobCondition(publish), recovery), true);
-    assertStringIncludes(jobBlock(workflow, "release-check"), "needs: metadata");
-    assertStringIncludes(jobBlock(workflow, "golden-shards"), "needs: metadata");
-    for (const gate of ["ci", "golden"]) {
+    assertStringIncludes(jobBlock(workflow, "static-checks"), "needs: metadata");
+    for (const gate of ["ci"]) {
         const aggregate = jobBlock(workflow, gate);
-        assertStringIncludes(aggregate, `needs: [metadata, ${gate}-shards]`);
+        assertStringIncludes(aggregate, `needs: [metadata, static-checks, ${gate}-shards]`);
         assertStringIncludes(aggregate, "always() && needs.metadata.outputs.qualification_only != 'true'");
-        assertStringIncludes(aggregate, "test '${{ needs." + gate + "-shards.result }}' = 'success'");
+        assertStringIncludes(
+            aggregate,
+            `test '\${{ needs.static-checks.result }}' = 'success' && test '\${{ needs.${gate}-shards.result }}' = 'success'`,
+        );
     }
     assertStringIncludes(release, "needs.ci.result == 'success'");
-    assertStringIncludes(release, "needs.golden.result == 'success'");
-    assertStringIncludes(release, "needs.release-check.result == 'success'");
     assertStringIncludes(release, "needs.assets.result == 'success'");
     for (const key of [
         "ciResult",
-        "goldenResult",
-        "releaseCheckResult",
         "assetsResult",
         "homebrewResult",
         "nativePackageResult",
@@ -635,7 +627,7 @@ esac
     });
 }
 
-test("release source resolution pins the product runtime and bounds historical compatibility to manual recovery", async () => {
+test("release source resolution pins the product runtime", async () => {
     const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release.yml"), "utf8");
     const command = stepRun(jobBlock(workflow, "metadata"), "Resolve the immutable product commit");
     const root = await fsMkdtemp(join(tmpdir(), "runwield-release-source-"));
@@ -663,18 +655,15 @@ esac
             RECOVERY: "true",
             QUALIFICATION_ONLY: "false",
         };
-        for (const [recovery, sha, legacy] of [
-            ["true", base.PRODUCT_SHA, "true"],
-            ["false", base.PRODUCT_SHA, "false"],
-            ["true", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "false"],
+        for (const [recovery, sha] of [
+            ["true", base.PRODUCT_SHA],
+            ["false", base.PRODUCT_SHA],
+            ["true", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
         ]) {
             await fsWriteFile(output, "");
             const result = await runShell(command, { ...base, RECOVERY: recovery, PRODUCT_SHA: sha });
             assert(result.success, new TextDecoder().decode(result.stderr));
-            assertEquals(
-                await fsReadFile(output, "utf8"),
-                `sha=${sha}\nbun_version=1.4.3\nlegacy_containers=${legacy}\n`,
-            );
+            assertEquals(await fsReadFile(output, "utf8"), `sha=${sha}\nbun_version=1.4.3\n`);
         }
         const qualification = await runShell(command, {
             ...base,
@@ -684,7 +673,7 @@ esac
             RESOLVE_EXIT: "42",
         });
         assert(qualification.success, decoder.decode(qualification.stderr));
-        assertStringIncludes(await fsReadFile(output, "utf8"), "legacy_containers=false\n");
+        assertEquals(await fsReadFile(output, "utf8").then((text) => text.includes("bun_version=1.4.3\n")), true);
         for (const failure of ["FETCH_EXIT", "RESOLVE_EXIT", "PIN_EXIT"]) {
             const result = await runShell(command, { ...base, [failure]: "42" });
             assertEquals(result.success, false, `${failure} must stop the release`);
@@ -693,40 +682,6 @@ esac
         await fsRm(root, { recursive: true });
     }
 });
-
-const goldenReleaseSources = [
-    ["js", "js", "src/ui/tui"],
-    ["ts", "js", "src/ui/tui"],
-    ["ts", "ts", "src/ui/tui"],
-    ["ts", "ts", "apps/tui"],
-];
-
-for (const [versionExtension, runnerExtension, tui] of goldenReleaseSources) {
-    test(`release recovery runs ${tui} with ${versionExtension} version writer and ${runnerExtension} runner`, async () => {
-        const root = await fsMkdtemp(join(tmpdir(), "runwield-golden-compat-"));
-        try {
-            const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release.yml"), "utf8");
-            const command = stepRun(jobBlock(workflow, "golden-shards"), "Run Golden TUI release gate");
-            await fsMkdir(join(root, tui, "testing"), { recursive: true });
-            await fsMkdir(join(root, tui, "golden-scenarios"));
-            await write(join(root, `scripts/write-version.${versionExtension}`), 'console.log("VERSION-PREPARED");\n');
-            await write(
-                join(root, `scripts/run-tests.${runnerExtension}`),
-                'console.log("GOLDEN-RUN", ...process.argv.slice(2));\n',
-            );
-            const result = await runShell(command, {}, root);
-            assertEquals(result.code, 0, decoder.decode(result.stderr));
-            const output = decoder.decode(result.stdout);
-            assertStringIncludes(output, "VERSION-PREPARED\nGOLDEN-RUN --isolated");
-            assertStringIncludes(
-                output,
-                `${tui}/testing ${tui}/golden-scenarios --fail-fast --timings-file .ci-cache/golden-timings.json`,
-            );
-        } finally {
-            await fsRm(root, { recursive: true });
-        }
-    });
-}
 
 for (const [runnerExtension, loadPlan, ownerDatabase] of [
     ["js", "src/cmd/load-plan", "src/shared/owner-coordination/database.test.js"],
@@ -774,7 +729,7 @@ for (const workspace of ["src/ui/workspace", "apps/workspace"]) {
         const root = await fsMkdtemp(join(tmpdir(), "runwield-container-source-"));
         try {
             const workflow = await fsReadFile(join(repositoryRoot, ".github/workflows/release-containers.yml"), "utf8");
-            const command = stepRun(workflow, "Qualify migrated tooling and Astro development without Deno");
+            const command = stepRun(workflow, "Qualify tooling and Astro development");
             const workspaceTest = `${workspace}/workspace-dev-imports.integration.test.ts`;
             await write(join(root, workspaceTest), "export {};\n");
             await write(join(root, "package.json"), JSON.stringify({ scripts: { "test:suite": "bun runner.ts" } }));
@@ -843,7 +798,7 @@ test("release source resolution reads the annotated tag commit and its own runti
             assertEquals(result.success, true, decoder.decode(result.stderr));
             assertEquals(
                 await fsReadFile(f.env.GITHUB_OUTPUT, "utf8"),
-                `sha=${qualify ? head : tagged}\nbun_version=${qualify ? "9.9.9" : "1.3.12"}\nlegacy_containers=false\n`,
+                `sha=${qualify ? head : tagged}\nbun_version=${qualify ? "9.9.9" : "1.3.12"}\n`,
             );
         }
     } finally {

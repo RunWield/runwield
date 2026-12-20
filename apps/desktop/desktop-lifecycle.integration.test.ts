@@ -554,7 +554,7 @@ test("queue waits for deliberate Send when the first turn settles with no window
         fixture.provider.release();
         const canonical = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
         try {
-            await waitForSession(() => canonical.inspectSessionActivation(savedId).activation?.state === "idle");
+            await waitForSession(() => Boolean(canonical.getSessionById(savedId)));
             await new Promise((resolve) => setTimeout(resolve, 750));
             equal(fixture.provider.requests.length, 1, "idle polling with no view cannot dispatch retained intent");
         } finally {
@@ -653,9 +653,7 @@ test(
             fixture.provider.release();
             const canonical = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
             try {
-                await waitForSession(
-                    () => canonical.inspectSessionActivation(current.durableSessionId).activation?.state === "idle",
-                );
+                await waitForSession(() => Boolean(canonical.getSessionById(current.durableSessionId)));
             } finally {
                 canonical.close();
             }

@@ -32,7 +32,7 @@ test("script process capture transports stdin bytes and starts with only the req
         clearEnv: true,
         env: { WLD_CAPTURE_MARKER: "only requested" },
     };
-    // Deno's eval spelling differs, while the fixture itself uses the portable node API.
+    // The fixture uses the portable node API via `--eval`.
 
     const output = await captureScriptProcess(process.execPath, options);
     assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));

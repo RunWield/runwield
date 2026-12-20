@@ -1,10 +1,11 @@
+import process from "node:process";
 import { resolveRemoteProjectIdentity, type RemoteProjectIdentityTarget } from "./project-identity.ts";
 import { handleBrowserOpen } from "./browser-bridge.ts";
 import { serveHttp } from "@runwield/resources/http-server";
 /* Connection-scoped local control and authenticated laptop model bridge. */
 
 import { LaptopMcpBridge } from "@runwield/session-runtime/mcp/host";
-import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
+import { USE_PROJECT_MEMORY } from "./memory-service.ts";
 import { LaptopMemoryService } from "./memory-service.ts";
 import { createRunWieldModelRuntime } from "@runwield/pi-ai/models";
 import { handleModelRequest, LocalModelBridge } from "@runwield/pi-ai/remote-models";
@@ -129,8 +130,21 @@ export interface RemoteControlIdentity {
     protocol: number;
 }
 
+export interface RemoteControlServiceOptions {
+    healthPeriodMs?: number;
+}
+
 const PERIOD_MS = 5_000;
 const encoder = new TextEncoder();
+
+function resolveHealthPeriodMs(override?: number): number {
+    if (override !== undefined && Number.isFinite(override) && override >= 10) return Math.floor(override);
+    if (process.env["WLD_TEST_SANDBOX_HOME"]) {
+        const configured = Number(process.env["WLD_REMOTE_TEST_HEALTH_PERIOD_MS"] || "");
+        if (Number.isFinite(configured) && configured >= 10) return Math.floor(configured);
+    }
+    return PERIOD_MS;
+}
 
 function validIdentity(identity: RemoteControlIdentity): boolean {
     return /^[a-f0-9]{64}$/.test(identity.buildId) && Number.isInteger(identity.protocol) && identity.protocol >= 0;
@@ -153,8 +167,10 @@ export function startRemoteControlService(
     memoryCollection?: string,
     reviewOrigin = "",
     projectIdentityTarget?: RemoteProjectIdentityTarget,
+    options?: RemoteControlServiceOptions,
 ): RemoteControlService {
     if (!validIdentity(identity)) throw new Error("Invalid remote control identity");
+    const healthPeriodMs = resolveHealthPeriodMs(options?.healthPeriodMs);
     const credential = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
         byte.toString(16).padStart(2, "0"),
     ).join("");
@@ -231,13 +247,13 @@ export function startRemoteControlService(
         try {
             sessions?.close();
         } catch {
-            /* Continue cleanup and release the listener. */
+            /* Continue cleanup and close the listener. */
         }
         for (const operation of sessionOwners.keys()) {
             try {
                 releaseRemoteSessionOperation(operation);
             } catch {
-                /* Other operations must still be released. */
+                /* Other channels must still close. */
             }
             sessionOwners.delete(operation);
         }
@@ -268,7 +284,10 @@ export function startRemoteControlService(
             if (projectIdentityTarget && (input.kind === "list" || "sessionId" in input)) {
                 const identity = await resolveRemoteProjectIdentity(projectIdentityTarget, projectIdentityAbort.signal);
                 if (shutdown || closed || !ready) return new Response(null, { status: 403 });
-                if (input.kind === "create" && !identity) throw new Error("Remote Project identity is unavailable");
+                if (!identity) {
+                    if (input.kind === "list" && !input.sessionId) return Response.json({ sessions: [] });
+                    throw new Error("Remote Project identity is unavailable");
+                }
                 sessions.bindProjectIdentity(identity);
             }
             const result = await sessions.handle(input);
@@ -401,7 +420,7 @@ export function startRemoteControlService(
                 seenSinceCheck = false;
                 misses = 0;
                 if (timer !== undefined) clearInterval(timer);
-                timer = setInterval(checkHealth, PERIOD_MS);
+                timer = setInterval(checkHealth, healthPeriodMs);
                 return Response.json({ shutdown: false });
             }
             if (!connected) return new Response(null, { status: 403 });

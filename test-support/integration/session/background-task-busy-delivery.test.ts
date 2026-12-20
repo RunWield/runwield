@@ -38,7 +38,6 @@ test("a completed task steers the busy parent root once before its next model re
         try {
             const created = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(created.sessionId, { agentName: "engineer" });
-            const startGeneration = runtime.getSessionSnapshot(created.sessionId)?.managed?.generation ?? 0;
             assertEquals(
                 (
                     await runtime.promptUserTurn(created.sessionId, {
@@ -70,9 +69,43 @@ test("a completed task steers the busy parent root once before its next model re
                 store.close();
             }
             assertEquals(runtime.getSessionBackgroundTaskState(created.sessionId)?.pending, 0);
-            assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed?.generation, startGeneration + 1);
             assert(nextRequest.includes("Background task"));
         } finally {
+            await runtime.closeAllSessionsWhenIdle();
+        }
+    });
+});
+
+test("three unchanged polls of a running command do not stop the request", async () => {
+    await withRuntimeCommandFixture("background-running-polls-", async ({ projectRoot, setModelResponseFactories }) => {
+        const runtime = createSessionRuntime({ ownerProcessKind: "test" });
+        const { sessionId } = await runtime.createSession({ cwd: projectRoot });
+        let taskId = "";
+        const states: string[] = [];
+        const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
+            if (event.type !== RuntimeEventTypes.TOOL_END || event.toolName !== "background_task") return;
+            const details = event.details;
+            if (!details || typeof details !== "object") return;
+            if ("task_id" in details && typeof details.task_id === "string") taskId = details.task_id;
+            if ("state" in details && typeof details.state === "string") states.push(details.state);
+        });
+        const poll = () => fauxAssistantMessage(fauxToolCall("background_task", { action: "status", task_id: taskId }));
+        setModelResponseFactories([
+            () => fauxAssistantMessage(fauxToolCall("background_task", { action: "start", command: "sleep 60" })),
+            poll,
+            poll,
+            poll,
+            () => fauxAssistantMessage(fauxToolCall("background_task", { action: "cancel", task_id: taskId })),
+            () => fauxAssistantMessage(fauxText("Polling finished.")),
+        ]);
+        try {
+            await runtime.switchAgent(sessionId, { agentName: "engineer" });
+            const result = await runtime.promptUserTurn(sessionId, { initialRequest: "Monitor the command." });
+            assertEquals(result.ok, true);
+            assertEquals(states, ["running", "running", "running", "running", "cancelled"]);
+        } finally {
+            unsubscribe();
+            runtime.cancelSession(sessionId);
             await runtime.closeAllSessionsWhenIdle();
         }
     });
@@ -105,7 +138,6 @@ test("a busy root receives task output rather than its foreground delegated chil
         try {
             const created = await runtime.createSession({ cwd: projectRoot });
             await runtime.switchAgent(created.sessionId, { agentName: "engineer" });
-            const startGeneration = runtime.getSessionSnapshot(created.sessionId)?.managed?.generation ?? 0;
             assertEquals(
                 (await runtime.promptUserTurn(created.sessionId, { initialRequest: "Use both helpers." })).ok,
                 true,
@@ -113,7 +145,6 @@ test("a busy root receives task output rather than its foreground delegated chil
             assertStringIncludes(parentRequest, "root-only task result");
             assertEquals(childRequest.includes("root-only task result"), false);
             assertEquals(runtime.getSessionBackgroundTaskState(created.sessionId)?.pending, 0);
-            assertEquals(runtime.getSessionSnapshot(created.sessionId)?.managed?.generation, startGeneration + 1);
         } finally {
             await runtime.closeAllSessionsWhenIdle();
         }

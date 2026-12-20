@@ -213,10 +213,10 @@ for (const variant of ["A", "B"] as const) {
             assert.match(projected, /## Approved Plan Deviations/);
             assert.ok(
                 projected.includes(
-                    "Replacement requirement: Delete only records older than 30 days; retain all records at or after the 30-day cutoff, regardless of count.",
+                    "Delete only records older than 30 days; retain all records at or after the 30-day cutoff, regardless of count.",
                 ),
             );
-            assert.equal((projected.match(/Replacement requirement:/g) || []).length, 1);
+            assert.equal((projected.match(/Delete only records older than 30 days/g) || []).length, 1);
         } finally {
             await project.cleanup();
         }

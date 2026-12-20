@@ -1,10 +1,6 @@
 import { projects, type DirectoryInspection } from "@runwield/projects";
 import process from "node:process";
-import { initRunWieldTheme } from "@runwield/terminal-theme";
-import { Key, matchesKey } from "@earendil-works/pi-tui";
 import { getCwd } from "@runwield/resources/home";
-import { PromptSelectBlock } from "./blocks.ts";
-import { getTUI, initTUI, stopTUI } from "./tui.ts";
 
 const acknowledgedRoots = new Set<string>();
 export class DirectoryStartupCanceled extends Error {}
@@ -35,6 +31,7 @@ async function confirmInspectedDirectory(
         acknowledgedRoots.add(key);
         return true;
     }
+    const { getTUI, initTUI, stopTUI } = await import("./tui.ts");
     let existingTui = false;
     try {
         getTUI();
@@ -47,6 +44,11 @@ async function confirmInspectedDirectory(
             `${projects.directory.warning}\n${path}\nUse wld --allow-system-directory <command> to continue without terminal input.`,
         );
     }
+    const [{ initRunWieldTheme }, { Key, matchesKey }, { PromptSelectBlock }] = await Promise.all([
+        import("@runwield/terminal-theme"),
+        import("@earendil-works/pi-tui"),
+        import("./blocks.ts"),
+    ]);
     initRunWieldTheme();
     const tui = initTUI();
     const warning = `${projects.directory.warning}\n${path}`;

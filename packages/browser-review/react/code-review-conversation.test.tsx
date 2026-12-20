@@ -71,7 +71,15 @@ async function withCodeReview(verify, overrides = {}) {
         "HTMLButtonElement",
         "HTMLInputElement",
         "HTMLTextAreaElement",
+        "HTMLTemplateElement",
+        "HTMLStyleElement",
+        "HTMLDivElement",
+        "HTMLPreElement",
         "SVGElement",
+        "SVGSVGElement",
+        "Document",
+        "DocumentFragment",
+        "ShadowRoot",
         "CSSStyleSheet",
         "NodeFilter",
         "customElements",
@@ -86,7 +94,8 @@ async function withCodeReview(verify, overrides = {}) {
         "IS_REACT_ACT_ENVIRONMENT",
         "fetch",
     ];
-    browser.document.fonts = new browser.EventTarget();
+    // happy-dom has no FontFaceSet; components wait on fonts.ready before measuring.
+    browser.document.fonts = Object.assign(new browser.EventTarget(), { ready: Promise.resolve() });
     const previous = new Map(names.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     let root;
     const submitted = [];
@@ -96,11 +105,12 @@ async function withCodeReview(verify, overrides = {}) {
     let emptyPolls = 0;
     const patch = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
     try {
+        // Bind window methods without changing the DOM constructors used by custom elements.
         for (const name of names) {
             const value =
                 name === "IS_REACT_ACT_ENVIRONMENT"
                     ? true
-                    : typeof browser[name] === "function"
+                    : typeof browser[name] === "function" && /^[a-z]/.test(name)
                       ? browser[name].bind(browser)
                       : browser[name];
             Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
@@ -326,7 +336,7 @@ test("Code Review keeps feedback submission when chat is disabled", async () => 
 
 test("an unchanged reopened patch keeps viewed files and the current guide", async () => {
     await withCodeReview(async ({ container, button, send }) => {
-        await act(() => container.querySelector('[role="checkbox"][aria-label="Mark as viewed"]').click());
+        await act(() => container.querySelector("button[data-file-header-viewed]").click());
         await act(() => button("Guided Review ready").click());
         assertStringIncludes(container.textContent, "Retained guide");
         await send("Why a Set?");
@@ -334,10 +344,7 @@ test("an unchanged reopened patch keeps viewed files and the current guide", asy
         assertStringIncludes(container.textContent, "Retained guide");
         assertEquals(container.textContent.includes("Generated on a different version of this branch"), false);
         await act(() => button("Files").click());
-        assertEquals(
-            container.querySelector('[role="checkbox"][aria-label="Viewed — unmark"]').getAttribute("aria-checked"),
-            "true",
-        );
+        assertEquals(container.querySelector("button[data-file-header-viewed]").getAttribute("aria-pressed"), "true");
         await act(() => button("Collapse annotations sidebar").click());
         assertEquals(container.querySelector('textarea[aria-label="Message Engineer"]'), null);
         await act(() => button("Annotations").click());
@@ -376,14 +383,14 @@ test("Code Review keeps a collapsed chat closed when a delayed unchanged round r
 test("a changed reopened patch makes the retained guide stale and clears viewed files", async () => {
     await withCodeReview(
         async ({ container, button, send, submitted }) => {
-            await act(() => container.querySelector('[role="checkbox"][aria-label="Mark as viewed"]').click());
+            await act(() => container.querySelector("button[data-file-header-viewed]").click());
             await act(() => button("Guided Review ready").click());
             await send("Change the value");
             assertEquals(submitted[0].documentRevision, "displayed-code-0");
             assertStringIncludes(container.textContent, "Generated on a different version of this branch");
             await act(() => button("Files").click());
             assertEquals(
-                container.querySelector('[role="checkbox"][aria-label="Mark as viewed"]').getAttribute("aria-checked"),
+                container.querySelector("button[data-file-header-viewed]").getAttribute("aria-pressed"),
                 "false",
             );
             await send("Explain the updated value");

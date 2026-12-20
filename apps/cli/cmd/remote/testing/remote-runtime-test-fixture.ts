@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 import { Buffer } from "node:buffer";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -23,7 +23,7 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals } from "../../../../../test-support/assertions.ts";
 import { processLines } from "./remote-runtime-lines.ts";
 import { projects } from "@runwield/projects";
-import { USE_PROJECT_MEMORY } from "@runwield/project-runtime/memory-collection";
+import { USE_PROJECT_MEMORY } from "../memory-service.ts";
 import { writeWorkflowBinaryFixtures } from "../../../../../test-support/workflow-binary-fixtures.ts";
 import type { MemoryRequest } from "@runwield/session-runtime/remote/memory";
 import {
@@ -126,6 +126,7 @@ export interface RuntimeFixture extends RuntimeCommandFixture {
     memoryRequests: MemoryRequest[];
     store: ReturnType<typeof openFileSessionStore>;
     control: RemoteSessionControl;
+    readonly laptopControl: RemoteSessionControl;
     controls: CapturedControl[];
     saves: RemoteSessionRequest[];
     modelRequests: RuntimeModelRequest[];
@@ -146,14 +147,7 @@ async function startProcess(
     remotePath: string,
 ): Promise<RuntimeProcess> {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--config",
-            new URL("../../../../../deno.json", import.meta.url).pathname,
-            new URL("./remote-runtime-test-client.ts", import.meta.url).pathname,
-        ]),
+        args: bunRunArgs(new URL("./remote-runtime-test-client.ts", import.meta.url).pathname),
         cwd: input.cwd,
         env: {
             HOME: remoteHome,
@@ -221,15 +215,15 @@ interface SourceRuntimeFixture extends RuntimeFixture {
 }
 
 interface RemoteRuntimeFixtureOptions extends RuntimeCommandFixtureOptions {
-    planSource?: RuntimeClientInput["planSource"];
+    mountedStore?: boolean;
 }
 
 /** The laptop binds the Session to the same Project as the surviving execution checkout. */
-export function withRetainedRemoteRuntimeFixture(
+export function withRemoteWorkflowFixture(
     run: (fixture: RuntimeFixture) => Promise<void>,
     options: RuntimeCommandFixtureOptions = {},
 ) {
-    return withRemoteRuntimeFixture(run, { ...options, planSource: "retained-checkout" });
+    return withRemoteRuntimeFixture(run, { ...options, mountedStore: true });
 }
 
 export async function withRemoteRuntimeFixture(
@@ -251,10 +245,9 @@ export async function withRemoteRuntimeFixture(
             await fsChmod(join(remoteBin, "git"), 0o700);
             await fsRm(join(remoteBin, "mnemoteca"));
             const remotePath = `${remoteBin}:/usr/bin:/bin`;
-            const resources =
-                options.planSource === "mounted-store"
-                    ? join(local.homeDir, ".wld")
-                    : join(remoteHome, "mounted-personal-resources");
+            const resources = options.mountedStore
+                ? join(local.homeDir, ".wld")
+                : join(remoteHome, "mounted-personal-resources");
             await fsMkdir(join(resources, "agents"), { recursive: true });
             await fsMkdir(join(remoteHome, ".wld"), { recursive: true });
             const mountedSettings = join(resources, "settings.json");
@@ -279,13 +272,13 @@ export async function withRemoteRuntimeFixture(
                 reservation.close((error) => (error ? reject(error) : resolve())),
             );
             const browserRequests: string[] = [];
-            const store = openFileSessionStore({ baseDir: join(local.homeDir, "laptop-history") });
+            const store = options.mountedStore
+                ? openFileSessionStore()
+                : openFileSessionStore({ baseDir: join(local.homeDir, "laptop-history") });
             const identity = { buildId: "a".repeat(64), protocol: 1 };
-            const identityResult = await projects.checkout.admit(local.projectRoot);
-            if (identityResult.kind !== "existing")
-                throw new Error(`Unexpected Project identity: ${identityResult.kind}`);
-            const memoryCollection = options.planSource ? USE_PROJECT_MEMORY : identityResult.identity.projectId;
-            if (options.planSource) {
+            const localProject = await projects.open(local.projectRoot);
+            const memoryCollection = options.mountedStore ? USE_PROJECT_MEMORY : localProject.id;
+            if (options.mountedStore) {
                 const transportBin = join(local.homeDir, "ssh-fixture-bin");
                 await fsMkdir(transportBin);
                 await writeProjectIdentitySshFixture(transportBin, remoteHome);
@@ -319,7 +312,7 @@ export async function withRemoteRuntimeFixture(
                     },
                     memoryCollection,
                     review.origin,
-                    options.planSource
+                    options.mountedStore
                         ? { host: "fixture-host", cwd: remoteProject, remoteHome, executable: join(remoteHome, "wld") }
                         : undefined,
                 );
@@ -413,6 +406,9 @@ export async function withRemoteRuntimeFixture(
                     memoryRequests,
                     store,
                     control: new RemoteSessionControl(connection),
+                    get laptopControl() {
+                        return new RemoteSessionControl(service);
+                    },
                     controls,
                     saves,
                     modelRequests,
@@ -446,7 +442,6 @@ export async function withRemoteRuntimeFixture(
                                 memoryCollection,
                                 cwd,
                                 review,
-                                planSource: options.planSource,
                             },
                             remoteHome,
                             remotePath,
@@ -471,46 +466,39 @@ export async function withRemoteRuntimeFixture(
 }
 export function assertSmallControlBodies(f: RuntimeFixture) {
     for (const exchange of f.controls) {
+        const request = exchange.request;
         const allowed =
-            exchange.request.kind === "create"
+            request.kind === "create"
                 ? ["kind", "name", "sessionId", "admissionId"]
-                : exchange.request.kind === "begin"
-                  ? ["kind", "sessionId", "admissionId", "expectedGeneration"]
-                  : exchange.request.kind === "list"
-                    ? ["kind", "sessionId"]
-                    : exchange.request.kind === "markUncertain"
-                      ? ["kind", "operation", "admissionId"]
-                      : ["kind", "operation"];
+                : request.kind === "begin"
+                  ? ["kind", "sessionId", "admissionId"]
+                  : request.kind === "close"
+                    ? ["kind", "operation", "admissionId"]
+                    : ["kind", "sessionId"];
         assert(
-            Object.keys(exchange.request).every((key) => allowed.includes(key)),
+            Object.keys(request).every((key) => allowed.includes(key)),
             JSON.stringify(exchange),
         );
         const receipt: RemoteSessionControlResponse = JSON.parse(exchange.response);
         assert(
-            Object.keys(receipt).every((key) => ["operation", "sessions", "refreshRequired"].includes(key)),
+            Object.keys(receipt).every((key) =>
+                (request.kind === "list"
+                    ? ["sessions"]
+                    : request.kind === "export"
+                      ? ["exported"]
+                      : ["operation"]
+                ).includes(key),
+            ),
             exchange.response,
         );
         if (Array.isArray(receipt.sessions)) {
             for (const summary of receipt.sessions) {
+                const summaryKeys = ["id", "name", "firstMessage", "messageCount", "modified"];
+                if (request.kind === "list" && request.sessionId === summary.id) summaryKeys.push("contents");
                 assert(
-                    Object.keys(summary).every((key) =>
-                        [
-                            "id",
-                            "name",
-                            "firstMessage",
-                            "messageCount",
-                            "modified",
-                            "generation",
-                            "contents",
-                            "active",
-                        ].includes(key),
-                    ),
+                    Object.keys(summary).every((key) => summaryKeys.includes(key)),
                     exchange.response,
                 );
-                if ("active" in summary) {
-                    assert(exchange.request.kind === "list" && exchange.request.sessionId === summary.id);
-                    assertEquals(summary.active, true);
-                }
             }
         }
         assertEquals(

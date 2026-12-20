@@ -1,6 +1,6 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { checkoutPlanAccess } from "@runwield/plans/checkout-access";
-import { recordPlanEvent, seedPlan } from "../plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { makeValidationProjectRoot } from "./validation-test-helpers.ts";
 import { assertEquals } from "../../assertions.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -52,33 +52,20 @@ function createAgentSession(
 
 test("planning runs the real plan_written machinery with the supplied triage context", async () => {
     await withRuntimeCommandFixture("planning-agent-runner-", async ({ projectRoot, setModelMessages }) => {
-        await seedPlan(projectRoot, "fixture-plan", "# Fixture Plan", { status: "draft" });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
         setModelMessages([
             fauxAssistantMessage(
                 fauxToolCall("plan_written", {
                     planName: "fixture-plan",
+                    contextMarkdown: "# Fixture Plan",
                 }),
             ),
         ]);
-        const fixture = createAgentSession(projectRoot, [], async (request) => {
+        const fixture = createAgentSession(projectRoot, [], (request) => {
             if (request.type === "plan_review") {
-                const beforeReview = await checkoutPlanDocuments.open(projectRoot).load("fixture-plan");
-                if (!beforeReview) throw new Error("Fixture Plan disappeared before review");
-                await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: "fixture-plan",
-                    event: "review_approved",
-                    currentStatus: beforeReview.attrs.status,
-                    expectedRevision: beforeReview.revision,
-                    details: { triageMeta: beforeReview.attrs },
-                });
-                const approved = await checkoutPlanDocuments.open(projectRoot).load("fixture-plan");
-                return {
-                    outcome: "accepted",
-                    _meta: { approved: true, approvalAction: "run", planAttrs: approved?.attrs },
-                };
+                return Promise.resolve({ outcome: "accepted", _meta: { approved: true, approvalAction: "run" } });
             }
-            return { outcome: "canceled" };
+            return Promise.resolve({ outcome: "canceled" });
         });
 
         try {
@@ -97,12 +84,13 @@ test("planning runs the real plan_written machinery with the supplied triage con
             });
 
             assertEquals(result.outcome, "approved_execute");
+            assertEquals((await plans.get("fixture-plan")).state.status, "approved");
             assertEquals(result.planName, "fixture-plan");
             assertEquals(result.triageMeta?.workKind, "REFACTOR");
             assertEquals(result.triageMeta?.classification, "PLANNED_CHANGE");
             assertEquals(fixture.hostedSession.getRootAgentName(), "planner");
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -147,7 +135,7 @@ test("Engineer completion is derived from the real task_completed tool result", 
             // The Plan says `engineer`; the Agent that ran it is Plan Engineer.
             assertEquals(fixture.hostedSession.getRootAgentName(), "plan-engineer");
         } finally {
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         }
     });
 });
@@ -165,27 +153,19 @@ test("Pair execution reports a durable checkpoint and settles without a form", a
                     }),
                 ),
             ]);
-            await seedPlan(projectRoot, "pair-plan", "# Pair Plan", {
-                status: "draft",
-                classification: "PLANNED_CHANGE",
-                workKind: "FEATURE",
-                executionAgent: "frontend-engineer",
-                collaborationRecommendation: "pair",
-            });
-            await checkoutPlanAccess.withWorkflow(projectRoot, "pair-plan", async () => {
-                await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: "pair-plan",
-                    event: "review_approved",
-                    currentStatus: "draft",
-                });
-                await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: "pair-plan",
-                    event: "readiness_passed",
-                    currentStatus: "approved",
-                });
-            });
+            await makeValidationProjectRoot(
+                "pair-plan",
+                {
+                    status: "ready_for_work",
+                    classification: "PLANNED_CHANGE",
+                    workKind: "FEATURE",
+                    executionAgent: "frontend-engineer",
+                    collaborationRecommendation: "pair",
+                },
+                "# Pair Plan",
+                projectRoot,
+            );
+            const { plans } = openPlanStore(await projects.open(projectRoot));
             workflowExecutionPreferences.rememberNonGitConsent(projectRoot, "featurePlan");
             const interactionRequests: RuntimeInteractionRequest[] = [];
             const sessionManager = SessionManager.create(projectRoot, alternateRoot);
@@ -204,14 +184,11 @@ test("Pair execution reports a durable checkpoint and settles without a form", a
                 const execution = result.executionContext;
                 const saved = readCurrentPairCheckpoint(fixture.hostedSession);
                 const planId = execution?.triageMeta.planId;
-                assert(saved && execution?.packageAttemptId && planId);
+                assert(saved && execution?.executionId && planId);
                 assertEquals(execution.executionMode, "non_git_in_place");
-                assertEquals(
-                    await checkoutPlanAccess.readExecutionAttemptId(projectRoot, planId),
-                    execution.packageAttemptId,
-                );
+                assertEquals((await plans.get(planId)).state.executionId, execution.executionId);
                 assertEquals(saved.report.workflow.triageMeta.planId, planId);
-                assertEquals(saved.report.workflow.packageAttemptId, execution.packageAttemptId);
+                assertEquals(saved.report.workflow.executionId, execution.executionId);
                 assertEquals(saved.report.report.summary, "The fixture screen is ready.");
                 assertEquals(saved.resolution, null);
                 assertEquals(interactionRequests, []);
@@ -225,13 +202,13 @@ test("Pair execution reports a durable checkpoint and settles without a form", a
                 });
                 try {
                     await restoreExecutionWorkflow(reopened, { persist: false });
-                    assertEquals(reopened.getActiveExecutionWorkflow()?.packageAttemptId, execution.packageAttemptId);
+                    assertEquals(reopened.getActiveExecutionWorkflow()?.executionId, execution.executionId);
                     assertEquals(restorePairExecutionState(reopened)?.report.checkpointId, saved.report.checkpointId);
                 } finally {
-                    reopened.dispose();
+                    await reopened.dispose();
                 }
             } finally {
-                fixture.hostedSession.dispose();
+                await fixture.hostedSession.dispose();
             }
         },
     );

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { getHomeDir } from "@runwield/resources/home";
+import { symlink, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -168,6 +169,10 @@ export async function makeSessionProcessFixture() {
     const temporary = join(home, "tmp");
     const database = join(home, "memory.db");
     await mkdir(state);
+    // The isolated test and its subprocesses inspect the same saved Projects.
+    const projects = join(getHomeDir(), ".wld", "projects");
+    await mkdir(projects, { recursive: true });
+    await symlink(projects, join(state, "projects"), "junction");
     await mkdir(temporary);
     // Use the supported user Agent override, not a substituted tool implementation.
     await mkdir(join(state, "agents"));

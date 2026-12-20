@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { McpClient } from "@earendil-works/pi-mcp";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
 import { startMcpIntegration } from "@runwield/pi-ai/mcp";
 import { mcpFixtureHost } from "../../../../test-support/integration/pi-ai/mcp/integration-fixture.ts";
@@ -20,12 +20,20 @@ const fixtureServer = fileURLToPath(
 );
 const identity = { buildId: "a".repeat(64), protocol: 1 };
 
-async function withBridge(run: (f: BridgeFixture) => Promise<void>, env: Record<string, string> = {}) {
+interface BridgeFixtureOptions {
+    healthPeriodMs?: number;
+}
+
+async function withBridge(
+    run: (f: BridgeFixture) => Promise<void>,
+    env: Record<string, string> = {},
+    options?: BridgeFixtureOptions,
+) {
     await withRuntimeCommandFixture("mcp-relay-", async (local) => {
         const log = join(local.homeDir, "mcp.log");
         const definition = {
             command: process.execPath,
-            args: runtimeSourceArgs(["run", "-A", fixtureServer]),
+            args: bunRunArgs(fixtureServer),
             env: {
                 RUNWIELD_MCP_FIXTURE_LOG: log,
                 RUNWIELD_MCP_FIXTURE_PROGRESS_RELEASE: join(local.homeDir, "progress-release"),
@@ -37,7 +45,7 @@ async function withBridge(run: (f: BridgeFixture) => Promise<void>, env: Record<
             JSON.stringify({ mcpServers: { personal: definition } }),
             { mode: 0o600 },
         );
-        const service = startRemoteControlService(identity);
+        const service = startRemoteControlService(identity, undefined, undefined, undefined, undefined, options);
         const connection = { port: service.port, credential: service.credential };
         const clear = configureRemoteMcpConnection(connection);
         const request = (path: string, body = "{}", authorized = true) =>
@@ -595,5 +603,6 @@ test("health expiry revokes active calls and final close awaits every laptop PID
             await client.close();
         },
         { RUNWIELD_MCP_FIXTURE_DELAY_MS: "30000" },
+        { healthPeriodMs: 50 },
     );
 });

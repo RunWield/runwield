@@ -1,51 +1,83 @@
-import { checkoutImplementation, type CheckoutImplementationRequest } from "@runwield/plans/checkout-implementation";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import type { ActiveExecutionWorkflow } from "./state.ts";
 import type { WorkflowTaskCompletionHost } from "./events.ts";
-
-import { workflowMetrics } from "./metrics.ts";
 import type { WorkflowOutcomeSession } from "./host-contract.ts";
+import { executionGit } from "./execution-git.ts";
+import { executionLocation } from "./workflow-source.ts";
+import { workflowMetrics } from "./metrics.ts";
 
-/** Receive implementation completion reports and resolve their Session attribution. */
 export type ImplementationCompletionHost = WorkflowTaskCompletionHost & WorkflowOutcomeSession;
 
-/** Supplies the captured execution context and revision checks used to checkpoint a completion report. */
-export interface FinalizePlanImplementationOptions extends CheckoutImplementationRequest {
-    triageMeta?: ActiveExecutionWorkflow["triageMeta"];
-    executionContext: ActiveExecutionWorkflow | null | undefined;
+export interface FinalizePlanImplementationOptions {
+    executionReport?: string;
+    expectedPlanRevision?: string;
+    expectedPlanBodyRevision?: string;
+    executionContext: ActiveExecutionWorkflow;
     hostedSession?: ImplementationCompletionHost;
 }
 
-/** Reports the implementation commit when the completed attempt has one on record. */
 export interface PlanImplementationResult {
     implementationCommit?: string;
 }
 
-/**
- * Settle execution-worktree changes and registry state before accepting
- * implementation completion, including retry after its Plan Event. This
- * boundary must not depend on volatile Hosted Session state being retained.
- *
- * @param {FinalizePlanImplementationOptions} options
- * @returns {Promise<{ implementationCommit?: string }>}
- */
+/** Record implementation on the same attempt that produced the report. */
 export async function finalizePlanImplementation(
     options: FinalizePlanImplementationOptions,
 ): Promise<PlanImplementationResult> {
-    const { implementationCommit } = await checkoutImplementation.settle(
-        options,
-        async ({ transitionId, planId, attemptId }) => {
-            await workflowMetrics.outcomes.capture(options.projectRoot, {
-                category: "execution",
-                event: "implementation_finished",
-                operationId: transitionId,
-                transitionId,
-                planId,
-                attemptId,
-                planName: options.planName,
-                outcome: "succeeded",
-                session: options.hostedSession,
-            });
-        },
-    );
+    const { project, writer, executionId, triageMeta } = options.executionContext;
+    if (!project || !writer || !executionId || writer.id !== triageMeta.planId)
+        throw new Error("Implementation requires the Plan's current execution writer.");
+    const { plans } = openPlanStore(project);
+    let plan = await plans.checkWriter(writer);
+    if (plan.state.executionId !== executionId) throw new Error("The recorded execution attempt changed.");
+    if (
+        plan.state.status === "implemented" ||
+        plan.state.status === "reviewed" ||
+        plan.state.status === "verified" ||
+        plan.state.status === "user_verified"
+    ) {
+        const execution = plan.state.execution;
+        if (execution?.mode !== "worktree") return {};
+        return execution.implementationCommit ? { implementationCommit: execution.implementationCommit } : {};
+    }
+    if (plan.state.status !== "in_progress")
+        throw new Error(`Cannot complete implementation while the Plan is ${plan.state.status}.`);
+    const hash = approvalHash(plan.body);
+    if (hash !== plan.state.approvedHash) throw new Error("Confirm the changed Plan before completing implementation.");
+    if (options.expectedPlanRevision && planRevision(plan) !== options.expectedPlanRevision)
+        throw new Error("The Plan changed after the execution handoff.");
+    if (options.expectedPlanBodyRevision && hash !== options.expectedPlanBodyRevision)
+        throw new Error("The Plan body changed after the execution handoff.");
+    const location = await executionLocation(project, plan);
+    let implementationCommit: string | undefined;
+    if (location.executionMode === "worktree") {
+        const cwd = location.executionCwd;
+        if (await executionGit(cwd, "status", "--porcelain")) {
+            await executionGit(cwd, "add", "-A", "--", ".");
+            if (await executionGit(cwd, "diff", "--cached", "--name-only"))
+                await executionGit(cwd, "commit", "-m", `Implement ${plan.name}`);
+        }
+        implementationCommit = await executionGit(cwd, "rev-parse", "HEAD^{commit}");
+    }
+    if (options.executionReport && options.executionReport !== plan.state.progress)
+        plan = await plans.advance(
+            writer,
+            { type: "progress", description: options.executionReport },
+            planRevision(plan),
+        );
+    await plans.advance(writer, { type: "implement", commit: implementationCommit }, planRevision(plan));
+    await workflowMetrics.outcomes
+        .capture(project.root, {
+            event: "implementation_finished",
+            category: "execution",
+            operationId: executionId,
+            transitionId: executionId,
+            attemptId: executionId,
+            planId: plan.id,
+            planName: plan.name,
+            outcome: "succeeded",
+            session: options.hostedSession,
+        })
+        .catch(() => {});
     return implementationCommit ? { implementationCommit } : {};
 }

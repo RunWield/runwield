@@ -1,5 +1,5 @@
 import { stdinStream } from "../../../../test-support/stdin-stream.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { writeFile as fsWriteFile, readFile as fsReadFile, copyFile as fsCopyFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -36,7 +36,6 @@ interface SettingsReport {
     agentName?: string | null;
     model?: string | null;
     thinkingLevel?: string | null;
-    dormant: boolean;
 }
 interface SettingsProcess {
     command(command: SettingsCommand): Promise<SettingsReport>;
@@ -73,8 +72,7 @@ async function runSettingsClient() {
                 savedId: managed?.runwieldSessionId,
                 agentName: managed?.activeAgent,
                 model: managed?.model,
-                thinkingLevel: managed?.thinkingLevel,
-                dormant: runtime.isManagedSessionDormant(id),
+                thinkingLevel: runtime.getSessionSnapshot(id)?.thinkingLevel,
             }),
         );
     }
@@ -137,15 +135,7 @@ async function runSettingsClient() {
 
 async function startSettingsProcess(f: RuntimeFixture): Promise<SettingsProcess> {
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--config",
-            new URL("../../../../deno.json", import.meta.url).pathname,
-            new URL(import.meta.url).pathname,
-            "--settings-client",
-        ]),
+        args: bunRunArgs(new URL(import.meta.url).pathname, "--settings-client"),
         cwd: f.remoteProject,
         env: {
             HOME: f.remoteHome,
@@ -181,7 +171,6 @@ async function startSettingsProcess(f: RuntimeFixture): Promise<SettingsProcess>
             await send(command);
             const result = await read();
             assertEquals(result.ok, true, result.error);
-            assertEquals(result.dormant, true);
             return result;
         },
         async close() {
@@ -224,17 +213,17 @@ async function withConcurrentSettings(
             const b = await startSettingsProcess(f);
             try {
                 const first = await b.command({ kind: "turn" });
+                assertEquals(first.ok, true, first.error);
                 assert(first.savedId);
                 f.setModelResponse("Durable amber-741 remains.");
-                await b.command({ kind: "turn" });
-                await b.command({ kind: "thinking", thinkingLevel: "low" });
+                assertEquals((await b.command({ kind: "turn" })).ok, true);
+                assertEquals((await b.command({ kind: "thinking", thinkingLevel: "low" })).ok, true);
                 const loaded = await a.command({ kind: "load", sessionId: first.savedId });
                 assertEquals(loaded.agentName, "remote-runtime");
                 assertEquals(loaded.thinkingLevel, "low");
-                await b.command({ kind: "switch", agentName: "remote-new" });
-                await b.command({ kind: "model", model: "new-model" });
-                await b.command({ kind: "thinking", thinkingLevel: "medium" });
-                assertEquals(f.store.inspectSessionActivation(first.savedId).activation?.state, "idle");
+                assertEquals((await b.command({ kind: "switch", agentName: "remote-new" })).ok, true);
+                assertEquals((await b.command({ kind: "model", model: "new-model" })).ok, true);
+                assertEquals((await b.command({ kind: "thinking", thinkingLevel: "medium" })).ok, true);
                 await run(f, a, b, first.savedId);
             } finally {
                 await a.close();
@@ -259,7 +248,7 @@ async function savedSettings(f: RuntimeFixture, id: string) {
 if (process.argv.slice(2).includes("--settings-client")) {
     await runSettingsClient();
 } else {
-    test("stale remote compact uses fresh laptop Agent, manual model and thinking without overwriting them", async () => {
+    test("remote compaction keeps the Agent, model and thinking of its open channel", async () => {
         await withConcurrentSettings(async (f, a, _b, id) => {
             const contexts: string[] = [];
             f.setModelResponseFactory((context) => {
@@ -268,12 +257,13 @@ if (process.argv.slice(2).includes("--settings-client")) {
             });
             const before = f.saves.length;
             const compacted = await a.command({ kind: "compact" });
-            assertEquals(compacted.agentName, "remote-new");
-            assertEquals(compacted.model, "new-model");
-            assertEquals(compacted.thinkingLevel, "medium");
+            assertEquals(compacted.ok, true, compacted.error);
+            assertEquals(compacted.agentName, "remote-runtime");
+            assertEquals(compacted.model, "fixture-model");
+            assertEquals(compacted.thinkingLevel, "low");
             assertEquals(contexts.length, 1, "Compaction must issue one model request, not replay the turn");
             assertStringIncludes(contexts[0], "durable amber-741");
-            assertEquals(f.modelRequests.at(-1)?.model, "new-model");
+            assertEquals(f.modelRequests.at(-1)?.model, "fixture-model");
             assert(
                 f.saves
                     .slice(before)
@@ -282,38 +272,33 @@ if (process.argv.slice(2).includes("--settings-client")) {
             const saved = await savedSettings(f, id);
             assertEquals(saved.activeAgent, "remote-new");
             assertEquals(saved.thinkingLevel, "medium");
-            assertEquals(f.store.inspectSessionActivation(id).activation?.state, "idle");
         });
     });
 
-    test("stale remote thinking cycle starts from the freshly committed laptop level and keeps the new Agent", async () => {
+    test("a reopened remote channel cycles thinking from the saved level and keeps the saved Agent", async () => {
         await withConcurrentSettings(async (f, a, _b, id) => {
+            const loaded = await a.command({ kind: "load", sessionId: id });
+            assertEquals(loaded.ok, true, loaded.error);
+            assertEquals(loaded.thinkingLevel, "medium");
             const cycled = await a.command({ kind: "cycle" });
+            assertEquals(cycled.ok, true, cycled.error);
             assertEquals(cycled.agentName, "remote-new");
             assertEquals(cycled.model, "new-model");
             assertEquals(cycled.thinkingLevel, "high");
             const saved = await savedSettings(f, id);
             assertEquals(saved.activeAgent, "remote-new");
             assertEquals(saved.thinkingLevel, "high");
+            f.setModelResponse("Keep the changed thinking level.");
+            const turned = await a.command({ kind: "turn" });
+            assertEquals(turned.ok, true, turned.error);
+            assertStringIncludes(JSON.stringify(f.modelRequests.at(-1)?.options), '"reasoning":"high"');
         });
     });
 
-    test("fresh remote provider context uses committed settings while explicit pending settings still win", async () => {
-        await withConcurrentSettings(async (f, a, b, id) => {
-            // Change the laptop evidence after prompt's metadata read, but before
-            // its fresh admission. A pre-admission synchronize is not authority.
-            await b.command({ kind: "switch", agentName: "remote-runtime" });
-            await b.command({ kind: "thinking", thinkingLevel: "low" });
-            let changeAtAdmission = true;
-            f.policy.before = async (request, path) => {
-                if (path === "/session/control" && request.kind === "begin" && changeAtAdmission) {
-                    changeAtAdmission = false;
-                    await b.command({ kind: "switch", agentName: "remote-new" });
-                    await b.command({ kind: "model", model: "new-model" });
-                    await b.command({ kind: "thinking", thinkingLevel: "medium" });
-                }
-                return undefined;
-            };
+    test("a reopened remote channel uses saved provider settings until explicitly overridden", async () => {
+        await withConcurrentSettings(async (f, a, _b, id) => {
+            const loaded = await a.command({ kind: "load", sessionId: id });
+            assertEquals(loaded.ok, true, loaded.error);
             const contexts: string[] = [];
             f.setModelResponseFactory((context) => {
                 contexts.push(JSON.stringify(context));

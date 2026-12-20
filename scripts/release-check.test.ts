@@ -23,7 +23,7 @@ import {
 } from "./release-check.ts";
 import { captureScriptProcess } from "./script-process.ts";
 import { fileURLToPath } from "node:url";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 
 type VersionProjectCheck = (root: string) => Promise<void>;
 const realSmokeChecks = {
@@ -153,18 +153,12 @@ function shellQuote(value: string): string {
     return "'" + value.replaceAll("'", "'\"'\"'") + "'";
 }
 
-async function qualifySourceCli(root: string, includeGolden: boolean, brokenWorkspaceUrl?: string) {
+async function qualifySourceCli(root: string, brokenWorkspaceUrl?: string) {
     const temp = join(root, "qualification");
     const commands: string[] = [];
     const sourceCli = fileURLToPath(new URL("../apps/cli/cli.ts", import.meta.url));
     const version = (await import("@runwield/resources/version")).VERSION;
-    const options = parseReleaseCheckOptions([
-        "--runtime",
-        "bun",
-        "--build-version",
-        version,
-        ...(includeGolden ? [] : ["--binary-only"]),
-    ]);
+    const options = parseReleaseCheckOptions(["--runtime", "bun", "--build-version", version, "--binary-only"]);
     await runReleaseCheck(
         { ...options, rootDir: root },
         {
@@ -180,7 +174,7 @@ async function qualifySourceCli(root: string, includeGolden: boolean, brokenWork
                     if (args.includes("compile")) {
                         assertEquals(processOptions.env?.WLD_BUILD_VERSION, version);
                         const output = args[args.indexOf("--output") + 1];
-                        const invocation = [process.execPath, ...runtimeSourceArgs(["run", "-A", sourceCli])];
+                        const invocation = [process.execPath, ...bunRunArgs(sourceCli)];
                         const brokenUi = brokenWorkspaceUrl
                             ? `if [ "$1 $2" = "plans ui" ]; then\n  printf '%s\\n' ${shellQuote("[RunWield] Workspace: " + brokenWorkspaceUrl)}\n  exec sleep 30\nfi\n`
                             : "";
@@ -205,43 +199,32 @@ async function qualifySourceCli(root: string, includeGolden: boolean, brokenWork
     return { commands, temp };
 }
 
-for (const includeGolden of [true, false]) {
-    test(`release qualification checks real CLI extraction and HTTP surfaces with Golden=${includeGolden}`, async () => {
-        await withTemporaryVersionProject(async (root) => {
-            const { commands, temp } = await qualifySourceCli(root, includeGolden);
-            assertEquals(
-                commands.some((command) => command.includes("test:golden-tui:extensive")),
-                includeGolden,
-            );
-            assertEquals(
-                await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"),
-                'export const VERSION = "original";\n',
-            );
-            const home = join(temp, "reference-home");
-            await assertExtractedBundledAgentReferenceFiles(home);
-            if (includeGolden) {
-                const skill = join(home, ".wld", "bundled-skills", "write-tests", "SKILL.md");
-                const original = await fsReadFile(skill, "utf8");
-                await fsWriteFile(skill, "stale release skill");
-                await assertRejects(
-                    () => assertExtractedBundledAgentReferenceFiles(home),
-                    Error,
-                    "stale bundled skill",
-                );
-                await fsWriteFile(skill, original);
-                await fsRm(skill);
-                await assertRejects(
-                    () => assertExtractedBundledAgentReferenceFiles(home),
-                    Error,
-                    "did not extract bundled skill",
-                );
-            }
-        });
+test("release qualification checks real CLI extraction and HTTP surfaces without Golden TUI", async () => {
+    await withTemporaryVersionProject(async (root) => {
+        const { commands, temp } = await qualifySourceCli(root);
+        assertEquals(
+            commands.some((command) => command.includes("test:golden-tui:extensive")),
+            false,
+        );
+        assertEquals(await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"), 'export const VERSION = "original";\n');
+        const home = join(temp, "reference-home");
+        await assertExtractedBundledAgentReferenceFiles(home);
+        const skill = join(home, ".wld", "bundled-skills", "write-tests", "SKILL.md");
+        const original = await fsReadFile(skill, "utf8");
+        await fsWriteFile(skill, "stale release skill");
+        await assertRejects(() => assertExtractedBundledAgentReferenceFiles(home), Error, "stale bundled skill");
+        await fsWriteFile(skill, original);
+        await fsRm(skill);
+        await assertRejects(
+            () => assertExtractedBundledAgentReferenceFiles(home),
+            Error,
+            "did not extract bundled skill",
+        );
     });
-}
+});
 
 for (const identity of [
-    { runtime: "deno", runtimeVersion: "2.9.7" },
+    { runtime: "node", runtimeVersion: "24.0.0" },
     { runtime: "bun", runtimeVersion: "1.3.12" },
     { runtime: "bun" },
 ]) {
@@ -250,7 +233,7 @@ for (const identity of [
             await assertRejects(
                 () =>
                     runReleaseCheck(
-                        { rootDir: root, includeGolden: false },
+                        { rootDir: root },
                         {
                             ...realSmokeChecks,
                             makeTempDir: () => Promise.resolve(root),
@@ -290,7 +273,7 @@ for (const broken of ["fallback page", "missing nested chunk"]) {
         try {
             await withTemporaryVersionProject(async (root) => {
                 await assertRejects(
-                    () => qualifySourceCli(root, false, `http://127.0.0.1:${server.addr.port}/?token=fixture`),
+                    () => qualifySourceCli(root, `http://127.0.0.1:${server.addr.port}/?token=fixture`),
                     Error,
                     broken === "fallback page" ? "Workspace build-unavailable" : "Review UI asset failed to load (404)",
                 );

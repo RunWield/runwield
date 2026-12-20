@@ -20,7 +20,7 @@ import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.t
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { createUiApiFixture } from "./ui-api-test-fixture.ts";
 import { createTuiInteractionAdapter } from "./runtime-interaction-adapter.ts";
-import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/projects";
 import {
     startArtifactReadSurface,
     startCodeReviewSurface,
@@ -92,7 +92,9 @@ reviewLauncherTest("Plan Review reports its real Workspace URL before opening th
         plan: "# Plan",
         planPath: "docs/plans/example.md",
         browser,
-        onSurfaceReady: (surface) => surfaces.push(surface),
+        onSurfaceReady: (surface) => {
+            surfaces.push(surface);
+        },
     });
     const decision = server.waitForDecision();
     await server.stop();
@@ -131,14 +133,12 @@ reviewLauncherTest(
     async (projectRoot) => {
         const server = await startPlanReviewSurface<PlanDecision>({
             cwd: projectRoot,
-            plan: `---
-classification: FEATURE
-executionAgent: frontend-engineer
-collaborationRecommendation: pair
----
-# Plan
-`,
-            planPath: "docs/plans/policy.md",
+            plan: "# Plan\n",
+            frontmatter: {
+                classification: "PLANNED_CHANGE",
+                executionAgent: "frontend-engineer",
+                collaborationRecommendation: "pair",
+            },
             browser: recordingBrowser(false),
         });
         const html = await (await fetch(server.url)).text();
@@ -157,10 +157,7 @@ reviewLauncherTest("revised Plan Review exposes its initial Plan baseline", asyn
         cwd: projectRoot,
         plan: "# Revised Plan\n\nNew approach\n",
         previousPlan: "# Initial Plan\n\nOld approach\n",
-        planVersions: [
-            { plan: "# Initial Plan\n\nOld approach\n", timestamp: "2026-08-23T01:00:00.000Z" },
-            { plan: "# Revised Plan\n\nNew approach\n", timestamp: "2026-08-23T02:00:00.000Z" },
-        ],
+        changed: true,
         browser: recordingBrowser(false),
     });
     const html = await (await fetch(server.url)).text();
@@ -168,7 +165,8 @@ reviewLauncherTest("revised Plan Review exposes its initial Plan baseline", asyn
     await server.stop();
 
     assertStringIncludes(html, '"previousPlan":"# Initial Plan\\n\\nOld approach\\n"');
-    assertStringIncludes(html, '"planVersions":[{"plan":"# Initial Plan');
+    assertStringIncludes(html, '"plan":"# Revised Plan');
+    assertStringIncludes(html, '"changed":true');
     assertEquals(await decision, { approved: false, feedback: "", exit: true, canceled: true });
 });
 

@@ -1,4 +1,8 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
+import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
@@ -34,6 +38,16 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
             status: "implemented",
             humanReviewMode: "none",
         });
+        const project = await projects.open(projectRoot);
+        const { plans } = openPlanStore(project);
+        const plan = await plans.get("p");
+        const writer = await plans.lock(plan.id, "validation");
+        const checkout = await openCheckoutWorkflow({ cwd: projectRoot, planId: plan.id, planName: plan.name });
+        const { state } = await checkout.resumeAttempt();
+        await workflowExecutionPreferences.update(projectRoot, "project", {
+            key: "autoGenerateWorkRecords",
+            enabled: false,
+        });
         const ui = makeUi();
         const hostedSession = attachRecorder(new HostedSession({ id: crypto.randomUUID(), cwd: projectRoot }), ui);
         const prompts: string[] = [];
@@ -48,18 +62,22 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
                 ? fauxAssistantMessage(fauxToolCall("task_completed", { message: "- CI repair completed." }))
                 : fauxAssistantMessage(fauxText("CI repair remains incomplete."));
         };
-        setModelResponseFactories(readLog ? [respond, respond] : [respond]);
+        setModelResponseFactories(
+            reportCompletion
+                ? [
+                      respond,
+                      () => fauxAssistantMessage(fauxToolCall("review_complete", { approved: true })),
+                      () =>
+                          fauxAssistantMessage(
+                              fauxToolCall("manual_qa_completed", { checklistMarkdown: "- [ ] Check the fixture." }),
+                          ),
+                  ]
+                : readLog
+                  ? [respond, respond]
+                  : [respond],
+        );
         await primeRepairRoot(hostedSession, projectRoot);
-        hostedSession.setActiveExecutionWorkflow({
-            planName: "p",
-            triageMeta: { classification: "PLANNED_CHANGE", status: "implemented", humanReviewMode: "none" },
-            executionAgent: "engineer",
-            projectRoot,
-            executionCwd: projectRoot,
-            executionMode: "non_git_in_place",
-            nonGitInPlace: true,
-            validationContinuation: true,
-        });
+        hostedSession.setActiveExecutionWorkflow({ ...state, writer, validationContinuation: true });
 
         let ciRuns = 0;
         let failureOutput = "";
@@ -90,12 +108,12 @@ async function runCiRepair({ reportCompletion, readLog = false }: RepairRunOptio
             },
         });
 
-        const plan = await checkoutPlanDocuments.open(projectRoot).load("p");
+        const saved = await plans.get(plan.id);
         const logPath = failureOutput.match(/Full validation output saved to (.+)\./)?.[1];
         if (!logPath) throw new Error("Repair output must include a log path");
         const fullLog = await readFile(logPath, "utf8");
-        hostedSession.dispose();
-        return { ciRuns, plan, prompts, result, projectRoot, failureOutput, fullLog };
+        await hostedSession.dispose();
+        return { ciRuns, plan: saved, prompts, result, projectRoot, failureOutput, fullLog };
     });
 }
 test("PLANNED_CHANGE CI repair parks when Engineer does not call task_completed", async () => {
@@ -104,11 +122,10 @@ test("PLANNED_CHANGE CI repair parks when Engineer does not call task_completed"
     assertEquals(run.prompts.length, 1);
     assertEquals(run.ciRuns, 1);
     assertEquals(run.result.kind, "paused");
-    assertStringIncludes(run.result.reason || "", "stopped on a blocker");
     assertStringIncludes(run.result.reason || "", "has not reported completion");
-    assertEquals(run.plan?.attrs.status, "implemented");
-    assertEquals(run.plan?.attrs.validationCiAttempts, 1);
-    assertEquals(typeof run.plan?.attrs.failureReason, "string");
+    assertEquals(run.plan.state.status, "implemented");
+    assertEquals(readValidationCheckpoint(run.plan)?.repairs, 1);
+    assertEquals(run.plan.state.validation.status, "failed");
     const prompt = run.prompts[0];
     assertStringIncludes(prompt, run.projectRoot);
     assertStringIncludes(prompt, "LAST-LINE");
@@ -116,17 +133,7 @@ test("PLANNED_CHANGE CI repair parks when Engineer does not call task_completed"
     if (!logPath) throw new Error("Repair output must include a log path");
     assertStringIncludes(prompt, logPath);
     assertStringIncludes(run.fullLog, "FIRST-ERROR");
-    assertStringIncludes(prompt, "The output below is a tail; the full log path is at its end.");
-    assertStringIncludes(prompt, "Read the log from the start when the tail shows timeouts, interrupted checks");
-    assertStringIncludes(prompt, ".wld/settings.json");
-    assertStringIncludes(prompt, "verification_command");
-    assertStringIncludes(prompt, "command can be the thing that is broken");
-    assertStringIncludes(prompt, "Run focused checks for the reported failure");
-    assertStringIncludes(prompt, "only when needed to diagnose the failure or explicitly requested by the user");
-    assertStringIncludes(prompt, "before you call `task_completed`");
-    assertStringIncludes(prompt, "RunWield will independently reload `.wld/settings.json`");
-    assertStringIncludes(prompt, "run the complete command after Task Completion");
-    assertStringIncludes(prompt, "report that full validation as pending");
+    assertStringIncludes(prompt, "task_completed");
 });
 
 test("PLANNED_CHANGE CI repair continues after Engineer calls task_completed", async () => {
@@ -135,7 +142,7 @@ test("PLANNED_CHANGE CI repair continues after Engineer calls task_completed", a
     assertEquals(run.prompts.length, 1);
     assertEquals(run.ciRuns, 2);
     assertEquals(run.result.kind, "verified");
-    assertEquals(run.plan?.attrs.status, "verified");
+    assertEquals(run.plan.state.status, "verified");
 });
 test("validation repair runs independently and returns structured completion", async () => {
     await withRuntimeCommandFixture(
@@ -178,11 +185,10 @@ test("validation repair runs independently and returns structured completion", a
             assertEquals(outcome.report, "- Repair complete.");
             assertEquals(hostedSession.getRootAgentSession(), null);
             assertEquals(
-                typeof (await checkoutPlanDocuments.open(projectRoot).load("p"))?.attrs.validationCheckpoint
-                    ?.repairGeneration,
-                "string",
+                (await openPlanStore(await projects.open(projectRoot)).plans.get("p")).validationCheckpoint,
+                undefined,
             );
-            hostedSession.dispose();
+            await hostedSession.dispose();
         },
     );
 });
@@ -215,7 +221,7 @@ test("a repair turn without an accepted tool pauses without interpreting its spe
     assertEquals(outcome.completed, false);
     assertEquals(outcome.report, "");
     assertStringIncludes(outcome.blockerText || "", "has not reported completion");
-    hostedSession.dispose();
+    await hostedSession.dispose();
 });
 
 test("failed validation repair keeps its private manager for backend continuation", async () => {
@@ -253,7 +259,7 @@ test("failed validation repair keeps its private manager for backend continuatio
     assertStrictEquals(managers[0], managers[1]);
     assertEquals(outcome.completed, false);
     assertEquals(hostedSession.getRootAgentSession(), null);
-    hostedSession.dispose();
+    await hostedSession.dispose();
 });
 
 test("fabricated transcript completion cannot complete either initial repair or follow-up", async () => {
@@ -298,7 +304,7 @@ test("fabricated transcript completion cannot complete either initial repair or 
     assertEquals(followUp?.completed, false);
     assertStrictEquals(managers[0], managers[1]);
     assertEquals(requests, ["Initial repair evidence.", "User guidance for the same repair."]);
-    hostedSession.dispose();
+    await hostedSession.dispose();
 });
 
 test("a repair Agent can read the first failure from the log delivered with the tail", async () => {

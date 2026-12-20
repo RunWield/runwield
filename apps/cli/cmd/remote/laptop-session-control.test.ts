@@ -6,7 +6,6 @@ import { renderSessionExportHtml } from "@runwield/design-system/session-export-
 import { strict as assert } from "node:assert";
 import { writeFileSync, statSync, existsSync } from "node:fs";
 import { rm as fsRm } from "node:fs/promises";
-import { openNativeFileLock } from "@runwield/resources/fs";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
@@ -16,7 +15,7 @@ import { openFileSessionStore } from "@runwield/session-runtime/persistence/file
 import { listManifests, sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { parseRemoteSessionTranscript, sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { listProjectsFromDisk } from "@runwield/session-runtime/persistence/host";
-import { lockPath, manifestPath } from "@runwield/session-files";
+import { manifestPath } from "@runwield/session-files";
 import { startRemoteControlService } from "./control.ts";
 import { LaptopSessionControl, listSavedRemoteSessions } from "./laptop-session-control.ts";
 import type { ResolvedRemoteTarget } from "./target.ts";
@@ -86,59 +85,43 @@ async function setup() {
     return { root, store, target, service, control, request, post, save, baseDir };
 }
 
-test("first message ownership stays on the laptop and publication releases the native writer", async () => {
+test("the first user save is visible on the laptop before the channel closes", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
         assertEquals(Object.keys(created), ["operation"]);
         const hydrated = await f.save(created.operation, 0, "hydrate");
         assertEquals(JSON.parse(hydrated.contents.split("\n")[0]).cwd, f.target.cwd);
-        const project = listProjectsFromDisk(f.baseDir)[0];
-        const directory = sessionDirForProject(f.baseDir, project);
-        const file = openNativeFileLock(lockPath(directory, sessionId));
-        try {
-            assertEquals(file.tryLockSync(true), false);
-            const user =
-                JSON.stringify({
-                    type: "message",
-                    id: "user-entry",
-                    parentId: null,
-                    timestamp: new Date().toISOString(),
-                    message: {
-                        role: "user",
-                        content: [{ type: "text", text: "remote sentinel" }],
-                        timestamp: Date.now(),
-                    },
-                }) + "\n";
-            await f.save(created.operation, 1, "append", user);
-            await f.request({ kind: "checkpoint", operation: created.operation });
-            assertEquals(file.tryLockSync(true), true);
-            file.unlockSync();
-            const list = await f.request({ kind: "list" });
-            assertEquals(list.sessions.length, 1);
-            assertEquals(list.sessions[0].id, sessionId);
-            assertEquals(list.sessions[0].firstMessage, "remote sentinel");
-            assertEquals(Object.keys(list.sessions[0]).sort(), [
-                "firstMessage",
-                "generation",
-                "id",
-                "messageCount",
-                "modified",
-                "name",
-            ]);
-            const resumed = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
-            assertEquals(Object.keys(resumed), ["operation"]);
-            assertEquals((await f.save(resumed.operation, 0, "hydrate")).contents.includes("remote sentinel"), true);
-            const records = await f.save(resumed.operation, 1, "records");
-            assertEquals(JSON.parse(records.contents), {
-                lastPlanReview: null,
-                planAssociations: [],
-                planSessions: [],
-            });
-            await f.request({ kind: "checkpoint", operation: resumed.operation });
-        } finally {
-            file.close();
-        }
+        const user =
+            JSON.stringify({
+                type: "message",
+                id: "user-entry",
+                parentId: null,
+                timestamp: new Date().toISOString(),
+                message: {
+                    role: "user",
+                    content: [{ type: "text", text: "remote sentinel" }],
+                    timestamp: Date.now(),
+                },
+            }) + "\n";
+        await f.save(created.operation, 1, "append", user);
+        const list = await f.request({ kind: "list" });
+        assertEquals(list.sessions.length, 1);
+        assertEquals(list.sessions[0].id, sessionId);
+        assertEquals(list.sessions[0].firstMessage, "remote sentinel");
+        assertEquals(Object.keys(list.sessions[0]).sort(), ["firstMessage", "id", "messageCount", "modified", "name"]);
+        const resumed = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
+        assertEquals(Object.keys(resumed), ["operation"]);
+        assertEquals((await f.save(resumed.operation, 0, "hydrate")).contents.includes("remote sentinel"), true);
+        const records = await f.save(resumed.operation, 1, "records");
+        assertEquals(JSON.parse(records.contents), {
+            lastPlanReview: null,
+            planAssociations: [],
+            planSessions: [],
+        });
+        await f.request({ kind: "close", operation: created.operation });
+        assertEquals((await f.save(resumed.operation, 2, "inspect")).contents, hydrated.contents + user);
+        await f.request({ kind: "close", operation: resumed.operation });
     });
 });
 
@@ -162,7 +145,7 @@ test("Plan Session payload guards run after ordering and replay checks", async (
 
         await assertRejects(() => f.save(operation, 2, "plan-sessions", queryWithLocator), Error, "409");
         await assertRejects(() => f.save(operation, 2, "plan-sessions", query), Error, "409");
-        await f.request({ kind: "markUncertain", operation });
+        await f.request({ kind: "close", operation });
     });
 });
 
@@ -193,7 +176,7 @@ test("admitted artifact writes preserve legacy source segment provenance", async
             );
             assertEquals(JSON.parse(saved.contents).sourceSegmentId, expected[index]);
         }
-        await f.request({ kind: "checkpoint", operation: created.operation });
+        await f.request({ kind: "close", operation: created.operation });
 
         const saved = JSON.parse(readFileSync(path, "utf8"));
         assertEquals(saved.artifacts.length, expected.length);
@@ -202,7 +185,7 @@ test("admitted artifact writes preserve legacy source segment provenance", async
     });
 });
 
-test("an empty append leaves the transcript intact across checkpoint and reopen", async () => {
+test("an empty append leaves the transcript intact across close and reopen", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
@@ -210,33 +193,48 @@ test("an empty append leaves the transcript intact across checkpoint and reopen"
         const hydrated: RemoteSessionResponse = await f.save(operation, 0, "hydrate");
         const { transcriptPath } = f.store.getCurrentSessionSegment(sessionId)!;
         const original = readFileSync(transcriptPath, "utf8");
-        const terminal = parseRemoteSessionTranscript(original).at(-1);
-        assert(terminal?.type === "custom");
-        assertEquals(terminal.customType, "runwield.remote_identity");
+        assertEquals(parseRemoteSessionTranscript(original).length, 1);
         const evidence = {
             byteLength: new TextEncoder().encode(original).length,
             digestHex: sessionDigest(original),
-            terminalEntryId: terminal.id,
+            terminalEntryId: null,
         };
-        assertEquals(hydrated, { operation, sequence: 0, contents: original, evidence });
+        assertEquals(hydrated, {
+            operation,
+            sequence: 0,
+            contents: original,
+            evidence,
+            selection: {
+                projectId: f.store.getCurrentSessionSegment(sessionId)!.projectId,
+                segmentId: f.store.getCurrentSessionSegment(sessionId)!.segmentId,
+                piSessionId: f.store.getCurrentSessionSegment(sessionId)!.piSessionId,
+            },
+        });
 
         const appended: RemoteSessionResponse = await f.save(operation, 1, "append", "");
-        assertEquals(appended, { operation, sequence: 1, contents: "", evidence: hydrated.evidence });
+        assertEquals(appended, {
+            operation,
+            sequence: 1,
+            contents: "",
+            evidence: {
+                byteLength: 0,
+                digestHex: sessionDigest(""),
+                terminalEntryId: null,
+            },
+        });
         assertEquals(await f.save(operation, 1, "append", ""), appended);
         assertEquals(readFileSync(transcriptPath, "utf8"), hydrated.contents);
 
         await assertRejects(() => f.save(operation, 2, "append", "\n"), Error, "409");
-        const inspected: RemoteSessionResponse = await f.save(operation, 2, "inspect");
-        assertEquals(inspected.contents, hydrated.contents);
-        assertEquals(inspected.evidence, hydrated.evidence);
-        await f.request({ kind: "checkpoint", operation });
+        await assertRejects(() => f.save(operation, 2, "inspect"), Error, "409");
+        await f.request({ kind: "close", operation });
 
         const resumed = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
         assert.notEqual(resumed.operation, operation);
         const reopened: RemoteSessionResponse = await f.save(resumed.operation, 0, "hydrate");
-        assertEquals(reopened, { operation: resumed.operation, sequence: 0, contents: original, evidence });
+        assertEquals(reopened, { ...hydrated, operation: resumed.operation });
         assertEquals(readFileSync(transcriptPath, "utf8"), original);
-        await f.request({ kind: "checkpoint", operation: resumed.operation });
+        await f.request({ kind: "close", operation: resumed.operation });
     });
 });
 
@@ -273,7 +271,7 @@ test("Plan review shape errors precede native submission checks", async () => {
                 Error,
                 error,
             );
-            await f.control.handle({ kind: "markUncertain", operation });
+            await f.control.handle({ kind: "close", operation });
         }
     });
 });
@@ -310,7 +308,7 @@ test("remote begin and list refuse another target's Session", async () => {
         const operation = created.operation!;
         f.control.handleSave({ operation, sequence: 0, kind: "hydrate", contents: "" });
         f.control.handleSave({ operation, sequence: 1, kind: "append", contents: customEntry() });
-        await f.control.handle({ kind: "checkpoint", operation });
+        await f.control.handle({ kind: "close", operation });
         for (const changed of [
             { ...f.target.host, hostname: "other.example" },
             { ...f.target.host, user: "other" },
@@ -347,7 +345,7 @@ test("remote begin and list refuse another target's Session", async () => {
     });
 });
 
-test("connection loss preserves durable entries, releases ownership, and recovers without repeating effects", async () => {
+test("connection loss closes the old channel and preserves durable entries", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const created = await f.control.handle({
@@ -365,11 +363,17 @@ test("connection loss preserves durable entries, releases ownership, and recover
             contents: customEntry("saved-effect"),
         });
         f.control.close();
-        assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "uncertain");
 
         const next = new LaptopSessionControl({ baseDir: f.store.path, target: f.target, targetLabel: "alias" });
         const reopened = await next.handle({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
-        assertEquals(typeof reopened.operation, "string");
+        assert(reopened.operation);
+        const hydrated = await next.handleSave({
+            operation: reopened.operation,
+            sequence: 0,
+            kind: "hydrate",
+            contents: "",
+        });
+        assertEquals(hydrated.contents.split('"saved-effect"').length - 1, 1);
         const project = listProjectsFromDisk(f.baseDir)[0];
         const manifest = listManifests(sessionDirForProject(f.baseDir, project), false)[0].manifest;
         assertEquals(readFileSync(manifest.segments[0].transcriptPath, "utf8").split('"saved-effect"').length - 1, 1);
@@ -388,7 +392,7 @@ test("connection loss preserves durable entries, releases ownership, and recover
     });
 });
 
-test("offline history reads only the committed prefix while another turn holds the writer", async () => {
+test("offline history includes acknowledged saves from a channel that remains open", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
@@ -402,23 +406,22 @@ test("offline history reads only the committed prefix while another turn holds t
                 message: { role: "user", content: [{ type: "text", text: "saved history" }], timestamp: Date.now() },
             }) + "\n";
         await f.save(created.operation, 1, "append", user);
-        await f.request({ kind: "checkpoint", operation: created.operation });
+        await f.request({ kind: "close", operation: created.operation });
         const opened = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
         await f.save(opened.operation, 0, "hydrate");
-        await f.save(opened.operation, 1, "append", customEntry("unpublished"));
+        await f.save(opened.operation, 1, "append", customEntry("saved-while-open", "saved-user"));
         const history = listSavedRemoteSessions(f.baseDir);
         assertEquals(history.length, 1);
         assertEquals(history[0].contents.includes("saved history"), true);
-        assertEquals(history[0].contents.includes("unpublished"), false);
-        assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "active");
-        await f.request({ kind: "markUncertain", operation: opened.operation });
+        assertEquals(history[0].contents.includes("saved-while-open"), true);
+        await f.request({ kind: "close", operation: opened.operation });
     });
 });
 
-test("cancelling before admission arrives refuses both create and begin without acquiring a writer", async () => {
+test("cancelling before admission arrives refuses both create and begin without opening a channel", async () => {
     await fixture(async (f) => {
         const cancelledCreate = crypto.randomUUID();
-        await f.request({ kind: "markUncertain", admissionId: cancelledCreate });
+        await f.request({ kind: "close", admissionId: cancelledCreate });
         const refused = await f.post(
             "/session/control",
             JSON.stringify({
@@ -434,9 +437,9 @@ test("cancelling before admission arrives refuses both create and begin without 
         const sessionId = crypto.randomUUID();
         const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
         await f.save(created.operation, 0, "hydrate");
-        await f.request({ kind: "checkpoint", operation: created.operation });
+        await f.request({ kind: "close", operation: created.operation });
         const cancelledBegin = crypto.randomUUID();
-        await f.request({ kind: "markUncertain", admissionId: cancelledBegin });
+        await f.request({ kind: "close", admissionId: cancelledBegin });
         const refusedBegin = await f.post(
             "/session/control",
             JSON.stringify({
@@ -447,25 +450,23 @@ test("cancelling before admission arrives refuses both create and begin without 
         );
         assertEquals(refusedBegin.status, 409);
         await refusedBegin.text();
-        assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "idle");
         const next = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
-        await f.request({ kind: "markUncertain", operation: next.operation });
+        await f.request({ kind: "close", operation: next.operation });
     });
 });
 
-test("cancelling an in-flight first creation releases the real native acquisition when it finishes", async () => {
+test("cancelling an in-flight first creation keeps the Session available without opening the channel", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const admissionId = crypto.randomUUID();
-        // The real store has asynchronous catalog preparation before native acquisition.
+        // The real store has asynchronous catalog preparation before opening the channel.
         // Start through the public lifecycle API, then cancel before that await completes.
         const creating = f.control.handle({ kind: "create", sessionId, name: "", admissionId });
-        await f.control.handle({ kind: "markUncertain", admissionId });
+        await f.control.handle({ kind: "close", admissionId });
         await assertRejects(() => creating, Error, "cancelled");
-        assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "uncertain");
         const next = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
         await f.save(next.operation, 0, "hydrate");
-        await f.request({ kind: "checkpoint", operation: next.operation });
+        await f.request({ kind: "close", operation: next.operation });
     });
 });
 
@@ -475,16 +476,15 @@ test("repeated admission and cancellation cannot cancel the next operation on th
         const admissionId = crypto.randomUUID();
         const input: RemoteSessionControlRequest = { kind: "create", sessionId, name: "", admissionId };
         const created = await f.request(input);
-        assertEquals(await f.request(input), created, "A duplicate admission must not acquire another owner");
+        assertEquals(await f.request(input), created, "A duplicate admission must return the same channel");
         const conflict = await f.post("/session/control", JSON.stringify({ ...input, name: "conflicting" }));
         assertEquals(conflict.status, 409);
         await conflict.text();
-        await f.request({ kind: "markUncertain", admissionId });
-        await f.request({ kind: "markUncertain", admissionId });
+        await f.request({ kind: "close", admissionId });
+        await f.request({ kind: "close", admissionId });
         const next = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
-        await f.request({ kind: "markUncertain", admissionId });
-        assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "active");
-        // The old operation is unusable; the new one remains writable and publishable.
+        await f.request({ kind: "close", admissionId });
+        // The old operation is unusable; the new one remains writable.
         const stale = await f.post(
             "/session/request",
             JSON.stringify({
@@ -498,22 +498,23 @@ test("repeated admission and cancellation cannot cancel the next operation on th
         await stale.text();
         await f.save(next.operation, 0, "hydrate");
         await f.save(next.operation, 1, "append", customEntry("new-operation-only"));
-        await f.request({ kind: "checkpoint", operation: next.operation });
+        await f.request({ kind: "close", operation: next.operation });
     });
 });
 
-test("a refused busy admission cancellation leaves the existing operation active", async () => {
+test("cancelling one of two open admissions leaves the other channel writable", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
         const admissionId = crypto.randomUUID();
-        const busy = await f.post("/session/control", JSON.stringify({ kind: "begin", sessionId, admissionId }));
-        assertEquals(busy.status, 409);
-        await busy.text();
-        await f.request({ kind: "markUncertain", admissionId });
+        const other = await f.request({ kind: "begin", sessionId, admissionId });
+        await f.save(other.operation, 0, "hydrate");
+        await f.request({ kind: "close", admissionId });
+        await assertRejects(() => f.save(other.operation, 1, "inspect"), Error, "409");
         await f.save(created.operation, 0, "hydrate");
         await f.save(created.operation, 1, "append", customEntry("original-operation-only"));
-        await f.request({ kind: "checkpoint", operation: created.operation });
+        assert((await f.save(created.operation, 2, "inspect")).contents.includes("original-operation-only"));
+        await f.request({ kind: "close", operation: created.operation });
     });
 });
 
@@ -523,9 +524,9 @@ test("admission cancellation protocol refuses ambiguous identities and private l
         for (const body of [
             { kind: "begin", sessionId: crypto.randomUUID() },
             { kind: "create", sessionId: crypto.randomUUID(), name: "" },
-            { kind: "markUncertain", admissionId: "not-an-admission" },
-            { kind: "markUncertain", admissionId, operation: crypto.randomUUID() },
-            { kind: "markUncertain", admissionId, proof: { ownerInstanceId: "remote" } },
+            { kind: "close", admissionId: "not-an-admission" },
+            { kind: "close", admissionId, operation: crypto.randomUUID() },
+            { kind: "close", admissionId, proof: { ownerInstanceId: "remote" } },
         ]) {
             const response = await f.post("/session/control", JSON.stringify(body));
             assertEquals(response.status, 400);
@@ -544,7 +545,7 @@ test("laptop control owns persistence and its operation registry despite extra c
             targetLabel: "alias",
             store: {
                 ...f.store,
-                ensureSessionCatalogRecordAndAcquire() {
+                ensureSessionCatalogRecord() {
                     throw new Error("Caller replaced storage");
                 },
             },
@@ -563,9 +564,8 @@ test("laptop control owns persistence and its operation registry despite extra c
             assertEquals(suppliedOwners.size, 0, "The caller must not own the active operation registry");
             control.handleSave({ operation, sequence: 0, kind: "hydrate", contents: "" });
             control.handleSave({ operation, sequence: 1, kind: "append", contents: customEntry("real-owned-save") });
-            await control.handle({ kind: "checkpoint", operation });
+            await control.handle({ kind: "close", operation });
             assertEquals(suppliedOwners.size, 0);
-            assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "idle");
         } finally {
             control.close();
         }
@@ -576,14 +576,24 @@ test("remote rollover follows the owning checkout when two stores share a Projec
     await fixture(async (f) => {
         const linkedRoot = join(f.root, "linked-checkout");
         await git(f.root, ["worktree", "add", "-b", "linked-rollover", linkedRoot]);
-        const primary = projects.checkout.admitForStorage(f.root);
-        const linked = projects.checkout.admitForStorage(linkedRoot);
-        assertEquals(primary.projectId, linked.projectId);
-        assert.notEqual(primary.checkoutId, linked.checkoutId);
-        f.control.bindProjectIdentity(primary);
+        const primary = await projects.open(f.root);
+        const linked = await projects.open(linkedRoot);
+        assertEquals(primary.id, linked.id);
+        function bind(control: LaptopSessionControl, target: ResolvedRemoteTarget) {
+            const checkoutRoot = target.gitRoot!;
+            const checkout = statSync(checkoutRoot, { bigint: true });
+            control.bindProjectIdentity({
+                projectId: primary.id,
+                cwd: target.cwd,
+                checkoutRoot,
+                checkoutDirectory: `${checkout.dev}:${checkout.ino}`,
+                executionAccountHome: target.home,
+                personalOwner: { kind: "managed-remote", identity: target.home },
+            });
+        }
+        bind(f.control, f.target);
         const linkedTarget = {
             ...f.target,
-            host: { ...f.target.host, hostname: "linked-remote.example" },
             cwd: linkedRoot,
             gitRoot: linkedRoot,
             isWorktree: true,
@@ -593,7 +603,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             target: linkedTarget,
             targetLabel: "linked",
         });
-        linkedControl.bindProjectIdentity(linked);
+        bind(linkedControl, linkedTarget);
         try {
             const primarySessionId = crypto.randomUUID();
             const first = await f.control.handle({
@@ -604,7 +614,7 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             });
             assert(first.operation);
             f.control.handleSave({ kind: "hydrate", operation: first.operation, sequence: 0, contents: "" });
-            await f.control.handle({ kind: "checkpoint", operation: first.operation });
+            await f.control.handle({ kind: "close", operation: first.operation });
             const sessionId = crypto.randomUUID();
             const created = await linkedControl.handle({
                 kind: "create",
@@ -617,18 +627,6 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             const directory = dirname(before.transcriptPath);
             const primarySegment = f.store.getCurrentSessionSegment(primarySessionId)!;
             assert.notEqual(directory, dirname(primarySegment.transcriptPath));
-            await assertRejects(
-                () =>
-                    f.store.validateSuccessorSegmentLocator({
-                        runwieldSessionId: sessionId,
-                        projectId: linked.projectId,
-                        piSessionId: primarySegment.piSessionId,
-                        transcriptPath: primarySegment.transcriptPath,
-                        transcriptCwd: f.root,
-                    }),
-                Error,
-                "outside the RunWield session directory",
-            );
             linkedControl.handleSave({ kind: "hydrate", operation: created.operation, sequence: 0, contents: "" });
             const response = await linkedControl.handleSave({
                 kind: "rollover",
@@ -638,23 +636,17 @@ test("remote rollover follows the owning checkout when two stores share a Projec
             });
             const receipt: RemoteRolloverReceipt = JSON.parse(response.contents);
             const successor = f.store.getCurrentSessionSegment(sessionId)!;
-            assertEquals(successor.projectId, linked.projectId);
+            assertEquals(successor.projectId, linked.id);
             assertEquals(dirname(successor.transcriptPath), directory);
             assertEquals(successor.lineageParentSegmentId, before.segmentId);
             assertEquals(f.store.getCurrentSessionSegment(primarySessionId), primarySegment);
-            const contender = openNativeFileLock(lockPath(directory, sessionId));
-            try {
-                assertEquals(contender.tryLockSync(true), false);
-                const crossTarget = await f.control.handle({ kind: "list" });
-                assertEquals(
-                    crossTarget.sessions?.some((item) => item.id === sessionId),
-                    false,
-                );
-            } finally {
-                contender.close();
-            }
+            await assertRejects(
+                () => f.control.handle({ kind: "begin", sessionId, admissionId: crypto.randomUUID() }),
+                Error,
+                "does not belong",
+            );
             linkedControl.handleSave({ kind: "hydrate", operation: receipt.operation, sequence: 0, contents: "" });
-            await linkedControl.handle({ kind: "checkpoint", operation: receipt.operation });
+            await linkedControl.handle({ kind: "close", operation: receipt.operation });
         } finally {
             linkedControl.close();
         }
@@ -704,7 +696,7 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
             recordedAt: new Date().toISOString(),
         }),
     );
-    await f.request({ kind: "checkpoint", operation: created.operation });
+    await f.request({ kind: "close", operation: created.operation });
     const begun = await f.request({ kind: "begin", sessionId, admissionId: crypto.randomUUID() });
     const predecessor: RemoteSessionResponse = await f.save(begun.operation, 0, "hydrate");
     const predecessorEvidence = {
@@ -724,14 +716,12 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
     assertEquals(Object.keys(rolled).sort(), ["contents", "evidence", "operation", "sequence"]);
     assertEquals(rolled.operation, begun.operation);
     assertEquals(rolled.sequence, 1);
-    assertEquals(rolled.evidence, predecessorEvidence);
+    assertEquals(rolled.evidence, null);
     const receipt: RemoteRolloverReceipt = JSON.parse(rolled.contents);
     assertEquals(Object.keys(receipt).sort(), ["operation", "result"]);
     const successorSegment = f.store.getCurrentSessionSegment(sessionId)!;
-    const successorGeneration = f.store.inspectSessionActivation(sessionId).generation!;
     assertEquals(receipt.result, {
         continuation,
-        generation: successorGeneration.generation,
         piSessionId: successorSegment.piSessionId,
         predecessorSegmentId: segment.segmentId,
         projectId: successorSegment.projectId,
@@ -745,10 +735,14 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
     assert(terminal?.type === "custom");
     assertEquals(terminal.customType, "runwield.execution_workflow");
     assertEquals(terminal.data, { version: 1, workflow: null });
-    assertEquals(terminal.id, successorGeneration.terminalEntryId);
     assertEquals(hydrated, {
         operation: successor,
         sequence: 0,
+        selection: {
+            projectId: successorSegment.projectId,
+            segmentId: successorSegment.segmentId,
+            piSessionId: successorSegment.piSessionId,
+        },
         contents: readFileSync(successorSegment.transcriptPath, "utf8"),
         evidence: {
             byteLength: new TextEncoder().encode(hydrated.contents).length,
@@ -756,9 +750,9 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
             terminalEntryId: terminal.id,
         },
     });
-    assert.notEqual(hydrated.evidence.digestHex, predecessorEvidence.digestHex);
+    assert.notEqual(hydrated.evidence?.digestHex, predecessorEvidence.digestHex);
     await f.save(successor, 1, "append", exportMessage("successor-export-sentinel"));
-    await f.request({ kind: "checkpoint", operation: successor });
+    await f.request({ kind: "close", operation: successor });
     const control = new RemoteSessionControl({ port: f.service.port, credential: f.service.credential });
     const host = new SessionHost();
     const runtime = new SessionRuntime({
@@ -776,7 +770,6 @@ async function createExportSession(f: Awaited<ReturnType<typeof setup>>) {
         piSessionId: current.piSessionId,
         transcriptPath: "",
         currentSegmentId: current.segmentId,
-        generation: null,
         name: null,
         activeAgent: null,
         workflowContext: null,
@@ -799,15 +792,11 @@ function exportEvidenceSnapshot(f: Awaited<ReturnType<typeof setup>>, sessionId:
     );
 }
 
-test("remote runtime exports complete committed multi-segment JSON and HTML without a local store", async () => {
+test("remote runtime exports complete saved multi-segment JSON and HTML without a local store", async () => {
     await fixture(async (f) => {
         const exported = await createExportSession(f);
         try {
             const segment = f.store.getCurrentSessionSegment(exported.sessionId)!;
-            writeFileSync(
-                segment.transcriptPath,
-                readFileSync(segment.transcriptPath, "utf8") + customEntry("uncommitted-export-sentinel"),
-            );
             const before = exportEvidenceSnapshot(f, exported.sessionId);
             const snapshot = await exported.runtime.readSessionExport(exported.runtimeId);
             assertEquals(snapshot.document.segments.length, 2);
@@ -818,7 +807,6 @@ test("remote runtime exports complete committed multi-segment JSON and HTML with
             for (const output of [JSON.stringify(snapshot.document), renderSessionExportHtml(snapshot)]) {
                 assert(output.includes("predecessor-export-sentinel"));
                 assert(output.includes("successor-export-sentinel"));
-                assert(!output.includes("uncommitted-export-sentinel"));
                 assert(!output.includes(segment.transcriptPath));
             }
             assertEquals(exportEvidenceSnapshot(f, exported.sessionId), before);
@@ -838,15 +826,9 @@ for (const damage of ["missing", "corrupt"] as const) {
                 else
                     writeFileSync(
                         predecessor.transcriptPath,
-                        readFileSync(predecessor.transcriptPath, "utf8").replace(
-                            "predecessor-export-sentinel",
-                            "predecessor-export-CORRUPT!",
-                        ),
+                        readFileSync(predecessor.transcriptPath, "utf8") + "{truncated JSON",
                     );
-                const before = {
-                    evidence: exportEvidenceSnapshot(f, exported.sessionId),
-                    activation: f.store.inspectSessionActivation(exported.sessionId),
-                };
+                const before = exportEvidenceSnapshot(f, exported.sessionId);
                 await assert.rejects(() => exported.runtime.readSessionExport(exported.runtimeId));
                 const response = await f.post(
                     "/session/control",
@@ -854,13 +836,7 @@ for (const damage of ["missing", "corrupt"] as const) {
                 );
                 assertEquals(response.status, 409);
                 assert(!(await response.text()).includes("successor-export-sentinel"));
-                assertEquals(
-                    {
-                        evidence: exportEvidenceSnapshot(f, exported.sessionId),
-                        activation: f.store.inspectSessionActivation(exported.sessionId),
-                    },
-                    before,
-                );
+                assertEquals(exportEvidenceSnapshot(f, exported.sessionId), before);
             } finally {
                 await exported.runtime.closeAllSessions();
             }
@@ -868,23 +844,18 @@ for (const damage of ["missing", "corrupt"] as const) {
     });
 }
 
-test("remote export does not publish or repair an unpublished first turn", async () => {
+test("remote export includes acknowledged saves without changing an open channel or its files", async () => {
     await fixture(async (f) => {
         const sessionId = crypto.randomUUID();
         const created = await f.request({ kind: "create", sessionId, name: "", admissionId: crypto.randomUUID() });
         await f.save(created.operation, 0, "hydrate");
-        await f.save(created.operation, 1, "append", exportMessage("not-published"));
-        const before = {
-            evidence: exportEvidenceSnapshot(f, sessionId),
-            activation: f.store.inspectSessionActivation(sessionId),
-        };
+        await f.save(created.operation, 1, "append", exportMessage("saved-before-close"));
+        const before = exportEvidenceSnapshot(f, sessionId);
         const response = await f.post("/session/control", JSON.stringify({ kind: "export", sessionId }));
-        assertEquals(response.status, 409);
-        assert(!(await response.text()).includes("not-published"));
-        assertEquals(
-            { evidence: exportEvidenceSnapshot(f, sessionId), activation: f.store.inspectSessionActivation(sessionId) },
-            before,
-        );
-        await f.request({ kind: "markUncertain", operation: created.operation });
+        assertEquals(response.status, 200);
+        assert((await response.text()).includes("saved-before-close"));
+        assertEquals(exportEvidenceSnapshot(f, sessionId), before);
+        await f.save(created.operation, 2, "append", customEntry("after-export", "saved-before-close"));
+        await f.request({ kind: "close", operation: created.operation });
     });
 });

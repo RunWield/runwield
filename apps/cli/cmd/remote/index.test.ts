@@ -4,12 +4,13 @@ import { writeRuntimeExecutableFixture } from "../../../../test-support/runtime-
 import { basename, delimiter } from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { test } from "node:test";
 import {
     chmod as fsChmod,
     copyFile as fsCopyFile,
+    link as fsLink,
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
     readFile as fsReadFile,
@@ -71,8 +72,10 @@ async function withRemoteFixture(
             // The development artifact is discovered beside the running executable.
             // Keep that real build boundary entirely inside this disposable tree.
             executable = join(root, basename(process.execPath));
-            await fsCopyFile(process.execPath, executable);
-            await fsChmod(executable, 0o700);
+            await fsLink(process.execPath, executable).catch(async () => {
+                await fsCopyFile(process.execPath, executable);
+                await fsChmod(executable, 0o700);
+            });
             const bytes = new TextEncoder().encode("remote fixture artifact\n");
             const artifact = join(root, "wld-x86_64-unknown-linux-gnu");
             await fsWriteFile(artifact, bytes);
@@ -148,7 +151,7 @@ if (args[0] === "-tt") {
                 process.stdout.write("REMOTE_TRANSPORT_TERMINATING\\n");
                 setTimeout(() => process.exit(143), 1500);
             });
-            setTimeout(() => process.kill(process.pid, "SIGTERM"), 21000);
+            setTimeout(() => process.kill(process.pid, "SIGTERM"), 400);
             setInterval(() => {}, 1000);
         } else if (mode === "hold-without-shutdown") {
             process.stdout.write("REMOTE_NO_CLEANUP_RECEIPT\\n");
@@ -309,7 +312,7 @@ plugin({ name: "fixture-build-boundary", setup(build) {
             "run",
             "--preload",
             preload,
-            ...runtimeSourceArgs(["run", "-A", cli, "remote", ...args]).slice(1),
+            ...bunRunArgs(cli, "remote", ...args).slice(1),
         ];
         const cliEnv = (proof?: string) => ({
             ...process.env,
@@ -320,6 +323,8 @@ plugin({ name: "fixture-build-boundary", setup(build) {
             SSH_LOG: sshLog,
             REMOTE_HOME: remote,
             REMOTE_PYTHONPATH: root,
+            WLD_REMOTE_TEST_HEALTH_PERIOD_MS: "100",
+            WLD_REMOTE_TEST_SHUTDOWN_GRACE_MS: "2500",
             ...(proof === undefined ? {} : { WLD_REMOTE_MODEL_PROOF: proof }),
         });
         await test({

@@ -7,7 +7,6 @@
  */
 
 import { emitSystemStatus } from "../event-publication.ts";
-import { requestHostedSessionInteraction } from "../interaction-broker.ts";
 import type { LocalCIPort } from "../mechanical-validation.ts";
 import type { SemanticReviewPort } from "../validation-reviewer.ts";
 import type { EpicIntegrationGateResult } from "@runwield/workflow/epic-integration";
@@ -16,7 +15,6 @@ import type { HostedSession } from "../host.ts";
 /** Which Epic the integration gate checks. */
 export interface RuntimeEpicIntegrationGateOptions {
     epicPlanName: string;
-    expectedGeneration?: number;
 }
 
 /** Bind the workflow's external capabilities to a live Session. */
@@ -40,11 +38,13 @@ export async function runHostedEpicIntegrationGate({
         { sessionMechanicalValidation },
         { sessionValidationFeedback },
         { createHostedValidationReviewer },
+        { requestValidationInteraction },
     ] = await Promise.all([
         import("@runwield/workflow/epic-integration"),
         import("../mechanical-validation.ts"),
         import("../validation-feedback.ts"),
         import("../validation-reviewer.ts"),
+        import("../validation-session-adapter.ts"),
     ]);
     const localCI = localCIPort || sessionMechanicalValidation;
     return await runEpicIntegrationGate({
@@ -57,13 +57,7 @@ export async function runHostedEpicIntegrationGate({
                 sessionValidationFeedback.emitStatus(hostedSession, message, level);
                 hostedSession.getManagedOperationCapability?.()?.assertLive();
             },
-            requestInteraction: (request) =>
-                requestHostedSessionInteraction(
-                    hostedSession,
-                    request,
-                    undefined,
-                    hostedSession.getManagedOperationCapability?.() || null,
-                ),
+            requestInteraction: (request) => requestValidationInteraction(hostedSession, request),
             registerActiveInteraction: (id, abortController) =>
                 hostedSession.addActiveInteraction(id, { abortController }),
             unregisterActiveInteraction: (id) => hostedSession.removeActiveInteraction(id),

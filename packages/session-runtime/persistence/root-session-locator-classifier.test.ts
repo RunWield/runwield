@@ -2,10 +2,9 @@ import { assertEquals } from "../../../test-support/assertions.ts";
 import { realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { mkdtemp } from "node:fs/promises";
-import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { classifyRootSessionLocator, getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
@@ -13,8 +12,8 @@ async function makeRoot(name: string): Promise<string> {
     return await realpath(await mkdtemp(join(tmpdir(), `${name}-`)));
 }
 
-async function writeTranscript(cwd: string, piSessionId: string): Promise<string> {
-    const sessionDir = getRunWieldSessionDir(cwd);
+async function writeTranscript(cwd: string, piSessionId: string, projectRoot = cwd): Promise<string> {
+    const sessionDir = getRunWieldSessionDir(projectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
     const path = join(sessionDir, `${timestamp.replace(/[:.]/g, "-")}_${piSessionId}.jsonl`);
@@ -204,17 +203,7 @@ test("classifyRootSessionLocator resumes a cataloged repair segment from the Pro
             source: "created",
         });
         const current = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-        const bytes = await fsReadFile(planningPath);
-        store.sealSessionTranscriptSegment({
-            runwieldSessionId: session.runwieldSessionId,
-            segmentId: current.segmentId,
-            evidence: {
-                byteLength: bytes.byteLength,
-                digestHex: createHash("sha256").update(bytes).digest("hex"),
-                terminalEntryId: null,
-            },
-        });
-        const sessionPath = await writeTranscript(worktree, "repair-pi");
+        const sessionPath = await writeTranscript(worktree, "repair-pi", root);
         await store.appendSessionTranscriptSegment({
             runwieldSessionId: session.runwieldSessionId,
             projectId: project.projectId,
@@ -222,6 +211,8 @@ test("classifyRootSessionLocator resumes a cataloged repair segment from the Pro
             transcriptPath: sessionPath,
             transcriptCwd: worktree,
             kind: "semantic_repair",
+            lineageParentSegmentId: current.segmentId,
+            lineageParentPiSessionId: current.piSessionId,
         });
         const result = await classifyRootSessionLocator({
             cwd: root,

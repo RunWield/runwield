@@ -1,4 +1,3 @@
-import type { WorkRecordAccessMode } from "@runwield/plans/work-records";
 import type { TextContent } from "@earendil-works/pi-ai/compat";
 import type { createSetSessionNameTool } from "@runwield/session-runtime/host/native-tools/set-session-name";
 import type { createBackgroundTaskTool } from "@runwield/session-runtime/host/native-tools/background-task";
@@ -10,7 +9,7 @@ import { withRuntimeCommandFixture } from "../../../../apps/cli/cmd/testing/runt
 import { bashFixtureExecutable } from "../../../../scripts/bash-fixture.ts";
 import { delimiter } from "node:path";
 import { writeWorkflowBinaryFixtures, assertWorkflowBinaryCallsSupported } from "../../../workflow-binary-fixtures.ts";
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { makeTempFile } from "../../../temp-file.ts";
 import { after, before, test } from "node:test";
@@ -45,7 +44,7 @@ import { mcpFixtureHost } from "../../pi-ai/mcp/integration-fixture.ts";
 const { primary: primaryAgentIds, isolated: isolatedAgentIds } = agentRegistry.ids;
 
 interface WorkRecordAccessDetails {
-    accessMode: WorkRecordAccessMode;
+    accessMode: "all" | "current";
 }
 
 type ToolExecutionContext = Parameters<ToolDefinition["execute"]>[4];
@@ -95,7 +94,7 @@ after(() =>
     }),
 );
 
-// Anchored to this file, not Deno.cwd(): test realms share one process, so a
+// Anchored to this file, not process.cwd(): a concurrent chdir inside the same process
 // concurrent test file's chdir would otherwise point these at its temp dir.
 const REPO_ROOT = fromFileUrl(new URL("../../../..", import.meta.url));
 function delay(ms: number): Promise<void> {
@@ -112,7 +111,7 @@ async function startRealMcpFixtureTools(cwd: string): Promise<RealMcpFixtureTool
             {
                 name: "fixture",
                 command: process.execPath,
-                args: runtimeSourceArgs(["run", "-A", MCP_FIXTURE_SERVER]),
+                args: bunRunArgs(MCP_FIXTURE_SERVER),
                 env: { RUNWIELD_MCP_FIXTURE_LOG: logPath },
                 source: "request",
             },
@@ -560,7 +559,7 @@ test("buildAgentSession applies invocation thinking override before settings and
 
             assertEquals(built.resolvedThinkingLevel, "high");
             assertEquals(hostedSession.getThinkingLevel(), "high");
-            built.session.dispose();
+            await built.session.dispose();
         } finally {
             __resetSettingsForTests();
             if (originalHome === undefined) delete process.env["HOME"];
@@ -745,7 +744,7 @@ test("Validation Repair Engineer thinking fallback reaches CLI execution session
             });
             assertEquals(built.resolvedModel.executionBackend, "claude-cli");
             assertEquals(built.resolvedThinkingLevel, "high");
-            built.session.dispose();
+            await built.session.dispose();
         } finally {
             __resetSettingsForTests();
             if (originalHome === undefined) delete process.env["HOME"];
@@ -792,7 +791,7 @@ test("buildAgentSession disables developer role for Kimi code models", async () 
 
             assertEquals(built.resolvedModel.compat?.supportsDeveloperRole, false);
             assertEquals(built.resolvedModel.compat?.supportsTemperature, false);
-            built.session.dispose();
+            await built.session.dispose();
         } finally {
             __resetSettingsForTests();
             if (originalHome === undefined) delete process.env["HOME"];
@@ -1327,7 +1326,7 @@ test("Claude CLI bridges declared Plan Deviations for execution Agents", async (
             assertEquals(tools.filter((tool) => tool.name === "record_plan_deviation").length, 1);
         }
     } finally {
-        hostedSession.dispose();
+        await hostedSession.dispose();
         await removeTempDir(cwd);
     }
 });
@@ -1361,7 +1360,7 @@ test("real Session tool policy rejects runtime privilege expansion while admitti
                 assertEquals(permitted.includes(allowed), true, allowed);
             }
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });

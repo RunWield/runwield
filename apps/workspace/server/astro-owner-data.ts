@@ -52,8 +52,8 @@ type OwnerWorkspaceRuntime = typeof globalThis & OwnerWorkspaceGlobals;
 
 const BUNDLED_PLAN_ADAPTER_KEY = Symbol.for("runwield.workspace.plan-adapter-module");
 const PROJECT_ARTIFACTS_MODULE_KEY = Symbol.for("runwield.workspace.project-artifacts-module");
-// Production needs the bundled adapter; dev uses the canonical loader's native
-// Deno import so Vite does not try to resolve Core's JSR imports through Node.
+// Production needs the bundled adapter; dev uses the canonical loader's direct
+// TypeScript import so Vite bundles stay decoupled from runtime-only modules.
 let bundledProjectArtifacts: Promise<ProjectArtifactsModule> | undefined;
 if (!isAstroDevelopmentMode()) {
     if (!Reflect.has(globalThis, BUNDLED_PLAN_ADAPTER_KEY))
@@ -171,5 +171,5 @@ export async function loadOwnerSessionArtifact(projectId: string, runwieldSessio
     const hostModules = (globalThis as OwnerWorkspaceRuntime)[PROJECT_ARTIFACTS_MODULE_KEY];
     const { readSessionArtifact } = await (hostModules?.session ??
         import("@runwield/session-runtime/read-session-artifact"));
-    return await readSessionArtifact(root, artifact, { projectId, registry: store.projects });
+    return await readSessionArtifact(root, artifact, { projectId });
 }

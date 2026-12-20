@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { RUNWIELD_ROOT } from "@runwield/resources/runtime-root";
 import { remotePersonalResourcesActive } from "../remote/personal-resources.ts";
-import { resolveMemoryCollection } from "@runwield/project-runtime/memory-collection";
+import { projects } from "@runwield/projects";
 import { requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { printCommandHelp } from "../help/index.ts";
 import { COMMAND_NAMES } from "../registry.ts";
@@ -123,7 +123,7 @@ export async function runSleepCommand(argv: string[], options: SleepCommandOptio
     await mnemoteca.ensureAvailable();
 
     const cwd = snapshot.cwd;
-    const collectionName = await resolveMemoryCollection({ cwd });
+    const collectionName = (await projects.open(cwd)).id;
     const artifactDir = resolve(sessionRuntime.getSessionMemoryBackupDir(runtimeSessionId));
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const backupPath = join(artifactDir, `${collectionName}.sleep-backup-${timestamp}-${crypto.randomUUID()}.jsonl`);

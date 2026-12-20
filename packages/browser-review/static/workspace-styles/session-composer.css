@@ -1,3 +1,31 @@
+.session-detail-layout .session-stream-panel {
+    grid-template-rows: minmax(0, 1fr);
+    grid-auto-rows: auto;
+}
+
+.session-start-advisory-region {
+    width: min(52rem, calc(100% - 2rem));
+    margin-inline: auto;
+}
+
+.session-start-advisory {
+    margin-bottom: 0.35rem;
+}
+
+.session-execution-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    width: min(52rem, calc(100% - 2rem));
+    margin: 0 auto 0.35rem;
+}
+
+@media (max-width: 640px) {
+    .session-execution-actions button {
+        min-height: 44px;
+    }
+}
+
 .session-composer {
     position: relative;
     box-sizing: border-box;
@@ -340,11 +368,6 @@
 
     .session-backend-disclosure code {
         width: auto;
-    }
-
-    .session-activation-status {
-        border-radius: 0.85rem;
-        width: 100%;
     }
 
     .rw-plan-review-link,

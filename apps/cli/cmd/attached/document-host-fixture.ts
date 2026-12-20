@@ -1,10 +1,7 @@
 /** Separate Core server and restricted host processes for the document MCP journey. */
-import { projects } from "@runwield/projects";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { ok as assert, strictEqual as equal } from "node:assert/strict";
-import { readPlanPackage } from "@runwield/plans/package-storage";
-import { withPackageWorkflow } from "@runwield/plans/project-workflow-access";
 import { runAttachedMcpServer } from "./mcp.ts";
 import type { AttachedReadResult } from "@runwield/connect";
 import type { AttachedJsonObject } from "@runwield/workflow/attached-operations";
@@ -26,15 +23,7 @@ interface RpcResponse {
 }
 const config: HostConfiguration = JSON.parse(process.argv[3]);
 if (process.argv[2] === "core") {
-    const inspected = projects.checkout.inspect(config.root);
-    assert(inspected.kind === "existing");
-    const plan = await readPlanPackage(inspected.identity, { planId: "plan-one" });
-    assert(plan.kind === "loaded");
-    await withPackageWorkflow(
-        config.root,
-        { identity: inspected.identity, planId: "plan-one", expectedRevision: plan.metadata.revision },
-        () => runAttachedMcpServer(config.root, "test", "codex", { version: "0.1.0", adapterContract: 1 }),
-    );
+    await runAttachedMcpServer(config.root, "test", "codex", { version: "0.1.0", adapterContract: 1 });
 } else {
     if (config.restrict) {
         for (const path of [config.planPath, config.recordPath]) {
@@ -76,7 +65,7 @@ if (process.argv[2] === "core") {
                 arguments: { workflowId: config.workflowId, actionId: config.actionId, ...extras },
             })
         ).structuredContent;
-    const plan = await call("read_plan");
+    const plan = await call("read_plan", { resource: "body.md" });
     assert(plan.ok && "content" in plan, JSON.stringify(plan));
     assert(plan.content.includes("Canonical home Plan"));
     const search = await call("work_record_search", { query: "Canonical evidence", maxBytes: 31 });
@@ -97,7 +86,7 @@ if (process.argv[2] === "core") {
     const results: { records: { recordId: string }[]; staleRecordIds: string[] } = JSON.parse(searchText);
     equal(results.records.length, 1);
     equal(results.records[0].recordId, config.recordId);
-    assert(results.staleRecordIds.includes(config.foreignId));
+    equal(results.staleRecordIds.length, 0);
     const record = await call("work_record_read", { recordId: config.recordId });
     assert(record.ok && "content" in record);
     assert(record.content.includes("Canonical evidence"));

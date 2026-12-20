@@ -23,10 +23,6 @@ export interface QueuedInput {
     preparedModelOverride?: string;
 }
 export type ChatInputRuntime = SessionRuntime;
-export interface ManagedSyncController {
-    pause(): Promise<void>;
-    resume(): void;
-}
 export interface ChatInputControllerOptions {
     view: ChatView;
     uiAPI: UiAPI;
@@ -37,7 +33,6 @@ export interface ChatInputControllerOptions {
     isModelSetupRecoveryCommand(userRequest: string): boolean;
     shouldBlockForModelSetup(): boolean;
     isInitCommandAvailable(): boolean;
-    managedSyncController: ManagedSyncController;
     replaceRuntimeSession(nextSessionId: string, options?: { oldRetired?: boolean }): void;
     markCtrlCPendingExit(): void;
     isCtrlCPendingExit(): boolean;
@@ -48,6 +43,7 @@ export interface ChatInputController {
     forceResetUI(): void;
     restoreQueuedItemToEditor(item: QueuedInput): void;
     processSubmissions(initialItem?: QueuedInput | null): Promise<void>;
+    drainQueuedSubmissions(): void;
     submitTutorialRequest(request: string, context: TutorialContext): Promise<void>;
     offerSessionCompletion(sessionId: string, workRecordFailed?: boolean, workRecordPlanName?: string): void;
     dispose(): Promise<void>;
@@ -92,7 +88,6 @@ export function createChatInputController(options: ChatInputControllerOptions): 
     let completionWorkRecordPlanName = "";
     let completionPromptActive = false;
     let disposed = false;
-    let shouldDrainQueuedAfterProcessing = false;
     let pendingThinkingLevel: ThinkingLevel | null = null;
     let pendingThinkingLevelTimer: ReturnType<typeof setTimeout> | null = null;
     let thinkingLevelPersistenceQueue: Promise<void> = Promise.resolve();
@@ -259,8 +254,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
             );
             return;
         }
-        if (isProcessingSubmission) shouldDrainQueuedAfterProcessing = true;
-        else void processSubmissions();
+        drainQueuedSubmissions();
         view.requestRender();
     }
     async function submitToActiveRoot(
@@ -275,7 +269,6 @@ export function createChatInputController(options: ChatInputControllerOptions): 
                 restoreQueuedItemToEditor({ text: userRequest, images: savedImages });
                 return;
             }
-            await options.managedSyncController.pause();
             const result = await runtime.promptUserTurn(options.getSessionId(), {
                 initialRequest: userRequest,
                 initialImages: savedImages,
@@ -283,18 +276,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
                 ...promptOptions,
             });
             if (!generationStillCurrent(thisGen)) return;
-            if (result?.error === "refresh_required") {
-                await runtime.synchronizeManagedSession(options.getSessionId());
-                if (!generationStillCurrent(thisGen)) return;
-                restoreQueuedItemToEditor({ text: result.submittedRequest, images: savedImages });
-                editor.disableSubmit = false;
-                view.focusEditor();
-                uiAPI.appendSystemMessage(
-                    "This Session changed elsewhere. Your draft was restored after refreshing; submit again to send it.",
-                    false,
-                    "RunWield",
-                );
-            } else if (result?.restoreDraft) {
+            if (result?.restoreDraft) {
                 restoreQueuedItemToEditor({ text: result.submittedRequest, images: savedImages });
             } else if (result?.historyText) {
                 recordUserInputHistory(editor, result.historyText);
@@ -305,8 +287,6 @@ export function createChatInputController(options: ChatInputControllerOptions): 
                 const message = userTurnFailureMessage(err instanceof Error ? err : String(err));
                 if (message) uiAPI.appendSystemMessage(message, true, "RunWield");
             }
-        } finally {
-            options.managedSyncController.resume();
         }
     }
     async function executeUserRequest(
@@ -357,12 +337,20 @@ export function createChatInputController(options: ChatInputControllerOptions): 
             if (ownsProcessingState) {
                 isProcessingSubmission = false;
                 forceResetUI();
+                drainQueuedSubmissions();
                 void presentSessionCompletion();
             }
         }
     }
+    function drainQueuedSubmissions(): void {
+        const sessionId = options.getSessionId();
+        if (disposed || isProcessingSubmission || runtime.getSessionSnapshot(sessionId)?.busy) return;
+        if (runtime.getQueuedMessages(sessionId).some((message) => message.delivery === "next_turn")) {
+            void processSubmissions();
+        }
+    }
     async function processSubmissions(initialItem: QueuedInput | null = null): Promise<void> {
-        if (isProcessingSubmission) return;
+        if (disposed || isProcessingSubmission) return;
         isProcessingSubmission = true;
         try {
             await flushPendingThinkingLevelPersistence();
@@ -378,10 +366,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
         } finally {
             isProcessingSubmission = false;
             forceResetUI();
-            if (shouldDrainQueuedAfterProcessing && runtime.getQueuedMessages(options.getSessionId()).length > 0) {
-                shouldDrainQueuedAfterProcessing = false;
-                void processSubmissions();
-            }
+            drainQueuedSubmissions();
             void presentSessionCompletion();
         }
     }
@@ -452,19 +437,6 @@ export function createChatInputController(options: ChatInputControllerOptions): 
             forceResetUI();
             return;
         }
-        const managedSnapshot = runtime.getSessionSnapshot(options.getSessionId());
-        const activeElsewhere = managedSnapshot?.managed?.syncState?.status === "active_elsewhere";
-        const managedBlockMessage = runtime.getUserTurnSubmissionBlockMessage(options.getSessionId());
-        if (
-            managedBlockMessage &&
-            (!activeElsewhere || userRequest.startsWith("/")) &&
-            !(userRequest.startsWith("/") && options.isModelSetupRecoveryCommand(userRequest))
-        ) {
-            uiAPI.appendSystemMessage(managedBlockMessage, true, "RunWield");
-            editor.setText(restoreText);
-            forceResetUI();
-            return;
-        }
         if (images.length > 0 && !isProcessingSubmission) {
             await awaitPendingImagePastes(images);
             images = images.filter((image) => pastedImages.includes(image));
@@ -488,23 +460,6 @@ export function createChatInputController(options: ChatInputControllerOptions): 
         endBlink();
         view.clearPastedImages();
         editor.setText("");
-        if (activeElsewhere) {
-            const queued = runtime.queueNextTurnMessage(options.getSessionId(), text, images, {
-                deliverWhenAvailable: true,
-            });
-            if (!queued.queued) {
-                restoreQueuedItemToEditor({ text: restoreText, images });
-                uiAPI.appendSystemMessage(
-                    `Unable to queue message: ${queued.error || queued.reason || "unknown error"}`,
-                    true,
-                    "RunWield",
-                );
-            } else {
-                if (userRequest) recordUserInputHistory(editor, userRequest);
-            }
-            view.requestRender();
-            return;
-        }
         if (userRequest.startsWith("!")) {
             recordUserInputHistory(editor, userRequest);
             handleBashCommand({
@@ -583,6 +538,7 @@ export function createChatInputController(options: ChatInputControllerOptions): 
         forceResetUI,
         restoreQueuedItemToEditor,
         processSubmissions,
+        drainQueuedSubmissions,
         submitTutorialRequest,
         offerSessionCompletion,
         dispose: async () => {

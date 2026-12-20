@@ -1,6 +1,6 @@
 import { collectProcessOutput } from "../../../../test-support/subprocess-output.ts";
 import { open as fsOpen } from "node:fs/promises";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, stat as fsStat, truncate as fsTruncate } from "node:fs/promises";
 import { getCwd } from "@runwield/resources/home";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -8,15 +8,16 @@ import { test } from "node:test";
 import { readdirSync } from "node:fs";
 import { serveHttp } from "@runwield/resources/http-server";
 import { ok as assert } from "node:assert/strict";
-import { assertEquals, assertRejects, assertThrows } from "../../../../test-support/assertions.ts";
+import { assertEquals, assertRejects } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
-import { makeControlFixture, makeSessionFixture, within } from "./testing/session-save-test-fixture.ts";
+import { within } from "./testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture, postSessionRequest } from "./testing/session-channel-fixture.ts";
 import { MAX_SESSION_BYTES } from "@runwield/session-runtime/persistence/jsonl";
 import { type RemoteSessionResponse, type SessionAttachmentData } from "@runwield/session-runtime/remote";
 import type { ImageAttachment } from "@runwield/session-runtime/events";
 import process from "node:process";
 
-type Fixture = Awaited<ReturnType<typeof makeControlFixture>>;
+type Fixture = Awaited<ReturnType<typeof makeSaveChannelFixture>>;
 interface ClientResult {
     attachment?: ImageAttachment;
     local?: ImageAttachment;
@@ -32,17 +33,11 @@ async function client(
     mode: "upload" | "read" | "fault",
     ref?: string,
     baseUrl = f.baseUrl,
-    operation = f.owner.operation,
+    operation = f.initialChannel.operation,
 ): Promise<ClientResult> {
     await fsMkdir(f.mount, { recursive: true });
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--node-modules-dir=manual",
-            "--quiet",
-            new URL("./testing/session-attachment-read-test-client.ts", import.meta.url).pathname,
-        ]),
+        args: bunRunArgs(new URL("./testing/session-attachment-read-test-client.ts", import.meta.url).pathname),
         env: { HOME: f.home, MNEMOTECA_DB_PATH: join(f.home, "memory.sqlite3") },
         stdin: "piped",
         stdout: "piped",
@@ -55,7 +50,7 @@ async function client(
         await writer.write(
             new TextEncoder().encode(
                 JSON.stringify({
-                    connection: { baseUrl, operation, credential: f.control.credential },
+                    connection: { baseUrl, operation, credential: f.service.credential },
                     cwd: f.remoteProject,
                     mount: f.mount,
                     mode,
@@ -77,15 +72,12 @@ async function client(
         await output;
     }
 }
-function imageDirectory(f: Awaited<ReturnType<typeof makeSessionFixture>>): string {
-    const segment = f.store.getCurrentSessionSegment(f.session.runwieldSessionId);
-    assert(segment);
+function imageDirectory({ segment }: Fixture): string {
     return join(dirname(segment.transcriptPath), `${segment.piSessionId}_images`);
 }
 
 test("remote upload and fresh hydrated manager read laptop attachment bytes through see_image without a mount", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     await fsWriteFile(join(f.remoteProject, "project.png"), new Uint8Array([5, 6]));
     try {
         const first = await client(f, "upload");
@@ -97,18 +89,9 @@ test("remote upload and fresh hydrated manager read laptop attachment bytes thro
         assertEquals(first.pathDenied, true);
         assertEquals(first.file, null);
         await assertRejects(() => fsStat(f.mount), Error, "ENOENT");
-        const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
-        const fresh = f.store.createRemoteSessionOwner(
-            f.store.acquireSessionActivation({
-                runwieldSessionId: f.session.runwieldSessionId,
-                projectId: f.session.projectId,
-                ownerInstanceId: "fresh-attachment-owner",
-                ownerProcessKind: "test",
-                phase: "preparing",
-                expectedGeneration: state.generation?.generation ?? null,
-            }),
-        );
-        f.control.registerSessionOperation(fresh.operation);
+        const saved = f.read();
+        await f.initialChannel.close();
+        const fresh = await f.begin();
         const second = await client(f, "read", first.attachment.ref, f.baseUrl, fresh.operation);
         assertEquals(second, first);
         await assertRejects(() => fsStat(f.mount), Error, "ENOENT");
@@ -117,54 +100,62 @@ test("remote upload and fresh hydrated manager read laptop attachment bytes thro
             ["project.png"],
         );
         await assertRejects(() => fsStat(join(f.home, ".wld", "sessions")), Error, "ENOENT");
-        assertEquals(fresh.inspect().contents, f.owner.inspect().contents);
+        assertEquals(f.read(), saved);
     } finally {
         await f.close();
     }
 });
 
-test("attachment read requires credentials, current operation, hydration and native writer ownership", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+test("attachment read requires credentials, an open channel, and hydration", async () => {
+    const f = await makeSaveChannelFixture();
     try {
-        const input = f.request("attachment-read", 0, `attachment:${crypto.randomUUID()}`);
-        const unauthorized = await f.post("/session/request", JSON.stringify(input), "wrong-credential");
+        const channel = f.initialChannel;
+        const input = channel.request("attachment-read", 0, `attachment:${crypto.randomUUID()}`);
+        const unauthorized = await postSessionRequest(channel.connection, input, "wrong-credential");
         assertEquals(unauthorized.status, 401);
         await unauthorized.text();
-        const stale = await f.post("/session/request", JSON.stringify({ ...input, operation: crypto.randomUUID() }));
+        const stale = await postSessionRequest(channel.connection, { ...input, operation: crypto.randomUUID() });
         assertEquals(stale.status, 409);
         await stale.text();
-        assertThrows(() => f.owner.handle(input), Error, "not been hydrated");
-        f.owner.handle(f.request("hydrate", 0));
-        f.store.close();
-        assertThrows(() => f.owner.handle({ ...input, sequence: 1 }), Error);
+        await assertRejects(() => channel.send("attachment-read", 0, input.contents), Error, "409");
+        await channel.send("hydrate", 0);
+        const uploaded = await channel.send(
+            "attachment",
+            1,
+            JSON.stringify({ base64: "AQIDBA==", mimeType: "image/png" }),
+        );
+        const image: SessionAttachmentData = JSON.parse(uploaded.contents);
+        await channel.close();
+        await assertRejects(() => channel.send("attachment-read", 2, image.ref), Error, "409");
     } finally {
         await f.close();
     }
 });
 
 test("attachment read retries return the same path-free receipt and reject conflicting identities", async () => {
-    const f = await makeSessionFixture();
+    const f = await makeSaveChannelFixture();
     try {
-        f.owner.handle(f.request("hydrate", 0));
-        const upload = f.owner.handle(
-            f.request("attachment", 1, JSON.stringify({ base64: "AQIDBA==", mimeType: "image/jpeg" })),
+        const channel = f.initialChannel;
+        await channel.send("hydrate", 0);
+        const upload = await channel.send(
+            "attachment",
+            1,
+            JSON.stringify({ base64: "AQIDBA==", mimeType: "image/jpeg" }),
         );
         const image: SessionAttachmentData = JSON.parse(upload.contents);
-        const read = f.request("attachment-read", 2, image.ref);
-        const first = f.owner.handle(read);
+        const first = await channel.send("attachment-read", 2, image.ref);
         assertEquals(JSON.parse(first.contents), image);
-        assertEquals(first.evidence, upload.evidence);
+        assertEquals(first.evidence, null);
         // A saved response remains stable even if the underlying file changes before a retry.
         await fsWriteFile(join(imageDirectory(f), `${image.ref.slice(11)}.jpg`), new Uint8Array([9]));
-        assertEquals(f.owner.handle(read), first);
-        assertThrows(
-            () => f.owner.handle({ ...read, contents: `attachment:${crypto.randomUUID()}` }),
+        assertEquals(await channel.send("attachment-read", 2, image.ref), first);
+        await assertRejects(
+            () => channel.send("attachment-read", 2, `attachment:${crypto.randomUUID()}`),
             Error,
-            "Conflicting",
+            "409",
         );
-        f.owner.handle(f.request("checkpoint", 3));
-        assertThrows(() => f.owner.handle(read), Error, "Stale");
+        await channel.close();
+        await assertRejects(() => channel.send("attachment-read", 2, image.ref), Error, "409");
     } finally {
         await f.close();
     }
@@ -175,23 +166,23 @@ for (const [label, ref] of [
     ["invalid attachment ref", "attachment:../../outside"],
     ["missing attachment", "attachment:00000000-0000-0000-0000-000000000000"],
 ]) {
-    test(`owner refuses ${label} without fallback and keeps read failure sticky`, async () => {
-        const f = await makeSessionFixture();
+    test(`laptop channel refuses ${label} without fallback and keeps read failure sticky`, async () => {
+        const f = await makeSaveChannelFixture();
         try {
-            f.owner.handle(f.request("hydrate", 0));
-            assertThrows(() => f.owner.handle(f.request("attachment-read", 1, ref)), Error);
-            assertThrows(() => f.owner.handle(f.request("inspect", 1)), Error);
-            assertEquals(f.owner.inspect().contents, f.initial);
+            await f.initialChannel.send("hydrate", 0);
+            await assertRejects(() => f.initialChannel.send("attachment-read", 1, ref), Error, "409");
+            await assertRejects(() => f.initialChannel.send("inspect", 1), Error, "409");
+            assertEquals(f.read(), f.initial);
         } finally {
             await f.close();
         }
     });
 }
 
-test("owner bounds attachment bytes at 16 MiB before returning base64", async () => {
-    const f = await makeSessionFixture();
+test("laptop channel bounds attachment bytes at 16 MiB before returning base64", async () => {
+    const f = await makeSaveChannelFixture();
     try {
-        f.owner.handle(f.request("hydrate", 0));
+        await f.initialChannel.send("hydrate", 0);
         const ref = `attachment:${crypto.randomUUID()}`;
         const directory = imageDirectory(f);
         await fsMkdir(directory);
@@ -199,20 +190,19 @@ test("owner bounds attachment bytes at 16 MiB before returning base64", async ()
         const file = await fsOpen(path, "w");
         await file.truncate(MAX_SESSION_BYTES);
         await file.close();
-        const response = f.owner.handle(f.request("attachment-read", 1, ref));
+        const response = await f.initialChannel.send("attachment-read", 1, ref);
         const image: ImageAttachment = JSON.parse(response.contents);
         assertEquals(image.base64.length, Math.ceil(MAX_SESSION_BYTES / 3) * 4);
         assertEquals(Object.keys(image).sort(), ["base64", "mimeType", "ref"]);
         await fsTruncate(path, MAX_SESSION_BYTES + 1);
-        assertThrows(() => f.owner.handle(f.request("attachment-read", 2, ref)), Error, "read limit");
+        await assertRejects(() => f.initialChannel.send("attachment-read", 2, ref), Error, "409");
     } finally {
         await f.close();
     }
 });
 
 test("Worker bounds an oversized attachment-read reply and stops the manager permanently", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const ref = `attachment:${crypto.randomUUID()}`;
     const proxy = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
         const body = await request.text();
@@ -236,8 +226,7 @@ test("Worker bounds an oversized attachment-read reply and stops the manager per
 });
 
 test("Worker carries attachment read payloads larger than a save acknowledgement", async () => {
-    const f = await makeControlFixture();
-    await f.ready();
+    const f = await makeSaveChannelFixture();
     const ref = `attachment:${crypto.randomUUID()}`;
     const directory = imageDirectory(f);
     await fsMkdir(directory);
@@ -253,8 +242,7 @@ test("Worker carries attachment read payloads larger than a save acknowledgement
 
 for (const fault of ["path", "ref", "mime", "base64"] as const) {
     test(`invalid attachment ${fault} acknowledgement stops the remote manager`, async () => {
-        const f = await makeControlFixture();
-        await f.ready();
+        const f = await makeSaveChannelFixture();
         const ref = `attachment:${crypto.randomUUID()}`;
         const directory = imageDirectory(f);
         await fsMkdir(directory);
@@ -270,7 +258,7 @@ for (const fault of ["path", "ref", "mime", "base64"] as const) {
             if (input.kind !== "attachment-read") return response;
             const receipt: RemoteSessionResponse = await response.json();
             const image: ImageAttachment = JSON.parse(receipt.contents);
-            if (fault === "path") image.path = f.transcriptPath;
+            if (fault === "path") image.path = f.segment.transcriptPath;
             if (fault === "ref") image.ref = `attachment:${crypto.randomUUID()}`;
             if (fault === "mime") image.mimeType = "text/plain";
             if (fault === "base64") image.base64 = "not base64";

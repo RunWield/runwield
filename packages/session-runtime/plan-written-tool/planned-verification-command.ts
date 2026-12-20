@@ -5,10 +5,6 @@ import {
     getCustomSetting,
     getExactProjectCustomSetting,
 } from "@runwield/pi-ai/settings";
-import {
-    captureValidationSettingsWrite,
-    recordValidationSettingsWrite,
-} from "@runwield/project-runtime/worktree-project-context";
 
 export interface PlannedVerificationCommand {
     command: string;
@@ -27,8 +23,6 @@ export async function rememberPlannedVerificationCommand(
     // Discovery cannot replace a saved preference or a checkout-local repair.
     if (selection.intent !== "user_selected" && typeof existing === "string" && existing.trim()) return;
     if (exact === command && existing === command) return;
-    const snapshot = await captureValidationSettingsWrite(root);
     await setCustomSetting("verification_command", command, "project", root);
     setExactProjectCustomSetting("verification_command", command, root);
-    await recordValidationSettingsWrite(snapshot, command);
 }

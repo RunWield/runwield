@@ -1,21 +1,13 @@
 import { workflowMetrics } from "@runwield/workflow/metrics";
-import { projects } from "@runwield/projects";
 import { assertEquals } from "../../test-support/assertions.ts";
 import { makeTempFile } from "../../test-support/temp-file.ts";
 import { test } from "node:test";
-import {
-    copyFile as fsCopyFile,
-    mkdir as fsMkdir,
-    readFile as fsReadFile,
-    realpath as fsRealpath,
-    rm as fsRm,
-} from "node:fs/promises";
+import { readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { withWorkflowMetricsFixture } from "../../test-support/integration/tools/testing/tool-metrics-fixture.ts";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { setCustomSetting } from "@runwield/pi-ai/settings";
 import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
-import { basename, join } from "node:path";
 
 test("Owner command observations require authentication, catalog names, and a registered Project", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
@@ -166,24 +158,10 @@ test("Owner rejects a real Session linked to another registered Project", async 
     const second = await makeManagedSessionFixture();
     const store = first.openStore();
     const otherProject = store.projects.register({ root: second.projectRoot, displayName: "Other Project" });
-    const otherDir = join(
-        first.home,
-        ".wld",
-        "sessions",
-        projects.directory.sessionKey(await fsRealpath(second.projectRoot)),
-    );
-    await fsMkdir(otherDir, { recursive: true });
-    const transcriptPath = join(otherDir, basename(second.transcriptPath));
-    await fsCopyFile(second.transcriptPath, transcriptPath);
-    const otherSession = await store.ensureSessionCatalogRecord({
-        projectId: otherProject.projectId,
-        piSessionId: "pi-managed-fixture",
-        transcriptPath,
-        transcriptCwd: second.projectRoot,
-        source: "catalog",
-    });
+    const otherSession = store.getSessionById(second.session.runwieldSessionId);
     const app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
     try {
+        assertEquals(otherSession?.projectId, otherProject.projectId);
         const pairing = store.createPairingRequest({ codeFactory: () => "OWN456", proofFactory: () => "proof-cross" });
         store.approvePairingRequest(pairing.code);
         const device = store.claimPairingRequest(pairing.proof, {
@@ -203,7 +181,7 @@ test("Owner rejects a real Session linked to another registered Project", async 
                     invocationId: "cmd-cross-project",
                     command: "settings",
                     kind: "builtin",
-                    sessionId: otherSession.runwieldSessionId,
+                    sessionId: second.session.runwieldSessionId,
                     phase: "finish",
                     outcome: "succeeded",
                     durationMs: 1,

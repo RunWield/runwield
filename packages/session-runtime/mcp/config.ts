@@ -62,8 +62,8 @@ function isJsonMap(value: JsonValue | undefined): value is JsonRecord {
 }
 
 function isOwnerOnlyMode(mode: number | null): boolean {
-    // Windows node:fs exposes synthetic mode bits, unlike Deno's null mode.
-    // The POSIX permission gate cannot infer Windows ACL access from those bits.
+    // Windows node:fs exposes synthetic mode bits that do not reflect Windows ACL access.
+    // The POSIX permission gate cannot infer ACL access from those bits.
     if (platform === "win32" || mode === null) return true;
     return (mode & 0o077) === 0;
 }
@@ -223,7 +223,7 @@ async function readConfigFile(
 
 /** Resolve project policy at the primary checkout even when the Session runs in a linked worktree. */
 export async function readProjectMcpConfig(cwd: string) {
-    const primaryRoot = projects.checkout.primaryRoot(cwd);
+    const primaryRoot = projects.primaryRoot(cwd);
     const filePath = join(primaryRoot, PROJECT_RELATIVE_MCP_PATH);
     const safety = await isSafeProjectMcpFile(primaryRoot, filePath);
     return safety.ok

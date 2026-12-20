@@ -33,7 +33,6 @@ interface LiveInteractionFixture {
 
 interface PreparedInteractionSession {
     runwieldSessionId: string;
-    expectedGeneration: number;
 }
 
 /** Keep the provider turn pending while a real Workspace-owned Session requests review. */
@@ -100,20 +99,37 @@ export async function withExistingRuntimeInteraction(
         const runtimeSession = service.runtime.listSessions()[0];
         const operation = service.getOperation(started.operationId);
         if (!runtimeSession || !operation.runwieldSessionId) throw new Error("Workspace Session was not created");
-        pending = service.runtime.requestInteraction(runtimeSession.id, request);
-        let interactionFailure = "";
-        void pending.catch((error) => {
-            interactionFailure = String(error);
-        }); // Callers assert expected stale-review rejections.
-        let live = service.getOperation(started.operationId).liveInteraction;
-        for (let attempt = 0; attempt < 200 && !live; attempt++) {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            live = service.getOperation(started.operationId).liveInteraction;
-        }
-        if (!live)
-            throw new Error(
-                `Workspace ${request.type} interaction was not published: ${interactionFailure}; ${JSON.stringify(service.getOperation(started.operationId))}`,
+        type LiveInteraction = NonNullable<typeof operation.liveInteraction>;
+        const published = Promise.withResolvers<LiveInteraction>();
+        const unsubscribe = service.subscribeOperation(started.operationId, (snapshot) => {
+            if (snapshot.liveInteraction?.request.type === request.type) published.resolve(snapshot.liveInteraction);
+            else if (snapshot.status !== "running" && snapshot.status !== "accepted")
+                published.reject(
+                    new Error(
+                        `Workspace operation ended before publishing ${request.type}: ${snapshot.error || snapshot.status}`,
+                    ),
+                );
+        });
+        const timeout = setTimeout(() => {
+            published.reject(
+                new Error(
+                    `Workspace did not publish ${request.type}: ${JSON.stringify(service.getOperation(started.operationId))}`,
+                ),
             );
+        }, 60_000);
+        let live: LiveInteraction;
+        try {
+            pending = service.runtime.requestInteraction(runtimeSession.id, request);
+            live = await Promise.race([
+                published.promise,
+                pending.then(() => {
+                    throw new Error(`Workspace ${request.type} interaction ended before it was published`);
+                }),
+            ]);
+        } finally {
+            clearTimeout(timeout);
+            unsubscribe();
+        }
         const reference = {
             projectId: project.projectId,
             runwieldSessionId: operation.runwieldSessionId,

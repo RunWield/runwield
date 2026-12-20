@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../runtime-source-args.ts";
-import { CLI_PATH, DENO_CONFIG_PATH, EVIDENCE } from "../../../../apps/cli/cmd/attached/attached-test-fixture.ts";
+import { bunRunArgs } from "../../../runtime-source-args.ts";
+import { CLI_PATH, EVIDENCE } from "../../../../apps/cli/cmd/attached/attached-test-fixture.ts";
 import { test } from "node:test";
 import { mkdtemp, mkdir, rename, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,10 +33,10 @@ import {
     editJson,
     putFile,
     RECORD,
-    CONTROLLER,
+    editCheckpoint,
     PLAN,
     WORK_RECORD,
-    EXECUTION,
+    REGISTRY,
     METADATA_FILE,
 } from "./evidence-test-fixture.ts";
 
@@ -140,15 +140,12 @@ const cases: MissingProof[] = [
     },
 
     {
-        name: "lifecycle metrics belong to another Plan",
+        name: "lifecycle evidence belongs to another Plan",
         check: "lifecycle-events",
         change: (e) => {
-            const file = snapshot(e, "delivered").files.find((file) => file.path.endsWith("metrics.jsonl"))!;
-            putFile(
-                snapshot(e, "delivered"),
-                file.path,
-                file.text!.replaceAll('"planName":"feature"', '"planName":"other"'),
-            );
+            editJson(snapshot(e, "delivered"), RECORD, (value) => {
+                jsonMap(value.plan)!.planId = "other-plan";
+            });
         },
     },
     {
@@ -167,12 +164,11 @@ const cases: MissingProof[] = [
     },
 
     {
-        name: "unreferenced controller generation does not attest implementation",
+        name: "stale execution ID does not attest implementation",
         check: "step-09-implementation",
         change(e) {
             editJson(snapshot(e, "implemented"), METADATA_FILE, (value) => {
-                const ref = jsonMap(field(value, "workflow", "controller"))!;
-                ref.revisionId = "another-generation";
+                jsonMap(value.state)!.executionId = "other-execution";
             });
         },
     },
@@ -189,11 +185,11 @@ const cases: MissingProof[] = [
         },
     },
     {
-        name: "controller belongs to another Plan",
+        name: "metadata belongs to another Plan",
         check: "step-09-implementation",
         change: (e) => {
-            editJson(snapshot(e, "implemented"), CONTROLLER, (value) => {
-                value.planId = "other-plan";
+            editJson(snapshot(e, "implemented"), METADATA_FILE, (value) => {
+                value.id = "other-plan";
             });
         },
     },
@@ -201,19 +197,16 @@ const cases: MissingProof[] = [
         name: "CI receipt belongs to another attempt",
         check: "step-10-ci-and-resume",
         change: (e) => {
-            for (const file of snapshot(e, "ci-resumed").files)
-                if (file.path.includes("/delivery-evidence/"))
-                    file.path = file.path.replace("/wt-1/", "/other-attempt/");
+            editCheckpoint(snapshot(e, "ci-resumed"), (checkpoint) => {
+                checkpoint.attemptId = "other-attempt";
+            });
         },
     },
     {
         name: "worktree registry has only an ID",
         check: "step-08-isolated-execution",
         change: (e) => {
-            putFile(snapshot(e, "implemented"), EXECUTION + "/worktrees.json", {
-                version: 2,
-                entries: [{ id: "wt-1" }],
-            });
+            putFile(snapshot(e, "implemented"), REGISTRY, { "plan-id": { sessions: [] } });
         },
     },
     {
@@ -277,12 +270,10 @@ const cases: MissingProof[] = [
         },
     },
     {
-        name: "code change reuses an older CI pass receipt",
+        name: "code change lacks a completed current CI run",
         check: "step-12-code-review-and-chat",
         change: (e) => {
-            snapshot(e, "code-change").files = snapshot(e, "code-change").files.filter(
-                (file) => !file.path.endsWith("/ci-3.json"),
-            );
+            snapshot(e, "code-change").ciFinished = snapshot(e, "code-review").ciFinished;
         },
     },
     {
@@ -375,12 +366,10 @@ const cases: MissingProof[] = [
         check: "step-13-publication",
         change: (e) => {
             editJson(snapshot(e, "delivered"), METADATA_FILE, (value) => {
-                value.definition = { status: "implemented" };
-            });
-            editJson(snapshot(e, "delivered"), CONTROLLER, (value) => {
                 const state = jsonMap(value.state)!;
-                delete state.verifiedAt;
-                delete state.publicationReceipt;
+                state.status = "implemented";
+                delete state.completion;
+                delete state.publication;
             });
         },
     },
@@ -473,15 +462,9 @@ const cases: MissingProof[] = [
         name: "finding only claimed fixed",
         check: "step-11-finding-repair-rereview",
         change: (e) => {
-            editJson(snapshot(e, "code-review"), CONTROLLER, (value) => {
-                value.state = {
-                    validationCheckpoint: {
-                        reviewState: {
-                            reviewLedger: {
-                                items: [{ id: "R1-1", status: "fix_claimed", openedInRound: 1, resolvedInRound: 2 }],
-                            },
-                        },
-                    },
+            editCheckpoint(snapshot(e, "code-review"), (checkpoint) => {
+                checkpoint.ledger = {
+                    items: [{ id: "R1-1", status: "fix_claimed", openedInRound: 1, resolvedInRound: 2 }],
                 };
             });
         },
@@ -490,15 +473,9 @@ const cases: MissingProof[] = [
         name: "repair resolves a different finding ID",
         check: "step-11-finding-repair-rereview",
         change: (e) => {
-            editJson(snapshot(e, "code-review"), CONTROLLER, (value) => {
-                value.state = {
-                    validationCheckpoint: {
-                        reviewState: {
-                            reviewLedger: {
-                                items: [{ id: "other", status: "fix_confirmed", openedInRound: 1, resolvedInRound: 2 }],
-                            },
-                        },
-                    },
+            editCheckpoint(snapshot(e, "code-review"), (checkpoint) => {
+                checkpoint.ledger = {
+                    items: [{ id: "other", status: "fix_confirmed", openedInRound: 1, resolvedInRound: 2 }],
                 };
             });
         },
@@ -560,12 +537,10 @@ const cases: MissingProof[] = [
         },
     },
     {
-        name: "metrics missing",
+        name: "committed validation evidence missing",
         check: "lifecycle-events",
         change: (e) => {
-            snapshot(e, "delivered").files = snapshot(e, "delivered").files.filter(
-                (file) => !file.path.endsWith("metrics.jsonl"),
-            );
+            editCheckpoint(snapshot(e, "ci-resumed"), (value) => delete value.pending);
         },
     },
 ];
@@ -615,7 +590,7 @@ test("summary contains no raw prompts, chat, source, tokens, sentinel, or absolu
     assertEquals(serialized.includes("token=local"), false);
 });
 
-test("delivery can prove canonical documents that exist only on the published branch", () => {
+test("delivery can prove canonical documents saved outside the publication checkout", () => {
     const evidence = completeEvidence();
     for (const phase of ["delivered", "inactive-after"] as const) {
         snapshot(evidence, phase).files = snapshot(evidence, phase).files.filter(
@@ -841,17 +816,7 @@ test("actual compact MCP code-change response matches only its durable Core rece
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                "--no-check",
-                "--config",
-                DENO_CONFIG_PATH,
-                CLI_PATH,
-                "attached",
-                "mcp",
-            ]),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp"),
             cwd: fixture.root,
             env: {
                 ...Object.fromEntries(

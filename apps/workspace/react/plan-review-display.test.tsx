@@ -1,6 +1,10 @@
 // @ts-nocheck: Browser tests install happy-dom globals around the real review surface.
 import { test } from "node:test";
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { act } from "react";
 import { assertEquals, assertStringIncludes } from "../../../test-support/assertions.ts";
 import { withReview } from "../../../test-support/browser-review/plan-review-dom.tsx";
@@ -140,30 +144,30 @@ for (const [surface, mode] of [
     ["Workspace", "workspace"],
 ] as const) {
     test(`${surface} Sequence child links resolve their own documents before and after a review refresh`, async () => {
-        const { packageFixture, create } =
-            await import("../../../test-support/integration/plans/testing/plan-package-fixture.ts");
-        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-        const { checkoutPlanDocuments } = await import("@runwield/plans/checkout-plan-documents");
         const { createOwnerWorkspaceApp } = await import("../server.ts");
         const { createReviewWorkspaceApp } = await import("@runwield/browser-review/server/review-server");
         const { openOwnerCoordinationStore } = await import("@runwield/owner-coordination");
-        const fixture = await packageFixture();
+        const root = await mkdtemp(join(tmpdir(), "workspace-sequence-link-"));
         const parentContext = "# Sequence overview\n\nParent context.\n";
-        const childContext =
-            "# Child Plan\n\nChild context.\n\n[Context](context.md) and [Validation](validation.md).\n";
-        const parentValidation = "# Parent validation\n";
-        const childValidation = "# Child validation\n";
-        const linkedFiles = { "context.md": parentContext, "validation.md": parentValidation };
+        const childContext = "# Child Plan\n\nChild context.\n\n[Verification evidence](checks.md).\n";
+        const evidencePath = join(root, "checks.md");
+        const originalEvidence = "# Repository verification evidence\n";
+        await writeFile(evidencePath, originalEvidence);
+        const project = await projects.open(root);
+        const { plans } = openPlanStore(project);
+        const sequence = await plans.write({ name: "sequence", type: "sequence", body: parentContext });
+        const child = await plans.write({ name: "child", parentId: sequence.id, body: childContext });
+        const linkedFiles = { "context.md": parentContext };
         const sequenceDocuments = [
             {
-                planId: "overview",
+                planId: sequence.id,
                 planName: "sequence",
                 plan: parentContext,
                 frontmatter: { classification: "PROJECT", type: "sequence" },
             },
             {
-                planId: "child",
-                planName: "sequence/child",
+                planId: child.id,
+                planName: child.name,
                 plan: childContext,
                 frontmatter: { classification: "PLANNED_CHANGE" },
             },
@@ -171,7 +175,8 @@ for (const [surface, mode] of [
         const payload = {
             ...packagePayload,
             mode,
-            projectId: fixture.identity.projectId,
+            projectId: project.id,
+            planId: sequence.id,
             token: "sequence-links",
             linkedFiles,
             sequenceDocuments,
@@ -185,28 +190,13 @@ for (const [surface, mode] of [
         let ownerApp;
         let ownerStore;
         try {
-            const parent = await create(fixture.identity, {
-                planId: "overview",
-                name: "sequence",
-                definition: { classification: "PROJECT", type: "sequence", status: "draft" },
-                documents: linkedFiles,
-            });
-            await create(fixture.identity, {
-                planId: "child",
-                name: "sequence/child",
-                parentPlanId: parent.metadata.planId,
-                documents: { "context.md": childContext, "validation.md": childValidation },
-            });
-            const access = checkoutPlanAccess.captureReadContext({ preserveSelection: false });
-            await access(fixture.root, async () => {
-                for (const document of sequenceDocuments) {
-                    document.revision = (await checkoutPlanDocuments.readPackageDocument(document.planId)).revision;
-                }
-            });
+            for (const document of sequenceDocuments) {
+                document.revision = (await plans.review(document.planId)).hash;
+            }
             let cookie;
             if (mode === "workspace") {
                 ownerStore = openOwnerCoordinationStore({ dbPath: ":memory:" });
-                assertEquals(ownerStore.projects.register({ root: fixture.root }).projectId, payload.projectId);
+                assertEquals(ownerStore.projects.register({ root: root }).projectId, payload.projectId);
                 const pairing = ownerStore.createPairingRequest();
                 ownerStore.approvePairingRequest(pairing.code);
                 const device = ownerStore.claimPairingRequest(pairing.proof);
@@ -216,7 +206,7 @@ for (const [surface, mode] of [
             const handler = (
                 ownerApp ??
                 createReviewWorkspaceApp({
-                    cwd: fixture.root,
+                    cwd: root,
                     token: payload.token,
                     reviewType: "plan",
                     reviewPayload: { ...payload, plan: parentContext },
@@ -265,13 +255,8 @@ for (const [surface, mode] of [
                         });
                         return result;
                     };
-                    const openContext = async (expected) => {
-                        const result = await open("Context");
-                        assertEquals(result?.body.contents, expected);
-                        assertEquals(result.path.startsWith("data:"), true);
-                    };
-                    const openValidation = async (revision, expected) => {
-                        const result = await open("Validation");
+                    const openEvidence = async (revision, expected) => {
+                        const result = await open("Verification evidence");
                         const target = new URL(result.path, origin);
                         assertEquals(
                             target.pathname,
@@ -280,35 +265,21 @@ for (const [surface, mode] of [
                                 : "/api/file-content",
                         );
                         const params = target.searchParams;
-                        assertEquals(params.get("planId"), "child");
+                        assertEquals(params.get("planId"), child.id);
                         assertEquals(params.get("planRevision"), revision);
-                        assertEquals(result.status, expected ? 200 : 409);
-                        if (expected) assertEquals(result.body.contents, expected);
-                        else assertStringIncludes(result.body.error, "Refresh the review");
+                        assertEquals(result.status, 200);
+                        assertEquals(result.body.contents, expected);
                     };
                     await act(() => button("1. Child Plan").focus());
                     const originalRevision = sequenceDocuments[1].revision;
-                    await openContext(childContext);
-                    await openValidation(originalRevision, childValidation);
+                    assertStringIncludes(panel().textContent, "Child context.");
+                    await openEvidence(originalRevision, originalEvidence);
 
                     const revisedContext = childContext.replace("Child context.", "Refreshed child context.");
-                    const refreshedRevision = await access(fixture.root, async () => {
-                        const saved = await checkoutPlanUpdates.savePackageDocument(
-                            "child",
-                            "context.md",
-                            originalRevision,
-                            revisedContext,
-                        );
-                        const validated = await checkoutPlanUpdates.savePackageDocument(
-                            "child",
-                            "validation.md",
-                            saved.revision,
-                            "# Refreshed child validation\n",
-                        );
-                        return validated.revision;
-                    });
-                    await openContext(childContext);
-                    await openValidation(originalRevision);
+                    await plans.write({ id: child.id, body: revisedContext, expectedBody: child.body });
+                    const refreshedRevision = (await plans.review(child.id)).hash;
+                    await writeFile(evidencePath, "# Refreshed repository verification evidence\n");
+                    assertStringIncludes(panel().textContent, "Child context.");
                     snapshot = {
                         ...snapshot,
                         revision: 1,
@@ -323,8 +294,7 @@ for (const [surface, mode] of [
                     });
                     assertStringIncludes(panel().textContent, "Refreshed child context.");
                     await act(() => button("View").click());
-                    await openContext(revisedContext);
-                    await openValidation(refreshedRevision, "# Refreshed child validation\n");
+                    await openEvidence(refreshedRevision, "# Refreshed repository verification evidence\n");
                 },
                 parentContext,
                 { payload, conversation: () => snapshot },
@@ -332,7 +302,7 @@ for (const [surface, mode] of [
         } finally {
             await ownerApp?.close();
             ownerStore?.close();
-            await fixture.cleanup();
+            await rm(root, { recursive: true, force: true });
         }
     });
 }

@@ -1,5 +1,3 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { authorCheckoutPlan } from "@runwield/plans/project-plan-authoring";
 import type { MultiFileEditParams } from "@runwield/tools";
 import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../../assertions.ts";
@@ -7,7 +5,7 @@ import { mkdtemp as fsMkdtemp, readFile as fsReadFile, rm as fsRm, writeFile as 
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { match as assertMatch, throws as assertThrows } from "node:assert/strict";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { createMultiFileEditTool } from "@runwield/session-runtime/host/native-tools/multi-file-edit";
 
 type MultiFileEditTool = ReturnType<typeof createMultiFileEditTool>;
@@ -122,64 +120,20 @@ test("multi_file_edit applies legacy edits and rejects incomplete edits without 
     }
 });
 
-import { packageFixture } from "../../plans/testing/plan-package-fixture.ts";
-
-test("multi_file_edit uses canonical Plan operations and rolls back an earlier edit after a later mismatch", async () => {
-    const fixture = await packageFixture();
+test("multi_file_edit leaves all files unchanged if one replacement fails", async () => {
+    const root = await fsMkdtemp(join(tmpdir(), "multi-file-edit-"));
     try {
-        await authorCheckoutPlan(fixture.root, { planName: "first", contextMarkdown: "# First\n\noriginal\n" });
-        await authorCheckoutPlan(fixture.root, { planName: "second", contextMarkdown: "# Second\n\noriginal\n" });
-        const { recordPlanEvent } = await import("../../plans/testing/plan-state-fixture.ts");
-        await recordPlanEvent({
-            cwd: fixture.root,
-            planName: "first",
-            event: "review_approved",
-            currentStatus: "draft",
-        });
-        await recordPlanEvent({
-            cwd: fixture.root,
-            planName: "first",
-            event: "readiness_passed",
-            currentStatus: "approved",
-        });
-        const first = (await checkoutPlanDocuments.open(fixture.root).load("first"))!;
-        const second = (await checkoutPlanDocuments.open(fixture.root).load("second"))!;
-        const tool = createMultiFileEditTool(fixture.root);
-        const metadata = join(dirname(first.path), "plan.wld.json");
-        const record = join(dirname(dirname(dirname(first.path))), "project.wld.json");
-        for (const protectedPath of [metadata, record]) {
-            const before = await fsReadFile(protectedPath, "utf8");
-            const refused = await executeMultiFileEdit(tool, {
-                edits: [
-                    { path: first.path, oldText: "original", newText: "partial" },
-                    { path: protectedPath, oldText: before, newText: "{}" },
-                ],
-            });
-            assertEquals(refused.isError, true);
-            assertEquals(await fsReadFile(protectedPath, "utf8"), before);
-            assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.markdown, first.markdown);
-        }
-        const failed = await executeMultiFileEdit(tool, {
+        const paths = ["first.md", "second.md"];
+        for (const path of paths) await fsWriteFile(join(root, path), "original");
+        const result = await executeMultiFileEdit(createMultiFileEditTool(root), {
             edits: [
-                { path: first.path, oldText: "original", newText: "changed" },
-                { path: second.path, oldText: "missing", newText: "changed" },
+                { path: paths[0], oldText: "original", newText: "changed" },
+                { path: paths[1], oldText: "missing", newText: "changed" },
             ],
         });
-        assertEquals(failed.isError, true);
-        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.markdown, first.markdown);
-        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.attrs.status, "ready_for_work");
-        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.revision, first.revision);
-        const succeeded = await executeMultiFileEdit(tool, {
-            edits: [
-                { path: first.path, oldText: "original", newText: "changed" },
-                { path: second.path, oldText: "original", newText: "changed" },
-            ],
-        });
-        assertEquals(succeeded.isError, undefined);
-        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.markdown, "# First\n\nchanged\n");
-        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("second"))!.attrs.status, "draft");
-        assertEquals((await checkoutPlanDocuments.open(fixture.root).load("first"))!.attrs.status, "draft");
+        assertEquals(result.isError, true);
+        for (const path of paths) assertEquals(await fsReadFile(join(root, path), "utf8"), "original");
     } finally {
-        await fixture.cleanup();
+        await fsRm(root, { recursive: true, force: true });
     }
 });

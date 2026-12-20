@@ -297,6 +297,7 @@ const V2_EVENTS = {
     ],
     execution_started: ["sourceSurface", "userInitiated"],
     execution_finished: ["outcome", "reason", "elapsedMs", "callCount", "coverage"],
+    model_request_limit_reached: ["modelRequestCount", "maxModelRequests"],
     retry_started: ["retrySource", "attempt", "maxAttempts", "delayMs"],
     retry_finished: ["retrySource", "attempt", "outcome", "reason"],
     response_latency: [
@@ -430,6 +431,7 @@ const V2_EVENT_CATEGORIES = {
     ai_review_generation_result: "validation",
     execution_started: "execution",
     execution_finished: "execution",
+    model_request_limit_reached: "execution",
     retry_started: "execution",
     retry_finished: "execution",
     response_latency: "execution",
@@ -510,8 +512,6 @@ const V2_ENUMS = {
         "unknown",
         "other",
         "git other",
-        "deno other",
-        "deno task other",
         "npm other",
         "npm run other",
         "pnpm other",
@@ -547,19 +547,6 @@ const V2_ENUMS = {
         "git tag",
         "git clean",
         "git rm",
-        "deno task test",
-        "deno task check",
-        "deno task lint",
-        "deno task fmt",
-        "deno task ci",
-        "deno task seams:check",
-        "deno task build",
-        "deno test",
-        "deno check",
-        "deno lint",
-        "deno fmt",
-        "deno run",
-        "deno compile",
         "npm test",
         "npm ci",
         "npm install",
@@ -714,6 +701,8 @@ const V2_LINK_FIELDS = [
     "sourceId",
 ] as const;
 const V2_NUMBER_FIELDS = [
+    "modelRequestCount",
+    "maxModelRequests",
     "reasoningTokens",
     "sectionCount",
     "annotationCount",
@@ -918,7 +907,7 @@ export async function recordWorkflowMetric<Details>(
         // Actual metric writes still read the real settings and honor opt-out.
         const { getCustomSetting, getMergedCustomSetting } = await import("@runwield/pi-ai/settings");
         const inspected = inspectMeasurementProject(cwd);
-        const candidateRoot = inspected?.root ?? projects.checkout.primaryRoot(cwd);
+        const candidateRoot = inspected?.root ?? projects.primaryRoot(cwd);
         if (
             !inspected &&
             metric.collectionEnabledAtCall !== true &&

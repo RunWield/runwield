@@ -4,24 +4,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 import { reduceSessionEvents, SessionTimeline } from "./components/SessionTimeline.tsx";
-import { createPublicationAttempt } from "@runwield/workflow/publication";
 
 test("Plan Branch completion card names the landing and the user's next merge", () => {
     const report = buildDeliveryReport({
         planName: "example",
-        attrs: { classification: "PLANNED_CHANGE", targetBranch: "release", deliveryBranch: "plan/example" },
+        attrs: { targetBranch: "release", deliveryBranch: "plan/example" },
         publication: {
-            ...createPublicationAttempt({
-                attemptId: "card",
-                planId: "card",
-                planName: "example",
-                targetBranch: "plan/example",
-                executionBranch: "worktree/example",
-                executionCwd: "/fixture",
-                publicationRoot: "/fixture",
-                validatedCommit: "a".repeat(40),
-                targetHeadAtSeal: "c".repeat(40),
-            }),
+            landingBranch: "plan/example",
+            validatedCommit: "a".repeat(40),
             publishedCommit: "b".repeat(40),
             verifiedAt: "2026-10-08T10:00:00Z",
         },
@@ -47,7 +37,7 @@ test("Plan Branch completion card names the landing and the user's next merge", 
 test("delivery report survives replay as an inline Session card with safe artifact links", () => {
     const report = buildDeliveryReport({
         planName: "<script>fixture</script>",
-        attrs: { planId: "fixture", workRecord: { status: "generated", path: "docs/work-records/example.md" } },
+        attrs: { planId: "fixture", workRecord: { status: "generated", path: "work-records/example-record" } },
         guidedReview: "auto",
         codeReview: "none",
         workRecordFailed: false,

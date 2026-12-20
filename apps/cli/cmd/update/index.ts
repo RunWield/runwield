@@ -38,6 +38,7 @@ export type UpdateCommandOptions = import("../registry.ts").CommandContext & {
     networkPort: UpdateNetworkPort;
     installerPort: InstallerProcessPort;
     exitPort: ProcessExitPort;
+    currentVersion?: string;
 };
 
 export const SYSTEM_UPDATE_NETWORK_PORT: UpdateNetworkPort = { fetch: globalThis.fetch };
@@ -133,6 +134,7 @@ export async function runUpdateCommand(argv: string[], options: UpdateCommandOpt
     const network = options.networkPort;
     const installerProcess = options.installerPort;
     const processExit = options.exitPort;
+    const currentVersion = options.currentVersion ?? VERSION;
     const parsedArgs = parseUpdateArgs(argv);
 
     if (!parsedArgs) {
@@ -164,24 +166,29 @@ export async function runUpdateCommand(argv: string[], options: UpdateCommandOpt
         const targetVersion = parseRunWieldReleaseVersion(release.version);
         if (!targetVersion) throw new Error(`Invalid RunWield release tag: ${release.version}`);
 
-        const comparison = compareRunWieldVersions(release.version, VERSION);
+        const comparison = compareRunWieldVersions(release.version, currentVersion);
         const isDowngrade = comparison !== null && comparison < 0;
         if (isDowngrade && !parsedArgs.downgrade) {
-            throw new Error(`Refusing to downgrade from ${VERSION} to ${release.version} without --downgrade.`);
+            throw new Error(`Refusing to downgrade from ${currentVersion} to ${release.version} without --downgrade.`);
         }
         if (comparison === 0) {
-            console.log(`RunWield is already at ${VERSION}.`);
+            console.log(`RunWield is already at ${currentVersion}.`);
             return;
         }
-        if (!parsedArgs.to && !parsedArgs.rc && !isNewerRunWieldVersion(release.version, VERSION)) {
-            console.log(`RunWield is already up to date (${VERSION}).`);
+        if (!parsedArgs.to && !parsedArgs.rc && !isNewerRunWieldVersion(release.version, currentVersion)) {
+            console.log(`RunWield is already up to date (${currentVersion}).`);
             return;
         }
 
         const needsConfirmation = !parsedArgs.yes && (parsedArgs.rc || !targetVersion.stable || isDowngrade);
         if (needsConfirmation) {
             const direction = isDowngrade ? "downgrade" : "install";
-            if (!confirmUpgrade(`RunWield will ${direction} from ${VERSION} to ${release.version}.`, parsedArgs.rc)) {
+            if (
+                !confirmUpgrade(
+                    `RunWield will ${direction} from ${currentVersion} to ${release.version}.`,
+                    parsedArgs.rc,
+                )
+            ) {
                 console.log("RunWield update cancelled.");
                 return;
             }

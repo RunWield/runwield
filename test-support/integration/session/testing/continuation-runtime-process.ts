@@ -2,7 +2,7 @@
 import { createInterface } from "node:readline";
 import { createInteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { openFileSessionStore } from "@runwield/session-runtime/persistence/file-store";
-import { getCommittedTranscriptAuthorityFacts } from "@runwield/session-runtime/transcript";
+
 import { SessionContinuationService } from "@runwield/owner-coordination/session-continuation";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 
@@ -49,16 +49,7 @@ for await (const line of input) {
                 latest: true,
             });
             if (!("ok" in history) || !history.ok) throw new Error("Missing committed history");
-            const snapshot = getCommittedTranscriptAuthorityFacts(history);
-            const adopted = runtime.adoptManagedSession({
-                session,
-                generation: history.generation,
-                activeAgent: snapshot.activeAgent,
-                model: snapshot.model,
-                provider: snapshot.provider,
-                thinkingLevel: snapshot.thinkingLevel,
-                workflowContext: snapshot.workflowContext || null,
-            });
+            const adopted = runtime.adoptManagedSession({ session });
             sessionId = adopted.sessionId;
             // This process has no local input device. The real live connection owns remote answers.
             runtime.setInteractionAdapter(sessionId, {
@@ -95,7 +86,6 @@ for await (const line of input) {
             });
             reply(command.id, JSON.stringify(result));
         } else if (command.action === "prompt") {
-            await runtime.synchronizeManagedSession(sessionId);
             const result = await runtime.promptUserTurn(sessionId, {
                 initialRequest: command.text!,
             });
@@ -108,7 +98,6 @@ for await (const line of input) {
             if (!model.ok) throw new Error(model.error || "Model configuration failed");
             reply(command.id, "configured");
         } else if (command.action === "roll") {
-            await runtime.synchronizeManagedSession(sessionId);
             await runtime.rollManagedSessionSegment(sessionId, {
                 kind: "execution",
                 continuation: { next: "engineer" },

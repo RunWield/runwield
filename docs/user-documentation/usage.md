@@ -6,6 +6,9 @@ This page covers day-to-day commands and where RunWield keeps its data. For how 
 Editor features, terminal shortcuts, image paste, and message queueing work as in Pi. See
 [Pi Usage](https://pi.dev/docs/latest/usage) and [Pi Keybindings](https://pi.dev/docs/latest/keybindings).
 
+Upgrading from 0.15.0? Finish pending Plans before you upgrade, then
+[import your committed Plans](workflows.md#upgrading-from-0150).
+
 ## Starting RunWield
 
 ```bash
@@ -98,13 +101,15 @@ wld plans …                      # list and manage Plans; see Plans and workfl
 wld load-plan <name-or-path>     # continue a Plan
 wld wr …                         # Work Records; see below
 wld workspace serve              # start Workspace; see Workspace
+wld acp                          # serve an ACP client over stdio
 wld theme <name> | --list        # set or list themes
 wld install <source>             # install a package (themes, prompt templates)
 wld remove <source>              # remove a package
 ```
 
 Plan commands are covered in [Plans and workflows](workflows.md#working-with-plans), and sharing commands in
-[Self-hosted collaboration](collaboration.md).
+[Self-hosted collaboration](collaboration.md). See [Reconnect an ACP client](sessions.md#reconnect-an-acp-client) for
+saved history and live work.
 
 ## Files and shell commands
 
@@ -149,7 +154,6 @@ wld wr list --all              # include older and maintenance records
 wld wr search <query>          # search Work Records
 wld wr read <recordId>         # open one in a read-only browser view
 wld wr backfill                # create missing records for finished Plans
-wld wr index rebuild           # rebuild the search index
 ```
 
 If writing a Work Record fails, the Plan stays finished. Run `wld wr backfill` to try again. To stop automatic Work
@@ -163,7 +167,8 @@ Records, set [`workRecords.autoGenerateOnPlanCompletion`](settings.md#workrecord
 | Global settings              | `~/.wld/settings.json`                      |
 | Credentials                  | `~/.wld/auth.json`                          |
 | Custom models                | `~/.wld/models.json`                        |
-| Sessions                     | `~/.wld/sessions/`                          |
+| Project identity             | `.wld/project.json`                         |
+| New Sessions                 | `~/.wld/projects/<projectId>/sessions/`     |
 | Global instructions          | `~/.wld/RUNWIELD.md` or `~/.wld/AGENTS.md`  |
 | Your Agents and prompts      | `~/.wld/agents/`, `~/.wld/prompts/`         |
 | Project settings             | `.wld/settings.json`                        |

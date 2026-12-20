@@ -60,7 +60,7 @@ test("reads Plan Associations in transcript order without deduplication", () => 
     );
 });
 
-test("time scopes reject uncommitted, ambiguous, sealed, and wrong-scope associations", () => {
+test("time scopes reject future, ambiguous, and wrong-scope associations", () => {
     const segment: SessionTranscriptSegment = {
         segmentId: "segment",
         runwieldSessionId: "session",
@@ -70,7 +70,6 @@ test("time scopes reject uncommitted, ambiguous, sealed, and wrong-scope associa
         transcriptCwd: "/fixture",
         ordinal: 0,
         kind: "execution",
-        sealedAt: null,
         headerVersion: 3,
         headerTimestamp: null,
         firstCatalogedAt: "2026-01-01T00:00:00.000Z",
@@ -79,9 +78,6 @@ test("time scopes reject uncommitted, ambiguous, sealed, and wrong-scope associa
         lineageParentPiSessionId: null,
         lineageGroupKey: null,
         lineageRecordedAt: null,
-        sealedByteLength: null,
-        sealedDigestHex: null,
-        sealedTerminalEntryId: null,
     };
     const association: ManifestPlanAssociation = {
         planId: "plan-alpha",
@@ -90,11 +86,13 @@ test("time scopes reject uncommitted, ambiguous, sealed, and wrong-scope associa
         segmentId: "segment",
         segmentKind: "execution",
         recordedAt: "2026-01-01T00:00:10.000Z",
-        committedGeneration: 1,
     };
     const scope = { segmentId: "segment", planName: "alpha", ts: "2026-01-01T00:00:15.000Z" };
     assertEquals(planAssociationAtTime([association], [segment], scope)?.planId, "plan-alpha");
-    assertEquals(planAssociationAtTime([{ ...association, committedGeneration: null }], [segment], scope), undefined);
+    assertEquals(
+        planAssociationAtTime([association], [segment], { ...scope, ts: segment.firstCatalogedAt }),
+        undefined,
+    );
     assertEquals(
         planAssociationAtTime(
             [association, { ...association, planId: "plan-beta", planName: "beta" }],
@@ -103,7 +101,6 @@ test("time scopes reject uncommitted, ambiguous, sealed, and wrong-scope associa
         ),
         undefined,
     );
-    assertEquals(planAssociationAtTime([association], [{ ...segment, sealedAt: scope.ts }], scope), undefined);
     assertEquals(planAssociationAtTime([association], [segment], { ...scope, segmentId: "other" }), undefined);
     assertEquals(planAssociationAtTime([association], [segment], { ...scope, planName: "beta" }), undefined);
     assertEquals(planAssociationAtTime([association], [segment], { ...scope, planName: undefined }), undefined);

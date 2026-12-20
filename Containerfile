@@ -1,5 +1,4 @@
-# Test image. Bun has no equivalent to the former Deno filesystem/subprocess
-# permissions. Do not treat this definition as a hardened production deployment.
+# Test image. Do not treat this definition as a hardened production deployment.
 # Supply the checked-out pin via scripts/plan-server-container.sh or --build-arg.
 ARG BUN_VERSION
 FROM docker.io/oven/bun:${BUN_VERSION} AS bun-base
@@ -22,8 +21,9 @@ COPY packages/design-system ./packages/design-system
 COPY packages/owner-coordination ./packages/owner-coordination
 COPY packages/parsing ./packages/parsing
 COPY packages/pi-ai ./packages/pi-ai
-COPY packages/plans ./packages/plans
-COPY packages/project-runtime ./packages/project-runtime
+COPY packages/plan-lifecycle ./packages/plan-lifecycle
+COPY packages/plan-server ./packages/plan-server
+COPY packages/plan-store ./packages/plan-store
 COPY packages/projects ./packages/projects
 COPY packages/resources ./packages/resources
 COPY packages/session-files ./packages/session-files

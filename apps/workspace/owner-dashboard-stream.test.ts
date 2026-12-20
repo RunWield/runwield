@@ -1,26 +1,61 @@
+import { projects } from "@runwield/projects";
+import { openPlanStore, approvalHash } from "@runwield/plan-store";
+import { openNativeFileLock } from "@runwield/resources/fs";
 import process from "node:process";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { assertEquals, assertExists } from "../../test-support/assertions.ts";
+import { assertEquals } from "../../test-support/assertions.ts";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strictEqual as assertStrictEquals } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { type LiveSessionTarget, liveSessionTargetKey } from "@runwield/session-runtime/live/host";
 import { getHomeDir } from "@runwield/resources/home";
-import { getWorktreeRegistryPath, withWorktreeRegistryLock } from "@runwield/project-runtime/test-fixtures";
-import { makeManagedSessionFixture, readTranscriptEvidence } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { makeManagedSessionFixture } from "../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
 import { defineCommittedGitFixture } from "../../test-support/git-test-fixture.ts";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
-import { plans } from "@runwield/plans";
-import { openHostProjectWorkflows } from "@runwield/workflow/project-host";
 import { withProcessGlobalTestLock } from "../../test-support/process-global-lock.ts";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { loadOwnerDashboard, loadOwnerSidebar, subscribeOwnerDashboard } from "./server/owner-dashboard.ts";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 
+async function dashboardPlan(
+    root: string,
+    name: string,
+    status: "draft" | "user_verified" | "ready_for_work" | "in_progress" | "on_hold" | "validated",
+    order?: number,
+    parentId?: string,
+    type: "change" | "epic" = "change",
+) {
+    const { plans } = openPlanStore(await projects.open(root));
+    const plan = await plans.write({
+        name,
+        type,
+        parentId,
+        body: "# " + name,
+        initialSettings: order === undefined ? {} : { order },
+    });
+    if (status === "draft") return plan.id;
+    const writer = await plans.lock(plan.id, "dashboard test");
+    try {
+        if (status === "user_verified")
+            await plans.advance(writer, { type: "user_verify", at: new Date().toISOString(), note: "Verified" });
+        else if (status === "on_hold") await plans.advance(writer, { type: "set_status", status, reason: "Paused" });
+        else {
+            await plans.approve(plan.id, approvalHash(plan.body), writer);
+            await plans.advance(writer, { type: "set_status", status: "ready_for_work" });
+            if (status !== "ready_for_work") await plans.start(writer, undefined, { mode: "non_git_in_place" });
+            if (status === "validated") {
+                await plans.advance(writer, { type: "implement" });
+                await plans.advance(writer, { type: "validation", outcome: { status: "passed" } });
+            }
+        }
+        return plan.id;
+    } finally {
+        await plans.unlock(writer);
+    }
+}
 type StreamFrame = {
     type: string;
     progress: { pending: boolean };
@@ -35,12 +70,7 @@ test("owner dashboard stream authenticates and completes with verified rows", as
     const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
     const appObject = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
     try {
-        await seedPlan(root, "finished", "# Finished\n", {
-            planId: "stream-plan",
-            classification: "PLANNED_CHANGE",
-            status: "user_verified",
-            userVerifiedAt: new Date().toISOString(),
-        });
+        const stream_planId = await dashboardPlan(root, "finished", "user_verified");
         store.projects.register({ root, displayName: "Test Project" });
         const app = appObject.handler();
         const url = "http://127.0.0.1:8787/api/owner/dashboard/stream";
@@ -69,7 +99,7 @@ test("owner dashboard stream authenticates and completes with verified rows", as
                     frame.type === "snapshot" &&
                     frame.progress.pending &&
                     frame.sections.some((section: { items: Array<{ planId: string }> }) =>
-                        section.items.some((item) => item.planId === "stream-plan"),
+                        section.items.some((item) => item.planId === stream_planId),
                     ),
             ),
             true,
@@ -93,13 +123,11 @@ test("dashboard reads an empty Project without waiting for its registry writer l
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
         await fsMkdir(root);
-        await enterProjectRuntime(root);
-        const registryPath = getWorktreeRegistryPath(root);
-        await fsMkdir(dirname(registryPath), { recursive: true });
-        await fsWriteFile(registryPath, JSON.stringify({ version: 2, entries: [] }));
+        const saved = await projects.open(root);
+        const lock = openNativeFileLock(join(saved.path, "registry.lock"));
         store.projects.register({ root, displayName: "Empty" });
-        // Passive reads use the saved registry and do not acquire the writer lock.
-        await withWorktreeRegistryLock(root, async () => {
+        await lock.lock(true);
+        try {
             dashboardRead = loadOwnerDashboard(store, continuation);
             assertEquals(
                 await Promise.race([
@@ -110,7 +138,9 @@ test("dashboard reads an empty Project without waiting for its registry writer l
                 ]),
                 "completed",
             );
-        });
+        } finally {
+            lock.close();
+        }
         const payload = await dashboardRead!;
         assertEquals(payload.projects.length, 1);
         assertEquals(payload.projects[0].plans, []);
@@ -132,88 +162,77 @@ test("dashboard reads an empty Project without waiting for its registry writer l
     }
 });
 
+// Hold only the external HTTP snapshot. Let the real discovery probe finish.
+async function holdDashboardSocket(target: LiveSessionTarget) {
+    const home = getHomeDir();
+    const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+    const base = `/tmp/runwield-${digest(home).slice(0, 24)}`;
+    const address = `${base}/${digest(JSON.stringify([home, target.runwieldSessionId, target.operationId])).slice(0, 40)}.sock`;
+    const descriptors = join(home, ".wld", "live-operations");
+    const descriptor = join(descriptors, `${liveSessionTargetKey(target)}.json`);
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const socket = createServer(async (request, response) => {
+        response.setHeader("content-type", "application/json");
+        if (request.url === "/descriptor") {
+            response.end(JSON.stringify(target));
+            return;
+        }
+        entered.resolve();
+        await gate.promise;
+        response.end(
+            JSON.stringify({ operationId: target.operationId, events: [], queuedMessages: [], interaction: null }),
+        );
+    });
+    await fsMkdir(base, { recursive: true, mode: 0o700 });
+    await fsMkdir(descriptors, { recursive: true, mode: 0o700 });
+    await new Promise<void>((resolve, reject) => {
+        socket.once("error", reject);
+        socket.listen(address, resolve);
+    });
+    const close = async () => {
+        gate.resolve();
+        await fsRm(descriptor, { force: true });
+        await new Promise<void>((resolve) => socket.close(() => resolve()));
+    };
+    try {
+        await fsWriteFile(descriptor, JSON.stringify(target), { flag: "wx", mode: 0o600 });
+        return { entered: entered.promise, release: gate.resolve, close };
+    } catch (error) {
+        await close();
+        throw error;
+    }
+}
+
 test("one Project streams a finished row before its unrelated live socket responds", async () => {
     if (process.platform === "win32") return; // The live connection uses a named pipe there.
     const fixture = await makeManagedSessionFixture();
     const { store, session, project } = fixture;
-    const operationId = "dashboard-blocked-operation";
-    const socketKey = createHash("sha256")
-        .update(`${getHomeDir()}:${session.runwieldSessionId}:${operationId}`)
-        .digest("hex")
-        .slice(0, 40);
-    const socketPath = `/tmp/runwield-${socketKey}.sock`;
-    let releaseSocket = () => {};
-    const socketGate = new Promise<void>((resolve) => {
-        releaseSocket = resolve;
-    });
-    let socketEntered = () => {};
-    const entered = new Promise<void>((resolve) => {
-        socketEntered = resolve;
-    });
-    const socket = createServer(async (_request, response) => {
-        socketEntered();
-        await socketGate;
-        response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ operationId, events: [], queuedMessages: [], interaction: null }));
-    });
-    let socketListening = false;
+    let socket: Awaited<ReturnType<typeof holdDashboardSocket>> | undefined;
     const appObject = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let lateReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
-        await seedPlan(fixture.projectRoot, "blocked", "# Blocked\n", {
-            planId: "blocked-plan",
-            classification: "PLANNED_CHANGE",
-            status: "in_progress",
-        });
-        await seedPlan(fixture.projectRoot, "finished", "# Finished\n", {
-            planId: "early-plan",
-            classification: "PLANNED_CHANGE",
-            status: "user_verified",
-            userVerifiedAt: new Date().toISOString(),
-        });
-        await seedPlan(fixture.projectRoot, "validated", "# Validated\n", {
-            planId: "validated-plan",
-            classification: "PLANNED_CHANGE",
-            status: "validated",
-        });
-        await enterProjectRuntime(fixture.projectRoot);
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "dashboard-test",
-            ownerProcessKind: "test",
-            expectedGeneration: 0,
-        });
+        const blocked_planId = await dashboardPlan(fixture.projectRoot, "blocked", "in_progress");
+        const early_planId = await dashboardPlan(fixture.projectRoot, "finished", "user_verified");
+        await dashboardPlan(fixture.projectRoot, "validated", "validated");
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-        store.stagePlanAssociation(proof, {
-            planId: "blocked-plan",
+        store.recordPlanAssociation(segment, {
+            planId: blocked_planId,
             planName: "blocked",
             purpose: "execution",
             segmentId: segment.segmentId,
             segmentKind: segment.kind,
             recordedAt: new Date().toISOString(),
         });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        store.publishGenerationAndRelease(proof, {
-            generation: 1,
-            currentSegmentId: segment.segmentId,
-            ...(await readTranscriptEvidence(fixture.transcriptPath)),
-        });
-        store.acquireSessionActivation({
+        socket = await holdDashboardSocket({
+            wireVersion: 1,
             runwieldSessionId: session.runwieldSessionId,
             projectId: project.projectId,
-            ownerInstanceId: "dashboard-test",
-            ownerProcessKind: "test",
-            expectedGeneration: 1,
-            operationId,
+            runtimeSessionId: "blocked-execution",
+            operationId: crypto.randomUUID(),
+            cwd: fixture.projectRoot,
         });
-        await new Promise<void>((resolve, reject) => {
-            socket.once("error", reject);
-            socket.listen(socketPath, () => resolve());
-        });
-        socketListening = true;
         const pairing = store.createPairingRequest({ codeFactory: () => "EAR123", proofFactory: () => "early-proof" });
         store.approvePairingRequest(pairing.code);
         const claimed = store.claimPairingRequest(pairing.proof, {
@@ -245,7 +264,7 @@ test("one Project streams a finished row before its unrelated live socket respon
             for (;;) {
                 const frame = await nextFrame(reader!);
                 if (
-                    frame.sections.some((section) => section.items.some((item) => item.planId === "early-plan")) &&
+                    frame.sections.some((section) => section.items.some((item) => item.planId === early_planId)) &&
                     !frame.sectionProgress["recently-finished"]?.pending
                 ) {
                     assertEquals(frame.type, "snapshot");
@@ -254,7 +273,7 @@ test("one Project streams a finished row before its unrelated live socket respon
                     assertEquals(
                         frame.sections
                             .flatMap((section) => section.items)
-                            .some((item) => item.planId === "blocked-plan"),
+                            .some((item) => item.planId === blocked_planId),
                         false,
                     );
                     return frame;
@@ -265,7 +284,7 @@ test("one Project streams a finished row before its unrelated live socket respon
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
             await Promise.race([
-                Promise.all([entered, early]),
+                Promise.all([socket.entered, early]),
                 new Promise<never>((_, reject) => {
                     timeout = setTimeout(() => reject(new Error("No early row while live socket was held")), 2500);
                 }),
@@ -283,12 +302,12 @@ test("one Project streams a finished row before its unrelated live socket respon
         assertEquals(sidebar.status, 200);
         const sidebarProjects = (await sidebar.json()).projects;
         assertEquals(
-            sidebarProjects[0].plans.some((plan: { planId: string }) => plan.planId === "blocked-plan"),
+            sidebarProjects[0].plans.some((plan: { planId: string }) => plan.planId === blocked_planId),
             true,
         );
         assertEquals(
             sidebarProjects[0].plans
-                .find((plan: { planId: string }) => plan.planId === "blocked-plan")
+                .find((plan: { planId: string }) => plan.planId === blocked_planId)
                 .sessions.some(
                     (listed: { runwieldSessionId: string }) => listed.runwieldSessionId === session.runwieldSessionId,
                 ),
@@ -301,17 +320,17 @@ test("one Project streams a finished row before its unrelated live socket respon
         assertEquals(lateChunk.done, false);
         const lateFrame: StreamFrame = JSON.parse(new TextDecoder().decode(lateChunk.value).trim().split("\n")[0]);
         assertEquals(
-            lateFrame.sections.some((section) => section.items.some((item) => item.planId === "early-plan")),
+            lateFrame.sections.some((section) => section.items.some((item) => item.planId === early_planId)),
             true,
         );
         await lateReader!.cancel();
         lateReader = undefined;
-        releaseSocket();
+        socket.release();
         let finalFrame = await nextFrame(reader!);
         while (finalFrame.type !== "complete") finalFrame = await nextFrame(reader!);
         assertEquals(finalFrame.progress.pending, false);
         assertEquals(
-            finalFrame.sections.some((section) => section.items.some((item) => item.planId === "early-plan")),
+            finalFrame.sections.some((section) => section.items.some((item) => item.planId === early_planId)),
             true,
         );
         await reader!.cancel();
@@ -326,16 +345,16 @@ test("one Project streams a finished row before its unrelated live socket respon
         assertEquals(freshFrames[0].progress.pending, true);
         assertEquals(freshFrames.at(-1).type, "complete");
     } finally {
-        releaseSocket();
+        socket?.release();
         await reader?.cancel();
         await lateReader?.cancel();
-        if (socketListening) await new Promise<void>((resolve) => socket.close(() => resolve()));
+        await socket?.close();
         if ("close" in appObject && typeof appObject.close === "function") await appObject.close();
         await fixture.cleanup();
     }
 });
 
-test("unreadable publication registry fails the finished card before unrelated Project checks end", async () => {
+test("unreadable Plan metadata fails the finished card before unrelated Project checks end", async () => {
     const dir = await fsMkdtemp(join(tmpdir(), "rw-dashboard-registry-"));
     const first = `${dir}/first`;
     const second = `${dir}/second`;
@@ -344,35 +363,11 @@ test("unreadable publication registry fails the finished card before unrelated P
     const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
     const gate = Promise.withResolvers<void>();
     try {
-        const project = store.projects.register({ root: first, displayName: "Publication" });
+        store.projects.register({ root: first, displayName: "Publication" });
         const other = store.projects.register({ root: second, displayName: "Other" });
-        await seedPlan(first, "validated", "# Validated\n", {
-            planId: "validated-plan",
-            classification: "PLANNED_CHANGE",
-            status: "validated",
-        });
-        await enterProjectRuntime(first);
-        const path = getWorktreeRegistryPath(first);
-        await fsMkdir(dirname(path), { recursive: true });
-        const attempt = (id: string) => ({
-            id,
-            planName: "validated",
-            planId: "validated-plan",
-            baseBranch: "main",
-            baseRef: "HEAD",
-            baseCommit: "abc123",
-            branch: `runwield/worktree/validated-${id}`,
-            path: `${dir}/${id}`,
-            status: "active",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:00.000Z",
-        });
-        const planId = plans.identity.parse("validated-plan");
-        assertExists(planId);
-        const workflow = openHostProjectWorkflows(project.projectId, { registry: store.projects });
-        await fsWriteFile(path, JSON.stringify({ version: 2, entries: [attempt("a")] }));
-        assertEquals((await workflow.readActivity([planId])).size, 0);
-        await fsWriteFile(path, JSON.stringify({ version: 2, entries: [attempt("a"), attempt("b")] }));
+        const saved = await projects.open(first);
+        const broken = await dashboardPlan(first, "broken", "user_verified");
+        await fsWriteFile(join(saved.path, "plans", "broken", broken + ".json"), "{");
         const continuation = {
             operations: new Map(),
             async listSessions(projectId: string) {
@@ -394,7 +389,7 @@ test("unreadable publication registry fails the finished card before unrelated P
             await Promise.race([
                 seen.promise,
                 new Promise<never>((_, reject) =>
-                    setTimeout(() => reject(new Error("Registry error did not reach finished card")), 5000),
+                    setTimeout(() => reject(new Error("Plan error did not reach finished card")), 5000),
                 ),
             ]);
             const progress = frames.at(-1)!;
@@ -420,18 +415,14 @@ test("standalone Sessions linked to one on-hold Plan remain distinct", async () 
     const store = openOwnerCoordinationStore({ dbPath: `${dir}/owner.sqlite3` });
     try {
         const project = store.projects.register({ root, displayName: "Test" });
-        await seedPlan(root, "held", "# Held\n", {
-            planId: "held-plan",
-            classification: "PLANNED_CHANGE",
-            status: "on_hold",
-        });
+        const held_planId = await dashboardPlan(root, "held", "on_hold");
         const operation = (sessionId: string) => ({
             projectId: project.projectId,
             runwieldSessionId: sessionId,
             status: "running",
             liveInteraction: {
                 interactionId: sessionId,
-                request: { type: "question", _meta: { planId: "held-plan" } },
+                request: { type: "question", _meta: { planId: held_planId } },
             },
         });
         const continuation = {
@@ -461,43 +452,18 @@ test("HTTP dashboard stream completes its producer and starts a fresh read after
         const root = await dashboardScopeFixture.checkout({ prefix: "rw-dashboard-scope-" });
         const fixture = await makeManagedSessionFixture({ projectRoot: root });
         const { store, session, project } = fixture;
-        const operationId = "dashboard-scope-operation";
-        const socketKey = createHash("sha256")
-            .update(`${getHomeDir()}:${session.runwieldSessionId}:${operationId}`)
-            .digest("hex")
-            .slice(0, 40);
-        const socketPath = `/tmp/runwield-${socketKey}.sock`;
-        const gate = Promise.withResolvers<void>();
-        const entered = Promise.withResolvers<void>();
-        const socket = createServer(async (_request, response) => {
-            entered.resolve();
-            await gate.promise;
-            response.setHeader("content-type", "application/json");
-            response.end(JSON.stringify({ operationId, events: [], queuedMessages: [], interaction: null }));
-        });
-        let listening = false;
+        let socket: Awaited<ReturnType<typeof holdDashboardSocket>> | undefined;
         const appObject = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
         try {
-            await seedPlan(root, "finished", "# Finished\n", {
-                planId: "scope-plan",
-                classification: "PLANNED_CHANGE",
-                status: "user_verified",
-                userVerifiedAt: new Date().toISOString(),
-            });
-            await enterProjectRuntime(root);
-            store.acquireSessionActivation({
+            const scope_planId = await dashboardPlan(root, "finished", "user_verified");
+            socket = await holdDashboardSocket({
+                wireVersion: 1,
                 runwieldSessionId: session.runwieldSessionId,
                 projectId: project.projectId,
-                ownerInstanceId: "dashboard-scope-test",
-                ownerProcessKind: "test",
-                expectedGeneration: 0,
-                operationId,
+                runtimeSessionId: "scope-execution",
+                operationId: crypto.randomUUID(),
+                cwd: root,
             });
-            await new Promise<void>((resolve, reject) => {
-                socket.once("error", reject);
-                socket.listen(socketPath, resolve);
-            });
-            listening = true;
             const pairing = store.createPairingRequest({
                 codeFactory: () => "SCP123",
                 proofFactory: () => "scope-proof",
@@ -514,26 +480,21 @@ test("HTTP dashboard stream completes its producer and starts a fresh read after
             assertEquals(response.status, 200);
             // The route has returned, but the live socket still holds the producer open.
             await Promise.race([
-                entered.promise,
+                socket.entered,
                 new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Live socket not reached")), 5000)),
             ]);
-            gate.resolve();
+            socket.release();
             const frames: StreamFrame[] = (await response.text())
                 .trim()
                 .split("\n")
                 .map((line: string): StreamFrame => JSON.parse(line));
             assertEquals(frames.at(-1)?.type, "complete");
             assertEquals(
-                frames.at(-1)?.sections.some((section) => section.items.some((item) => item.planId === "scope-plan")),
+                frames.at(-1)?.sections.some((section) => section.items.some((item) => item.planId === scope_planId)),
                 true,
             );
             // A fresh producer must reread Plan content even when Git metadata is unchanged.
-            await seedPlan(root, "added-after-completion", "# Added after completion\n", {
-                planId: "fresh-scope-plan",
-                classification: "PLANNED_CHANGE",
-                status: "user_verified",
-                userVerifiedAt: new Date().toISOString(),
-            });
+            const fresh_scope_planId = await dashboardPlan(root, "added-after-completion", "user_verified");
             const fresh = await app(new Request(url, { headers }));
             const freshFrames: StreamFrame[] = (await fresh.text())
                 .trim()
@@ -545,12 +506,11 @@ test("HTTP dashboard stream completes its producer and starts a fresh read after
             assertEquals(
                 freshFrames
                     .at(-1)
-                    ?.sections.some((section) => section.items.some((item) => item.planId === "fresh-scope-plan")),
+                    ?.sections.some((section) => section.items.some((item) => item.planId === fresh_scope_planId)),
                 true,
             );
         } finally {
-            gate.resolve();
-            if (listening) await new Promise<void>((resolve) => socket.close(() => resolve()));
+            await socket?.close();
             if ("close" in appObject && typeof appObject.close === "function") await appObject.close();
             await fixture.cleanup();
             await fsRm(root, { recursive: true });
@@ -565,32 +525,15 @@ test("archived Sessions stay under Plans in dashboard and sidebar but leave stan
     const { store, session, project } = fixture;
     const continuation = new WorkspaceSessionContinuationService({ store });
     try {
-        await seedPlan(fixture.projectRoot, "archive-plan", "# Archive Plan\n", {
-            planId: "archive-plan",
-            classification: "PLANNED_CHANGE",
-            status: "on_hold",
-        });
-        let proof = store.acquireSessionActivation({
-            runwieldSessionId: session.runwieldSessionId,
-            projectId: project.projectId,
-            ownerInstanceId: "archive-test",
-            ownerProcessKind: "test",
-        });
+        const archive_planId = await dashboardPlan(fixture.projectRoot, "archive-plan", "on_hold");
         const segment = store.getCurrentSessionSegment(session.runwieldSessionId)!;
-        store.stagePlanAssociation(proof, {
-            planId: "archive-plan",
+        store.recordPlanAssociation(segment, {
+            planId: archive_planId,
             planName: "archive-plan",
             purpose: "execution",
             segmentId: segment.segmentId,
             segmentKind: segment.kind,
             recordedAt: new Date().toISOString(),
-        });
-        proof = store.changeSessionActivationPhase(proof, "hydrated");
-        proof = store.changeSessionActivationPhase(proof, "checkpointing");
-        store.publishGenerationAndRelease(proof, {
-            generation: 1,
-            currentSegmentId: segment.segmentId,
-            ...(await readTranscriptEvidence(fixture.transcriptPath)),
         });
         const path = `${fixture.sessionDir}/2026-01-02T00-00-00-000Z_standalone-archive.jsonl`;
         await fsWriteFile(
@@ -620,8 +563,8 @@ test("archived Sessions stay under Plans in dashboard and sidebar but leave stan
             transcriptCwd: fixture.projectRoot,
         });
         assertEquals((await continuation.listSessions(project.projectId)).sessions.length, 2);
-        store.archiveSession(session.runwieldSessionId);
-        store.archiveSession(standalone.runwieldSessionId);
+        store.archiveSession(session.runwieldSessionId, project.projectId);
+        store.archiveSession(standalone.runwieldSessionId, project.projectId);
         assertEquals((await continuation.listSessions(project.projectId)).sessions.length, 0);
         const dashboard = await loadOwnerDashboard(store, continuation);
         const sidebar = await loadOwnerSidebar(store, continuation);
@@ -629,12 +572,12 @@ test("archived Sessions stay under Plans in dashboard and sidebar but leave stan
             const row = projects.find((item) => item.projectId === project.projectId)!;
             assertEquals(
                 row.plans
-                    .find((plan) => plan.planId === "archive-plan")
+                    .find((plan) => plan.planId === archive_planId)
                     ?.sessions.map((item) => item.runwieldSessionId),
                 [session.runwieldSessionId],
             );
             assertEquals(
-                row.plans.find((plan) => plan.planId === "archive-plan")?.sessions[0].archivedAt != null,
+                row.plans.find((plan) => plan.planId === archive_planId)?.sessions[0].archivedAt != null,
                 true,
             );
             assertEquals(row.sessions, []);
@@ -652,8 +595,8 @@ test("top-level sidebar priority stays ahead of explicit Plan order in both read
     const store = openOwnerCoordinationStore({ dbPath: join(dir, "owner.sqlite3") });
     try {
         store.projects.register({ root, displayName: "Priority" });
-        await seedPlan(root, "held", "# Held", { planId: "held-id", status: "on_hold", order: 1 });
-        await seedPlan(root, "ready", "# Ready", { planId: "ready-id", status: "ready_for_work", order: 10 });
+        const held_idId = await dashboardPlan(root, "held", "on_hold", 1);
+        const ready_idId = await dashboardPlan(root, "ready", "ready_for_work", 10);
         const continuation = {
             operations: new Map(),
             listSessions() {
@@ -666,7 +609,7 @@ test("top-level sidebar priority stays ahead of explicit Plan order in both read
         ]) {
             assertEquals(
                 projects[0].plans.map((plan) => plan.planId),
-                ["ready-id", "held-id"],
+                [ready_idId, held_idId],
             );
         }
     } finally {
@@ -683,23 +626,11 @@ for (const reader of [loadOwnerDashboard, loadOwnerSidebar]) {
         const store = openOwnerCoordinationStore({ dbPath: join(dir, "owner.sqlite3") });
         try {
             store.projects.register({ root, displayName: "Children" });
-            await seedPlan(root, "epic", "# Epic", { planId: "epic-id", classification: "PROJECT" });
-            for (const child of [
-                { name: "z-first", order: 1, status: "on_hold" },
-                { name: "a-last", order: 10, status: "ready_for_work" },
-                { name: "b-unordered", status: "draft" },
-            ]) {
-                await seedPlan(root, `epic/${child.name}`, `# ${child.name}`, {
-                    planId: child.name,
-                    parentPlan: "epic",
-                    order: child.order,
-                    status: child.status,
-                });
-            }
-            await seedPlan(root, "unrelated", "# Unrelated", {
-                planId: "unrelated",
-                status: "draft",
-            });
+            const parentId = await dashboardPlan(root, "epic", "draft", undefined, undefined, "epic");
+            const first = await dashboardPlan(root, "z-first", "on_hold", 1, parentId);
+            const last = await dashboardPlan(root, "a-last", "ready_for_work", 10, parentId);
+            const unordered = await dashboardPlan(root, "b-unordered", "draft", undefined, parentId);
+            const unrelated = await dashboardPlan(root, "unrelated", "draft");
             const result = await reader(store, {
                 operations: new Map(),
                 listSessions() {
@@ -709,9 +640,9 @@ for (const reader of [loadOwnerDashboard, loadOwnerSidebar]) {
             const projects = Array.isArray(result) ? result : result.projects;
             assertEquals(
                 projects[0].plans
-                    .filter((plan) => plan.planId !== "unrelated" && plan.planId !== "epic-id")
+                    .filter((plan) => plan.planId !== unrelated && plan.planId !== parentId)
                     .map((plan) => plan.planId),
-                ["z-first", "a-last", "b-unordered"],
+                [first, last, unordered],
             );
         } finally {
             store.close();
@@ -734,12 +665,7 @@ test("dashboard keeps Promise identity and publishes later Project while first w
     try {
         const firstProject = store.projects.register({ root: first, displayName: "Blocked" });
         store.projects.register({ root: second, displayName: "Available" });
-        await seedPlan(second, "finished", "# Finished\n", {
-            planId: "available-plan",
-            classification: "PLANNED_CHANGE",
-            status: "user_verified",
-            userVerifiedAt: new Date().toISOString(),
-        });
+        const available_planId = await dashboardPlan(second, "finished", "user_verified");
         // The Session catalog is an external read boundary; Plan and Project readers stay real.
         const continuation = {
             operations: new Map(),
@@ -755,7 +681,7 @@ test("dashboard keeps Promise identity and publishes later Project while first w
         });
         const unsubscribe = subscribeOwnerDashboard(store, continuation, (frame) => {
             frames.push(frame);
-            if (frame.sections.some((section) => section.items.some((item) => item.planId === "available-plan"))) {
+            if (frame.sections.some((section) => section.items.some((item) => item.planId === available_planId))) {
                 rowSeen();
             }
         });

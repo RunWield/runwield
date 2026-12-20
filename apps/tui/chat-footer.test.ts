@@ -57,22 +57,20 @@ test("footer location follows active worktree execution context", () => {
     assertEquals(text, "/repo-demo (worktree/demo)");
 });
 
-test("footer location shortens RunWield-managed worktree paths", () => {
+test("footer names the Project and Plan for a saved worktree", () => {
     const text = buildFooterLocationText(
         {
-            cwd: "/Users/gandazgul/Documents/web/runwield",
+            cwd: "/work/runwield",
             activeExecutionWorkflow: {
-                executionCwd:
-                    "/Users/gandazgul/.wld/worktrees/--Users-gandazgul-Documents-web-runwield--/runwield-frontend-framework-design-skill-51003995",
-                worktreeBranch: "worktree/frontend-framework-design-skill-51003995",
+                executionCwd: "/home/developer/.wld/project-id/worktrees/plan-id",
+                projectRoot: "/work/runwield",
+                planName: "frontend-framework-design-skill",
+                worktreeBranch: "wld/plan-id",
             },
         },
-        { home: "/Users/gandazgul", resolveBranch: () => "main" },
+        { home: "/home/developer", resolveBranch: () => "main" },
     );
-    assertEquals(
-        text,
-        "runwield/runwield-frontend-framework-design-skill-51003995 (worktree/frontend-framework-design-skill-51003995)",
-    );
+    assertEquals(text, "runwield/frontend-framework-design-skill (wld/plan-id)");
 });
 
 test("live footer controller subscribes to usage and rebinds on Session replacement", async () => {

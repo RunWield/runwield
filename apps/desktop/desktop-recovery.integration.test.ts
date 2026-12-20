@@ -286,7 +286,12 @@ test(
             const canonical = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
             let generation: number;
             try {
-                generation = canonical.inspectSessionActivation(saved.durableSessionId).generation!.generation;
+                generation = Date.parse(
+                    canonical.readSessionManifest(
+                        saved.durableSessionId,
+                        canonical.getSessionById(saved.durableSessionId)!.projectId,
+                    )!.updatedAt,
+                );
             } finally {
                 canonical.close();
             }
@@ -295,7 +300,12 @@ test(
                 fixture.bunExecutable,
                 [
                     "run",
-                    fileURLToPath(new URL("../../test-support/integration/session/testing/history-runtime-process.ts", import.meta.url)),
+                    fileURLToPath(
+                        new URL(
+                            "../../test-support/integration/session/testing/history-runtime-process.ts",
+                            import.meta.url,
+                        ),
+                    ),
                     "orphan-receipt",
                     saved.durableSessionId,
                 ],

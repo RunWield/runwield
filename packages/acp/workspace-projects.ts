@@ -1,7 +1,8 @@
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { isAbsolute } from "node:path";
 import { openOwnerCoordinationStore, type OwnerCoordinationStore } from "@runwield/owner-coordination";
-import { DirectoryConfirmationRequired, parseProjectId } from "@runwield/projects";
+import { DirectoryConfirmationRequired } from "@runwield/owner-coordination";
+import { parseProjectId } from "@runwield/projects";
 import {
     listOwnerProjects,
     serializeOwnerProject,

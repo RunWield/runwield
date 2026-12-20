@@ -1,3 +1,4 @@
+import { snapshotAttachedWorkflow, snapshotPlanEvidence } from "../../acceptance-plan-evidence.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rename, rm, symlink } from "node:fs/promises";
@@ -391,53 +392,64 @@ test("privacy scan includes an unreferenced commit with no reflog", async () => 
     });
 });
 
-test("collector reads published Plan and Work Record bytes without checking out the delivery branch", async () => {
+test("collector joins a publication to saved documents without checking out its branch", async () => {
     await withWorld(async (root) => {
         const repo = join(root, "fixture");
         await git(repo, ["switch", "-c", "feature"]);
-        await write(root, "fixture/docs/plans/feature.md", "---\nplanId: plan-id\nstatus: reviewed\n---\n# Plan\n");
-        await write(
-            root,
-            "fixture/docs/work-records/record.md",
-            "---\nkind: work_record\nrecordId: record-id\n---\n# Record\n",
-        );
-        await git(repo, ["add", "docs"]);
-        await git(repo, ["commit", "-m", "published artifacts"]);
+        await write(root, "fixture/feature.txt", "Delivered implementation\n");
+        await git(repo, ["add", "feature.txt"]);
+        await git(repo, ["commit", "-m", "Published implementation"]);
         const commit = await git(repo, ["rev-parse", "HEAD"]);
         await git(repo, ["switch", "main"]);
+
+        const project = "runwield-home/.wld/projects/project";
+        await write(root, project + "/project.json", JSON.stringify({ id: "project", root: repo }));
         await write(
             root,
-            "runwield-home/.wld/attached/project/workflows/workflow.json",
+            project + "/attached/workflows/workflow.json",
             JSON.stringify({
+                schemaVersion: 1,
+                workflowId: "workflow",
+                projectId: "project",
+                projectRoot: repo,
                 plan: { planId: "plan-id", planName: "feature" },
-                closure: { workRecord: { path: "docs/work-records/record.md" } },
+                closure: { reason: "delivered", workRecord: { id: "record-id" } },
+                acceptedOperations: {},
             }),
         );
+        await write(root, project + "/plans/feature/body.md", "# Plan\n");
         await write(
             root,
-            "fixture/.wld/internal/controller/plans/plan-id.json",
+            project + "/plans/feature/plan-id.json",
             JSON.stringify({
-                planId: "plan-id",
-                planName: "feature",
-                state: { publicationReceipt: { publishedCommit: commit } },
+                id: "plan-id",
+                name: "feature",
+                kind: "plan",
+                archived: false,
+                state: { status: "verified", publication: { status: "published", commit, landingBranch: "feature" } },
+            }),
+        );
+        await write(root, project + "/work-records/record/body.md", "# Work Record\n");
+        await write(
+            root,
+            project + "/work-records/record/record-id.json",
+            JSON.stringify({
+                id: "record-id",
+                name: "record",
+                kind: "work-record",
+                archived: false,
+                planIds: ["plan-id"],
             }),
         );
         const result = await captureSnapshot(root);
         assertEquals(result.errors, []);
         assertEquals(result.git?.branch, "main");
-        assert(
-            result.files.some(
-                (file) => file.path === `published/${commit}/docs/plans/feature.md` && file.text?.includes("plan-id"),
-            ),
-        );
-        assert(
-            result.files.some(
-                (file) =>
-                    file.path === `published/${commit}/docs/work-records/record.md` && file.text?.includes("record-id"),
-            ),
-        );
+        assertEquals(result.git?.refs["refs/heads/feature"], commit);
+        const documents = snapshotPlanEvidence(result.files, snapshotAttachedWorkflow(result.files));
+        assertEquals(documents?.publication?.commit, commit);
+        assertEquals(documents?.workRecord?.planIds, ["plan-id"]);
         assertEquals(
-            result.files.some((file) => file.path === "fixture/docs/work-records/record.md"),
+            result.files.some((file) => file.path === "fixture/feature.txt"),
             false,
         );
     });

@@ -39,7 +39,7 @@ export interface RemoteSupervisorHeader {
     mount: MountHeader;
     remoteHome: string;
     memoryCollection: string;
-    personalOwner?: import("@runwield/projects").ProjectPersonalOwner;
+    personalOwner?: import("@runwield/resources/personal").ProjectPersonalOwner;
     modelProof?: RemoteModelProof;
 }
 
@@ -355,7 +355,7 @@ export async function runRemoteSupervisor(): Promise<void> {
             }
         }, PERIOD_MS);
         const inputReader = pump.stdout.getReader();
-        // deno-lint-ignore prefer-const -- The input monitor starts before the view exists.
+        // eslint-disable-next-line prefer-const -- The input monitor starts before the view exists.
         let writer: WritableStreamDefaultWriter<Uint8Array> | undefined;
         const input = (async () => {
             try {

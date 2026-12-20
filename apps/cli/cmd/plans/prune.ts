@@ -1,70 +1,47 @@
-import { parseArgs } from "../../args.ts";
-import { CLI_BIN } from "@runwield/resources/cli-name";
+import { stdin } from "node:process";
 import { getCwd } from "@runwield/resources/home";
-import { projectRetention, type ArchivedPlanUnit } from "@runwield/plans/retention";
-function printPruneHelp(): void {
-    console.log(`Usage:
-  ${CLI_BIN} plans prune [--dry-run] [--yes] [--help]
+import { printCommandHelp } from "../help/index.ts";
+import { inspectLocalPlanStore, openLocalPlanStore, parseStoreArgs } from "./local-store.ts";
 
-Deletes confirmed archived Plan families with Work Record coverage under the Project retention policy.`);
+interface PlanRetentionSettings {
+    archiveRetentionDays?: number;
 }
 
-function confirm(message: string): boolean {
-    const answer = globalThis.prompt(`${message}\nType yes to continue: `) || "";
-    return /^(?:y|yes)$/i.test(answer.trim());
-}
-
-function printGroup(label: string, units: ArchivedPlanUnit[], includePaths = false): void {
-    console.log(`${label}: ${units.length}`);
-    for (const unit of units) {
-        console.log(`  - ${unit.name}`);
-        if (includePaths) {
-            for (const path of unit.paths) console.log(`      ${path}`);
-        }
-    }
+export async function configuredRetention(cwd = getCwd()): Promise<number> {
+    const { getCustomSetting } = await import("@runwield/pi-ai/settings");
+    const project = getCustomSetting("plans", "project", cwd) as PlanRetentionSettings | undefined;
+    const global = getCustomSetting("plans", "global", cwd) as PlanRetentionSettings | undefined;
+    return project?.archiveRetentionDays ?? global?.archiveRetentionDays ?? 30;
 }
 
 export async function runPlansPruneCommand(argv: string[]): Promise<void> {
-    const parsed = parseArgs(argv, {
-        boolean: ["help", "dry-run", "yes"],
-        alias: { h: "help" },
-    });
+    const parsed = parseStoreArgs(argv, { boolean: ["dry-run", "yes"], string: ["retention-days"] });
     if (parsed.help) {
-        printPruneHelp();
+        printCommandHelp("plans");
         return;
     }
-    if (parsed._.length > 0) throw new Error(`Unexpected plans prune argument: ${String(parsed._[0])}`);
-
-    const cwd = getCwd();
-    let approved = await projectRetention.pending(cwd, "plans");
-    if (approved) console.log(`[RunWield] Interrupted prune has ${approved.length} approved Plan unit(s) remaining.`);
-    else {
-        const selection = await projectRetention.previewPlans(cwd);
-        const policy = selection.policy;
-        console.log(
-            `[RunWield] Archived Plan prune policy: archiveRetentionDays=${policy.retentionDays}, archiveKeepLast=${policy.keepLast}`,
-        );
-        printGroup("Due", selection.due, true);
-        printGroup("Spared by keepLast", selection.sparedByKeepLast);
-        printGroup("Within retention", selection.withinRetention);
-        printGroup("Ineligible", selection.ineligible);
-
-        approved = selection.due.flatMap((unit) => (unit.token ? [{ token: unit.token, label: unit.name }] : []));
+    if (parsed._.length || parsed["retention-days"] === "") {
+        throw new Error("Usage: wld plans prune [--retention-days <days>] [--dry-run] [--yes]");
     }
-    if (parsed["dry-run"]) {
-        console.log("[RunWield] Dry run only. No archived Plans were deleted.");
+    const days =
+        parsed["retention-days"] === undefined ? await configuredRetention() : Number(parsed["retention-days"]);
+    const store = parsed["dry-run"] ? await inspectLocalPlanStore() : await openLocalPlanStore();
+    if (!store) {
+        console.log(`[RunWield] Archived Plan retention: ${days} day(s). Due: 0.`);
         return;
     }
-    if (approved.length === 0) {
-        console.log("[RunWield] No archived Plans are due for pruning.");
-        return;
+    const { plans } = store;
+    const expected = await plans.previewPrune(days);
+    console.log(`[RunWield] Archived Plan retention: ${days} day(s). Due: ${expected.length}.`);
+    for (const { id, name } of expected) console.log(`  ${name} (${id})`);
+    if (parsed["dry-run"] || !expected.length) return;
+    if (!parsed.yes) {
+        if (!stdin.isTTY) throw new Error("Confirm pruning archived Plans with --yes.");
+        if (!/^(y|yes)$/i.test(prompt("Permanently delete these archived Plan families? [y/N]")?.trim() ?? "")) {
+            console.log("[RunWield] Archive prune canceled.");
+            return;
+        }
     }
-    if (!parsed.yes && !confirm(`Delete ${approved.length} archived Plan unit(s)?`)) {
-        console.log("[RunWield] Archive prune canceled. No archived Plans were deleted.");
-        return;
-    }
-
-    const { deleted, skipped } = await projectRetention.confirm(cwd, "plans", approved);
-    for (const name of deleted) console.log(`[RunWield] Deleted ${name}`);
-    console.log(`[RunWield] Pruned ${deleted.length} archived Plan unit(s); ${skipped.length} skipped; 0 failed.`);
+    const removed = await plans.prune(days, { expected });
+    console.log(`[RunWield] Pruned ${removed.length} archived Plan(s).`);
 }

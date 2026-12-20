@@ -1,10 +1,10 @@
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-// @ts-nocheck: Deno test imports browser-shell helpers with a small fake DOM.
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
+// @ts-nocheck: Bun test imports browser-shell helpers with a small fake DOM.
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { defineGitFixture, git } from "../../test-support/git-test-fixture.ts";
-import { enterProjectRuntime } from "@runwield/project-runtime/layout";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { createOwnerWorkspaceApp } from "./server.ts";
 import { devOwnerSidebar } from "./server/dev-owner-fixtures.ts";
@@ -1055,53 +1055,50 @@ test("all-malformed navigation stays distinct from empty and Project-wide failur
 });
 
 const warningNavigationFixture = defineGitFixture(async (root) => {
-    await mkdir(join(root, "docs/plans"), { recursive: true });
-    await writeFile(
-        join(root, "docs/plans/healthy.md"),
-        "---\nplanId: healthy-id\nclassification: FEATURE\nstatus: draft\n---\n# Healthy\n",
-    );
-    await writeFile(join(root, "docs/plans/broken.md"), "---\naffectedPaths: - src/example.ts\n---\n# Broken\n");
-    await git(root, ["add", "."]);
-    await git(root, ["commit", "-m", "warning navigation fixture"]);
+    await git(root, ["commit", "--allow-empty", "-m", "warning navigation fixture"]);
 });
 
 test("real owner sidebar response renders partial Plan results and safe parser text", async () => {
     const root = await warningNavigationFixture.checkout();
-    return await withRetainedPlanFixture(root, async () => {
-        const home = await mkdtemp(join(tmpdir(), "warning-navigation-"));
-        const store = openOwnerCoordinationStore({ dbPath: join(home, "owner.sqlite3") });
-        let app;
-        try {
-            await enterProjectRuntime(root);
-            const project = store.projects.register({ root, displayName: "Warning navigation" });
-            const pairing = store.createPairingRequest({ codeFactory: () => "WARN12", proofFactory: () => "proof" });
-            store.approvePairingRequest(pairing.code);
-            const claimed = store.claimPairingRequest(pairing.proof, {
-                credentialFactory: () => "reader",
-                csrfFactory: () => "csrf",
-            });
-            app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
-            const response = await app.handler()(
-                new Request("http://127.0.0.1:8787/api/owner/sidebar", {
-                    headers: { cookie: `rw_owner_device=${claimed.credential}; rw_owner_csrf=csrf` },
-                }),
-            );
-            assertEquals(response.status, 200);
-            const payload = await response.json();
-            const { sidebar, document } = installFakeBrowser(`/projects/${project.projectId}/plans`);
-            renderSidebar(payload, currentRouteFromUrl(globalThis.location.href));
-            assert(sidebar.querySelector('[data-sidebar-plan="healthy-id"]'));
-            const warning = sidebar.querySelector('[data-sidebar-plan-warning="broken"]');
-            assert(warning);
-            assertEquals(warning.children[0].href, `/projects/${project.projectId}/plans`);
-            warning.querySelector("[data-plan-warning-control]").dispatchEvent({ type: "mouseenter" });
-            assertStringIncludes(document.querySelector('[role="tooltip"]').textContent, "(1:16)");
-            assertEquals(sidebar.querySelector(".workspace-sidebar-diagnostics").textContent, "");
-        } finally {
-            await app?.close();
-            store.close();
-            await rm(root, { recursive: true, force: true });
-            await rm(home, { recursive: true, force: true });
-        }
-    });
+    const home = await mkdtemp(join(tmpdir(), "warning-navigation-"));
+    const store = openOwnerCoordinationStore({ dbPath: join(home, "owner.sqlite3") });
+    let app;
+    try {
+        const saved = await projects.open(root);
+        const { plans } = openPlanStore(saved);
+        const healthy = await plans.write({ name: "healthy", body: "# Healthy" });
+        const broken = await plans.write({ name: "broken", body: "# Broken" });
+        await writeFile(join(saved.path, "plans", broken.name, `${broken.id}.json`), "{ invalid JSON");
+        const project = store.projects.register({ root, displayName: "Warning navigation" });
+        const pairing = store.createPairingRequest({ codeFactory: () => "WARN12", proofFactory: () => "proof" });
+        store.approvePairingRequest(pairing.code);
+        const claimed = store.claimPairingRequest(pairing.proof, {
+            credentialFactory: () => "reader",
+            csrfFactory: () => "csrf",
+        });
+        app = createOwnerWorkspaceApp({ mode: "owner", publicOrigin: "http://127.0.0.1:8787", store });
+        const response = await app.handler()(
+            new Request("http://127.0.0.1:8787/api/owner/sidebar", {
+                headers: { cookie: `rw_owner_device=${claimed.credential}; rw_owner_csrf=csrf` },
+            }),
+        );
+        assertEquals(response.status, 200);
+        const payload = await response.json();
+        const { sidebar, document } = installFakeBrowser(`/projects/${project.projectId}/plans`);
+        renderSidebar(payload, currentRouteFromUrl(globalThis.location.href));
+        assert(sidebar.querySelector(`[data-sidebar-plan="${healthy.id}"]`));
+        const warning = sidebar.querySelector('[data-sidebar-plan-warning="broken"]');
+        assert(warning);
+        assertEquals(warning.children[0].href, `/projects/${project.projectId}/plans`);
+        warning.querySelector("[data-plan-warning-control]").dispatchEvent({ type: "mouseenter" });
+        const tooltip = document.querySelector('[role="tooltip"]').textContent;
+        assertStringIncludes(tooltip, broken.id);
+        assertEquals(tooltip.includes(saved.path), false);
+        assertEquals(sidebar.querySelector(".workspace-sidebar-diagnostics").textContent, "");
+    } finally {
+        await app?.close();
+        store.close();
+        await rm(root, { recursive: true, force: true });
+        await rm(home, { recursive: true, force: true });
+    }
 });

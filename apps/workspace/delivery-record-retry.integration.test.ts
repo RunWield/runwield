@@ -1,172 +1,106 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { StalePlanWriteError } from "@runwield/plans/store";
-import { holdPlanFixtureLock, seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { withRetainedPlanFixture } from "../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-import { assertEquals, assertRejects } from "../../test-support/assertions.ts";
-import { checkoutWorkRecords } from "@runwield/plans/checkout-work-records";
-import { resolveProjectRuntimeLayout } from "@runwield/project-runtime/layout";
-import { captureForegroundProcess } from "@runwield/resources/process";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { assertEquals, assertExists, assertStringIncludes } from "../../test-support/assertions.ts";
 import { existsSync } from "node:fs";
-import { readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-
 import { defineCommittedGitFixture, git } from "../../test-support/git-test-fixture.ts";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
 import { WorkspaceSessionContinuationService } from "./server/session-continuation.ts";
 import { ownerSessionPlanWorkflowApi } from "./routes/owner-session-api.ts";
-import { createPublicationAttempt } from "@runwield/workflow/publication";
 
-const repository = defineCommittedGitFixture({ ".gitignore": ".wld/internal/\n" });
-for (const missing of [false, true]) {
-    test(`Work Record retry resolves retained publication with ${missing ? "missing" : "stale"} primary Plan`, async () => {
+const repository = defineCommittedGitFixture({ "README.md": "# Delivered behavior\n" });
+
+for (const staleCopy of [false, true]) {
+    test(`Work Record retry reads the saved Plan when the checkout copy is ${staleCopy ? "stale" : "absent"}`, async () => {
         await withRuntimeCommandFixture("delivery-record-retry-", async ({ setModelResponseFactory }) => {
             const root = await repository.checkout();
-            return await withRetainedPlanFixture(root, async () => {
-                const store = openOwnerCoordinationStore();
-                const project = store.projects.register({ root });
-                const runtime = createSessionRuntime({ sessionStore: store });
-                const service = new WorkspaceSessionContinuationService({ store });
-                let turns = 0;
-                setModelResponseFactory(() => {
-                    turns++;
-                    throw new Error("Ineligible Quick Fix must not invoke a model");
+            const saved = await projects.open(root);
+            const { plans, workRecords } = openPlanStore(saved);
+            const store = openOwnerCoordinationStore();
+            const project = store.projects.register({ root });
+            const runtime = createSessionRuntime({ sessionStore: store });
+            const service = new WorkspaceSessionContinuationService({ store });
+            let turns = 0;
+            setModelResponseFactory(({ messages }) => {
+                turns++;
+                const prompt = JSON.stringify(messages.filter(({ role }) => role === "user"));
+                assertStringIncludes(prompt, "Delivered from the Plan Store");
+                assertEquals(prompt.includes("Stale checkout copy"), false);
+                return fauxAssistantMessage(
+                    fauxToolCall("work_record_completed", { title: "Delivered", summary: "Delivered as verified." }),
+                );
+            });
+            try {
+                const plan = await plans.write({
+                    name: "delivered",
+                    body: "# Delivered from the Plan Store\n",
                 });
+                const writer = await plans.lock(plan.id, "delivered fixture");
                 try {
-                    await seedPlan(root, "delivered", "# Delivered\n", {
-                        planId: "delivered-id",
-                        classification: "QUICK_FIX",
-                        status: "verified",
+                    await plans.advance(writer, {
+                        type: "user_verify",
+                        at: new Date().toISOString(),
+                        note: "Verified the delivered behavior.",
                     });
-                    await git(root, ["add", "docs"]);
-                    await git(root, ["commit", "-m", "sealed delivery"]);
-                    const commit = await git(root, ["rev-parse", "HEAD"]);
-                    await checkoutWorkRecords.retainPublishedSource(root, {
-                        ...createPublicationAttempt({
-                            attemptId: "receipt",
-                            planId: "delivered-id",
-                            planName: "delivered",
-                            targetBranch: "main",
-                            executionBranch: "feature",
-                            executionCwd: root,
-                            publicationRoot: root,
-                            validatedCommit: commit,
-                            targetHeadAtSeal: commit,
-                        }),
-                        phase: "publication_verified",
-                        artifactCommit: commit,
-                        publishedCommit: commit,
-                        verifiedAt: "2026-10-08T10:00:00Z",
-                    });
-                    const created = await runtime.createSession({ cwd: root });
-                    const sessionId = runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId || "";
-                    await runtime.closeAllSessionsWhenIdle();
-                    const checkoutPath = `${root}/docs/plans/delivered.md`;
-                    if (missing) {
-                        await fsRm(checkoutPath);
-                        assertEquals(
-                            (await checkoutWorkRecords.inspectPublishedSource(root, "delivered"))?.kind,
-                            "restore-checkout",
-                        );
-                        await assertRejects(() => fsReadFile(checkoutPath), Error, "ENOENT");
-                    } else {
-                        await fsWriteFile(
-                            checkoutPath,
-                            "---\nplanId: delivered-id\nclassification: QUICK_FIX\nstatus: ready_for_work\n---\n# Primary edit\n",
-                        );
-                    }
-                    const generation = store.inspectSessionActivation(sessionId).generation?.generation;
+                } finally {
+                    await plans.unlock(writer);
+                }
+                const originalCommit = await git(root, ["rev-parse", "HEAD"]);
+                const copy = join(root, "docs", "plans", "delivered.md");
+                if (staleCopy) {
+                    await mkdir(join(root, "docs", "plans"), { recursive: true });
+                    await writeFile(copy, "# Stale checkout copy\n");
+                }
+
+                const created = await runtime.createSession({ cwd: root });
+                const sessionId = runtime.getSessionSnapshot(created.sessionId)?.managed?.runwieldSessionId;
+                assertExists(sessionId);
+                await runtime.closeAllSessionsWhenIdle();
+                const retry = async () => {
                     const response = await ownerSessionPlanWorkflowApi({
                         req: new Request("http://workspace.local/plan-workflow", {
                             method: "POST",
                             body: JSON.stringify({
                                 requestId: crypto.randomUUID(),
                                 action: "retry_work_record",
-                                planId: "delivered-id",
-                                expectedGeneration: generation,
+                                planId: plan.id,
                             }),
                         }),
                         params: { projectId: project.projectId, runwieldSessionId: sessionId },
                         state: { store, sessionContinuation: service },
                     });
-                    const body = await response.json();
+                    const body: { operationId?: string } = await response.json();
                     assertEquals(response.status, 202, JSON.stringify(body));
+                    assertExists(body.operationId);
                     for (let i = 0; i < 500 && service.getOperation(body.operationId)?.status === "running"; i++) {
                         await new Promise((resolve) => setTimeout(resolve, 20));
                     }
-                    assertEquals(
-                        service.getOperation(body.operationId)?.status,
-                        "completed",
-                        JSON.stringify(service.getOperation(body.operationId)),
-                    );
-                    assertEquals(turns, 0);
-                    assertEquals(await git(root, ["rev-parse", "HEAD"]), commit);
-                    if (missing) {
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(root).load("delivered"))?.body.trim(),
-                            "# Delivered",
-                        );
-                        await fsRm(checkoutPath);
-                        await assertCompetingPlanSurvives(root, checkoutPath);
-                    } else {
-                        assertEquals(
-                            (await checkoutPlanDocuments.open(root).load("delivered"))?.body.trim(),
-                            "# Primary edit",
-                        );
-                    }
-                } finally {
-                    await service.runtime.closeAllSessions();
-                    service.close();
-                    await runtime.closeAllSessionsWhenIdle();
-                    store.close();
-                    await fsRm(root, { recursive: true });
-                }
-            });
+                    const operation = service.getOperation(body.operationId);
+                    assertEquals(operation.status, "completed", JSON.stringify(operation));
+                };
+
+                await retry();
+                await retry();
+                const matching = (await workRecords.list()).filter((record) => record.planIds.includes(plan.id));
+                assertEquals(matching.length, 1);
+                assertStringIncludes(matching[0].body, "Verified the delivered behavior.");
+                assertEquals(turns, 1);
+                assertEquals(await git(root, ["rev-parse", "HEAD"]), originalCommit);
+                assertEquals((await plans.get(plan.id)).body, plan.body);
+                if (staleCopy) assertEquals(await readFile(copy, "utf8"), "# Stale checkout copy\n");
+                else assertEquals(existsSync(copy), false);
+            } finally {
+                await service.runtime.closeAllSessions();
+                service.close();
+                await runtime.closeAllSessionsWhenIdle();
+                store.close();
+                await rm(root, { recursive: true, force: true });
+            }
         });
     });
-}
-
-async function assertCompetingPlanSurvives(root: string, checkoutPath: string) {
-    const locked = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const holder = holdPlanFixtureLock(root, "delivered", async () => {
-        locked.resolve();
-        await release.promise;
-    });
-    try {
-        await Promise.race([locked.promise, holder]);
-        const { planCatalogLockPath } = resolveProjectRuntimeLayout(root).selected;
-        const preparation = checkoutWorkRecords
-            .preparePublishedSource(root, "delivered")
-            .catch((error: Error) => error);
-        const competingPlan = "---\nplanId: competing-plan\n---\n# Concurrent edit\n";
-        try {
-            // The preparation asks for the catalog lock only after observing the missing Plan.
-            // It cannot enter the checkout write while the Plan lock stays held.
-            const deadline = Date.now() + 5000;
-            while (!existsSync(planCatalogLockPath) && Date.now() < deadline) {
-                await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            assertEquals(existsSync(planCatalogLockPath), true, "Recording preparation did not reach the writer");
-            const editor = await captureForegroundProcess(process.execPath, {
-                cwd: root,
-                args: [
-                    "-e",
-                    'import { writeFileSync } from "node:fs"; writeFileSync(process.argv[1], process.argv[2], { flag: "wx" });',
-                    checkoutPath,
-                    competingPlan,
-                ],
-            });
-            assertEquals(editor.code, 0, new TextDecoder().decode(editor.stderr));
-        } finally {
-            release.resolve();
-            await holder;
-        }
-        assertEquals((await preparation) instanceof StalePlanWriteError, true);
-        assertEquals(await fsReadFile(checkoutPath, "utf8"), competingPlan);
-    } finally {
-        release.resolve();
-        await holder;
-    }
 }

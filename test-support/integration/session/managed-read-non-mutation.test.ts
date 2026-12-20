@@ -147,30 +147,12 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
                 source: "catalog",
                 idFactory: idFactory("session"),
             });
-            let proof = store.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "managed-read-test",
-                ownerProcessKind: "test",
-                phase: "bootstrap",
-            });
-            proof = store.changeSessionActivationPhase(proof, "checkpointing");
-            const bytes = await fsReadFile(transcriptPath);
-            const digest = await crypto.subtle.digest("SHA-256", bytes);
-            store.publishGenerationAndRelease(proof, {
-                generation: 0,
-                byteLength: bytes.length,
-                terminalEntryId: "entry-assistant",
-                digestHex: Array.from(new Uint8Array(digest))
-                    .map((byte) => byte.toString(16).padStart(2, "0"))
-                    .join(""),
-            });
             const runtime = createSessionRuntime({
                 sessionStore: store,
                 ownerProcessKind: "test",
                 ownerInstanceId: "managed-read-test",
             });
-            const adopted = runtime.adoptManagedSession({ session, generation: 0 });
+            const adopted = runtime.adoptManagedSession({ session });
             const exercised = new Set<string>();
             const run = async (name: string, action: () => void | Promise<void>) => {
                 exercised.add(name);
@@ -216,10 +198,7 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
                 assertEquals(report === null, false);
                 if (!report || report.ok === false) throw new Error("Expected context report");
                 assertEquals(report.usageState, "estimated");
-                assertEquals(
-                    report.categories.find((category) => category.label === "Committed conversation")?.tokens,
-                    6,
-                );
+                assertEquals(report.categories.find((category) => category.label === "Saved conversation")?.tokens, 6);
                 assertEquals(report.usedTokens, 6);
             });
             await run("getSessionInfo", async () => {
@@ -233,9 +212,6 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
             });
             await run("getSessionSnapshot", () => {
                 runtime.getSessionSnapshot(adopted.sessionId);
-            });
-            await run("getUserTurnSubmissionBlockMessage", () => {
-                runtime.getUserTurnSubmissionBlockMessage(adopted.sessionId);
             });
             await run("inspectResumableSession", async () => {
                 assertEquals(
@@ -265,8 +241,6 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
                     associations: [],
                     latestPurpose: "planning",
                     currentSegmentKind: "planning",
-                    activationState: "idle",
-                    activeSurface: null,
                     safePlanningResume: true,
                     reason: null,
                 });
@@ -308,9 +282,6 @@ test("managed read sweep drives read paths without writable Pi calls or transcri
             });
             await run("requestSessionHelp", () => {
                 runtime.requestSessionHelp(adopted.sessionId);
-            });
-            await run("synchronizeManagedSession", async () => {
-                await runtime.synchronizeManagedSession(adopted.sessionId);
             });
             await run("replaySession", async () => {
                 await runtime.replaySession(adopted.sessionId);

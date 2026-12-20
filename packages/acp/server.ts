@@ -5,7 +5,6 @@
 
 import type {
     AgentApp,
-    AgentConnection,
     AgentRequestMethod,
     ClientCapabilities,
     ClientNotificationMethod,
@@ -22,7 +21,7 @@ import { isAbsolute } from "node:path";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
 import type { UserPromptResult } from "@runwield/session-runtime";
 import { SessionTurnInProgressError } from "@runwield/session-runtime/errors";
-import type { ImageAttachment, SessionRuntimeEvent } from "@runwield/session-runtime/events";
+import type { SessionRuntimeEvent } from "@runwield/session-runtime/events";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 import type { RuntimeInteractionRequest, RuntimeInteractionResponse } from "@runwield/session-runtime/interactions";
 import { RuntimeInteractionOutcomes } from "@runwield/session-runtime/interactions";
@@ -35,14 +34,21 @@ import {
     type AcpCommandCatalog,
     type AcpContextUsage,
     buildAcpCommandCatalog,
-    mapRuntimeContextToAcpUpdate,
     mapRuntimeEventToAcpSessionNotification,
 } from "./event-mapper.ts";
-import { formatChatQuestion, parseChatReply } from "./chat-interaction.ts";
+import { formatChatQuestion, parseAcpChatPrompt } from "./chat-interaction.ts";
 import { buildAcpModelOptions, type AcpModelSelection } from "./model-options.ts";
+import { liveSession, LiveSessionUnavailableError } from "@runwield/session-runtime/live/host";
+import { acpLiveId, acpLiveMetadata, createAcpLiveBinding, isAcpLiveId, liveUnavailable } from "./live-binding.ts";
 import { convertAcpPrompt, type AcpPromptBlock } from "./prompt-codec.ts";
 import { ACP_STEERING_METHOD, decodeAcpSteeringRequest, type AcpSteeringResponse } from "./steering-codec.ts";
-import type { AcpServerCommandHost, AcpServerModelHost, AcpServerOptions, AcpServerRuntime } from "./server-host.ts";
+import type {
+    AcpServerCommandHost,
+    AcpServerConnection,
+    AcpServerModelHost,
+    AcpServerOptions,
+    AcpServerRuntime,
+} from "./server-host.ts";
 import {
     WORKSPACE_EXTENSION,
     WORKSPACE_PROJECT_OPERATIONS,
@@ -65,14 +71,7 @@ type AcpCatalogRuntime = Pick<
     "getSessionSnapshot" | "listSessionPromptTemplates" | "listSessionSkills"
 >;
 type AcpLiveRuntime = AcpCatalogRuntime &
-    Pick<
-        AcpServerRuntime,
-        | "answerInteraction"
-        | "cancelSession"
-        | "setInteractionAdapter"
-        | "subscribeSessionEvents"
-        | "queueNextTurnMessage"
-    >;
+    Pick<AcpServerRuntime, "answerInteraction" | "attachInteractionPresenter" | "subscribeSessionEvents">;
 
 interface AcpLiveOperationOptions {
     runtime: AcpLiveRuntime;
@@ -80,6 +79,7 @@ interface AcpLiveOperationOptions {
     acpSessionId: string;
     runtimeSessionId: string;
     clientCapabilities: ClientCapabilities | null;
+    transportSignal: AbortSignal;
     releasePromptAfterResponse?: ReleasePrompt;
     commandCatalog?: AcpCommandCatalog;
     models?: AcpServerModelHost;
@@ -97,6 +97,7 @@ interface AcpBuiltinCommandOptions extends AcpLiveOperationOptions {
     args: string[];
     requestId?: string;
     onOperation(operation: ReturnType<typeof createLiveOperation>): void;
+    trackWork: AcpServerContext["trackWork"];
 }
 
 interface AcpPendingQuestion {
@@ -169,6 +170,10 @@ interface AcpServerContext extends AcpServerOptions {
     sessionMap: AcpSessionMap;
     releasePromptAfterResponse: ReleasePrompt;
     operations: Map<string, ReturnType<typeof createLiveOperation>>;
+    liveBindings: Map<string, ReturnType<typeof createAcpLiveBinding>>;
+    transportSignal: AbortSignal;
+    isShuttingDown(): boolean;
+    trackWork<Result>(start: () => Result | Promise<Result>): Promise<Result>;
     trackSessionChange<Result>(start: () => Promise<Result>): Promise<Result>;
 }
 
@@ -182,11 +187,10 @@ interface AcpServerContext extends AcpServerOptions {
  */
 function createInitializeResponse(
     request: InitializeRequest | undefined,
-    options: Pick<AcpServerOptions, "agentInfo" | "models" | "runtime" | "terminalAuth" | "listSessions">,
+    options: Pick<AcpServerOptions, "agentInfo" | "models" | "runtime" | "terminalAuth" | "listSavedSessions">,
 ): InitializeResponse {
-    const { agentInfo, models, runtime, terminalAuth } = options;
+    const { agentInfo, models, runtime, terminalAuth, listSavedSessions } = options;
     const supportsDelete = runtime.canArchiveSavedSessions();
-    const supportsList = Boolean(options.listSessions);
     const authMethods = terminalAuth && supportsTerminalAuth(request?.clientCapabilities) ? [terminalAuth] : [];
     return {
         protocolVersion: PROTOCOL_VERSION,
@@ -198,14 +202,16 @@ function createInitializeResponse(
             },
             sessionCapabilities: {
                 close: {},
-                ...(supportsList ? { list: {} } : {}),
+                resume: {},
+                ...(listSavedSessions ? { list: {} } : {}),
                 ...(supportsDelete ? { delete: {} } : {}),
                 _meta: {
                     runwield: {
                         implementedMethods: [
                             "session/new",
                             "session/load",
-                            ...(supportsList ? ["session/list"] : []),
+                            "session/resume",
+                            ...(listSavedSessions ? ["session/list"] : []),
                             "session/prompt",
                             ACP_STEERING_METHOD,
                             "session/cancel",
@@ -329,17 +335,6 @@ function validateAcpMcpServers(value: JsonValue | undefined): McpRequestServer[]
     return servers;
 }
 
-function isOpenAbSenderContext(text: string) {
-    const match = /^<sender_context>\s*([\s\S]*)\s*<\/sender_context>$/.exec(text.trim());
-    if (!match) return false;
-    try {
-        const envelope: JsonValue = JSON.parse(match[1]);
-        return isRecord(envelope) && envelope.schema === "openab.sender.v1";
-    } catch {
-        return false;
-    }
-}
-
 function extractAcpBuiltinCommand(blocks: readonly AcpPromptBlock[] | JsonValue): AcpBuiltinCommand | null {
     if (!Array.isArray(blocks) || blocks.length === 0) {
         throwInvalidParams("session/prompt requires at least one prompt content block");
@@ -408,23 +403,11 @@ async function notifyAcpModelOptions(
     });
 }
 
-async function notifyAcpContextUsage(
-    context: AcpNotificationContext,
-    runtime: Pick<AcpServerRuntime, "getSessionSnapshot">,
-    sessionMap: AcpSessionMap,
-    runtimeSessionId: string,
-    acpSessionId: string,
-) {
-    const contextUsage = runtime.getSessionSnapshot(runtimeSessionId)?.contextUsage || null;
-    const update = mapRuntimeContextToAcpUpdate(contextUsage, sessionMap.getRecord(acpSessionId)?.usageCostUsd || 0);
-    if (update) await notifyClient(context, methods.client.session.update, { sessionId: acpSessionId, update });
-}
-
 async function dispatchAcpBuiltinCommand(options: AcpBuiltinCommandOptions): Promise<PromptResponse> {
     const operation = createLiveOperation(options);
     options.onOperation(operation);
     operation.start(options.context, `command-${crypto.randomUUID()}`);
-    const execution = Promise.resolve().then(() =>
+    const execution = options.trackWork(() =>
         options.commands.execute({
             commandName: options.commandName,
             args: options.args,
@@ -444,16 +427,18 @@ async function dispatchAcpBuiltinCommand(options: AcpBuiltinCommandOptions): Pro
         () => operation.settle({ ok: true }),
         (error) => operation.settle(null, error),
     );
-    return await operation.waitForRequest(options.context, settlement, "", []);
+    return await operation.waitForRequest(options.context, settlement);
 }
 
-function validateNewSessionParams<Value>(params: Value) {
+function validateOpenSessionParams<Value>(params: Value, method: string, optionalMcp = false) {
     const request: JsonRecord = isRecord(params) ? params : {};
     const cwd = request.cwd;
     if (typeof cwd !== "string" || !isAbsolute(cwd)) {
-        throwInvalidParams("session/new requires an absolute cwd", { cwd });
+        throwInvalidParams(`${method} requires an absolute cwd`, { cwd });
     }
-    const runwieldMcpServers = validateAcpMcpServers(request.mcpServers);
+    const runwieldMcpServers =
+        optionalMcp && request.mcpServers === undefined ? [] : validateAcpMcpServers(request.mcpServers);
+    if (request.systemPrompt != null) throwInvalidParams(`${method} does not support systemPrompt`);
     const extraDirectories = request.additionalDirectories;
     if (
         (isJsonArray(extraDirectories) && extraDirectories.length > 0) ||
@@ -466,18 +451,35 @@ function validateNewSessionParams<Value>(params: Value) {
     return { cwd, runwieldMcpServers, _meta: request._meta };
 }
 
-function validateLoadSessionParams<Value>(params: Value) {
+function validateNewSessionParams<Value>(params: Value) {
     const request: JsonRecord = isRecord(params) ? params : {};
-    const validated = validateNewSessionParams(request);
+    const validated = validateOpenSessionParams(request, "session/new");
+    const metadata = request._meta;
+    const runwield = isRecord(metadata) ? metadata.runwield : undefined;
+    const persistedSessionId = isRecord(runwield) ? runwield.persistedSessionId : undefined;
+    if (
+        persistedSessionId !== undefined &&
+        (typeof persistedSessionId !== "string" || !persistedSessionId.trim() || isAcpLiveId(persistedSessionId))
+    ) {
+        throwInvalidParams("session/new _meta.runwield.persistedSessionId must identify saved history", {
+            field: "persistedSessionId",
+        });
+    }
+    return { ...validated, persistedSessionId };
+}
+
+function validateExistingSessionParams<Value>(params: Value, method: string) {
+    const request: JsonRecord = isRecord(params) ? params : {};
+    const validated = validateOpenSessionParams(request, method, method === "session/resume");
     const sessionId = request.sessionId;
     if (typeof sessionId !== "string" || !sessionId) {
-        throwInvalidParams("session/load requires sessionId", { sessionId });
+        throwInvalidParams(`${method} requires sessionId`, { sessionId });
     }
     const metadata = request._meta;
     const runwield = isRecord(metadata) ? metadata.runwield : undefined;
     const sessionPath = isRecord(runwield) ? runwield.sessionPath : undefined;
     if (sessionPath !== undefined && typeof sessionPath !== "string") {
-        throwInvalidParams("session/load _meta.runwield.sessionPath must be a string", { field: "sessionPath" });
+        throwInvalidParams(`${method} _meta.runwield.sessionPath must be a string`, { field: "sessionPath" });
     }
     return { ...validated, sessionId, sessionPath };
 }
@@ -490,34 +492,19 @@ function validateCloseSessionParams<Value>(params: Value) {
     return { sessionId };
 }
 
-type AcpSessionCloser = Pick<AcpServerRuntime, "closeSessionWhenIdle">;
+type AcpSessionCloser = Pick<AcpServerRuntime, "cancelSession" | "closeSessionWhenIdle">;
 
 async function closeMappedSession(runtime: AcpSessionCloser, sessionMap: AcpSessionMap, acpSessionId: string) {
     const record = sessionMap.getRecord(acpSessionId);
     if (!record) return { ok: false, closed: false, error: "not_found" };
     const runtimeSessionId = sessionMap.getRuntimeSessionId(acpSessionId);
     sessionMap.markCancelled(acpSessionId);
-    if (runtimeSessionId) await runtime.closeSessionWhenIdle(runtimeSessionId);
+    if (runtimeSessionId) {
+        runtime.cancelSession(runtimeSessionId);
+        await runtime.closeSessionWhenIdle(runtimeSessionId);
+    }
     sessionMap.deleteRecord(acpSessionId);
     return { ok: true, closed: Boolean(runtimeSessionId), record };
-}
-
-function requireUnmappedSession(runtime: AcpServerRuntime, sessionMap: AcpSessionMap, sessionId: string) {
-    const persistedSessionId = normalizeAcpSessionIdForLoad(sessionId);
-    const isMapped = sessionMap.listRecords().some((record) => {
-        if (
-            normalizeAcpSessionIdForLoad(record.acpSessionId) === persistedSessionId ||
-            record.persistedSessionId === persistedSessionId
-        ) {
-            return true;
-        }
-        const snapshot = runtime.getSessionSnapshot(record.runtimeSessionId);
-        return (
-            snapshot?.sessionManagerId === persistedSessionId ||
-            snapshot?.managed?.runwieldSessionId === persistedSessionId
-        );
-    });
-    if (isMapped) throw new RequestError(ACP_INVALID_STATE, `ACP session already exists: ${sessionId}`);
 }
 
 async function adoptOpenedSession<Result>(
@@ -540,8 +527,7 @@ async function adoptOpenedSession<Result>(
  * Map one Runtime event for an ACP Session, folding usage cost into the Session total.
  *
  * The Runtime reports the cost of a single assistant message; ACP wants the cumulative
- * Session cost. Every mapping site goes through here so live, replayed, and setup events
- * all add to the same total.
+ * Session cost. Local live and setup events add to the total for their wire binding.
  */
 function mapEventWithSessionCost(
     sessionMap: AcpSessionMap,
@@ -557,7 +543,11 @@ function mapEventWithSessionCost(
     return mapRuntimeEventToAcpSessionNotification(acpSessionId, event, sessionCostUsd, contextUsage, commandCatalog);
 }
 
-function releasePromptsAfterResponses(stream: AcpStream, promptReleases: Map<string, () => void>): AcpStream {
+function releasePromptsAfterResponses(
+    stream: AcpStream,
+    promptReleases: Map<string, () => void>,
+    signal: AbortSignal,
+): AcpStream {
     const writer = stream.writable.getWriter();
     return {
         readable: stream.readable,
@@ -565,9 +555,14 @@ function releasePromptsAfterResponses(stream: AcpStream, promptReleases: Map<str
             async write(message) {
                 const responseId =
                     "id" in message && ("result" in message || "error" in message) ? String(message.id) : null;
+                const detached = Promise.withResolvers<never>();
+                const abort = () => detached.reject(signal.reason);
+                signal.addEventListener("abort", abort, { once: true });
                 try {
-                    await writer.write(message);
+                    signal.throwIfAborted();
+                    await Promise.race([writer.write(message), detached.promise]);
                 } finally {
+                    signal.removeEventListener("abort", abort);
                     if (responseId) {
                         const release = promptReleases.get(responseId);
                         if (release) {
@@ -622,6 +617,7 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
         sessionMap,
         acpSessionId,
         clientCapabilities,
+        transportSignal,
         releasePromptAfterResponse,
         commandCatalog,
         models,
@@ -632,6 +628,7 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
     let initialContext: AcpNotificationContext | null = null;
     let prompt: AcpPromptRecord | null = null;
     let unsubscribe: () => void = () => {};
+    let releasePresenter: () => void = () => {};
     const undelivered: PendingNotification[] = [];
     let tail: Promise<void> = Promise.resolve();
     let wake: PromiseWithResolvers<void> = Promise.withResolvers();
@@ -651,14 +648,17 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
     }
 
     function queue(send: PendingNotification) {
-        if (stopped) return;
+        if (stopped || transportSignal.aborted) return;
         if (!attached) {
             undelivered.push(send);
             return;
         }
         const context = attached;
-        tail = tail.then(() => send(context));
-        tail.catch(() => runtime.cancelSession(runtimeSessionId));
+        tail = tail.then(() => {
+            transportSignal.throwIfAborted();
+            return send(context);
+        });
+        void tail.catch(() => {});
         return tail;
     }
     function deliverQuestion() {
@@ -682,7 +682,7 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
         );
     }
     function installAdapter(context: AcpNotificationContext) {
-        runtime.setInteractionAdapter(
+        releasePresenter = runtime.attachInteractionPresenter(
             runtimeSessionId,
             createAcpInteractionAdapter({
                 context,
@@ -714,6 +714,17 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
             }),
         );
     }
+    function releaseBinding() {
+        unsubscribe();
+        unsubscribe = () => {};
+        releasePresenter();
+        releasePresenter = () => {};
+    }
+    function stop() {
+        if (stopped) return;
+        stopped = true;
+        releaseBinding();
+    }
     // Answers are sent to the broker's existing callback, not to the adapter's
     // presentation Promise. Its abort listener dismisses the losing surface.
     function replaceRuntimeSession(nextId: string) {
@@ -722,10 +733,10 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
             sessionId: nextId,
             cwd: runtime.getSessionSnapshot(nextId)?.cwd,
         });
-        unsubscribe();
-        runtime.setInteractionAdapter(runtimeSessionId, null);
+        releaseBinding();
         runtimeSessionId = nextId;
         const context = attached || initialContext;
+        if (stopped || transportSignal.aborted) return;
         if (context) installAdapter(context);
         subscribe();
     }
@@ -777,20 +788,21 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
                             ? event.thinkingLevel
                             : snapshot?.thinkingLevel,
                 };
-                queue(async (context) => {
-                    await notifyAcpModelOptions(context, acpSessionId, selection, models);
-                    await notifyAcpContextUsage(context, runtime, sessionMap, runtimeSessionId, acpSessionId);
-                });
+                queue((context) => notifyAcpModelOptions(context, acpSessionId, selection, models));
             }
             if (notification) queue((context) => notifyClient(context, methods.client.session.update, notification));
         });
     }
     async function flush(context: AcpNotificationContext) {
+        transportSignal.throwIfAborted();
         if (undelivered.length) {
             const updates = undelivered.splice(0);
             for (const update of updates) {
-                tail = tail.then(() => update(context));
-                tail.catch(() => runtime.cancelSession(runtimeSessionId));
+                tail = tail.then(() => {
+                    transportSignal.throwIfAborted();
+                    return update(context);
+                });
+                void tail.catch(() => {});
             }
         }
         try {
@@ -801,8 +813,7 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
                 await pending;
             } while (pending !== tail);
         } catch (error) {
-            // A failed write cancels the operation. Do not leave a rejected
-            // delivery chain that poisons every later request on this connection.
+            // A failed write ends delivery. The Runtime operation has its own lifetime.
             tail = Promise.resolve();
             throw error;
         }
@@ -848,24 +859,23 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
             sessionMap.endPrompt(acpSessionId, current);
             if (prompt === current) {
                 prompt = null;
-                attached = initialContext;
-                if (attached) void flush(attached).catch(() => runtime.cancelSession(runtimeSessionId));
+                attached = transportSignal.aborted ? null : initialContext;
+                if (attached) void flush(attached).catch(() => {});
             }
         };
         // Hold updates until the SDK has written the prompt response.
         attached = null;
-        if (current.requestId !== undefined && releasePromptAfterResponse) {
+        if (!transportSignal.aborted && current.requestId !== undefined && releasePromptAfterResponse) {
             releasePromptAfterResponse(current.requestId, release);
         } else release();
     }
     async function waitForRequest(
         context: AcpPromptContext,
         operationSettlement: Promise<void>,
-        text: string,
-        images: ImageAttachment[],
     ): Promise<PromptResponse> {
         // onTurnStarted can run after the Runtime's asynchronous setup.
         if (!prompt) await Promise.race([operationSettlement, started.promise]);
+        if (transportSignal.aborted) return { stopReason: "end_turn" };
         try {
             if (prompt) await waitForQuestionOrSettlement(context, operationSettlement);
             else await flush(context);
@@ -875,17 +885,6 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
             if (question?.delivered && !settled) return { stopReason: "end_turn" };
             if (failure) throw failure;
             if (!result?.ok) {
-                if (result?.error === "managed_operation_in_progress" && !prompt) {
-                    const queued = runtime.queueNextTurnMessage(runtimeSessionId, text, images, {
-                        deliverWhenAvailable: true,
-                    });
-                    if (queued.ok) {
-                        return {
-                            stopReason: "end_turn",
-                            _meta: { runwield: { queued: queued.queued, queuedMessageId: queued.message?.id || "" } },
-                        };
-                    }
-                }
                 throw new RequestError(ACP_INVALID_STATE, result?.error || "ACP prompt was rejected", {
                     sessionId: acpSessionId,
                 });
@@ -938,6 +937,8 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
             }
         },
         start(context: AcpPromptContext, turnId: string) {
+            started.resolve();
+            if (transportSignal.aborted) return;
             attached = context;
             initialContext = context;
             prompt = sessionMap.beginPrompt(
@@ -948,13 +949,18 @@ function createLiveOperation(options: AcpLiveOperationOptions) {
             if (!prompt) throwUnknownSession(acpSessionId);
             installAdapter(context);
             subscribe();
-            started.resolve();
         },
-        stop() {
-            stopped = true;
-            unsubscribe();
-            runtime.setInteractionAdapter(runtimeSessionId, null);
+        detach() {
+            stop();
+            attached = null;
+            initialContext = null;
+            question = null;
+            undelivered.length = 0;
+            if (prompt) sessionMap.endPrompt(acpSessionId, prompt);
+            prompt = null;
+            signalWake();
         },
+        stop,
         settle(value: AcpTurnResult | null, error?: Error | null) {
             settled = true;
             result = value;
@@ -1060,10 +1066,78 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         describeProjectRefusal,
         trackSessionChange,
         workspace,
+        isShuttingDown,
+        trackWork,
+        transportSignal,
     } = server;
-    const operations = server.operations;
+    const { operations, liveBindings, listSavedSessions } = server;
     let clientCapabilities: ClientCapabilities | null = null;
-    let previousLoad = Promise.resolve();
+    let previousOpen = Promise.resolve();
+    function serializeOpen<Result>(start: () => Promise<Result>) {
+        const opened = trackSessionChange(() => previousOpen.then(start));
+        previousOpen = opened.then(
+            () => {},
+            () => {},
+        );
+        return opened;
+    }
+    function throwOpenError(error: Error, cwd: string, sessionId: string): never {
+        if (error instanceof RequestError) throw error;
+        throwProjectRuntimeRefusal(error, cwd, describeProjectRefusal);
+        if (isAuthenticationSetupFailure(error.message)) throwAuthenticationRequired(cwd);
+        throw new RequestError(ACP_NOT_FOUND, `Unable to open saved ACP session: ${sessionId}`, { sessionId, cwd });
+    }
+    async function openSaved(
+        request: Pick<ReturnType<typeof validateExistingSessionParams>, "cwd" | "runwieldMcpServers" | "sessionPath">,
+        persistedId: string,
+    ) {
+        try {
+            const opened = await runtime.resumeSession({
+                cwd: request.cwd,
+                sessionId: normalizeAcpSessionIdForLoad(persistedId),
+                sessionPath: request.sessionPath,
+                mcpServers: request.runwieldMcpServers,
+            });
+            if (!opened) throwUnknownSession(persistedId);
+            // Keep a saved selection even when its provider is unavailable. An empty selection needs setup.
+            if (
+                models &&
+                !runtime.getSessionSnapshot(opened.sessionId)?.activeModel.model &&
+                !models.isReady(opened.cwd)
+            ) {
+                await runtime.closeSessionWhenIdle(opened.sessionId);
+                throwAuthenticationRequired(opened.cwd);
+            }
+            return opened;
+        } catch (error) {
+            throwOpenError(error instanceof Error ? error : new Error(String(error)), request.cwd, persistedId);
+        }
+    }
+
+    if (listSavedSessions) {
+        app.onRequest(methods.agent.session.list, async ({ params }) => {
+            if (workspace?.projects.active)
+                return workspace.sessions.listStandard(JSON.stringify(params ?? {})).catch(rethrowWorkspaceError);
+            const cwd = params?.cwd ?? undefined;
+            if (cwd !== undefined && (typeof cwd !== "string" || !isAbsolute(cwd))) {
+                throwInvalidParams("session/list cwd must be an absolute path");
+            }
+            if (params?.cursor != null) throwInvalidParams("session/list does not return pagination cursors");
+            const [saved, targets] = await Promise.all([listSavedSessions(cwd), liveSession.discover({ cwd })]);
+            return {
+                sessions: [
+                    ...saved,
+                    ...targets.map((target) => ({
+                        sessionId: acpLiveId(target),
+                        cwd: target.cwd,
+                        title:
+                            saved.find((row) => row.sessionId === target.runwieldSessionId)?.title ?? "Live operation",
+                        _meta: { runwield: acpLiveMetadata(target) },
+                    })),
+                ],
+            };
+        });
+    } else registerUnimplementedRequest(app, methods.agent.session.list);
 
     app.onRequest(methods.agent.initialize, (context) => {
         clientCapabilities = context.params?.clientCapabilities || null;
@@ -1089,53 +1163,77 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                 .open(parseStandardRequest(JSON.stringify(request)), false)
                 .catch(rethrowWorkspaceError);
         }
-        if (models && !models.isReady(request.cwd)) throwAuthenticationRequired(request.cwd);
-        const { record, runtimeSessionId, cwd, persistedSessionId } = await trackSessionChange(async () => {
-            let runtimeSessionId: string;
-            try {
-                const created = await runtime.createSession({
-                    cwd: request.cwd,
-                    selectDefaultAgent: true,
-                    mcpServers: request.runwieldMcpServers,
-                });
-                runtimeSessionId = created.sessionId;
-            } catch (error) {
-                if (error instanceof Error) throwProjectRuntimeRefusal(error, request.cwd, describeProjectRefusal);
-                throw error;
-            }
-            return await adoptOpenedSession(runtime, sessionMap, runtimeSessionId, () => {
-                const snapshot = runtime.getSessionSnapshot(runtimeSessionId);
-                if (!snapshot) throwUnknownSession(runtimeSessionId);
-                const persistedSessionId = snapshot.sessionManagerId || runtimeSessionId;
-                const record = sessionMap.createRecord(
-                    { sessionId: runtimeSessionId, cwd: snapshot.cwd },
-                    { persistedSessionId },
+        if (!request.persistedSessionId && models && !models.isReady(request.cwd))
+            throwAuthenticationRequired(request.cwd);
+        const record = await trackSessionChange(async () => {
+            const persistedId = request.persistedSessionId;
+            const created = persistedId
+                ? await openSaved({ ...request, sessionPath: undefined }, persistedId)
+                : await runtime
+                      .createSession({
+                          cwd: request.cwd,
+                          selectDefaultAgent: true,
+                          mcpServers: request.runwieldMcpServers,
+                      })
+                      .catch((error: Error) => {
+                          throwProjectRuntimeRefusal(error, request.cwd, describeProjectRefusal);
+                          throw error;
+                      });
+            return adoptOpenedSession(runtime, sessionMap, created.sessionId, () => {
+                const snapshot = runtime.getSessionSnapshot(created.sessionId);
+                if (!snapshot) throwUnknownSession(created.sessionId);
+                const stableId = snapshot.managed?.runwieldSessionId || snapshot.sessionManagerId || created.sessionId;
+                return sessionMap.createRecord(
+                    { sessionId: created.sessionId, cwd: snapshot.cwd },
+                    {
+                        // Independent contexts from saved history must never reuse a wire ID.
+                        ...(persistedId && { acpSessionId: `acp-context-${crypto.randomUUID()}` }),
+                        persistedSessionId: stableId,
+                        openedCwd: request.cwd,
+                        mcpRequestKey: JSON.stringify(request.runwieldMcpServers),
+                    },
                 );
-                return { record, runtimeSessionId, cwd: snapshot.cwd, persistedSessionId };
             });
         });
         context.signal.throwIfAborted();
-        await replaySetupEvents(context, runtime, sessionMap, runtimeSessionId, record.acpSessionId, commandCatalog);
-        const configOptions = await modelOptions(runtime.getSessionSnapshot(runtimeSessionId), models);
-        queueMicrotask(() => {
-            notifyAcpCommandCatalog(context, runtime, runtimeSessionId, record.acpSessionId, commandCatalog).catch(
-                () => {},
+        if (!request.persistedSessionId) {
+            await replaySetupEvents(
+                context,
+                runtime,
+                sessionMap,
+                record.runtimeSessionId,
+                record.acpSessionId,
+                commandCatalog,
             );
+        }
+        const configOptions = await modelOptions(runtime.getSessionSnapshot(record.runtimeSessionId), models);
+        queueMicrotask(() => {
+            void notifyAcpCommandCatalog(
+                context,
+                runtime,
+                record.runtimeSessionId,
+                record.acpSessionId,
+                commandCatalog,
+            ).catch(() => {});
         });
         return {
             sessionId: record.acpSessionId,
             configOptions,
             _meta: {
                 runwield: {
-                    runtimeSessionId,
-                    persistedSessionId,
-                    cwd,
+                    runtimeSessionId: record.runtimeSessionId,
+                    persistedSessionId: record.persistedSessionId,
+                    cwd: record.cwd,
                 },
             },
         };
     });
 
-    app.onRequest(methods.agent.session.load, validateLoadSessionParams, async (context) => {
+    interface OpenAcpContext extends AcpPromptContext {
+        params: ReturnType<typeof validateExistingSessionParams>;
+        signal: AbortSignal;
+    }
+    async function openAcpSession(context: OpenAcpContext, replay: boolean) {
         const request = context.params;
         if (workspace?.projects.active) {
             if (request.runwieldMcpServers?.length || request.sessionPath) {
@@ -1145,92 +1243,148 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                 .open(parseStandardRequest(JSON.stringify(request)), true)
                 .catch(rethrowWorkspaceError);
         }
-        const persistedSessionId = normalizeAcpSessionIdForLoad(request.sessionId);
-        requireUnmappedSession(runtime, sessionMap, request.sessionId);
-        try {
-            const loaded = trackSessionChange(() =>
-                previousLoad.then(async () => {
-                    context.signal.throwIfAborted();
-                    requireUnmappedSession(runtime, sessionMap, request.sessionId);
-                    const result = await runtime.resumeSession({
-                        cwd: request.cwd,
-                        sessionId: persistedSessionId,
-                        sessionPath: request.sessionPath,
-                        mcpServers: request.runwieldMcpServers,
-                    });
-                    return await adoptOpenedSession(runtime, sessionMap, result.sessionId, () => {
-                        const snapshot = runtime.getSessionSnapshot(result.sessionId);
-                        const stablePersistedSessionId =
-                            snapshot?.managed?.runwieldSessionId || result.sessionManagerId;
-                        // Resume can resolve a transcript alias to a Session mapped by another request while we waited.
-                        requireUnmappedSession(runtime, sessionMap, request.sessionId);
-                        if (stablePersistedSessionId !== persistedSessionId) {
-                            requireUnmappedSession(runtime, sessionMap, stablePersistedSessionId);
-                        }
-                        const record = sessionMap.createRecord(
-                            { sessionId: result.sessionId, cwd: result.cwd },
-                            {
-                                acpSessionId: request.sessionId,
-                                loaded: true,
-                                persistedSessionId: stablePersistedSessionId,
-                                sessionPath: result.sessionPath,
-                            },
-                        );
-                        return { result, record, stablePersistedSessionId };
-                    });
-                }),
-            );
-            // Serialize the runtime open and mapping. Replay and response writes can proceed separately.
-            previousLoad = loaded.then(
-                () => {},
-                () => {},
-            );
-            const { result, record, stablePersistedSessionId } = await loaded;
-            context.signal.throwIfAborted();
-            const notifications = result.replayEvents
-                .map((event) =>
-                    mapEventWithSessionCost(
-                        sessionMap,
-                        record.acpSessionId,
-                        event,
-                        runtime.getSessionSnapshot(result.sessionId)?.contextUsage || null,
-                        commandCatalog,
-                    ),
-                )
-                .filter(Boolean)
-                .map((notification) => notifyClient(context, methods.client.session.update, notification!));
-            await Promise.allSettled(notifications);
-            const configOptions = await modelOptions(runtime.getSessionSnapshot(result.sessionId), models);
-            queueMicrotask(() => {
-                notifyAcpCommandCatalog(context, runtime, result.sessionId, record.acpSessionId, commandCatalog).catch(
-                    () => {},
+        const { sessionId, cwd, runwieldMcpServers } = request;
+        if (isAcpLiveId(sessionId)) {
+            if (request.sessionPath || runwieldMcpServers.length) {
+                throwInvalidParams(
+                    "Live attachment keeps the owner's history, settings, and MCP servers. Remove the requested overrides.",
+                    { sessionId },
                 );
+            }
+            const binding = await serializeOpen(async () => {
+                transportSignal.throwIfAborted();
+                const existing = liveBindings.get(sessionId);
+                if (existing) {
+                    if (existing.ended || existing.target.cwd !== cwd) throw liveUnavailable(sessionId);
+                    return existing;
+                }
+                const target =
+                    listSavedSessions &&
+                    (await liveSession.discover({ cwd })).find((candidate) => acpLiveId(candidate) === sessionId);
+                if (!target) throw liveUnavailable(sessionId);
+                const attachment = await liveSession.attach(target).catch((error: Error) => {
+                    if (error instanceof LiveSessionUnavailableError) throw liveUnavailable(sessionId);
+                    throw error;
+                });
+                if (transportSignal.aborted) {
+                    attachment.close();
+                    transportSignal.throwIfAborted();
+                }
+                const binding = createAcpLiveBinding({
+                    attachment,
+                    context,
+                    notify: (update) => notifyClient(context, methods.client.session.update, { sessionId, update }),
+                    clientCapabilities,
+                    models,
+                    review,
+                });
+                liveBindings.set(sessionId, binding);
+                const start = () => {
+                    if (!transportSignal.aborted) void binding.start();
+                };
+                if (context.requestId != null) releasePromptAfterResponse(String(context.requestId), start);
+                else start();
+                return binding;
             });
             return {
-                configOptions,
-                _meta: {
-                    runwield: {
-                        runtimeSessionId: result.sessionId,
-                        persistedSessionId: stablePersistedSessionId,
-                        sessionPath: result.sessionPath,
-                        cwd: result.cwd,
-                        replayedUpdates: notifications.length,
-                    },
-                },
+                configOptions: await binding.configOptions(),
+                _meta: { runwield: { ...binding.metadata, replayedUpdates: 0 } },
             };
-        } catch (error) {
-            if (error instanceof Error) throwProjectRuntimeRefusal(error, request.cwd, describeProjectRefusal);
-            const message = error instanceof Error ? error.message : String(error || "session/load failed");
-            if (message.includes("already exists") || message.includes("already has live HostedSession")) {
-                throw new RequestError(ACP_INVALID_STATE, message, { sessionId: request.sessionId });
-            }
-            if (isAuthenticationSetupFailure(message)) throwAuthenticationRequired(request.cwd);
-            throw new RequestError(ACP_NOT_FOUND, `Unable to load ACP session: ${request.sessionId}`, {
-                sessionId: request.sessionId,
-                cwd: request.cwd,
-            });
         }
-    });
+        const record = await serializeOpen(async () => {
+            transportSignal.throwIfAborted();
+            const existing = sessionMap.getRecord(sessionId);
+            if (existing) {
+                if (existing.openedCwd !== cwd && existing.cwd !== cwd) {
+                    throwInvalidParams("The ACP binding was opened in a different working directory", { sessionId });
+                }
+                if (request.sessionPath && request.sessionPath !== existing.sessionPath) {
+                    throwInvalidParams("The ACP binding was opened with a different saved transcript", { sessionId });
+                }
+                if (runwieldMcpServers.length && JSON.stringify(runwieldMcpServers) !== existing.mcpRequestKey) {
+                    throwInvalidParams(
+                        "The ACP binding already has its MCP configuration. Use session/new for independent settings.",
+                        { sessionId },
+                    );
+                }
+                return existing;
+            }
+            const opened = await openSaved(request, sessionId);
+            return adoptOpenedSession(runtime, sessionMap, opened.sessionId, () => {
+                const snapshot = runtime.getSessionSnapshot(opened.sessionId);
+                return sessionMap.createRecord(
+                    { sessionId: opened.sessionId, cwd: opened.cwd },
+                    {
+                        acpSessionId: sessionId,
+                        loaded: true,
+                        openedCwd: cwd,
+                        mcpRequestKey: JSON.stringify(runwieldMcpServers),
+                        persistedSessionId: snapshot?.managed?.runwieldSessionId || opened.sessionManagerId,
+                        sessionPath: opened.sessionPath,
+                    },
+                );
+            });
+        });
+        context.signal.throwIfAborted();
+        let replayedUpdates = 0;
+        if (replay) {
+            const snapshot = runtime.getSessionSnapshot(record.runtimeSessionId);
+            // Replaying the same binding must not count the same saved costs twice.
+            let replayCost = 0;
+            const replayResult = await runtime.replaySession(record.runtimeSessionId, {
+                signal: context.signal,
+                onEvent: async (event) => {
+                    if (event.type === RuntimeEventTypes.USAGE) replayCost += event.usage.costUsd ?? 0;
+                    const notification = mapRuntimeEventToAcpSessionNotification(
+                        sessionId,
+                        event,
+                        replayCost,
+                        snapshot?.contextUsage || null,
+                        commandCatalog,
+                    );
+                    if (notification) {
+                        await notifyClient(context, methods.client.session.update, notification);
+                        replayedUpdates += 1;
+                    }
+                },
+            });
+            if (!replayResult.ok) {
+                context.signal.throwIfAborted();
+                throw new RequestError(ACP_INVALID_STATE, `Unable to replay saved ACP session: ${replayResult.error}`, {
+                    sessionId,
+                });
+            }
+            record.usageCostUsd = Math.max(record.usageCostUsd, replayCost);
+        }
+        const configOptions = await modelOptions(runtime.getSessionSnapshot(record.runtimeSessionId), models);
+        queueMicrotask(() => {
+            void notifyAcpCommandCatalog(context, runtime, record.runtimeSessionId, sessionId, commandCatalog).catch(
+                () => {},
+            );
+        });
+        return {
+            configOptions,
+            _meta: {
+                runwield: {
+                    runtimeSessionId: record.runtimeSessionId,
+                    persistedSessionId: record.persistedSessionId,
+                    sessionPath: record.sessionPath,
+                    cwd: record.cwd,
+                    replayedUpdates,
+                },
+            },
+        };
+    }
+    app.onRequest(
+        methods.agent.session.load,
+        (params) => validateExistingSessionParams(params, "session/load"),
+        (context) => openAcpSession(context, true),
+    );
+    app.onRequest(
+        methods.agent.session.resume,
+        (params) => validateExistingSessionParams(params, "session/resume"),
+        (context) => openAcpSession(context, false),
+    );
 
     app.onRequest(methods.agent.session.setConfigOption, async (context) => {
         if (workspace?.projects.active) {
@@ -1241,6 +1395,13 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         const { sessionId, configId, value } = context.params;
         if (typeof sessionId !== "string" || !sessionId) {
             throwInvalidParams("session/set_config_option requires sessionId");
+        }
+        const live = liveBindings.get(sessionId);
+        if (live) {
+            if (live.ended) throw liveUnavailable(sessionId);
+            throw new RequestError(ACP_INVALID_STATE, "Live operation settings are read-only on this connection.", {
+                sessionId,
+            });
         }
         const runtimeSessionId = sessionMap.getRuntimeSessionId(sessionId);
         if (!runtimeSessionId) throwUnknownSession(sessionId);
@@ -1274,7 +1435,8 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
             const selectableModels = await models?.list();
             const selected = selectableModels?.find((model) => `${model.provider}/${model.id}` === value);
             if (!models || !selected) throwInvalidParams(`Model is not available: ${value}`, { configId, value });
-            const result = await models.select(runtimeSessionId, selected.id, selected.provider);
+            transportSignal.throwIfAborted();
+            const result = await trackWork(() => models.select(runtimeSessionId, selected.id, selected.provider));
             if (!result.ok) {
                 throw new RequestError(ACP_INVALID_STATE, result.error || "Model switch failed", {
                     sessionId,
@@ -1286,7 +1448,8 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
             if (!isAcpThinkingLevel(value)) {
                 throwInvalidParams(`Reasoning level is not available: ${value}`, { configId, value });
             }
-            const result = await runtime.setSessionThinkingLevel(runtimeSessionId, value);
+            transportSignal.throwIfAborted();
+            const result = await trackWork(() => runtime.setSessionThinkingLevel(runtimeSessionId, value));
             if (!result?.ok) {
                 throw new RequestError(ACP_INVALID_STATE, result?.error || "Reasoning level switch failed", {
                     sessionId,
@@ -1300,7 +1463,6 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
             sessionId,
             update: { sessionUpdate: "config_option_update", configOptions },
         });
-        await notifyAcpContextUsage(context, runtime, sessionMap, runtimeSessionId, sessionId);
         return { configOptions };
     });
 
@@ -1313,6 +1475,14 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                 .catch(rethrowWorkspaceError);
             return { outcome: "injected" };
         }
+        const live = liveBindings.get(request.sessionId);
+        if (live) {
+            if (live.questionPending) return { outcome: "promptRequired", reason: "questionPending" };
+            if (extractAcpBuiltinCommand(request.prompt)) {
+                throw new RequestError(ACP_INVALID_STATE, "Slash commands cannot steer a running turn.");
+            }
+            return await trackWork(() => live.steer(request.prompt));
+        }
         const runtimeSessionId = sessionMap.getRuntimeSessionId(request.sessionId);
         if (!runtimeSessionId) throwUnknownSession(request.sessionId);
         const { text, images } = convertAcpPrompt(request.prompt);
@@ -1322,7 +1492,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         if (extractAcpBuiltinCommand(request.prompt)) {
             throw new RequestError(ACP_INVALID_STATE, "Slash commands cannot steer a running turn.");
         }
-        const result = await runtime.steerSession(runtimeSessionId, text, images);
+        const result = await trackWork(() => runtime.steerSession(runtimeSessionId, text, images));
         if (result.ok && result.queued) return { outcome: "injected" };
         if (result.ok && result.reason === "not_streaming") {
             return { outcome: "promptRequired", reason: "noRunningTurn" };
@@ -1352,6 +1522,16 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         if (!acpSessionId || typeof acpSessionId !== "string") {
             throwInvalidParams("session/prompt requires sessionId");
         }
+        const live = liveBindings.get(acpSessionId);
+        if (live) {
+            const command = !live.chatQuestionPending ? extractAcpBuiltinCommand(request.prompt) : null;
+            return await trackWork(() =>
+                live.prompt(
+                    request.prompt,
+                    command && command.args.length === 0 ? command.name : command ? "other" : null,
+                ),
+            );
+        }
         const runtimeSessionId = sessionMap.getRuntimeSessionId(acpSessionId);
         if (!runtimeSessionId) throwUnknownSession(acpSessionId);
         // A pending question owns its reply, even when that text looks like a malformed command.
@@ -1360,7 +1540,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         if (commands && requestedCommand?.name === "plan-review" && requestedCommand.args.length === 0) {
             const snapshot = runtime.getSessionSnapshot(runtimeSessionId);
             if (snapshot?.livePlanReview) {
-                const result = await commands.reopenPlanReview(runtimeSessionId);
+                const result = await trackWork(() => commands.reopenPlanReview(runtimeSessionId));
                 await notifyClient(context, methods.client.session.update, {
                     sessionId: acpSessionId,
                     update: {
@@ -1407,32 +1587,11 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                         sessionId: acpSessionId,
                     });
                 }
-                // Do not turn an attachment or a blank required answer into a tool answer.
-                const blocks = request.prompt;
-                const textOnly = Array.isArray(blocks) && blocks.every((block) => block?.type === "text");
-                const reply = textOnly
-                    ? parseChatReply(
-                          pending.interaction,
-                          blocks
-                              .filter((block) => !isOpenAbSenderContext(block.text || ""))
-                              .map((block) => block.text || "")
-                              .join("\n"),
-                      )
-                    : null;
-                return await operation.attach(
-                    context,
-                    pending.interaction.id,
-                    reply,
-                    pending.interaction._meta?.source === "user_interview"
-                        ? textOnly
-                            ? "An answer is required. Reply with text."
-                            : "This interview needs a text answer. Attachments were not submitted; reply with text."
-                        : `The reply did not match. Reply with text.\n\n${formatChatQuestion(pending.interaction)}`,
-                );
+                const { reply, feedback } = parseAcpChatPrompt(pending.interaction, request.prompt);
+                return await operation.attach(context, pending.interaction.id, reply, feedback);
             }
             await operation.replay(context);
-            // Keep the old Session subscription until the new turn installs its own.
-            // A task can finish while this prompt is acquiring the writer lock.
+            // Keep receiving Background Task results until the new turn installs its subscription.
         }
         const builtinCommand = commands ? extractAcpBuiltinCommand(request.prompt) : null;
         if (commands && builtinCommand) {
@@ -1446,6 +1605,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
             const isResourceName =
                 templates.some((template) => template.name === builtinCommand.name) ||
                 skills.some((skill) => `skill:${skill.name}` === builtinCommand.name);
+            transportSignal.throwIfAborted();
             if (!isResourceName) {
                 return await dispatchAcpBuiltinCommand({
                     context,
@@ -1454,6 +1614,8 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                     acpSessionId,
                     runtimeSessionId,
                     clientCapabilities,
+                    trackWork,
+                    transportSignal,
                     onOperation: (next) => {
                         operation?.stop();
                         operations.set(acpSessionId, next);
@@ -1469,52 +1631,41 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                 });
             }
         }
+        transportSignal.throwIfAborted();
         const { text: promptText, images: promptImages } = convertAcpPrompt(request.prompt);
-        const initialSnapshot = runtime.getSessionSnapshot(runtimeSessionId);
-        if (initialSnapshot?.managed?.syncState?.status === "active_elsewhere") {
-            const queued = runtime.queueNextTurnMessage(runtimeSessionId, promptText, promptImages, {
-                deliverWhenAvailable: true,
-            });
-            if (!queued.ok) {
-                throw new RequestError(ACP_INVALID_STATE, queued.error || "ACP prompt could not be queued", {
-                    sessionId: acpSessionId,
-                });
-            }
-            return {
-                stopReason: "end_turn" satisfies PromptResponse["stopReason"],
-                _meta: { runwield: { queued: queued.queued, queuedMessageId: queued.message?.id || "" } },
-            };
-        }
-
         const interview = createLiveOperation({
             runtime,
             sessionMap,
             acpSessionId,
             runtimeSessionId,
             clientCapabilities,
+            transportSignal,
             releasePromptAfterResponse,
             commandCatalog,
             models,
             review,
         });
-        const runtimePrompt = runtime.promptUserTurn(runtimeSessionId, {
-            initialRequest: promptText,
-            initialImages: promptImages,
-            onTurnStarted: ({ turnId }) => {
-                operation?.stop();
-                interview.start(context, turnId);
-                operations.set(acpSessionId, interview);
-                // Notifications and interactions can continue after this prompt settles.
-                return () => {};
-            },
-        });
+        const runtimePrompt = trackWork(() =>
+            runtime.promptUserTurn(runtimeSessionId, {
+                initialRequest: promptText,
+                initialImages: promptImages,
+                onTurnStarted: ({ turnId }) => {
+                    operation?.stop();
+                    interview.start(context, turnId);
+                    if (isShuttingDown()) runtime.cancelSession(runtimeSessionId);
+                    if (!transportSignal.aborted) operations.set(acpSessionId, interview);
+                    // Notifications and interactions can continue after this prompt settles.
+                    return () => {};
+                },
+            }),
+        );
         // The operation stays alive after a question's response. The request does not.
         const settled = Promise.resolve(runtimePrompt).then(
             (result) => interview.settle(result),
             (error) => interview.settle(null, error),
         );
         // Keep the subscription until the next prompt or session close.
-        return await interview.waitForRequest(context, settled, promptText, promptImages);
+        return await interview.waitForRequest(context, settled);
     });
 
     app.onRequest(methods.agent.session.delete, (requestContext) =>
@@ -1532,19 +1683,17 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
             if (!runtime.canArchiveSavedSessions()) throwUnimplemented(methods.agent.session.delete);
             const record = sessionMap.getRecord(sessionId);
             const snapshot = record ? runtime.getSessionSnapshot(record.runtimeSessionId) : null;
+            const liveTarget = isAcpLiveId(sessionId)
+                ? (liveBindings.get(sessionId)?.target ??
+                  (listSavedSessions &&
+                      (await liveSession.discover()).find((target) => acpLiveId(target) === sessionId)))
+                : undefined;
             const persistedId =
+                liveTarget?.runwieldSessionId ||
                 snapshot?.managed?.runwieldSessionId ||
                 record?.persistedSessionId ||
-                normalizeAcpSessionIdForLoad(sessionId);
-            if (record) {
-                sessionMap.markCancelled(sessionId);
-                operations.get(sessionId)?.cancel();
-                await runtime.closeSessionWhenIdle(record.runtimeSessionId);
-            }
-            await runtime.archiveSavedSession(persistedId);
-            operations.get(sessionId)?.stop();
-            operations.delete(sessionId);
-            sessionMap.deleteRecord(sessionId);
+                (isAcpLiveId(sessionId) ? undefined : normalizeAcpSessionIdForLoad(sessionId));
+            if (persistedId) await runtime.archiveSavedSession(persistedId);
             return {};
         }),
     );
@@ -1558,6 +1707,12 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
                     .catch(rethrowWorkspaceLifecycleRefusal);
             }
             const request = validateCloseSessionParams(context.params);
+            const live = liveBindings.get(request.sessionId);
+            if (live) {
+                await live.close();
+                liveBindings.delete(request.sessionId);
+                return { _meta: { runwield: { sessionId: request.sessionId, closed: true } } };
+            }
             const record = sessionMap.getRecord(request.sessionId);
             if (!record) throwUnknownSession(request.sessionId);
             const operation = operations.get(request.sessionId);
@@ -1579,6 +1734,11 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
         }
         const sessionId = context.params?.sessionId;
         if (!sessionId || typeof sessionId !== "string") return;
+        const live = liveBindings.get(sessionId);
+        if (live) {
+            void trackWork(() => live.cancel()).catch(() => {});
+            return;
+        }
         const runtimeSessionId = sessionMap.getRuntimeSessionId(sessionId);
         if (!runtimeSessionId) return;
         sessionMap.markCancelled(sessionId);
@@ -1591,19 +1751,7 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
     registerUnimplementedRequest(app, methods.agent.providers.list);
     registerUnimplementedRequest(app, methods.agent.providers.set);
     registerUnimplementedRequest(app, methods.agent.providers.disable);
-    app.onRequest(methods.agent.session.list, async (context) => {
-        if (workspace?.projects.active) {
-            return await workspace.sessions
-                .listStandard(JSON.stringify(context.params ?? {}))
-                .catch(rethrowWorkspaceError);
-        }
-        if (!server.listSessions) throwUnimplemented(methods.agent.session.list);
-        const cwd = context.params?.cwd;
-        if (typeof cwd !== "string" || !isAbsolute(cwd)) throwInvalidParams("session/list requires an absolute cwd");
-        return await server.listSessions(cwd, context.params.cursor ?? undefined).catch(rethrowWorkspaceError);
-    });
     registerUnimplementedRequest(app, methods.agent.session.fork);
-    registerUnimplementedRequest(app, methods.agent.session.resume);
     registerUnimplementedRequest(app, methods.agent.session.setMode);
     // NES has a separate SDK entrypoint. Keep its existing unsupported-method response.
     for (const method of [nesMethods.agent.nes.start, nesMethods.agent.nes.suggest, nesMethods.agent.nes.close]) {
@@ -1634,70 +1782,97 @@ function createRunWieldAcpServer(server: AcpServerContext): AgentApp {
     return app;
 }
 
-/**
- * Connect the supplied byte streams to the ACP server using the caller's Runtime.
- * Closing the connection settles and closes the Sessions opened by this binding.
- * The caller remains responsible for the Runtime's lifetime.
- */
-export function connectAcpServer(options: AcpServerOptions): AgentConnection {
+/** Connect ACP to the caller's Runtime. A lost transport detaches; an explicit close stops mapped Sessions. */
+export function connectAcpServer(options: AcpServerOptions): AcpServerConnection {
     const promptReleases = new Map<string, () => void>();
     const sessionMap = new AcpSessionMap();
     const operations = new Map<string, ReturnType<typeof createLiveOperation>>();
+    const liveBindings = new Map<string, ReturnType<typeof createAcpLiveBinding>>();
+    const transport = new AbortController();
     const pendingSessionChanges = new Set<Promise<void>>();
+    const pendingWork = new Set<Promise<void>>();
+    const detached = Promise.withResolvers<void>();
+    const { runtime } = options;
+    let shutdown: Promise<void> | undefined;
+    let shuttingDown = false;
+    function track<Result>(pending: Set<Promise<void>>, start: () => Result | Promise<Result>) {
+        const work = Promise.resolve(start());
+        const settled = work.then(
+            () => {},
+            () => {},
+        );
+        pending.add(settled);
+        void settled.then(() => pending.delete(settled));
+        return work;
+    }
     const app = createRunWieldAcpServer({
         ...options,
         sessionMap,
         operations,
-        trackSessionChange(start) {
-            const change = start();
-            const settled = change.then(
-                () => {},
-                () => {},
-            );
-            pendingSessionChanges.add(settled);
-            void settled.then(() => pendingSessionChanges.delete(settled));
-            return change;
-        },
+        liveBindings,
+        transportSignal: transport.signal,
+        isShuttingDown: () => shuttingDown,
+        trackSessionChange: (start) => track(pendingSessionChanges, start),
+        trackWork: (start) => track(pendingWork, start),
         releasePromptAfterResponse: (requestId, release) => {
-            if (!connection.signal.aborted) promptReleases.set(requestId, release);
+            if (transport.signal.aborted) release();
+            else promptReleases.set(requestId, release);
         },
     });
-    const { transport, runtime } = options;
-    const stream = releasePromptsAfterResponses(ndJsonStream(transport.writable, transport.readable), promptReleases);
+    const stream = releasePromptsAfterResponses(
+        ndJsonStream(options.transport.writable, options.transport.readable),
+        promptReleases,
+        transport.signal,
+    );
     const connection = app.connect(stream);
-    const closeMappedSessions = async () => {
-        const failures: Error[] = [];
-        for (const operation of operations.values()) {
-            operation.cancel();
-            try {
-                operation.stop();
-            } catch (error) {
-                failures.push(error instanceof Error ? error : new Error(String(error)));
-            }
-        }
-        operations.clear();
-        promptReleases.clear();
-        // Opening and archival can outlive the wire request. Keep the caller's
-        // runtime available and include sessions that were mapped during shutdown.
+    connection.signal.addEventListener(
+        "abort",
+        () => {
+            transport.abort(connection.signal.reason);
+            for (const operation of operations.values()) operation.detach();
+            operations.clear();
+            for (const binding of liveBindings.values()) binding.detach();
+            liveBindings.clear();
+            for (const release of promptReleases.values()) release();
+            promptReleases.clear();
+            detached.resolve();
+        },
+        { once: true },
+    );
+
+    async function closeMappedSessions() {
+        // Opening and archival can outlive the wire request.
         await Promise.all(pendingSessionChanges);
-        for (const record of sessionMap.listRecords()) {
-            try {
-                await closeMappedSession(runtime, sessionMap, record.acpSessionId);
-            } catch (error) {
-                failures.push(error instanceof Error ? error : new Error(String(error)));
-            }
-        }
+        const results = await Promise.allSettled(
+            sessionMap.listRecords().map((record) => closeMappedSession(runtime, sessionMap, record.acpSessionId)),
+        );
+        const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
         try {
             await options.workspace?.sessions.close();
         } catch (error) {
             failures.push(error instanceof Error ? error : new Error(String(error)));
         }
         if (failures.length) throw new AggregateError(failures, "ACP Session cleanup failed");
-    };
+    }
     return {
         signal: connection.signal,
         client: connection.client,
-        close: (error) => connection.close(error),
-        closed: connection.closed.then(closeMappedSessions, closeMappedSessions),
+        detached: detached.promise,
+        close(error) {
+            if (!shuttingDown) {
+                shuttingDown = true;
+                for (const operation of operations.values()) operation.cancel();
+                const liveStops = Promise.allSettled([...liveBindings.values()].map((binding) => binding.cancel()));
+                connection.close(error);
+                shutdown = Promise.all([closeMappedSessions(), liveStops]).then(() => {});
+                void shutdown.catch(() => {});
+            }
+        },
+        closed: detached.promise.then(async () => {
+            await Promise.all(pendingSessionChanges);
+            if (!shuttingDown && options.workspace?.projects.active) await options.workspace.sessions.close();
+            await Promise.all(pendingWork);
+            await shutdown;
+        }),
     };
 }

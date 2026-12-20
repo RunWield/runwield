@@ -5,7 +5,6 @@ import {
     readFile as fsReadFile,
     rm as fsRm,
     stat as fsStat,
-    truncate as fsTruncate,
     utimes as fsUtimes,
     writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -13,11 +12,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import {
-    captureTranscriptEvidence,
-    projectAggregateTranscript,
-    type TranscriptRecord,
-} from "@runwield/session-runtime/transcript";
+import { projectAggregateTranscript, type TranscriptRecord } from "@runwield/session-runtime/transcript";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 
 async function writeTranscript(cwd: string, piSessionId: string, timestamp: string, bodyEntries: TranscriptRecord[]) {
@@ -53,7 +48,6 @@ async function createTwoSegmentFixture(
     const root = `${dir}/repo`;
     await fsMkdir(root);
     const first = await writeTranscript(root, "pi-one", "2026-01-01T00:00:00.000Z", firstEntries);
-    const firstEvidence = await captureTranscriptEvidence({ transcriptPath: first.path, transcriptCwd: root });
     const session = { runwieldSessionId: "fixture-session" };
     const firstSegment = {
         segmentId: "first",
@@ -64,10 +58,6 @@ async function createTwoSegmentFixture(
         transcriptCwd: root,
         ordinal: 0,
         kind: "planning",
-        sealedAt: "2026-01-01T00:00:02.000Z",
-        sealedByteLength: firstEvidence.byteLength,
-        sealedDigestHex: firstEvidence.digestHex,
-        sealedTerminalEntryId: firstEvidence.terminalEntryId,
     };
     const second = await writeTranscript(root, "pi-two", "2026-01-01T00:00:02.000Z", secondEntries);
     const secondSegment = {
@@ -79,20 +69,8 @@ async function createTwoSegmentFixture(
         transcriptCwd: root,
         ordinal: 1,
         kind: "execution",
-        sealedAt: null,
-        sealedByteLength: null,
-        sealedDigestHex: null,
-        sealedTerminalEntryId: null,
     };
-    const secondEvidence = await captureTranscriptEvidence({ transcriptPath: second.path, transcriptCwd: root });
-    const generation = {
-        generation: 1,
-        byteLength: secondEvidence.byteLength,
-        terminalEntryId: secondEvidence.terminalEntryId,
-        digestHex: secondEvidence.digestHex,
-        currentSegmentId: secondSegment.segmentId,
-    };
-    return { dir, root, session, firstSegment, firstEvidence, first, second, secondSegment, generation };
+    return { dir, root, session, firstSegment, first, second, secondSegment };
 }
 
 type TwoSegmentFixture = Awaited<ReturnType<typeof createTwoSegmentFixture>>;
@@ -108,7 +86,7 @@ test("aggregate projection adds safe segment context without exposing segment ev
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
             runtimeSessionId: "runtime-1",
-            generation: fixture.generation,
+            currentSegmentId: fixture.secondSegment.segmentId,
             segments: [fixture.firstSegment, fixture.secondSegment],
         });
         assert(projected.ok);
@@ -136,8 +114,8 @@ test("aggregate projection adds safe segment context without exposing segment ev
             ],
         );
         assertEquals(projected.segments, [
-            { ordinal: 0, kind: "planning", label: "Planning segment 1", sealed: true, current: false },
-            { ordinal: 1, kind: "execution", label: "Execution segment 2", sealed: false, current: true },
+            { ordinal: 0, kind: "planning", label: "Planning segment 1", current: false },
+            { ordinal: 1, kind: "execution", label: "Execution segment 2", current: true },
         ]);
         assertEquals(JSON.stringify(projected.segments).includes(fixture.firstSegment.segmentId), false);
     } finally {
@@ -168,21 +146,10 @@ test("aggregate projection reads segments from each segment transcript directory
                 message: { role: "assistant", content: "second" },
             },
         ]);
-        const firstEvidence = await captureTranscriptEvidence({ transcriptPath: first.path, transcriptCwd: firstRoot });
-        const secondEvidence = await captureTranscriptEvidence({
-            transcriptPath: second.path,
-            transcriptCwd: secondRoot,
-        });
         const projected = await projectAggregateTranscript({
             cwd: firstRoot,
             runwieldSessionId: "session-1",
-            generation: {
-                generation: 1,
-                byteLength: secondEvidence.byteLength,
-                terminalEntryId: secondEvidence.terminalEntryId,
-                digestHex: secondEvidence.digestHex,
-                currentSegmentId: "segment-2",
-            },
+            currentSegmentId: "segment-2",
             segments: [
                 {
                     segmentId: "segment-1",
@@ -193,10 +160,6 @@ test("aggregate projection reads segments from each segment transcript directory
                     transcriptCwd: firstRoot,
                     ordinal: 0,
                     kind: "planning",
-                    sealedAt: "t1",
-                    sealedByteLength: firstEvidence.byteLength,
-                    sealedDigestHex: firstEvidence.digestHex,
-                    sealedTerminalEntryId: firstEvidence.terminalEntryId,
                 },
                 {
                     segmentId: "segment-2",
@@ -207,10 +170,6 @@ test("aggregate projection reads segments from each segment transcript directory
                     transcriptCwd: secondRoot,
                     ordinal: 1,
                     kind: "execution",
-                    sealedAt: null,
-                    sealedByteLength: null,
-                    sealedDigestHex: null,
-                    sealedTerminalEntryId: null,
                 },
             ],
         });
@@ -267,7 +226,7 @@ test("aggregate projection carries active Agent state across segment boundaries"
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
             runtimeSessionId: "runtime-1",
-            generation: fixture.generation,
+            currentSegmentId: fixture.secondSegment.segmentId,
             segments: [fixture.firstSegment, fixture.secondSegment],
         });
         assert(projected.ok);
@@ -306,68 +265,61 @@ test("aggregate projection carries active Agent state across segment boundaries"
     }
 });
 
-test("aggregate projection fails closed with zero events when sealed segment evidence is unavailable", async () => {
-    for (const mutate of ["missing", "truncated", "extended", "byte-modified"]) {
+test("aggregate projection reports a missing or invalid predecessor without partial events", async () => {
+    for (const failure of ["missing", "malformed", "wrong Pi identity"]) {
         const fixture = await createTwoSegmentFixture();
         try {
-            if (mutate === "missing") await fsRm(fixture.first.path);
-            if (mutate === "truncated") await fsTruncate(fixture.first.path, fixture.firstEvidence.byteLength - 1);
-            if (mutate === "extended") await fsWriteFile(fixture.first.path, "{}\n", { flag: "a" });
-            if (mutate === "byte-modified") {
-                const text = await fsReadFile(fixture.first.path, "utf8");
-                await fsWriteFile(fixture.first.path, text.replace("first", "FIrst"));
+            if (failure === "missing") await fsRm(fixture.first.path);
+            else if (failure === "malformed") await fsWriteFile(fixture.first.path, "{broken\n", { flag: "a" });
+            else {
+                const transcript = await fsReadFile(fixture.first.path, "utf8");
+                await fsWriteFile(fixture.first.path, transcript.replace("pi-one", "pi-other"));
             }
-            const projected = await projectAggregateTranscript({
+            const result = await projectAggregateTranscript({
                 cwd: fixture.root,
                 runwieldSessionId: fixture.session.runwieldSessionId,
-                runtimeSessionId: "runtime-1",
-                generation: fixture.generation,
+                currentSegmentId: fixture.secondSegment.segmentId,
                 segments: [fixture.firstSegment, fixture.secondSegment],
-                cursorEventId:
-                    mutate === "missing" ? `${fixture.firstSegment.segmentId}:duplicate:user_message:0` : null,
             });
-            assertEquals(projected.ok, false, mutate);
-            assertEquals(projected.events, [], mutate);
+            assertEquals(result.ok, false, failure);
+            assertEquals(result.events, [], failure);
         } finally {
             await cleanupFixture(fixture);
         }
     }
 });
 
-test("aggregate projection fails closed when segments extend beyond committed generation", async () => {
+test("aggregate projection sorts segments by ordinal and ID even when the current segment shares an ordinal", async () => {
     const fixture = await createTwoSegmentFixture();
     try {
-        const projected = await projectAggregateTranscript({
+        const result = await projectAggregateTranscript({
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
-            runtimeSessionId: "runtime-1",
-            generation: {
-                generation: 0,
-                byteLength: fixture.firstEvidence.byteLength,
-                terminalEntryId: fixture.firstEvidence.terminalEntryId,
-                digestHex: fixture.firstEvidence.digestHex,
-                currentSegmentId: fixture.firstSegment.segmentId,
-            },
-            segments: [fixture.firstSegment, fixture.secondSegment],
+            currentSegmentId: fixture.firstSegment.segmentId,
+            segments: [{ ...fixture.secondSegment, ordinal: 0 }, fixture.firstSegment],
         });
-        if (projected.ok) throw new Error("projection should have failed");
-        assertEquals(projected.state, "degraded");
-        assertEquals(projected.code, "projection_failed");
-        assertEquals(projected.message, "Committed generation references an ambiguous segment lineage");
-        assertEquals(projected.events, []);
+        assert(result.ok);
+        assertEquals(
+            result.events.map(({ segmentKind }) => segmentKind),
+            ["planning", "execution", "execution"],
+        );
+        assertEquals(
+            result.segments.map(({ current }) => current),
+            [true, false],
+        );
     } finally {
         await cleanupFixture(fixture);
     }
 });
 
-test("aggregate projection replays from start when a cursor is absent after full verification", async () => {
+test("aggregate projection replays from start when a cursor is absent from saved history", async () => {
     const fixture = await createTwoSegmentFixture();
     try {
         const projected = await projectAggregateTranscript({
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
             runtimeSessionId: "runtime-1",
-            generation: fixture.generation,
+            currentSegmentId: fixture.secondSegment.segmentId,
             segments: [fixture.firstSegment, fixture.secondSegment],
             cursorEventId: "old-client-cursor",
         });
@@ -379,14 +331,14 @@ test("aggregate projection replays from start when a cursor is absent after full
     }
 });
 
-test("aggregate projection fails closed after a same-size sealed segment mutation with restored mtime", async () => {
+test("aggregate projection sees a same-size predecessor rewrite with restored mtime", async () => {
     const fixture = await createTwoSegmentFixture();
     try {
         const firstProjection = await projectAggregateTranscript({
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
             runtimeSessionId: "runtime-1",
-            generation: fixture.generation,
+            currentSegmentId: fixture.secondSegment.segmentId,
             segments: [fixture.firstSegment, fixture.secondSegment],
         });
         assert(firstProjection.ok);
@@ -398,11 +350,11 @@ test("aggregate projection fails closed after a same-size sealed segment mutatio
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
             runtimeSessionId: "runtime-1",
-            generation: fixture.generation,
+            currentSegmentId: fixture.secondSegment.segmentId,
             segments: [fixture.firstSegment, fixture.secondSegment],
         });
-        assertEquals(secondProjection.ok, false);
-        assertEquals(secondProjection.events, []);
+        assert(secondProjection.ok);
+        assert(secondProjection.events.some((event) => event.type === "user_message" && event.text === "FIrst"));
     } finally {
         await cleanupFixture(fixture);
     }
@@ -415,7 +367,7 @@ test("aggregate projection resumes across a segment boundary", async () => {
             cwd: fixture.root,
             runwieldSessionId: fixture.session.runwieldSessionId,
             runtimeSessionId: "runtime-1",
-            generation: fixture.generation,
+            currentSegmentId: fixture.secondSegment.segmentId,
             segments: [fixture.firstSegment, fixture.secondSegment],
             cursorEventId: `${fixture.firstSegment.segmentId}:duplicate:user_message:0`,
             cursorEventOrdinal: 0,

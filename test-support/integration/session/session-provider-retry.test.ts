@@ -1,6 +1,10 @@
+import { setCustomSetting } from "@runwield/pi-ai/settings";
+import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { nativePiSessionEvents } from "@runwield/session-runtime/host/native-session-events";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
+import { setImmediate as nextEventLoop } from "node:timers/promises";
+import { install as installClock } from "@sinonjs/fake-timers";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../assertions.ts";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -144,8 +148,8 @@ test("an interrupted provider response retries the same request and completes", 
             );
         } finally {
             unsubscribe();
-            guard.dispose();
-            session.dispose();
+            await guard.dispose();
+            await session.dispose();
         }
     });
 });
@@ -169,8 +173,26 @@ test("default EOF retries wait 2, 4, and 8 seconds and stop after four requests"
             if (event.type === "auto_retry_start") schedules.push(event.delayMs);
             if (event.type === "auto_retry_end") endings.push(event);
         });
+        const clock = installClock({
+            toFake: ["setTimeout", "clearTimeout", "Date"],
+            shouldClearNativeTimers: true,
+        });
         try {
-            await session.prompt("Exhaust provider retries");
+            let settled = false;
+            const promptPromise = session.prompt("Exhaust provider retries").finally(() => {
+                settled = true;
+            });
+            for (let step = 0; step < 50 && !settled; step++) {
+                let waits = 0;
+                while (!settled && clock.countTimers() === 0 && waits < 1000) {
+                    await nextEventLoop();
+                    waits++;
+                }
+                if (!settled && clock.countTimers() > 0) {
+                    await clock.nextAsync();
+                }
+            }
+            await promptPromise;
             assertEquals(starts.length, 4);
             assertEquals(schedules, [2000, 4000, 8000]);
             assertEquals(
@@ -181,8 +203,9 @@ test("default EOF retries wait 2, 4, and 8 seconds and stop after four requests"
                 assertEquals(starts[index] - starts[index - 1] >= schedules[index - 1], true);
             }
         } finally {
+            clock.uninstall();
             unsubscribe();
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -212,7 +235,7 @@ test("disabled and zero retry budgets leave an EOF as one provider request", asy
                 await session.prompt("Do not retry");
                 assertEquals(calls, 1);
             } finally {
-                session.dispose();
+                await session.dispose();
             }
         });
     }
@@ -257,7 +280,7 @@ test("Pi retains existing transient retry rules and exclusions", async () => {
                 await session.prompt("Test provider classification");
                 assertEquals(calls, shouldRetry ? 2 : 1, diagnostic);
             } finally {
-                session.dispose();
+                await session.dispose();
             }
         });
     }
@@ -301,7 +324,7 @@ test("cancel during backoff stops requests and permits a later turn", async () =
             assertStringIncludes(JSON.stringify(session.messages.at(-1)), "Later turn succeeded");
         } finally {
             unsubscribe();
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -338,7 +361,7 @@ test("cancel an active provider response without retrying and continue later", a
             await session.prompt("Continue");
             assertEquals(calls, 2);
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -464,8 +487,8 @@ test("Pi summary retry recovers from EOF without a second policy", async () => {
         } finally {
             unsubscribe();
             subscriber.unsubscribe();
-            session.dispose();
-            hostedSession.dispose();
+            await session.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -512,7 +535,7 @@ test("isolated Pi Session recovers EOF without repeating the user request", asyn
             );
             assertStringIncludes(JSON.stringify(messages.at(-1)), "Isolated answer");
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -559,7 +582,7 @@ test("a completed tool is not repeated after EOF and its result stays in retry c
             assertEquals(retryContext.includes("failed draft"), false);
             assertStringIncludes(JSON.stringify(session.messages.at(-1)), "Completed after retry");
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });
@@ -620,7 +643,7 @@ test("a repeated tool call and result stops before another model request", async
             assertEquals(requests, 3);
             assertEquals(stops.at(-1)?.data?.reason, "repeated_tool_result");
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
@@ -714,7 +737,7 @@ test("different tool calls with shared or changing results do not stop the reque
                     "Distinct synthetic calls completed",
                 );
             } finally {
-                built.session.dispose();
+                await built.session.dispose();
             }
         });
     }
@@ -761,7 +784,7 @@ test("a runaway isolated request rejects instead of returning successful message
             assertEquals(requests, 3);
             assertEquals(hostedSession.getSubAgentSessions().size, 0);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -822,7 +845,7 @@ test("a repeated two-tool cycle stops after three cycles", async () => {
             assertEquals(requests, 6);
             assertEquals(stops.at(-1)?.data?.reason, "repeating_tool_cycle");
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
@@ -895,7 +918,7 @@ test("a repeated three-tool cycle stops after three cycles", async () => {
             assertEquals(new Set(signatures).size, 3);
             assertEquals(stops.at(-1)?.data?.reason, "repeating_tool_cycle");
         } finally {
-            built.session.dispose();
+            await built.session.dispose();
         }
     });
 });
@@ -943,7 +966,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
                 requestId: "synthetic-budget-request",
             });
         } finally {
-            firstBuilt.session.dispose();
+            await firstBuilt.session.dispose();
         }
 
         const sessionPath = sessionManager.getSessionFile();
@@ -998,7 +1021,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
             assertEquals(turns.length, 100);
             assertEquals(stops.at(-1)?.data?.reason, "model_turn_limit");
         } finally {
-            secondBuilt.session.dispose();
+            await secondBuilt.session.dispose();
         }
 
         const stoppedSessionPath = reopenedManager.getSessionFile();
@@ -1042,7 +1065,7 @@ test("the model-turn budget survives a Session reopen for the same request", asy
             );
             assertEquals(requests, requestsBeforeStoppedReplay);
         } finally {
-            stoppedBuilt.session.dispose();
+            await stoppedBuilt.session.dispose();
         }
 
         fixture.setModelResponseFactories([
@@ -1071,8 +1094,98 @@ test("the model-turn budget survives a Session reopen for the same request", asy
             assertStringIncludes(JSON.stringify(freshBuilt.session.messages.at(-1)), "New instruction answered");
             assertEquals(requests, requestsBeforeStoppedReplay + 1);
         } finally {
-            freshBuilt.session.dispose();
+            await freshBuilt.session.dispose();
         }
+    });
+});
+
+test("a configured model request limit stops the Agent and records one observation", async () => {
+    await withRuntimeCommandFixture("configured-request-limit-", async (fixture) => {
+        const { projectRoot, homeDir } = fixture;
+        await setCustomSetting("workflowMetrics", true, "global", projectRoot);
+        await setCustomSetting("maxModelRequests", 5, "global", projectRoot);
+        await setCustomSetting(
+            "modelPresets",
+            {
+                focused: { maxModelRequests: 4, agents: { guide: { maxModelRequests: 2 } } },
+            },
+            "global",
+            projectRoot,
+        );
+        await setCustomSetting("activeModelPreset", "focused", "global", projectRoot);
+        const requestId = "configured-model-request-limit";
+        let requests = 0;
+        const tool = {
+            name: "counter_tool",
+            label: "Counter tool",
+            description: "Returns the distinct synthetic step number",
+            parameters: { type: "object", properties: { step: { type: "number" } }, required: ["step"] },
+            execute: (_id: string, args: Required<SyntheticStepArgs>) =>
+                Promise.resolve({
+                    content: [{ type: "text", text: String(args.step) } satisfies TextContent],
+                    details: null,
+                }),
+        };
+        fixture.setModelResponseFactories(
+            [1, 2, 3].map((step) => () => {
+                requests++;
+                return fauxAssistantMessage(fauxToolCall("counter_tool", { step }));
+            }),
+        );
+        const sessionDir = join(homeDir, "sessions");
+        const prompt = async (sessionManager: SessionManager) => {
+            const built = await buildAgentSession({
+                agentName: "guide",
+                cwd: projectRoot,
+                customTools: [tool],
+                toolNames: ["counter_tool"],
+                sessionManager,
+            });
+            try {
+                await assertRejects(
+                    () =>
+                        runPrompt({
+                            session: built.session,
+                            agentDef: built.agentDef,
+                            agentName: "guide",
+                            userRequest: "Use the counter",
+                            finalSystemPrompt: built.promptState.text,
+                            nativeEvents: nativePiSessionEvents.attach({
+                                session: built.session,
+                                agent: built.agentDef,
+                            }),
+                            requestId,
+                        }),
+                    RunawayLoopGuardStoppedError,
+                    "model_turn_limit",
+                );
+            } finally {
+                await built.session.dispose();
+            }
+        };
+        const manager = SessionManager.create(projectRoot, sessionDir);
+        await prompt(manager);
+        assertEquals(requests, 2);
+        const sessionFile = manager.getSessionFile();
+        if (!sessionFile) throw new Error("Missing saved Session");
+        await prompt(SessionManager.open(sessionFile, sessionDir, projectRoot));
+        assertEquals(requests, 2);
+
+        const journalPath = workflowMetrics.projects.journalPath(projectRoot);
+        const rows: WorkflowMetricV2Input[] = (await fsReadFile(journalPath, "utf8"))
+            .trim()
+            .split("\n")
+            .map((row) => JSON.parse(row));
+        const stops = rows.filter(({ event }) => event === "model_request_limit_reached");
+        assertEquals(
+            stops.map((row) => ({
+                agent: row.agent,
+                requestId: row.requestId,
+                count: row.modelRequestCount,
+                limit: row.maxModelRequests,
+            })),
+            [{ agent: "guide", requestId, count: 2, limit: 2 }],
+        );
     });
 });
 
@@ -1114,7 +1227,7 @@ test("failed response tool calls never execute on the retry", async () => {
             assertEquals(executions, 0);
             assertStringIncludes(JSON.stringify(session.messages.at(-1)), "Recovered without tool");
         } finally {
-            session.dispose();
+            await session.dispose();
         }
     });
 });

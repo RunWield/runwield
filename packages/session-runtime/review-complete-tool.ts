@@ -12,7 +12,7 @@ import type { HostedSession } from "./hosted-session.ts";
 import { sessionValidationFeedback } from "./validation-feedback.ts";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { workflowEvents } from "@runwield/workflow/events";
-import type { ReviewLedger } from "@runwield/plans/controller-state";
+import type { ReviewLedger } from "@runwield/workflow/state";
 import type { ReviewInspection } from "@runwield/workflow/state";
 
 import { normalizeReviewOutcome } from "@runwield/workflow/decisions";

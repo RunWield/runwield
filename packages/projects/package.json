@@ -3,11 +3,9 @@
     "private": true,
     "type": "module",
     "exports": {
-        ".": "./index.ts",
-        "./owner-coordination": "./owner-coordination.ts"
+        ".": "./index.ts"
     },
     "dependencies": {
-        "@runwield/resources": "workspace:*",
-        "@runwield/session-files": "workspace:*"
+        "@runwield/resources": "workspace:*"
     }
 }

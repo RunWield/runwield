@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../test-support/runtime-source-args.ts";
 import { decodeTextStream } from "../../test-support/decode-text-stream.ts";
 import { readFile as fsReadFile, writeFile as fsWriteFile, mkdir as fsMkdir } from "node:fs/promises";
 import { spawnNativeProcess } from "@runwield/resources/process";
@@ -103,13 +103,13 @@ const terminal = new VirtualTerminal({ columns: 120, rows: 30 });
 initTUIWithPair({ terminal, tui: new RunWieldTui(terminal) });
 let returned = false;
 const running = runRemoteView().then(() => { returned = true; });
-// The model footer renders before input handlers are installed; the empty-directory welcome renders after.
+// The model footer renders before input handlers are installed; the empty-Project welcome renders after.
 const deadline = Date.now() + 30_000;
-while (!terminal.getScreenText().includes("Empty directory detected") && Date.now() < deadline && !returned) {
+while (!terminal.getScreenText().includes("Empty Project") && Date.now() < deadline && !returned) {
     await new Promise((resolve) => setTimeout(resolve, 20));
     await terminal.flush();
 }
-if (!terminal.getScreenText().includes("Empty directory detected")) {
+if (!terminal.getScreenText().includes("Empty Project")) {
     throw new Error("Remote editor did not become ready: " + terminal.getScreenText());
 }
 terminal.input("\\x16");
@@ -144,14 +144,7 @@ console.log("RETURNED_AFTER_TERMINATION");
                     assertEquals(response.ok, true);
                 }
                 child = spawnNativeProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "--quiet",
-                        "--config",
-                        new URL("../../deno.json", import.meta.url).pathname,
-                        script,
-                    ]),
+                    args: bunRunArgs(script),
                     cwd: projectRoot,
                     env: {
                         HOME: remoteHome,
@@ -193,13 +186,27 @@ console.log("RETURNED_AFTER_TERMINATION");
                 const stderr = new Response(child.stderr).text();
                 const reader = child.stdout.pipeThrough(decodeTextStream()).getReader();
                 let timeout: ReturnType<typeof setTimeout> | undefined;
+                let remainder = "";
+                const reportLine = (async () => {
+                    let buffered = "";
+                    for (;;) {
+                        const next = await reader.read();
+                        if (next.done) throw new Error(`The remote TUI closed before reporting: ${await stderr}`);
+                        buffered += next.value;
+                        const lineEnd = buffered.indexOf("\n");
+                        if (lineEnd >= 0) {
+                            remainder = buffered.slice(lineEnd + 1);
+                            return buffered.slice(0, lineEnd);
+                        }
+                    }
+                })();
                 const first = await Promise.race([
-                    reader.read(),
+                    reportLine,
                     new Promise<never>(
                         (_, reject) => (timeout = setTimeout(() => reject(new Error("Bootstrap timeout")), 45_000)),
                     ),
                 ]).finally(() => clearTimeout(timeout));
-                const report = JSON.parse(first.value || "{}");
+                const report = JSON.parse(first);
                 assertEquals(report.returned, false);
                 assertEquals(report.home, remoteHome);
                 assertStringIncludes(report.screen, "laptop-http/remote-model");
@@ -217,7 +224,6 @@ console.log("RETURNED_AFTER_TERMINATION");
                     ["bundled-skills", "settings.json"],
                 );
                 child.kill("SIGTERM");
-                let remainder = "";
                 while (true) {
                     const next = await reader.read();
                     if (next.done) break;

@@ -1,3 +1,5 @@
+import { createRunningPlanFixture } from "./testing-plan.ts";
+import { planTriage } from "@runwield/workflow/state";
 import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
@@ -373,6 +375,7 @@ test("completion during generated result owner alignment rejects the stale turn"
     await withRuntimeCommandFixture(
         "background-alignment-race-",
         async ({ projectRoot, setModelResponseFactories }) => {
+            const { plan, project } = await createRunningPlanFixture(projectRoot, { name: "alignment-plan" });
             let calls = 0;
             setModelResponseFactories([
                 () => {
@@ -412,8 +415,10 @@ test("completion during generated result owner alignment rejects the stale turn"
                 assertEquals(
                     (
                         await runtime.setActiveExecutionWorkflow(created.sessionId, {
-                            planName: "alignment-plan",
-                            triageMeta: { classification: "PLANNED_CHANGE" },
+                            planName: plan.name,
+                            project,
+                            executionId: plan.state.executionId,
+                            triageMeta: planTriage(plan),
                             executionAgent: "engineer",
                             executionStarted: true,
                         })

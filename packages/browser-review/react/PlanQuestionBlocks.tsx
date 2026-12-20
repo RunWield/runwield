@@ -2,8 +2,7 @@ import { RunWieldButton } from "@runwield/design-system/components/react/RunWiel
 import { useEffect, useId, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Block } from "@plannotator/ui/types.ts";
-import type { PlanQuestionBlock } from "@runwield/plans/questions";
-import type { PlanQuestionAnswer } from "@runwield/plans/lifecycle";
+import type { PlanQuestionAnswer, PlanQuestionBlock } from "./plan-questions.ts";
 
 interface PlanQuestionBlocksProps {
     containerRef: RefObject<HTMLElement | null>;

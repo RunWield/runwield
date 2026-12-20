@@ -1,14 +1,25 @@
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { fetchPR, submitPRReview } from "@plannotator/shared/pr-provider.ts";
-import type { PRReviewFileComment, PRReviewFileLevelComment, PRRuntime } from "@plannotator/shared/pr-types.ts";
+import type {
+    CommandOptions,
+    PRReviewFileComment,
+    PRReviewFileLevelComment,
+    PRRuntime,
+} from "@plannotator/shared/pr-types.ts";
 import type { CodeReviewAnnotation } from "@runwield/session-runtime/interactions";
 import type { PRReviewTarget } from "./review-target.ts";
 import { git } from "./git.ts";
 
 export function createPRRuntime(cwd: string): PRRuntime {
-    async function run(cmd: string, args: string[], input?: string) {
+    async function run(cmd: string, args: string[], input?: string, options?: CommandOptions) {
         try {
-            const result = await captureForegroundProcess(cmd, { cwd, args, stdinText: input });
+            const result = await captureForegroundProcess(cmd, {
+                cwd,
+                args,
+                stdinText: input,
+                env: options?.env,
+                signal: options?.signal,
+            });
             return {
                 stdout: new TextDecoder().decode(result.stdout),
                 stderr: new TextDecoder().decode(result.stderr),
@@ -18,7 +29,10 @@ export function createPRRuntime(cwd: string): PRRuntime {
             return { stdout: "", stderr: String(error), exitCode: 127 };
         }
     }
-    return { runCommand: run, runCommandWithInput: run };
+    return {
+        runCommand: (cmd, args, options) => run(cmd, args, undefined, options),
+        runCommandWithInput: run,
+    };
 }
 export function mapReviewAnnotations(feedback: string, annotations: CodeReviewAnnotation[]) {
     const fileComments: PRReviewFileComment[] = [];

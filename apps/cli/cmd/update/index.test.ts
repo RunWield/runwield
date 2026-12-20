@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { getCwd } from "@runwield/resources/home";
 import { tmpdir } from "node:os";
@@ -18,7 +18,6 @@ import process, { platform } from "node:process";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { VERSION } from "@runwield/resources/version";
-import { parseRunWieldReleaseVersion } from "@runwield/resources/update-check";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { type InstallerProcessPort, type ProcessExitPort, runUpdateCommand, type UpdateNetworkPort } from "./index.ts";
 
@@ -333,28 +332,49 @@ test(
     { skip: platform === "win32" },
     async () => {
         await withProcessGlobalTestLock(async () => {
-            const installer = createInstallerFixture();
-            const exits = createExitFixture();
-
-            const output = await captureConsole(() =>
+            const downgradeInstaller = createInstallerFixture();
+            const downgradeExits = createExitFixture();
+            const downgradeOutput = await captureConsole(() =>
                 runUpdateCommand(["--to", "v0.0.1"], {
+                    currentVersion: "v0.2.0",
                     networkPort: createNetworkFixture(makeJsonResponse({ tag_name: "v999.0.0" })).port,
-                    installerPort: installer.port,
-                    exitPort: exits.port,
+                    installerPort: downgradeInstaller.port,
+                    exitPort: downgradeExits.port,
                 }),
             );
+            assertEquals(downgradeOutput.errors, [
+                "RunWield update failed: Refusing to downgrade from v0.2.0 to v0.0.1 without --downgrade.",
+            ]);
+            assertEquals(downgradeInstaller.invocations, []);
+            assertEquals(downgradeExits.codes, [1]);
 
-            if (parseRunWieldReleaseVersion(VERSION)) {
-                assertEquals(output.errors, [
-                    `RunWield update failed: Refusing to downgrade from ${VERSION} to v0.0.1 without --downgrade.`,
-                ]);
-                assertEquals(installer.invocations, []);
-                assertEquals(exits.codes, [1]);
-            } else {
-                assertEquals(output.errors, []);
-                assertEquals(installer.invocations[0].releaseTag, "v0.0.1");
-                assertEquals(exits.codes, []);
-            }
+            const devInstaller = createInstallerFixture();
+            const devExits = createExitFixture();
+            const devOutput = await captureConsole(() =>
+                runUpdateCommand(["--to", "v0.0.1"], {
+                    currentVersion: "dev",
+                    networkPort: createNetworkFixture(makeJsonResponse({ tag_name: "v999.0.0" })).port,
+                    installerPort: devInstaller.port,
+                    exitPort: devExits.port,
+                }),
+            );
+            assertEquals(devOutput.errors, []);
+            assertEquals(devInstaller.invocations[0].releaseTag, "v0.0.1");
+            assertEquals(devExits.codes, []);
+
+            const syntheticRcInstaller = createInstallerFixture();
+            const syntheticRcExits = createExitFixture();
+            const syntheticRcOutput = await captureConsole(() =>
+                runUpdateCommand(["--to", "v0.0.1"], {
+                    currentVersion: "v0.0.0-rc.1",
+                    networkPort: createNetworkFixture(makeJsonResponse({ tag_name: "v999.0.0" })).port,
+                    installerPort: syntheticRcInstaller.port,
+                    exitPort: syntheticRcExits.port,
+                }),
+            );
+            assertEquals(syntheticRcOutput.errors, []);
+            assertEquals(syntheticRcInstaller.invocations[0].releaseTag, "v0.0.1");
+            assertEquals(syntheticRcExits.codes, []);
         });
     },
 );
@@ -367,6 +387,7 @@ test("update installs exact downgrade when it is explicit and confirmed", { skip
             const installer = createInstallerFixture();
 
             await runUpdateCommand(["--to", "v0.0.1", "--downgrade"], {
+                currentVersion: "v0.2.0",
                 networkPort: createNetworkFixture(makeJsonResponse({ tag_name: "v999.0.0" })).port,
                 installerPort: installer.port,
                 exitPort: createExitFixture().port,
@@ -500,7 +521,7 @@ test(
                     `assertStringIncludes(logs.join("\\n"), "Stable channel");\n`,
             );
             const result = await captureForegroundProcess(link, {
-                args: runtimeSourceArgs(["run", "-A", "--config", join(getCwd(), "deno.json"), child]),
+                args: bunRunArgs(child),
                 cwd: getCwd(),
             });
             const stdout = new TextDecoder().decode(result.stdout);

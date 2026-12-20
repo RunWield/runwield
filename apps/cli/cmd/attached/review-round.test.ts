@@ -1,11 +1,8 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-import { readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
-
-import { archivePlan } from "@runwield/plans/testing/checkout-archive";
 
 import { openAttachedReviewRound } from "@runwield/connect";
 import { readRecordBytes, runOperation, spawnAttachedCli, submitReview, withProject } from "./attached-test-fixture.ts";
@@ -16,22 +13,24 @@ test("opening and restoring a round pin the current Plan document without changi
         const submitted = await submitReview(projectRoot);
         const first = await openAttachedReviewRound(projectRoot, submitted.workflowId);
         assert(first.kind === "opened");
-        const { documentRevision, ...openedRound } = first.basis.review;
+        const { documentRevision, basisApprovedHash: _hash, basisStatus: _status, ...openedRound } = first.basis.review;
         assert(documentRevision);
         assertEquals(openedRound, submitted.review);
         assertStringIncludes(first.basis.markdown, "Add a toggle.");
-        const path = (await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle"))!.path;
-        await fsWriteFile(path, (await fsReadFile(path, "utf8")).replace("Add a toggle.", "Add a theme selector."));
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const saved = await plans.get(submitted.plan!.planId);
+        const actual = await plans.write({
+            id: saved.id,
+            body: saved.body.replace("Add a toggle.", "Add a theme selector."),
+        });
         const restored = await openAttachedReviewRound(projectRoot, submitted.workflowId);
         assert(restored.kind === "opened");
-        const actual = await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle");
         assert(actual);
         assertEquals(restored.basis.review.round, first.basis.review.round);
         assertEquals(restored.basis.review.actionId, first.basis.review.actionId);
-        assertEquals(restored.basis.review.planRevision, actual.revision);
         assert(restored.basis.review.documentRevision !== documentRevision);
         assertStringIncludes(restored.basis.markdown, "Add a theme selector.");
-        assertEquals(restored.basis.attrs, actual.attrs);
+        assertEquals(restored.basis.attrs.planId, actual.id);
         assertEquals(restored.basis.triageMeta, submitted.triageOutcome);
         const record = await loadAttachedWorkflowRecord(locateAttachedWorkflows(projectRoot), submitted.workflowId);
         assert(record.status === "found");
@@ -40,11 +39,11 @@ test("opening and restoring a round pin the current Plan document without changi
         const reopened = await openAttachedReviewRound(projectRoot, submitted.workflowId);
         assert(reopened.kind === "opened");
         assertEquals(reopened.basis.review, restored.basis.review);
-        assertEquals(reopened.basis.displayedVersion, restored.basis.displayedVersion);
-        assertEquals(restored.basis.displayedVersion, {
-            planId: actual.attrs.planId,
-            revision: actual.revision,
-        });
+        assertEquals(
+            reopened.basis.displayedVersion.documentRevision,
+            restored.basis.displayedVersion.documentRevision,
+        );
+        assertEquals(restored.basis.displayedVersion.planId, actual.id);
         assertStringIncludes(reopened.basis.displayedMarkdown, "Add a theme selector.");
         assertEquals(await readRecordBytes(projectRoot, submitted.workflowId), bytes);
     });
@@ -54,29 +53,14 @@ for (const canonicalStatus of ["approved", "ready_for_work", "in_progress"] as c
     test(`status reads Core ${canonicalStatus} without writing; opening reconciles without a review payload`, async () => {
         await withProject(async (projectRoot) => {
             const workflow = await submitReview(projectRoot);
-            await recordPlanEvent({
-                cwd: projectRoot,
-                planName: "dark-mode-toggle",
-                event: "review_approved",
-                currentStatus: "draft",
-            });
-            if (canonicalStatus !== "approved") {
-                await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: "dark-mode-toggle",
-                    event: "readiness_passed",
-                    currentStatus: "approved",
-                });
-            }
-            if (canonicalStatus === "in_progress") {
-                await recordPlanEvent({
-                    cwd: projectRoot,
-                    planName: "dark-mode-toggle",
-                    event: "execution_started",
-                    currentStatus: "ready_for_work",
-                    details: { nonGitInPlace: true },
-                });
-            }
+            const { plans } = openPlanStore(await projects.open(projectRoot));
+            const plan = await plans.get(workflow.plan!.planId);
+            const writer = await plans.lock(plan.id, "Core");
+            await plans.approve(plan.id, approvalHash(plan.body), writer);
+            if (canonicalStatus !== "approved")
+                await plans.advance(writer, { type: "set_status", status: "ready_for_work" });
+            if (canonicalStatus === "in_progress") await plans.start(writer);
+            await plans.unlock(writer);
             const before = await readRecordBytes(projectRoot, workflow.workflowId);
             const fresh = await spawnAttachedCli("status", projectRoot, { workflowId: workflow.workflowId });
             assertEquals(fresh.code, 0, fresh.stderr);
@@ -87,10 +71,7 @@ for (const canonicalStatus of ["approved", "ready_for_work", "in_progress"] as c
             const opened = await openAttachedReviewRound(projectRoot, workflow.workflowId);
             assert(opened.kind === "not_pending");
             assertEquals(opened.workflow.state, expectedState);
-            assertEquals(
-                (await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle"))?.attrs.status,
-                canonicalStatus,
-            );
+            assertEquals((await plans.get(plan.id)).state.status, canonicalStatus);
             const record = await loadAttachedWorkflowRecord(locateAttachedWorkflows(projectRoot), workflow.workflowId);
             assert(record.status === "found");
             assertEquals(record.record.state, expectedState);
@@ -101,18 +82,14 @@ for (const canonicalStatus of ["approved", "ready_for_work", "in_progress"] as c
     });
 }
 
-test("Core draft feedback refreshes the pending review basis without changing status reads", async () => {
+test("Core draft edits refresh the pending review body without changing status reads", async () => {
     await withProject(async (projectRoot) => {
         const workflow = await submitReview(projectRoot);
         const first = await openAttachedReviewRound(projectRoot, workflow.workflowId);
         assert(first.kind === "opened");
-        await recordPlanEvent({
-            cwd: projectRoot,
-            planName: "dark-mode-toggle",
-            event: "review_feedback",
-            currentStatus: "draft",
-            details: { failureReason: "Please revise." },
-        });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        const plan = await plans.get(workflow.plan!.planId);
+        await plans.write({ id: plan.id, body: `${plan.body}\n\nVerify keyboard access.` });
         const before = await readRecordBytes(projectRoot, workflow.workflowId);
         const status = await runOperation("status", projectRoot, { workflowId: workflow.workflowId });
         assert(status.ok);
@@ -121,20 +98,19 @@ test("Core draft feedback refreshes the pending review basis without changing st
         assertEquals(await readRecordBytes(projectRoot, workflow.workflowId), before);
         const opened = await openAttachedReviewRound(projectRoot, workflow.workflowId);
         assert(opened.kind === "opened");
-        const plan = await checkoutPlanDocuments.open(projectRoot).load("dark-mode-toggle");
-        assert(plan);
         assertEquals(opened.basis.review.round, first.basis.review.round);
         assertEquals(opened.basis.review.actionId, first.basis.review.actionId);
-        assertEquals(opened.basis.review.controllerRevision, plan.controllerRevision);
-        assert(opened.basis.review.controllerRevision !== first.basis.review.controllerRevision);
-        assertEquals(plan.attrs.status, "draft");
+        assert(opened.basis.displayedVersion.documentRevision !== first.basis.displayedVersion.documentRevision);
+        assertStringIncludes(opened.basis.displayedMarkdown, "Verify keyboard access.");
+        assertEquals((await plans.get(plan.id)).state.status, "draft");
     });
 });
 
 test("an archived Core Plan closes Attached review without a payload", async () => {
     await withProject(async (projectRoot) => {
         const workflow = await submitReview(projectRoot);
-        await archivePlan(projectRoot, "dark-mode-toggle", { force: true });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        await plans.archive(workflow.plan!.planId);
         const status = await runOperation("status", projectRoot, { workflowId: workflow.workflowId });
         assert(status.ok);
         assertEquals(status.workflow.state, "closed");

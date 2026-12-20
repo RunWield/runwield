@@ -1,6 +1,9 @@
 import { agentRegistry } from "@runwield/agents";
-import type { PlanFrontMatter } from "@runwield/plans";
-import { resolvePlanExecutionPolicy, type PlanExecutionPolicy } from "@runwield/plans/format";
+export interface PlanExecutionPolicy {
+    executionAgent: "engineer" | "frontend-engineer";
+    collaborationRecommendation: "pair" | "autonomous";
+    source?: "canonical" | "legacy";
+}
 import type { ActiveExecutionWorkflow } from "./state.ts";
 
 const { ENGINEER, FRONTEND_ENGINEER, PLAN_ENGINEER } = agentRegistry.ids.primary;
@@ -19,16 +22,13 @@ interface RuntimeCollaborationSelection {
     resolutionReason: CollaborationResolutionReason;
 }
 
-function planPolicyOwner(meta: Partial<PlanFrontMatter>): PolicyOwner {
-    const result = resolvePlanExecutionPolicy(meta);
-    if (result.ok) return result.policy.executionAgent;
-    if (result.reason === "project_epic") return ENGINEER;
-    throw new Error(result.error);
+function planPolicyOwner(meta: Partial<PlanExecutionPolicy>): PolicyOwner {
+    const owner = meta.executionAgent ?? ENGINEER;
+    if (!isPlanPolicyOwner(owner)) throw new Error("Invalid execution agent.");
+    return owner;
 }
-
-function recoverPolicyOwner(meta: Partial<PlanFrontMatter>): PolicyOwner {
-    const result = resolvePlanExecutionPolicy(meta);
-    return result.ok ? result.policy.executionAgent : ENGINEER;
+function recoverPolicyOwner(meta: Partial<PlanExecutionPolicy>): PolicyOwner {
+    return isPlanPolicyOwner(meta.executionAgent) ? meta.executionAgent : ENGINEER;
 }
 
 function isPlanPolicyOwner(value: string | null | undefined): value is PolicyOwner {
@@ -55,7 +55,7 @@ function activeRuntimeAgent(
 function collaboration(policy: PlanExecutionPolicy, pairCapable: boolean): RuntimeCollaborationSelection {
     const recommendation = policy.collaborationRecommendation || "autonomous";
     let resolutionReason: CollaborationResolutionReason;
-    if (policy.source !== "canonical") {
+    if (policy.source === "legacy") {
         resolutionReason = "legacy_autonomous";
     } else if (recommendation !== "pair") {
         resolutionReason = "canonical_autonomous";

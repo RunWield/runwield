@@ -1,15 +1,14 @@
-import { projects, type ProjectSessionStorageBinding } from "@runwield/projects";
+import { projects, projectGit, isSameFilesystemPath, type Project } from "@runwield/projects";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { lstat, realpath } from "node:fs/promises";
-import { isSameFilesystemPath, readAttachedCheckoutWorktree } from "@runwield/project-runtime/retained-worktrees";
+import { lstat } from "node:fs/promises";
+
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import { confirmExecutionDelivery } from "../workflow-context-recovery.ts";
 import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 import { readPlanAssociations } from "../plan-association.ts";
-import { readVerifiedCurrentTranscript, readVerifiedSealedTranscript } from "../session-transcript-manifest.ts";
+import { readSavedTranscriptSegment } from "../session-transcript-manifest.ts";
 import { readPersistedPendingSegmentContinuation } from "../workflow-context-session.ts";
-import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
 import { requireStoredSessionProjectRoot } from "../persistence/file-session-storage.ts";
 import type { FileSessionManifest, SessionTranscriptSegment } from "../persistence/file-session-store-types.ts";
 import {
@@ -35,29 +34,9 @@ function belongsToManifest(manifest: FileSessionManifest, segment: SessionTransc
     return segment.projectId === manifest.projectId && segment.runwieldSessionId === manifest.runwieldSessionId;
 }
 
-async function readCommittedWorkflow(
-    manifest: FileSessionManifest,
-    segment: SessionTranscriptSegment,
-    captured?: CommittedTranscriptEvidence,
-) {
-    const generation = manifest.generation;
-    if (generation?.currentSegmentId !== segment.segmentId) return undefined;
-    const evidence = captured ?? (await readVerifiedCurrentTranscript(segment, generation));
-    if (
-        evidence.byteLength !== generation.byteLength ||
-        evidence.digestHex !== generation.digestHex ||
-        evidence.terminalEntryId !== generation.terminalEntryId
-    )
-        throw new Error("The Session's committed checkout is unavailable.");
-    return observeCommittedWorkflow(segment, evidence);
-}
-
-function observeCommittedWorkflow(segment: SessionTranscriptSegment, { entries }: CommittedTranscriptEvidence) {
-    const header = entries[0];
-    if (header?.type !== "session" || header.id !== segment.piSessionId || header.cwd !== segment.transcriptCwd) {
-        throw new Error("The Session's committed checkout is unavailable.");
-    }
-    const manager = SessionManager.inMemory(header.cwd, undefined, entries);
+async function readSavedWorkflow(segment: SessionTranscriptSegment) {
+    const entries = await readSavedTranscriptSegment(segment);
+    const manager = SessionManager.inMemory(segment.transcriptCwd, undefined, entries);
     return {
         ...observeExecutionWorkflow(manager),
         branch: manager.getBranch(),
@@ -65,7 +44,7 @@ function observeCommittedWorkflow(segment: SessionTranscriptSegment, { entries }
     };
 }
 
-type CommittedExecution = NonNullable<Awaited<ReturnType<typeof readCommittedWorkflow>>>;
+type CommittedExecution = NonNullable<Awaited<ReturnType<typeof readSavedWorkflow>>>;
 
 async function recoverReleasedWorkflow(
     manifest: FileSessionManifest,
@@ -100,7 +79,7 @@ async function recoverReleasedWorkflow(
         return;
     }
 
-    // Old repair segments could inherit the execution from their sealed predecessor.
+    // Old repair segments could inherit the execution from their predecessor.
     // Require the exact successor Plan association and both cataloged parent links.
     const parent = manifest.segments.find((entry) => entry.segmentId === segment.lineageParentSegmentId);
     if (
@@ -108,14 +87,13 @@ async function recoverReleasedWorkflow(
         !parent ||
         !belongsToManifest(manifest, parent) ||
         parent.piSessionId !== segment.lineageParentPiSessionId ||
-        parent.ordinal + 1 !== segment.ordinal ||
+        parent.ordinal >= segment.ordinal ||
         (parent.lineageGroupKey ?? parent.segmentId) !== segment.lineageGroupKey ||
         !associations.length
     )
         return;
-    const sealed = await readVerifiedSealedTranscript(parent).catch(() => undefined);
-    if (!sealed) return;
-    const predecessor = observeCommittedWorkflow(parent, sealed);
+    const predecessor = await readSavedWorkflow(parent).catch(() => undefined);
+    if (!predecessor) return;
     const workflow = predecessor.snapshot?.workflow;
     const attemptId = recordedExecutionAttemptId(workflow);
     const planId = associations[0].planId;
@@ -175,11 +153,7 @@ function recoverReleasedPlanId(
     if (!saved.triageMeta?.planId || saved.triageMeta.planId === planId) return planId;
 }
 
-function executionProjectRoot(
-    baseDir: string,
-    manifest: FileSessionManifest,
-    binding: ProjectSessionStorageBinding | undefined,
-): string {
+function executionProjectRoot(baseDir: string, manifest: FileSessionManifest, binding: Project | undefined): string {
     const origin = manifest.segments[0];
     const original = origin && catalogedTranscriptStorageBinding(origin.projectId, origin.transcriptPath);
     const selected = binding ?? original;
@@ -193,7 +167,7 @@ async function publishedExecutionRoot(
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
     projectRoot: string,
-    transcriptBinding: ProjectSessionStorageBinding | undefined,
+    transcriptBinding: Project | undefined,
     workflow: ActiveExecutionWorkflow | null | undefined,
     committed?: CommittedExecution,
 ): Promise<string | undefined> {
@@ -212,21 +186,15 @@ async function publishedExecutionRoot(
     // Cleanup prunes the worktree registry. Bind the saved attempt to its committed Plan association,
     // then require the retained receipt for that exact attempt to prove current delivery.
     if (!transcriptBinding) return;
-    const owner = projects.checkout.inspect(projectRoot);
-    if (
-        owner.kind !== "existing" ||
-        owner.identity.projectId !== transcriptBinding.projectId ||
-        owner.identity.repositoryId !== transcriptBinding.repositoryId
-    )
-        return;
-    const recorded = committed ?? (await readCommittedWorkflow(manifest, segment));
+    const owner = projects.inspect(projectRoot);
+    if (owner?.id !== transcriptBinding.id) return;
+    const recorded = committed ?? (await readSavedWorkflow(segment));
     const planId = workflow && recoverReleasedPlanId(segment.segmentId, workflow, recorded);
     const identified = workflow
         ? planId && { ...workflow, triageMeta: { ...workflow.triageMeta, planId } }
         : await recoverReleasedWorkflow(manifest, segment, recorded);
     if (!identified) return;
-    if (await confirmExecutionDelivery(projectRoot, owner.identity.projectId, identified, owner.identity))
-        return projectRoot;
+    if (await confirmExecutionDelivery(projectRoot, owner.id, identified)) return projectRoot;
 }
 
 /** Use a settled publication only when its original checkout is absent and the exact attempt still verifies. */
@@ -234,10 +202,9 @@ export async function releasedSessionProjectRoot(
     baseDir: string,
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
-    captured?: CommittedTranscriptEvidence,
 ): Promise<string | undefined> {
     if (!belongsToManifest(manifest, segment)) return;
-    const committed = await readCommittedWorkflow(manifest, segment, captured);
+    const committed = await readSavedWorkflow(segment);
     const current = committed?.snapshot?.workflow;
     const retired = committed?.retiredWorkflow;
     const workflow = current?.executionCwd
@@ -266,13 +233,14 @@ async function matchesRecordedExecution(
 ): Promise<boolean> {
     if (!workflow?.worktreeId) return true;
     const planId = workflow.triageMeta?.planId;
-    const attempt = await readAttachedCheckoutWorktree(projectRoot, workflow.worktreeId);
+    const project = projects.inspect(projectRoot);
+    if (!planId || !project) return false;
+    const attempt = await projectGit.worktree(project, planId);
     return Boolean(
         attempt &&
-        (!planId || attempt.planId === planId) &&
-        (!workflow.planName || attempt.planName === workflow.planName) &&
+        attempt.id === workflow.worktreeId &&
         (!workflow.worktreeBranch || attempt.branch === workflow.worktreeBranch) &&
-        attempt.path === (await realpath(cwd)),
+        (await isSameFilesystemPath(attempt.path, cwd)),
     );
 }
 
@@ -280,7 +248,7 @@ async function resolveExecutionCheckout(
     baseDir: string,
     manifest: FileSessionManifest,
     segment: SessionTranscriptSegment,
-    binding: ProjectSessionStorageBinding | undefined,
+    binding: Project | undefined,
     active: ActiveExecutionWorkflow | null | undefined,
     retired: ActiveExecutionWorkflow | undefined,
     committed?: CommittedExecution,
@@ -294,10 +262,10 @@ async function resolveExecutionCheckout(
                 ? retired
                 : undefined);
         const originalBinding = binding?.root === originalCwd ? binding : undefined;
-        const cwd = originalBinding ? projects.storage.currentCheckout(originalBinding) : originalCwd;
+        const cwd = originalBinding ? currentTranscriptStorageCheckout(originalBinding)?.cwd : originalCwd;
         if (
             cwd &&
-            projects.checkout.matchesProject(cwd, projectRoot, manifest.projectId) &&
+            matchesProject(cwd, projectRoot, manifest.projectId) &&
             (await matchesRecordedExecution(projectRoot, cwd, workflow))
         ) {
             return { cwd, kind: "execution" };
@@ -310,7 +278,7 @@ async function resolveExecutionCheckout(
     }
 }
 
-/** Check a live writer against its own current execution selection. */
+/** Check a running execution against its own current execution selection. */
 export async function liveExecutionCheckout(
     baseDir: string,
     manifest: FileSessionManifest,
@@ -324,7 +292,7 @@ export async function liveExecutionCheckout(
     return await resolveExecutionCheckout(baseDir, manifest, segment, binding, active, retired);
 }
 
-/** Resolve the commit-backed checkout shared by resume, startup, and dormant commands. */
+/** Resolve the saved checkout shared by resume, startup, and dormant commands. */
 export async function catalogedTranscriptCheckout(
     launcherCwd: string,
     baseDir: string,
@@ -333,7 +301,7 @@ export async function catalogedTranscriptCheckout(
 ): Promise<CatalogedSessionCheckout | null> {
     if (!belongsToManifest(manifest, segment)) return null;
     const binding = catalogedTranscriptStorageBinding(manifest.projectId, segment.transcriptPath);
-    const observed = await readCommittedWorkflow(manifest, segment);
+    const observed = await readSavedWorkflow(segment);
     const active = observed?.snapshot?.workflow;
     if (active?.executionCwd || isExecutionSegment(segment)) {
         return await resolveExecutionCheckout(
@@ -353,14 +321,20 @@ export async function catalogedTranscriptCheckout(
         const current = currentTranscriptStorageCheckout(binding);
         if (!current) return null;
         if (current.historicalRoots.includes(segment.transcriptCwd)) return { cwd: current.cwd, kind: "registered" };
-        if (projects.checkout.matchesProject(segment.transcriptCwd, current.cwd, manifest.projectId)) {
+        if (matchesProject(segment.transcriptCwd, current.cwd, manifest.projectId)) {
             return { cwd: segment.transcriptCwd, kind: "registered" };
         }
         return null;
     }
     const projectRoot = requireStoredSessionProjectRoot(baseDir, manifest.projectId);
     const cwd = segment.transcriptCwd;
-    return cwd === projectRoot || projects.checkout.matchesProject(cwd, projectRoot, manifest.projectId)
-        ? { cwd, kind: "legacy" }
-        : null;
+    return cwd === projectRoot || matchesProject(cwd, projectRoot, manifest.projectId) ? { cwd, kind: "legacy" } : null;
+}
+
+function matchesProject(cwd: string, root: string, id: string) {
+    try {
+        return projects.inspect(cwd)?.id === id && projects.inspect(root)?.id === id;
+    } catch {
+        return false;
+    }
 }

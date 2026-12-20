@@ -1,7 +1,7 @@
 import { delimiter } from "node:path";
 import { spawn } from "node:child_process";
 import { captureScriptProcess, waitForScriptExit } from "./script-process.ts";
-import { runtimeSourceArgs } from "../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { getCwd } from "@runwield/resources/home";
 import {
@@ -58,21 +58,17 @@ exit 42
             );
             await fsChmod(brew, 0o755);
 
-            const child = spawn(
-                process.execPath,
-                runtimeSourceArgs(["run", "-A", "scripts/package-homebrew-check.ts", "--tap", tap]),
-                {
-                    cwd: getCwd(),
-                    env: {
-                        ...process.env,
-                        PATH: `${bin}${delimiter}${process.env["PATH"] || ""}`,
-                        BREW_LOG: log,
-                        MISSING_TAP: missingTap,
-                        BREW_RELEASE: join(root, "release"),
-                    },
-                    stdio: ["ignore", "pipe", "pipe"],
+            const child = spawn(process.execPath, bunRunArgs("scripts/package-homebrew-check.ts", "--tap", tap), {
+                cwd: getCwd(),
+                env: {
+                    ...process.env,
+                    PATH: `${bin}${delimiter}${process.env["PATH"] || ""}`,
+                    BREW_LOG: log,
+                    MISSING_TAP: missingTap,
+                    BREW_RELEASE: join(root, "release"),
                 },
-            );
+                stdio: ["ignore", "pipe", "pipe"],
+            });
             const status = waitForScriptExit(child);
             let stdout = "";
             let stderr = "";
@@ -188,7 +184,7 @@ esac
         );
         await fsChmod(brew, 0o755);
         const output = await captureScriptProcess(process.execPath, {
-            args: runtimeSourceArgs(["run", "-A", "scripts/package-homebrew-check.ts", "--tap", tap]),
+            args: bunRunArgs("scripts/package-homebrew-check.ts", "--tap", tap),
             cwd: getCwd(),
             env: {
                 HOME: home,

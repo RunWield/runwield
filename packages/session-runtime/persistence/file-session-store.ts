@@ -1,6 +1,6 @@
 import { projectRemoteSessionRecords } from "@runwield/session-runtime/remote/host";
 import { Buffer } from "node:buffer";
-import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/session-files";
 import { CURRENT_SESSION_VERSION, migrateSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { FileEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";
@@ -8,20 +8,18 @@ import {
     readPlanReviewSegmentImages,
     readSessionImageAttachment,
     saveImageAttachment,
-    requireRemoteSessionDirectory,
+    findRelatedRemoteSessionProject,
     openNativeSessionFileStore,
-    type NativeSessionFileStore,
 } from "@runwield/session-runtime/persistence/host";
-import {
-    sessionTranscriptRollover,
-    type ActiveSegmentRolloverOptions,
-} from "@runwield/session-runtime/transcript/host";
+import { rollSessionTranscriptSegment } from "../segment-rollover.ts";
 import type {
-    FileActivationProof,
-    ProcessKind,
-    TranscriptEvidence,
+    LastPlanReviewReference,
+    LocalFileSessionStore,
     OpenFileSessionStoreOptions,
-} from "@runwield/session-runtime/persistence";
+    SessionTranscriptReference,
+    TranscriptEvidence,
+} from "./file-session-store-types.ts";
+import { inspectSessionTranscript } from "./session-jsonl.ts";
 import {
     readExecutionWorkflowSnapshot,
     readPersistedTutorialContext,
@@ -64,9 +62,12 @@ import {
     validateSessionRequest,
 } from "@runwield/session-runtime/remote";
 
-export interface FileSessionStore extends NativeSessionFileStore {
-    createRemoteSessionOwner(proof: FileActivationProof): RemoteSessionOwner;
-    recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind): void;
+interface RemoteSessionTranscript extends SessionTranscriptReference {
+    kind: string;
+}
+
+export interface FileSessionStore extends LocalFileSessionStore {
+    createRemoteSessionOwner(transcript: RemoteSessionTranscript): RemoteSessionOwner;
 }
 
 interface RemoteOperation {
@@ -75,53 +76,46 @@ interface RemoteOperation {
 }
 const remoteOperations = new Map<string, RemoteOperation>();
 
-/** Resolve only an operation constructed by the native file store in this process. */
+/** Resolve only a channel opened by the laptop store in this process. */
 export function getRemoteSessionOwner(operation: string): RemoteSessionOwner {
     const owner = remoteOperations.get(operation)?.owner;
     if (!owner) throw new Error("Stale Session operation");
     return owner;
 }
 
-/** Revoke a trusted registration, releasing native locks even if durable uncertainty cannot be recorded. */
 export function releaseRemoteSessionOperation(operation: string): void {
-    const record = remoteOperations.get(operation);
-    if (!record) return;
-    try {
-        record.owner.markUncertain();
-    } finally {
-        remoteOperations.delete(operation);
-    }
+    remoteOperations.get(operation)?.owner.close();
 }
 
-/** Construct the real local store and remote owners together, sharing its native lock context. */
 export function openFileSessionStore(options: OpenFileSessionStoreOptions = {}): FileSessionStore {
     const local = openNativeSessionFileStore(options);
     const closeLocal = local.close;
     const store: FileSessionStore = Object.assign(local, {
         close() {
-            for (const [operation, record] of remoteOperations) {
-                if (record.store === store) remoteOperations.delete(operation);
+            for (const record of remoteOperations.values()) {
+                if (record.store === store) record.owner.close();
             }
             closeLocal();
         },
-        createRemoteSessionOwner(proof: FileActivationProof) {
-            const owner = new RemoteSessionOwner(store, proof);
-            Object.freeze(owner);
-            remoteOperations.set(owner.operation, { owner, store });
-            return owner;
-        },
-        recoverRemoteSession(sessionId: string, ownerInstanceId: string, ownerProcessKind?: ProcessKind) {
-            store.recoverNativeSession({
-                runwieldSessionId: sessionId,
-                ownerInstanceId,
-                ownerProcessKind: ownerProcessKind ?? "tui",
-            });
+        createRemoteSessionOwner(transcript: RemoteSessionTranscript) {
+            const review = store.getLastPlanReview(transcript.runwieldSessionId, transcript.projectId);
+            return registerRemoteSessionOwner(store, transcript, review);
         },
     });
     return Object.freeze(store);
 }
 
-// Only the store can construct operation owners with its held native locks.
+function registerRemoteSessionOwner(
+    store: FileSessionStore,
+    transcript: RemoteSessionTranscript,
+    review: LastPlanReviewReference | null,
+): RemoteSessionOwner {
+    const owner = new RemoteSessionOwner(store, transcript, review);
+    Object.freeze(owner);
+    remoteOperations.set(owner.operation, { owner, store });
+    return owner;
+}
+
 export type { RemoteSessionOwner };
 
 interface StagedPlanReviewImage {
@@ -135,72 +129,73 @@ interface SaveReceipt {
     response: RemoteSessionResponse;
 }
 
-/**
- * Laptop-only operation owner. Proofs come from trusted local activation, never from HTTP.
- * A new owner/operation is required after checkpoint or uncertainty; remote state is discarded.
- */
+interface RolloverResult {
+    successor: RemoteSessionOwner;
+    response: RemoteSessionResponse;
+}
+
+/** One laptop channel bound to a selected transcript and its private Pi snapshot. */
 class RemoteSessionOwner {
     readonly operation = crypto.randomUUID();
     #store: FileSessionStore;
-    #proof: FileActivationProof;
+    #transcript: RemoteSessionTranscript;
     #contents: string;
-    #transcriptPath: string;
     #header: SessionHeader;
+    #lastPlanReview: LastPlanReviewReference | null;
     #next = 0;
     #receipts = new Map<number, SaveReceipt>();
     #reviewImageReads = new Map<string, string>();
     #reviewImageParts = new Map<number, StagedPlanReviewImage>();
     #reviewImageLength = 0;
-    #settled = false;
+    #rollover?: { sequence: number; payload: string; result: Promise<RolloverResult> };
+    #closed = false;
     #hydrated = false;
     #failure: Error | null = null;
 
-    constructor(store: FileSessionStore, proof: FileActivationProof) {
+    constructor(store: FileSessionStore, transcript: RemoteSessionTranscript, review: LastPlanReviewReference | null) {
         this.#store = store;
-        this.#proof = { ...proof };
-        if (proof.phase !== "preparing") throw new Error("Remote Session owner requires preparing phase");
-        this.#contents = store.readActiveSessionTranscript(this.#proof);
-        const segment = store.getCurrentSessionSegment(proof.runwieldSessionId);
-        if (!segment) throw new Error("Session transcript is unavailable");
-        this.#transcriptPath = segment.transcriptPath;
+        this.#transcript = { ...transcript };
+        this.#lastPlanReview = review;
+        const contents = store.readSessionTranscript(this.#transcript);
         if (CURRENT_SESSION_VERSION !== 3) throw new Error("Incompatible Pi Session format");
-        const supplied: FileEntry[] = this.#contents
-            .trimEnd()
+        if (!contents.endsWith("\n")) throw new Error("Session transcript must end with a newline");
+        const supplied: FileEntry[] = contents
+            .slice(0, -1)
             .split("\n")
             .map((line) => JSON.parse(line));
         const header = supplied[0];
         if (
-            !header ||
-            header.type !== "session" ||
+            header?.type !== "session" ||
+            header.id !== transcript.piSessionId ||
+            header.cwd !== transcript.transcriptCwd ||
             (header.version !== undefined && ![1, 2, 3].includes(header.version))
         ) {
             throw new Error("Invalid laptop Session header");
         }
-        const before = JSON.stringify(supplied);
-        migrateSessionEntries(supplied);
-        const migrated = serializeSessionTranscript(supplied);
-        const entries = parseRemoteSessionTranscript(migrated);
-        if (before !== JSON.stringify(supplied)) {
-            this.#proof = store.migrateActiveSessionTranscript(this.#proof, migrated, sessionDigest(this.#contents));
-            this.#contents = migrated;
-        }
+        const legacy = header.version !== CURRENT_SESSION_VERSION;
+        if (legacy) migrateSessionEntries(supplied);
+        this.#contents = legacy ? serializeSessionTranscript(supplied) : contents;
+        const entries = parseRemoteSessionTranscript(this.#contents);
         this.#header = entries[0] as SessionHeader;
         const manager = SessionManager.inMemory(this.#header.cwd, undefined, structuredClone(entries));
         if (JSON.stringify([manager.getHeader(), ...manager.getEntries()]) !== JSON.stringify(entries)) {
             throw new Error("Incompatible Pi Session hydration contract");
         }
+        // Older Pi formats need their converted parent IDs on disk before accepting appends.
+        if (legacy) store.rewriteSessionTranscript(this.#transcript, this.#contents);
     }
 
     inspect(): RemoteSessionResponse {
-        const snapshot = this.#settled
-            ? this.#store.inspectSettledSessionTranscript(this.#proof)
-            : this.#store.inspectActiveSessionTranscript(this.#proof);
-        return { operation: this.operation, sequence: this.#next, ...snapshot };
+        return {
+            operation: this.operation,
+            sequence: this.#next,
+            ...inspectSessionTranscript(Buffer.from(this.#contents)),
+        };
     }
 
     #planReviewImage(query: RemotePlanReviewAttachmentQuery) {
-        const { runwieldSessionId, projectId } = this.#proof;
-        const review = this.#store.getLastPlanReview(runwieldSessionId, projectId);
+        const { runwieldSessionId, projectId } = this.#transcript;
+        const review = this.#lastPlanReview;
         if (
             !hasRemotePlanReviewAttachmentFields(query) ||
             !review?.submission ||
@@ -209,12 +204,9 @@ class RemoteSessionOwner {
             throw new Error("Plan review attachment does not belong to this Session submission");
         const reference = review.approvalImages.attachments.find(({ ref }) => ref === query.ref);
         const segment = this.#store
-            .listSessionTranscriptSegments(runwieldSessionId)
-            .find(
-                (entry) =>
-                    entry.segmentId === query.segmentId &&
-                    entry.runwieldSessionId === runwieldSessionId &&
-                    entry.projectId === projectId,
+            .readSessionManifest(runwieldSessionId, projectId)
+            ?.segments.find(
+                (entry) => entry.segmentId === query.segmentId && entry.runwieldSessionId === runwieldSessionId,
             );
         if (!reference || !segment)
             throw new Error("Plan review attachment does not belong to this Session submission");
@@ -224,7 +216,7 @@ class RemoteSessionOwner {
     #reviewImageForAppend(block: RemotePlanReviewImageBlock) {
         const source = this.#planReviewImage(block);
         if (this.#reviewImageReads.get(block.ref) !== source.operationId || !hasRemotePlanReviewImageIndex(block))
-            throw new Error("Plan review attachment was not read for this Session turn");
+            throw new Error("Plan review attachment was not read on this Session channel");
         return source;
     }
 
@@ -281,84 +273,93 @@ class RemoteSessionOwner {
         const result = current + expanded;
         if (Buffer.byteLength(JSON.stringify(result)) > MAX_SESSION_SNAPSHOT_BYTES - 4096)
             throw new Error("Approved Plan review append exceeds the Session snapshot limit");
-        return result;
+        return expanded;
     }
 
-    /** Execute in HTTP arrival order. This synchronous method cannot interleave two admissions. */
+    /** Apply each save once, in channel order. */
     handle(input: RemoteSessionRequest): RemoteSessionResponse {
         validateSessionRequest(input);
-        if (input.kind === "rollover") throw new Error("Rollover requires asynchronous laptop admission");
-        if (input.operation !== this.operation || this.#settled) throw new Error("Stale Session operation");
-        if (this.#failure) throw this.#failure;
-        // Reassert both native-lock ownership and server-owned proof even for retries.
-        const current = this.#store.readActiveSessionTranscript(this.#proof);
-        if (current !== this.#contents) throw new Error("Session transcript evidence changed");
-        const payload = JSON.stringify(input);
+        if (input.kind === "rollover") throw new Error("Rollover requires an asynchronous request");
+        if (input.operation !== this.operation || this.#closed) throw new Error("Stale Session operation");
+        const payload = sessionDigest(JSON.stringify(input));
         const prior = this.#receipts.get(input.sequence);
         if (prior) {
             if (prior.payload !== payload) throw new Error("Conflicting Session request identity");
             return structuredClone(prior.response);
         }
+        if (this.#failure) throw this.#failure;
+        if (this.#rollover) throw new Error("Session channel has rolled over");
         if (input.sequence !== this.#next) throw new Error("Out-of-order Session request");
-        if (!this.#hydrated && input.kind !== "hydrate" && input.kind !== "uncertain") {
-            throw new Error("Remote Session has not been hydrated");
-        }
-        if (
-            this.#reviewImageParts.size &&
-            !["plan-review-image-part", "plan-review-append", "uncertain"].includes(input.kind)
-        )
+        if (!this.#hydrated && input.kind !== "hydrate") throw new Error("Remote Session has not been hydrated");
+        if (this.#reviewImageParts.size && !["plan-review-image-part", "plan-review-append"].includes(input.kind))
             throw new Error("Approved Plan review image append is incomplete");
-        let contents = current;
-        let attachment = "";
-        if (input.kind === "hydrate") {
-            if (this.#hydrated) throw new Error("Remote Session is already hydrated");
-        } else if (["append", "rewrite", "plan-review-append"].includes(input.kind)) {
-            if (input.kind === "plan-review-append")
-                contents = this.#expandPlanReviewAppend(JSON.parse(input.contents), current);
-            else contents = input.kind === "append" ? current + input.contents : input.contents;
-            const entries = parseRemoteSessionTranscript(contents);
-            if (JSON.stringify(entries[0]) !== JSON.stringify(this.#header)) throw new Error("Session header changed");
-            if (input.kind === "append") validateRemoteSessionAppendCardinality(input.contents);
-            if (input.kind === "rewrite" && contents !== current) {
-                // Pi 1.0.0 uses append-only context edits; uncaptured history replacement fails closed.
-                throw new Error("Remote Session history replacement requires a laptop lifecycle operation");
-            }
-        }
-        let evidence: TranscriptEvidence;
+        let contents = "";
+        let evidence: TranscriptEvidence | null = null;
         try {
+            if (input.kind === "hydrate" || input.kind === "inspect") {
+                if (input.kind === "hydrate" && this.#hydrated) throw new Error("Remote Session is already hydrated");
+                ({ contents, evidence } = this.inspect());
+            } else if (input.kind === "append" || input.kind === "plan-review-append") {
+                const accepted =
+                    input.kind === "append"
+                        ? input.contents
+                        : this.#expandPlanReviewAppend(JSON.parse(input.contents), this.#contents);
+                validateRemoteSessionAppendCardinality(accepted);
+                let terminalEntryId: string | null = null;
+                if (accepted !== "") {
+                    const snapshot = this.#contents + accepted;
+                    const terminal = parseRemoteSessionTranscript(snapshot).at(-1);
+                    if (!terminal || terminal.type === "session") throw new Error("Session append requires an entry");
+                    this.#store.appendSessionTranscript(this.#transcript, accepted);
+                    this.#contents = snapshot;
+                    terminalEntryId = terminal.id;
+                }
+                evidence = {
+                    byteLength: Buffer.byteLength(accepted),
+                    digestHex: sessionDigest(accepted),
+                    terminalEntryId,
+                };
+            } else if (input.kind === "rewrite") {
+                if (input.contents !== this.#contents) {
+                    // Pi uses append-only context edits. Other history changes require a laptop lifecycle operation.
+                    throw new Error("Remote Session history replacement requires a laptop lifecycle operation");
+                }
+                // Pi may request a rewrite of its private tree. The laptop has no bytes to save.
+            }
             if (input.kind === "artifact") {
                 const options: RemoteArtifactOptions = JSON.parse(input.contents);
                 validateRemoteArtifactFields(options);
-                attachment = JSON.stringify(this.#store.registerSessionArtifact(this.#proof, options));
+                contents = JSON.stringify(this.#store.registerSessionArtifact(this.#transcript, options));
             } else if (input.kind === "plan-association") {
                 const normalized = parseRemotePlanAssociation(input.contents);
-                attachment = JSON.stringify(this.#store.stagePlanAssociation(this.#proof, normalized));
+                contents = JSON.stringify(this.#store.recordPlanAssociation(this.#transcript, normalized));
             } else if (input.kind === "plan-review") {
                 const review: RemotePlanReview = JSON.parse(input.contents);
                 validateRemotePlanReviewFields(review);
-                attachment = JSON.stringify(this.#store.recordLastPlanReview(this.#proof, review));
-            } else if (input.kind === "segment") {
-                attachment = JSON.stringify(
-                    this.#store.getCurrentSessionSegment(this.#proof.runwieldSessionId)?.kind || "session",
+                const previous = this.#lastPlanReview;
+                this.#lastPlanReview = this.#store.recordLastPlanReview(
+                    this.#transcript,
+                    review,
+                    previous ?? undefined,
                 );
+                if (previous?.submission?.operationId !== this.#lastPlanReview.submission?.operationId) {
+                    this.#reviewImageReads.clear();
+                }
+                contents = JSON.stringify(this.#lastPlanReview);
+            } else if (input.kind === "segment") {
+                contents = JSON.stringify(this.#transcript.kind);
             } else if (input.kind === "records" || input.kind === "plan-sessions") {
                 const query = input.kind === "plan-sessions" ? parseRemotePlanSessionQuery(input.contents) : undefined;
-                const records = projectRemoteSessionRecords(
-                    this.#store,
-                    this.#proof.runwieldSessionId,
-                    this.#proof.projectId,
-                    query,
+                contents = JSON.stringify(
+                    projectRemoteSessionRecords(this.#store, this.#transcript, this.#lastPlanReview, query),
                 );
-                attachment = JSON.stringify(records);
             } else if (input.kind === "attachment") {
                 const image = parseRemoteSessionAttachment(input.contents);
-                const segment = this.#store.getCurrentSessionSegment(this.#proof.runwieldSessionId);
-                if (!segment) throw new Error("Session segment is unavailable");
                 const saved = saveImageAttachment(
                     image,
-                    join(dirname(segment.transcriptPath), `${this.#header.id}_images`),
+                    join(dirname(this.#transcript.transcriptPath), `${this.#header.id}_images`),
                 );
-                attachment = JSON.stringify({ base64: saved.base64, mimeType: saved.mimeType, ref: saved.ref });
+                contents = JSON.stringify({ base64: saved.base64, mimeType: saved.mimeType, ref: saved.ref });
             } else if (input.kind === "plan-review-image-part") {
                 this.#stageReviewImagePart(JSON.parse(input.contents));
             } else if (input.kind === "plan-review-attachment-read") {
@@ -369,174 +370,118 @@ class RemoteSessionOwner {
                     { segmentId: query.segmentId, attachments: [reference] },
                     segment,
                 );
-                attachment = JSON.stringify({ base64, mimeType });
+                contents = JSON.stringify({ base64, mimeType });
                 this.#reviewImageReads.set(query.ref, operationId);
             } else if (input.kind === "attachment-read") {
-                attachment = JSON.stringify(
+                contents = JSON.stringify(
                     readSessionImageAttachment(
                         input.contents,
-                        join(dirname(this.#transcriptPath), `${this.#header.id}_images`),
+                        join(dirname(this.#transcript.transcriptPath), `${this.#header.id}_images`),
                     ),
                 );
             }
-            evidence = this.#store.writeActiveSessionTranscript(this.#proof, contents, sessionDigest(current));
         } catch (error) {
             this.#failure = error instanceof Error ? error : new Error(String(error));
             throw this.#failure;
         }
-        this.#contents = contents;
         if (input.kind === "plan-review-append") {
             this.#reviewImageParts.clear();
             this.#reviewImageLength = 0;
         }
-        try {
-            if (input.kind === "hydrate") {
-                this.#proof = this.#store.changeSessionActivationPhase(this.#proof, "hydrated");
-                this.#hydrated = true;
-            }
-            if (input.kind === "checkpoint") {
-                this.#proof = this.#store.changeSessionActivationPhase(this.#proof, "checkpointing");
-                this.#store.publishGenerationAndRelease(this.#proof, {
-                    ...evidence,
-                    generation: (this.#proof.expectedGeneration ?? -1) + 1,
-                });
-                this.#settled = true;
-                remoteOperations.delete(this.operation);
-            } else if (input.kind === "uncertain") {
-                this.#store.markSessionUncertain(this.#proof, { reason: "remote_save_uncertain" });
-                this.#settled = true;
-                remoteOperations.delete(this.operation);
-            }
-        } catch (error) {
-            this.#failure = error instanceof Error ? error : new Error(String(error));
-            throw this.#failure;
-        }
+        const { projectId, segmentId, piSessionId } = this.#transcript;
         const response: RemoteSessionResponse = {
             operation: this.operation,
             sequence: input.sequence,
-            contents: ["hydrate", "inspect"].includes(input.kind) ? contents : attachment,
+            contents,
             evidence,
+            ...(input.kind === "hydrate" && { selection: { projectId, segmentId, piSessionId } }),
         };
+        if (input.kind === "hydrate") this.#hydrated = true;
         this.#receipts.set(input.sequence, { payload, response });
         this.#next++;
         return structuredClone(response);
     }
 
-    /** Ordered save-bridge admission. No remote file locator or native proof is returned. */
-    async handleRollover(input: RemoteSessionRequest) {
+    /** A retry returns the same successor. Only this channel stops writing its predecessor. */
+    async handleRollover(input: RemoteSessionRequest): Promise<RolloverResult> {
         validateSessionRequest(input);
-        if (input.kind !== "rollover" || input.operation !== this.operation || this.#settled)
+        if (input.kind !== "rollover" || input.operation !== this.operation || this.#closed)
             throw new Error("Stale Session operation");
+        const payload = sessionDigest(JSON.stringify(input));
+        if (this.#rollover) {
+            if (this.#rollover.sequence !== input.sequence || this.#rollover.payload !== payload)
+                throw new Error("Conflicting Session rollover request");
+            const { successor, response } = await this.#rollover.result;
+            return { successor, response: structuredClone(response) };
+        }
         if (this.#failure) throw this.#failure;
         if (!this.#hydrated || input.sequence !== this.#next) throw new Error("Out-of-order Session rollover");
         if (this.#reviewImageParts.size) throw new Error("Approved Plan review image append is incomplete");
         const options = parseRemoteRolloverOptions(input.contents);
-        if (options.expectedGeneration !== undefined && options.expectedGeneration !== this.#proof.expectedGeneration)
-            throw new Error("Session generation changed; refresh and retry");
-        const predecessor = this.inspect();
+        this.#rollover = { sequence: input.sequence, payload, result: this.#roll(options, input.sequence) };
+        const { successor, response } = await this.#rollover.result;
+        return { successor, response: structuredClone(response) };
+    }
+
+    async #roll(options: ReturnType<typeof parseRemoteRolloverOptions>, sequence: number): Promise<RolloverResult> {
+        const { runwieldSessionId, projectId, segmentId, transcriptPath, piSessionId } = this.#transcript;
+        const project = findRelatedRemoteSessionProject(this.#store.path, projectId, transcriptPath);
+        if (!project) throw new Error("Remote Project identity is unavailable");
         const manager = SessionManager.inMemory(
             this.#header.cwd,
             undefined,
             parseRemoteSessionTranscript(this.#contents),
         );
-        let managed: ManagedSessionMetadata = {
-            runwieldSessionId: this.#proof.runwieldSessionId,
-            projectId: this.#proof.projectId,
-            piSessionId: this.#header.id,
-            transcriptPath: this.#transcriptPath,
-            currentSegmentId: this.#proof.expectedCurrentSegmentId || undefined,
-            generation: this.#proof.expectedGeneration,
+        const managed: ManagedSessionMetadata = {
+            runwieldSessionId,
+            projectId: project.projectId,
+            piSessionId,
+            transcriptPath,
+            currentSegmentId: segmentId,
             name: null,
             activeAgent: null,
             workflowContext: readPersistedWorkflowContext(manager),
             tutorialContext: readPersistedTutorialContext(manager),
         };
-        const directory = requireRemoteSessionDirectory(this.#store.path, managed.projectId, this.#transcriptPath);
-        const result = await this.rollover({
+        const result = await rollSessionTranscriptSegment({
             ...options,
-            successorSessionDir: directory,
-            retainActivation: true,
+            store: this.#store,
+            successorSessionDir: project.sessionDirectory,
             hostedSession: {
                 cwd: this.#header.cwd,
                 getManagedMetadata: () => managed,
                 getActiveExecutionWorkflow: () => readExecutionWorkflowSnapshot(manager)?.workflow || null,
                 getTutorialContext: () => managed.tutorialContext || null,
-                getRootSessionManager: () => manager,
-                dehydrateManagedSession() {},
-                setManagedMetadata: (metadata) => {
-                    managed = metadata;
-                },
+                replaceManagedTranscriptSegment() {},
             },
         });
-        if (!result.successorProof) throw new Error("Successor activation is unavailable");
-        let successor;
-        try {
-            successor = this.#store.createRemoteSessionOwner(result.successorProof);
-        } catch (error) {
-            this.#store.markSessionUncertain(result.successorProof);
-            throw error;
-        }
-        const { successorProof: _proof, transcriptPath: _path, ...publicResult } = result;
+        if (this.#closed) throw new Error("Session channel closed during rollover");
+        const successor = registerRemoteSessionOwner(
+            this.#store,
+            {
+                runwieldSessionId,
+                projectId: result.projectId,
+                segmentId: result.successorSegmentId,
+                piSessionId: result.piSessionId,
+                transcriptPath: result.transcriptPath,
+                transcriptCwd: options.transcriptCwd || this.#header.cwd,
+                kind: options.kind,
+            },
+            this.#lastPlanReview,
+        );
+        const { transcriptPath: _path, ...publicResult } = result;
         const receipt: RemoteRolloverReceipt = { operation: successor.operation, result: publicResult };
-        const response: RemoteSessionResponse = {
-            operation: input.operation,
-            sequence: input.sequence,
-            contents: JSON.stringify(receipt),
-            evidence: predecessor.evidence,
+        return {
+            successor,
+            response: { operation: this.operation, sequence, contents: JSON.stringify(receipt), evidence: null },
         };
-        return { successor, response };
     }
 
-    /** Commit successor lineage under the existing laptop lock, refusing remote saves during handoff. */
-    async rollover(options: Omit<ActiveSegmentRolloverOptions, "ownerCoordinationStore" | "activeProof">) {
-        if (this.#settled || !this.#hydrated) throw new Error("Remote Session is not active");
-        if (this.#failure) throw this.#failure;
-        if (this.#store.readActiveSessionTranscript(this.#proof) !== this.#contents) {
-            throw new Error("Session transcript evidence changed");
-        }
-        if (options.expectedGeneration !== undefined && options.expectedGeneration !== this.#proof.expectedGeneration)
-            throw new Error("Session generation changed; refresh and retry");
-        this.#settled = true;
+    close(): void {
+        this.#closed = true;
+        this.#receipts.clear();
+        this.#reviewImageParts.clear();
         remoteOperations.delete(this.operation);
-        try {
-            return await sessionTranscriptRollover.rollActive({
-                ...options,
-                ownerCoordinationStore: this.#store,
-                activeProof: this.#proof,
-            });
-        } catch (error) {
-            try {
-                // This owner retired its operation and can settle the trusted proof after failed package admission.
-                this.#store.markSessionUncertain(this.#proof, {
-                    reason: error instanceof Error ? error.message : String(error),
-                });
-            } catch {
-                // The transaction may already have settled its admitted proof.
-            }
-            throw error;
-        }
-    }
-
-    checkpoint(): void {
-        this.handle({ operation: this.operation, sequence: this.#next, kind: "checkpoint", contents: "" });
-    }
-
-    /** Trusted laptop lifecycle path. Recovery uses actual digest-based store APIs, with no effect replay. */
-    markUncertain(): void {
-        if (this.#settled) return;
-        this.#store.markSessionUncertain(this.#proof, { reason: "remote_save_uncertain" });
-        this.#settled = true;
-        remoteOperations.delete(this.operation);
-    }
-
-    recoverUncertain(): void {
-        if (!this.#settled) throw new Error("Stop the active remote operation before recovery");
-        this.#store.recoverNativeSession({
-            runwieldSessionId: this.#proof.runwieldSessionId,
-            projectId: this.#proof.projectId,
-            ownerInstanceId: this.#proof.ownerInstanceId,
-            ownerProcessKind: this.#proof.ownerProcessKind,
-        });
     }
 }
 

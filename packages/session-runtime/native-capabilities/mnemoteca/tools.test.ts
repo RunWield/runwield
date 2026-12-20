@@ -115,7 +115,7 @@ test("memory stores project and global memories with scope and core tag", async 
         return { code: 0, stdout: args[0] === "add" ? "stored" : "", stderr: "" };
     });
 
-    await executeText(getTool("memory"), { action: "store", content: "Use deno task ci", core: true });
+    await executeText(getTool("memory"), { action: "store", content: "Use bun run ci", core: true });
     await executeText(getTool("memory"), {
         action: "store",
         scope: "global",
@@ -123,7 +123,7 @@ test("memory stores project and global memories with scope and core tag", async 
         core: true,
     });
 
-    assertEquals(calls[1]?.args, ["add", "--name", "project-feature", "--tag", "core", "Use deno task ci"]);
+    assertEquals(calls[1]?.args, ["add", "--name", "project-feature", "--tag", "core", "Use bun run ci"]);
     assertEquals(calls[2]?.args, ["init", "--global"]);
     assertEquals(calls[3]?.args, ["add", "--global", "--tag", "core", "Prefer STE"]);
 });

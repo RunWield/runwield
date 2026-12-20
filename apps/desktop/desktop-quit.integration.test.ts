@@ -112,9 +112,8 @@ test(
             await closed;
             const canonical = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
             try {
-                const activation = canonical.inspectSessionActivation(savedId);
-                equal(activation.activation?.state, "idle");
-                ok(activation.generation);
+                const savedSession = canonical.getSessionById(savedId)!;
+                ok(canonical.readSessionManifest(savedId, savedSession.projectId)?.segments.length);
             } finally {
                 canonical.close();
             }

@@ -21,7 +21,7 @@
         },
         "modelPresets": {
             "type": "object",
-            "description": "Named groups of per-agent overrides and optional vision fallback overrides.",
+            "description": "Named groups of per-agent and preset-wide overrides.",
             "additionalProperties": {
                 "$ref": "#/$defs/modelPreset"
             }
@@ -29,6 +29,11 @@
         "visionFallback": {
             "$ref": "#/$defs/providerModelReferenceObject",
             "description": "Vision-capable fallback model used to describe images when the active model is text-only."
+        },
+        "maxModelRequests": {
+            "$ref": "#/$defs/maxModelRequests",
+            "description": "Global model request limit for Pi-backed requests. Agent and active preset limits take precedence.",
+            "default": 100
         },
         "compactOnResumeThresholdPercent": {
             "$ref": "#/$defs/compactOnResumeThresholdPercent"
@@ -396,6 +401,9 @@
                 "thinkingLevel": {
                     "$ref": "#/$defs/thinkingLevel"
                 },
+                "maxModelRequests": {
+                    "$ref": "#/$defs/maxModelRequests"
+                },
                 "temperature": {
                     "type": "number",
                     "minimum": 0,
@@ -413,6 +421,9 @@
             "type": "object",
             "additionalProperties": true,
             "properties": {
+                "maxModelRequests": {
+                    "$ref": "#/$defs/maxModelRequests"
+                },
                 "agents": {
                     "$ref": "#/$defs/agentOverridesMap"
                 },
@@ -483,6 +494,12 @@
             "items": {
                 "type": "string"
             }
+        },
+        "maxModelRequests": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Maximum model requests allowed for one Pi-backed request. Use 0 to turn off the limit."
         },
         "compactOnResumeThresholdPercent": {
             "type": "integer",

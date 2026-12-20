@@ -6,11 +6,11 @@
  * in this module reads or writes the Plan store, so it needs no fixture to test.
  */
 
-import type { PlanFrontMatter } from "@runwield/plans";
+import type { TriageMeta } from "./state.ts";
 
 /** The parts of a loaded Plan the summary view reads. */
 export interface SummarisablePlan {
-    attrs: PlanFrontMatter;
+    attrs: TriageMeta;
     body: string;
     markdown?: string;
 }

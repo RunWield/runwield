@@ -92,6 +92,13 @@ export function installUiApiOverrides({
     const basePromptText = uiAPI.promptText.bind(uiAPI);
     uiAPI.promptText = (...args) => runWithInlinePrompt(() => basePromptText(...args));
 
+    let cancelComposer: (() => void) | undefined;
+    const abortActivePrompt = uiAPI.abortActivePrompt.bind(uiAPI);
+    uiAPI.abortActivePrompt = () => {
+        cancelComposer?.();
+        abortActivePrompt();
+    };
+
     uiAPI.promptComposerText = (title, promptOptions = {}) => {
         return new Promise((resolve) => {
             const previousSubmit = editor.onSubmit;
@@ -99,29 +106,30 @@ export function installUiApiOverrides({
             const previousText = editor.getText?.() || "";
             const allowEmpty = promptOptions.allowEmpty !== false;
             const hint = promptOptions.placeholder ? `${promptOptions.placeholder} ` : "";
-            uiAPI.appendSystemMessage(`${hint}Use the message input below. Press Enter to send.`, false, title);
+            uiAPI.appendSystemMessage(`${hint}Press Enter to save or Escape to cancel.`, false, title);
             editor.disableSubmit = false;
             editor.setText(promptOptions.defaultValue || "");
             tui.setFocus(editor);
             tui.requestRender();
 
-            const restore = () => {
+            const settle = (value: string | null) => {
+                removeListener();
+                cancelComposer = undefined;
                 editor.onSubmit = previousSubmit;
                 editor.disableSubmit = previousDisabled;
-                if (previousText) editor.setText(previousText);
+                editor.setText(previousText);
                 tui.requestRender();
+                resolve(value);
             };
-
+            const removeListener = tui.addInputListener((data) => {
+                if (!matchesKey(data, Key.escape)) return;
+                settle(null);
+                return { consume: true };
+            });
+            cancelComposer = () => settle(null);
             editor.onSubmit = (text: string) => {
-                const finalValue = text || promptOptions.defaultValue || "";
-                if (!allowEmpty && !finalValue.trim()) {
-                    editor.setText(text);
-                    tui.requestRender();
-                    return;
-                }
-                editor.setText("");
-                restore();
-                resolve(finalValue);
+                if (allowEmpty || text.trim()) settle(text);
+                else editor.setText(text);
             };
         });
     };

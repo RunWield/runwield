@@ -3,11 +3,11 @@
  * The option shapes Session runtime workflow operations accept.
  */
 
+import { toolRegistry } from "@runwield/tools";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { PlanAccess } from "@runwield/plans/checkout-access";
-import { canonicalPlanStatus } from "@runwield/plans/format";
-import type { PlanActionEvidence } from "@runwield/plans/workflow-observations";
-import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/plans/controller-state";
+import type { PlanActionEvidence } from "@runwield/workflow/plan-actions";
+import type { PlanWriter } from "@runwield/plan-store";
+import type { ValidationCheckpoint, ValidationCheckpointPhase } from "@runwield/workflow/state";
 import type { EpicContinuation, SemanticRepairHandoff, ValidationTrigger } from "@runwield/workflow/host-contract";
 import type { PlanDecompositionApproval } from "@runwield/workflow/events";
 import type { ActiveExecutionWorkflow, TriageMeta } from "@runwield/workflow/state";
@@ -27,25 +27,18 @@ export interface RuntimeTriageFields {
     complexity?: string | null;
     validationCiAttempts?: number;
     validationSemanticRounds?: number;
-    worktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
-    expectedWorktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
+    worktree?: import("@runwield/workflow/plan-actions").PlanWorktreeExpectation;
+    expectedWorktree?: import("@runwield/workflow/plan-actions").PlanWorktreeExpectation;
 }
-export type RuntimePersistedTriageInput = Omit<
-    import("@runwield/plans").PlanFrontMatter,
-    "status" | "executionAgent"
-> & {
-    status?: string;
-    worktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
-    expectedWorktree?: import("@runwield/plans/lifecycle").PlanWorktreeExpectation;
-};
-/** Plan and routing metadata supplied from memory or read from a persisted Plan. */
-export type RuntimeTriageInput =
-    | RuntimeTriageFields
-    | RuntimePersistedTriageInput
-    | import("@runwield/workflow/state").TriageMeta
-    | import("@runwield/plans").PlanFrontMatter;
+export type RuntimeTriageInput = RuntimeTriageFields | TriageMeta;
 /** The action requested of a Planner or Architect. Only resume can consume a saved Sequence Run. */
 export type PlanningRequestIntent = "plan" | "review" | "resume";
+
+export interface PlanningPlanWriter {
+    retain(): void;
+    projectId: string;
+    writer: PlanWriter;
+}
 
 /** Inputs for a Planner or Architect turn in an existing Session. */
 export interface RuntimePlanningOptions {
@@ -55,6 +48,7 @@ export interface RuntimePlanningOptions {
     images?: Pick<ImageAttachment, "base64" | "mimeType">[];
     /** The Plan already known to a resume, re-review, or Epic child continuation. */
     planName?: string;
+    planningWriter?: PlanningPlanWriter;
     /** Plan and review start a planning turn. Resume may recover a Run for the named Plan. */
     intent?: PlanningRequestIntent;
     associationPurpose?: AssociationPurpose;
@@ -83,15 +77,13 @@ export interface RuntimeValidationOptions {
     validationCheckpoint?: ValidationCheckpoint;
     trigger?: ValidationTrigger;
     taskCompletionId?: string;
-    expectedGeneration?: number;
     skipPendingSegmentResume?: boolean;
     /** The enclosing prompt owns Epic continuation after validation settles. */
     suppressEpicContinuation?: boolean;
 }
 
-/** Plan execution inputs, including the expected Session generation and optional initial request. */
+/** Plan execution inputs, including an optional initial request. */
 export interface RuntimeExecutePlanOptions {
-    packageSelection?: PlanAccess;
     planName?: string;
     triageMeta?: RuntimeTriageInput;
     sessionManager?: SessionManager;
@@ -102,11 +94,10 @@ export interface RuntimeExecutePlanOptions {
     approvalEvidence?: PlanActionEvidence;
     prepareSegmentHandoff?: boolean;
     resumePreviousRequest?: boolean;
-    expectedGeneration?: number;
     initialRequest?: string;
     planContent?: string;
 }
-/** Accepted execution intent returned to the runtime before its planning writer is released. */
+/** Accepted execution intent returned after Plan approval. */
 export interface DeferredPlanExecution {
     kind: "approved_execution";
     executionToStart: RuntimeExecutePlanOptions;
@@ -154,7 +145,12 @@ export function nativePlanningTriage(input?: RuntimeTriageInput): TriageMeta | u
                 ? classification
                 : undefined,
         complexity: complexity === "LOW" || complexity === "MEDIUM" || complexity === "HIGH" ? complexity : undefined,
-        status: canonicalPlanStatus(input.status ?? undefined),
+        status: input.status ?? undefined,
+        executionAgent:
+            input.executionAgent === "engineer" || input.executionAgent === "frontend-engineer"
+                ? input.executionAgent
+                : undefined,
+        routingIntent: toolRegistry.get("triage_report").normalizeRoutingIntent(input.routingIntent) ?? undefined,
         planId: input.planId ?? undefined,
         parentPlan: input.parentPlan ?? undefined,
         revision: "revision" in input ? (input.revision ?? undefined) : undefined,

@@ -7,19 +7,6 @@ import { CLI_BIN } from "@runwield/resources/cli-name";
 import type { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import type { EditorAPI, SelectOption, TuiAPI, UiAPI } from "../../tui/api.ts";
 import type { NotificationResult, RunWieldEventNotifier } from "../../tui/system-notifications.ts";
-import { runExportCommand } from "./export/index.ts";
-import { runNewCommand } from "./new/index.ts";
-import { runVersionCommand } from "./version/index.ts";
-import {
-    runUpdateCommand,
-    SYSTEM_INSTALLER_PROCESS_PORT,
-    SYSTEM_PROCESS_EXIT_PORT,
-    SYSTEM_UPDATE_NETWORK_PORT,
-} from "./update/index.ts";
-import { runSnipFiltersCommand } from "./snip-filters/index.ts";
-import { runMcpCommand } from "./mcp/index.ts";
-import { agentRegistry } from "@runwield/agents";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT } from "@runwield/plans/work-record-mnemoteca";
 
 /** Known CLI / slash command names. Defined alongside the registry so adding a new command only touches one file. */
 export const COMMAND_NAMES = Object.freeze({
@@ -54,7 +41,6 @@ export const COMMAND_NAMES = Object.freeze({
     COMPACT: "compact",
     SETTINGS: "settings",
     RELOAD: "reload",
-    SNIP_FILTERS: "snip-filters",
     COPY: "copy",
     CONTEXT: "context",
     ACP: "acp",
@@ -173,7 +159,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
     },
     [COMMAND_NAMES.ROUTER]: {
         name: COMMAND_NAMES.ROUTER,
-        displayName: agentRegistry.displayName(COMMAND_NAMES.ROUTER),
+        displayName: "Router",
         description: "Triage the current request (default)",
         summary: "Route a request through triage and execution/planning flow (default command).",
         usage: [`${bin('"<user request>"')}`, `${bin('router "<user request>"')}`, `${bin("router --help")}`],
@@ -233,7 +219,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         description: "Inspect MCP servers",
         summary: "Use /mcp to inspect session servers and /mcp reconnect <server> to reconnect.",
         usage: [`${bin("mcp --help")}`, "/mcp", "/mcp reconnect <server>"],
-        execute: runMcpCommand,
+        execute: async (argv, options) => (await import("./mcp/index.ts")).runMcpCommand(argv, options),
         surfaces: ["cli", "slash"],
     },
     [COMMAND_NAMES.AGENT]: {
@@ -358,10 +344,9 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         aliases: ["load-plans"],
         displayName: "Load Plan",
         description: "Load and continue a saved plan",
-        summary: "Load a saved plan by name or file path and continue work on it.",
+        summary: "Open a saved Plan by name or ID and continue work.",
         usage: [
             `${bin("load-plan <plan-name-or-id>")}`,
-            `${bin("load-plan docs/plans/<plan>.md")}`,
             "/load-plan                         Open the interactive Plan selector",
             "/load-plan <plan-name-or-id>",
             `${bin("load-plan --help")}`,
@@ -420,7 +405,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Start a brand new root session.",
         usage: ["/new", "/new <optional name>"],
         notes: ["Slash command only (interactive session)."],
-        execute: runNewCommand,
+        execute: async (argv, options) => (await import("./new/index.ts")).runNewCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "workspace"],
     },
@@ -490,50 +475,52 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Default output path is session-<iso-datetime>.html in the Session project directory.",
             "JSONL export is retired. Use a .json path instead.",
         ],
-        execute: runExportCommand,
+        execute: async (argv, options) => (await import("./export/index.ts")).runExportCommand(argv, options),
         surfaces: ["slash"],
         slashSurfaces: ["tui", "acp"],
     },
     [COMMAND_NAMES.PLANS]: {
         name: COMMAND_NAMES.PLANS,
         displayName: "Plans",
-        description: "List, read, archive, restore, share, pull, push, unshare, or launch the local Plans Workspace",
-        summary:
-            "Manage saved plans, publish Shared Spaces, sync remote revisions, delete Shared Spaces, and start the read-only local browser Workspace.",
+        description: "List and manage saved Plans and shared reviews",
+        summary: "Manage saved Plans and shared reviews, or open the local browser Workspace.",
         usage: [
             `${bin("plans")}`,
-            `${bin("plans read <plan-name-or-id> [--help]")}`,
-            `${bin("plans history <plan-name-or-id>")}`,
-            `${bin("plans history show <plan-name-or-id> <version>")}`,
-            `${bin("plans history restore <plan-name-or-id> <version>")}`,
-            `${bin("plans doctor [--repair] [--help]")}`,
-            `${bin("plans share <plan-name-or-id> [--plan-server <url>] [--project-secrets] [--help]")}`,
-            `${bin("plans pull <maintainer-url-or-plan-name-or-id> [--project-secrets] [--to <plan-name>] [--help]")}`,
-            `${bin("plans push <plan-name-or-id> [--plan-server <url>] [--project-secrets] [--help]")}`,
-            `${bin("plans unshare <plan-name-or-id> [--project-secrets] [--force] [--help]")}`,
+            `${bin("plans list [--archived]")}`,
+            `${bin("plans read <plan-name-or-id> [--stdout | --no-open]")}`,
+            `${bin("plans unlock <plan-name-or-id>")}`,
+            `${bin("plans doctor [--check | --repair] [--help]")}`,
+            `${bin("plans share <plan-name-or-id> [--plan-server <url>] [--help]")}`,
+            `${bin("plans pull <maintainer-url-or-plan-name-or-id> [--to <plan-name>] [--help]")}`,
+            `${bin("plans push <plan-name-or-id> [--plan-server <url>] [--help]")}`,
+            `${bin("plans unshare <plan-name-or-id> [--force] [--help]")}`,
             `${bin("plans archive [--help]")}`,
-            `${bin("plans import <file-or-folder> [--include-archived]")}`,
-            `${bin("plans archive <plan-name-or-id> [--reason <text>] [--force] [--help]")}`,
-            `${bin("plans archive --all --status <status> [--reason <text>] [--force] [--help]")}`,
-            `${bin("plans archive restore <archived-plan-name-or-id> [--help]")}`,
-            `${bin("plans prune [--dry-run] [--yes] [--help]")}`,
+            `${bin("plans import [file-or-folder] [--include-archived]")}`,
+            `${bin("plans archive <plan-name-or-id>")}`,
+            `${bin("plans archive --all --status <status>")}`,
+            `${bin("plans restore <archived-plan-name-or-id>")}`,
+            `${bin("plans delete <plan-name-or-id> [--cascade | --no-cascade] [--yes]")}`,
+            `${bin("plans prune [--retention-days <days>] [--dry-run] [--yes]")}`,
             `${bin("plans ui [--bind <host>|--host <host>] [--port <port>] [--no-open]")}`,
             `${bin("plans --help")}`,
             `${bin("plans ui --help")}`,
         ],
         notes: [
+            "Use plans import <file.md> to copy one Markdown file into the current Project as a draft. No RunWield metadata is required.",
+            "Before upgrading from 0.15.0, finish pending work with the old wld. Then run plans import to copy docs/plans as drafts. Add --include-archived to include archived Plans.",
             "The default list shows active Plans. Use plans archive to list archived Plans in the personal store.",
             "Use plans archive with no target to list archived Plans, and plans read to open active or archived markdown in a local read-only browser view.",
             "Use plans share to publish an active saved Plan to a Plan Server; --plan-server overrides planServerUrl for one invocation.",
-            "Share output prints secret reviewer and maintainer URLs once; anyone with the maintainer URL can pull, push, close, or unshare.",
+            "Share prints secret reviewer and maintainer URLs. Anyone with the maintainer URL can pull, push, close, or unshare.",
             "Use plans pull by name or ID to sync from the saved Plan Server. A maintainer URL supplies the server and secrets for an import, and --to chooses the filename for a fresh import.",
             "Use plans push to publish the current local shared Plan as a new encrypted remote Revision; it refuses stale remote state and no-op duplicates.",
             "Push output never prints maintainer URLs by default; existing reviewer links remain valid across revisions.",
-            "Use plans unshare to destructively delete a remote Shared Space with maintainer secrets, remove local collaboration secrets, and clear local lock metadata; --force skips the prompt but not safety checks.",
-            "After unshare, old reviewer/maintainer links stop working and other checkouts need deleted-remote recovery before local edits.",
-            "Archive moves verified, user_verified, and closed_without_verification Plans by default; other statuses require --force and recoverable worktree states stay blocked.",
+            "Use plans unshare to delete a remote Shared Space and its saved sharing credentials. Use --force to skip the prompt.",
+            "After unshare, reviewer and maintainer links stop working.",
+            "Archive and restore move the Plan and its children together.",
+            "Delete permanently removes the selected Plan and its children. Choose whether to delete dependent Plans too. Use --yes to discard any unpublished work shown.",
             "Use plans archive --all --status verified for best-effort bulk cleanup of active Plans with an exact status match.",
-            "Use plans prune --dry-run to preview covered archived families past Project retention. Use --yes to confirm deletion.",
+            "Use plans prune --dry-run to preview archived families past Project retention. Use --yes to confirm deletion.",
             "The Workspace binds to 127.0.0.1 and a random available port by default.",
             "Use --bind/--host only for explicit non-loopback exposure; RunWield prints a plaintext Plan-content warning.",
             "Workspace HTML and APIs require the per-server token in the launch URL or x-runwield-workspace-token header.",
@@ -564,45 +551,38 @@ export const commandRegistry: Record<string, CommandDefinition> = {
     [COMMAND_NAMES.WR]: {
         name: COMMAND_NAMES.WR,
         displayName: "Work Records",
-        description: "List, search, read, index, backfill, and resolve canonical Work Records",
-        summary: "Retrieve repo-local Work Record markdown, backfill records, and resolve supersession proposals.",
+        description: "List, search, read, and maintain saved Work Records",
+        summary: "Browse and import saved Work Records, backfill records, and resolve supersession proposals.",
         usage: [
             `${bin("wr")}`,
             `${bin("wr list")}`,
             `${bin("wr list --all")}`,
             `${bin("wr search <query>")}`,
             `${bin("wr search <query> --all")}`,
-            `${bin("wr read <recordId> [--project <projectId>] [--no-open]")}`,
-            `${bin("wr index rebuild")}`,
-            `${bin("wr prune")} [--dry-run] [--yes]`,
+            `${bin("wr read <record-id-or-name> [--project <project-id>] [--stdout | --no-open]")}`,
+            `${bin("wr import <file-or-folder>")}`,
+            `${bin("wr archive <record-id-or-name>")}`,
+            `${bin("wr restore <record-id-or-name>")}`,
+            `${bin("wr prune [--retention-days <days>] [--dry-run | --yes]")}`,
             `${bin("wr supersede")}`,
             `${bin("wr supersede <successorRecordId>")}`,
             `${bin("wr supersede <successorRecordId> --confirm <predecessorRecordId>")}`,
             `${bin("wr supersede <successorRecordId> --reject <predecessorRecordId>")}`,
-            `${bin("wr retry [--] <plan-name>")}`,
+            `${bin("wr retry [--] <plan-name-or-id>")}`,
             `${bin("wr backfill")}`,
             `${bin("wr backfill --dry-run")}`,
             `${bin("wr backfill --yes")}`,
             `${bin("wr --help")}`,
         ],
         notes: [
-            "Default list/search behavior includes current usable Work Records only: approved, non-archived, non-superseded records.",
-            "Use wr search --all or wr list --all for maintenance inspection of draft, pending, superseded, or archived records with warnings.",
-            "Use wr read <recordId> to open canonical Markdown by stable ID. Pass --project <projectId> to read without a checkout. --no-open prints the browser URL.",
-            "Use wr index rebuild to repair or bootstrap only the derived Work Record Mnemoteca collection.",
+            "Use wr read to open saved Markdown by stable ID or name. Pass --project <project-id> to read outside the Project checkout. --stdout prints the Markdown.",
+            "List and search show current Work Records. Use --all to include archived and superseded records.",
             "Use wr supersede without an ID to list pending proposals and reasons. Pass a successor ID to choose confirm, reject, or later for each candidate.",
             "The --confirm and --reject forms are mutually exclusive and accept exactly one pending predecessor relation. Later or canceled prompts preserve the proposal.",
             "Retry regenerates only the selected completed Plan record without rerunning implementation, validation, or merge. Backfill regenerates missing or failed records across completed Plans.",
             "Backfill asks about each generated supersession proposal even with --yes. Proposal decisions do not change whether backfill succeeded.",
-            "Manual create remains deferred to later Work Records slices.",
         ],
-        execute: async (argv, options) =>
-            await (
-                await import("./wr/index.ts")
-            ).runWorkRecordsCommand(argv, {
-                ...options,
-                mnemotecaPort: SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-            }),
+        execute: async (argv, options) => (await import("./wr/index.ts")).runWorkRecordsCommand(argv, options),
         surfaces: ["cli"],
     },
     [COMMAND_NAMES.SLEEP]: {
@@ -656,7 +636,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         summary: "Print runwield version and platform architecture.",
         usage: [`${bin("--version")}`, `${bin("-v")}`, `${bin("version")}`],
         notes: [],
-        execute: runVersionCommand,
+        execute: async (argv, options) => (await import("./version/index.ts")).runVersionCommand(argv, options),
         surfaces: ["cli", "slash"],
         slashSurfaces: ["tui", "acp"],
     },
@@ -678,13 +658,20 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             "Standalone Unix installs use the tag-pinned shell installer.",
             "Package-managed installs print the package-manager upgrade command.",
         ],
-        execute: (argv, options) =>
-            runUpdateCommand(argv, {
+        execute: async (argv, options) => {
+            const {
+                runUpdateCommand,
+                SYSTEM_INSTALLER_PROCESS_PORT,
+                SYSTEM_PROCESS_EXIT_PORT,
+                SYSTEM_UPDATE_NETWORK_PORT,
+            } = await import("./update/index.ts");
+            return runUpdateCommand(argv, {
                 ...options,
                 networkPort: SYSTEM_UPDATE_NETWORK_PORT,
                 installerPort: SYSTEM_INSTALLER_PROCESS_PORT,
                 exitPort: SYSTEM_PROCESS_EXIT_PORT,
-            }),
+            });
+        },
         surfaces: ["cli"],
     },
     [COMMAND_NAMES.QUIT]: {
@@ -776,28 +763,6 @@ export const commandRegistry: Record<string, CommandDefinition> = {
         usage: [`${bin("remove <source>")}`],
         notes: [],
         execute: async (argv) => (await import("./remove/index.ts")).runRemoveCommand(argv),
-        surfaces: ["cli"],
-    },
-    [COMMAND_NAMES.SNIP_FILTERS]: {
-        name: COMMAND_NAMES.SNIP_FILTERS,
-        aliases: ["snip-filter"],
-        displayName: "Snip Filters",
-        description: "Install or clean up RunWield Deno Snip filters",
-        summary: "Install, clean up, or inspect RunWield-managed Deno Snip filters in Snip's default filter directory.",
-        usage: [
-            `${bin("snip-filters")}`,
-            `${bin("snip-filters status")}`,
-            `${bin("snip-filters install")}`,
-            `${bin("snip-filters cleanup")}`,
-            `${bin("snip-filters remove")}`,
-            `${bin("snip-filters uninstall")}`,
-        ],
-        notes: [
-            "Default action is status.",
-            "Install copies RunWield-managed Deno filters into ~/.config/snip/filters so plain Snip commands can find them.",
-            "Cleanup/remove/uninstall removes only files marked as RunWield-managed.",
-        ],
-        execute: runSnipFiltersCommand,
         surfaces: ["cli"],
     },
     [COMMAND_NAMES.COMPACT]: {

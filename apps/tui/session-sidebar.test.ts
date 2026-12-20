@@ -19,6 +19,7 @@ const ARTIFACT = {
 test("TUI Session Sidebar defaults to workflow and cycles through shared tabs", () => {
     const snapshot = {
         name: "Demo Session",
+        managed: { runwieldSessionId: "demo-session" },
         busy: true,
         activeAgent: "frontend-engineer",
         activeModel: { model: "demo-model", provider: "demo-provider" },
@@ -28,7 +29,6 @@ test("TUI Session Sidebar defaults to workflow and cycles through shared tabs", 
             planName: "workspace-epic/session-sidebar",
             parentPlan: "workspace-epic",
         },
-        managed: { generation: 2 },
         sessionStats: { userMessages: 4, assistantMessages: 3, toolCalls: 6, compactionCount: 1 },
         contextUsage: { tokens: 96_000, contextWindow: 128_000, percent: 75 },
         systemContextTokens: 24_000,
@@ -74,7 +74,7 @@ test("TUI Session Sidebar shows the saved triage type and full summary", () => {
     const sidebar = new TuiSessionSidebar(
         () => "triaged-session",
         () => ({
-            managed: { generation: 1 },
+            managed: { runwieldSessionId: "triaged-session" },
             workflowContext: {
                 routingIntent: "QUICK_FIX",
                 summary: "Add the triage report type and summary to the Session sidebar without changing other fields.",
@@ -93,7 +93,7 @@ test("TUI Session Sidebar shows the saved triage type and full summary", () => {
 
 test("TUI quick fix workflow shows its current CI step without Plan stages or an unrelated prompt", () => {
     const snapshot = {
-        managed: { generation: 1 },
+        managed: { runwieldSessionId: "quick-fix-session" },
         busy: true,
         workflowContext: { routingIntent: "QUICK_FIX", liveQuestion: false },
         validationProgress: {
@@ -120,7 +120,7 @@ test("TUI quick fix workflow shows its current CI step without Plan stages or an
 
 test("quick fix workflow follows repair and manual QA progress", () => {
     const base = {
-        managed: { generation: 1 },
+        managed: { runwieldSessionId: "quick-fix-session" },
         busy: true,
         workflowContext: { routingIntent: "QUICK_FIX" },
     } as const;
@@ -150,7 +150,6 @@ test("quick fix workflow follows repair and manual QA progress", () => {
 test("workflow sidebar follows question state independently of running CI", () => {
     for (const routingIntent of ["QUICK_FIX", "PLANNED_CHANGE"]) {
         const snapshot = {
-            managed: { generation: 1 },
             busy: true,
             workflowContext: { routingIntent, planName: "example", liveQuestion: true },
             validationProgress: {
@@ -180,7 +179,7 @@ test("TUI Session Sidebar hides Epic for a standalone Plan", () => {
     const sidebar = new TuiSessionSidebar(
         () => "session-standalone",
         () => ({
-            managed: { generation: 1 },
+            managed: { runwieldSessionId: "standalone-session" },
             workflowContext: { routingIntent: "PLANNED_CHANGE", planName: "standalone-plan" },
         }),
     );

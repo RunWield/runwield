@@ -91,16 +91,13 @@ Stage labels below are delivery scope, not new lifecycle states or claims of shi
 
 ### ACP Session access
 
-**Proposed change:** [Simple Sessions and Permissive Reconnection](simple-sessions-prd.md) requires disconnect survival,
-permissive reattachment, and independent concurrent work against the same Session, with advisory busy warnings only.
-These are target behaviors, not a claim that current ACP disconnect handling already preserves running work.
-
-**Scope and maturity:** Working Session access through JetBrains AI Chat, the Air plugin, and OpenAB. Other
-ACP-compatible clients are expected to work through the same advertised protocol.
+**Scope and maturity:** Current RunWield ACP Session access. JetBrains AI Chat, the Air plugin, and OpenAB have
+working integrations. Reattachment requires a client that can select a live Session ID and leaves the execution
+process alive. The existing client evidence does not qualify every client's restart behavior.
 
 **Requirement: Load and continue the same Session through compatible clients.**
 
-`wld acp` and `wld --mode acp` expose RunWield to ACP clients. The core experience includes Session creation and
+`wld acp` and `wld --mode acp` expose RunWield to ACP clients. The core experience includes Session creation, discovery, and
 loading, text and resource-link prompts, cancellation, closing, history replay, Agent and tool progress, usage, Plan
 links, advertised slash commands, and structured questions. ACP executes all shared slash commands except `/copy`,
 `/theme`, `/quit`, `/exit`, `/new`, `/resume`, and `/login`. A bare `/agent` opens Agent selection and is never routed
@@ -110,17 +107,33 @@ without a second client prompt or another response to the original request. Task
 follow [Core Session continuity](runwield-core-prd.md#session-continuity); loading after process exit restores saved
 history, not a running task.
 
-**Requirement: Treat ACP deletion as reversible archive.**
+**Requirement: Distinguish saved history from live work.** `session/list` returns saved-history entries and separate
+entries for reachable live operations. The RunWield metadata identifies their shared saved Session ID and the live
+execution and operation. On a saved ID, `session/load` opens an independent context and replays history before the
+response; `session/resume` opens without replay. An already-bound ID keeps its binding. Stable saved IDs and Pi aliases
+remain usable. Use `session/new` with `_meta.runwield.persistedSessionId` for another independent context with a fresh ACP
+ID, including on the same connection. Saved-history opens use normal MCP setup and do not wait for other agents.
 
-RunWield implements `session/delete` as the shared [Core archive state](runwield-core-prd.md#session-continuity), not
-transcript deletion. It resolves a mapped or persisted ACP Session ID to the stable RunWield Session, including IDs
-based on a Pi segment. The explicit request confirms stopping busy work: RunWield cancels through the owning Runtime or
-live connection and waits for authoritative settlement before committing archive state and removing the mapping. Failure
-to stop, settle, or persist returns an error instead of archive success. Successful, repeated, or unknown-ID deletion
-returns `{}`. `session/close` only releases live resources; it does not archive. Workspace
-[Project settings](runwield-workspace-prd.md#project-access-and-navigation) offers Unarchive. Standard `session/list` advertises discovery and returns visible active local Sessions for
-ordinary cwd-based clients, with opaque paging and no Workspace registration/database requirement. Workspace opt-in
-adds admitted Project context and archive filtering before paging; it does not add a private list method.
+**Requirement: Detach on connection loss and reconnect to the chosen execution.** An ACP disconnect removes that
+client's updates and question presentation. The execution keeps running, including pending questions, Background Tasks,
+and their result turns. An idle host exits; a detached host exits after its work settles. Several clients can attach
+without taking exclusive control. Use `session/resume` with the selected live ID to receive current state, pending
+questions, new updates, and the final outcome. RunWield also accepts that live ID in `session/load` as a live attachment
+without saved-history replay. Both preserve the running Agent, model, thinking level, and MCP tools. A live attachment
+reports the current settings as read-only and rejects MCP overrides. Prompt input answers the pending question or
+steers the selected execution; it does not start an independent agent.
+
+Delivery failure alone does not answer or cancel a question. Attachment does not replay missed tokens or the original
+request, and the final outcome arrives as an update. If the live target ends or its process dies, report unavailability.
+Saved history remains available through its saved ID. Explicit cancellation, Session close, and process shutdown remain
+stop actions.
+
+**Requirement: Treat ACP deletion as reversible archive.** `session/delete` resolves the requested ID to the stable
+saved Session and changes visibility without stopping or waiting for work or removing live bindings. Successful,
+repeated, or unknown-ID deletion returns `{}`; a persistence failure returns an error. Ordinary saved lists omit
+archived Sessions. A running agent can remain reachable, and explicit load does not unarchive the Session.
+[Workspace Project settings](runwield-workspace-prd.md#project-access-and-navigation) offers Unarchive. `session/close`
+stops/releases the selected live binding without archiving the saved Session.
 
 **Requirement: Select models and reasoning levels through the client's native controls.**
 
@@ -156,10 +169,14 @@ defining another lifecycle.
 - Given a mapped or persisted ACP Session ID, when the client sends `session/delete`, it receives `{}` and the owning
   stable Session is archived with all transcript segments and Plan Associations intact. Repeating the request or
   deleting an unknown ID also returns `{}`.
-- Given busy work owned by ACP or another RunWield surface, `session/delete` confirms Stop and waits for settlement
-  before archive. A stop or persistence failure returns an error without claiming success.
-- Given a saved Session, `session/close` releases its live resources without changing archive state. Explicitly loading
-  an archived Session restores its saved conversation without unarchiving it.
+- Given two live agents for the same saved Session, `session/delete` hides its saved row without stopping either agent.
+  Explicit loading still opens saved history. `session/close` stops the selected live execution without archiving it.
+- Given a saved-history entry, load replays saved history and resume does not. `session/new` with the saved ID returns a
+  fresh binding and starts no work until the client sends input. Two bindings can run before either finishes.
+- Given a disconnected client and a living agent waiting on a question, a later client can attach and answer the same
+  question. Another client can remain attached. The final outcome is an update; no response is sent for the old request.
+- Given a live ID for an ended operation, load or resume reports unavailability. It does not reopen saved history or
+  repeat work.
 - Given a Session created through ACP, when the process exits and a compatible client loads the returned Session
   identifier, it reaches the same saved conversation. A later `session/load` using the stable RunWield Session ID
   returned in the load response restores the same conversation from the same Project without a transcript path.
@@ -263,9 +280,6 @@ overlapping-prompt rejection and cancellation settlement remain unchanged.
 OpenAB's immediate steering delivery and Discord reply placement are target client behavior; support for the extension
 in RunWield does not establish OpenAB interoperability.
 
-`session/resume` is not required for this stage. Correct durable `session/load` behavior is the interoperability
-requirement.
-
 **Acceptance scenarios:**
 
 - Initialization advertises steering at top-level `_meta.steering.supported` in a schema-valid response.
@@ -337,8 +351,9 @@ document hosts and Plan sharing survive the later cutover. Remote access and hos
 Projects and saved Sessions, read bounded history and current observations, converse, configure supported choices,
 answer interactions, and perform revision-checked artifact/review/workflow operations without hosting Core execution
 or writing canonical lifecycle state itself. Existing Core services own validation, access checks, request receipts,
-writer exclusion, persistence, and recovery. Desktop and future hosted SaaS share UI; this does not select the hosted
-transport or identity architecture.
+persistence, and recovery. Browser and desktop use the same protocol semantics. The future workbench uses
+[ACP Session access](#acp-session-access) to distinguish saved opens from live attachments; no client claims exclusive
+Session control.
 
 **Requirement: Prefer standard ACP and negotiate the remainder.** Use standard capabilities where they cover an
 operation, including Session discovery when supported by the selected baseline. Remaining workbench features are
@@ -463,6 +478,10 @@ History and negotiated load remain passive even for archived Sessions; model wor
 - **Sibling targets:** Integrated review/workflow parity, provider setup, hosted identity, remote runtime, browser
   retirement, updater installation, unattended service, and installed-platform qualification are not established by
   this slice.
+- A desktop and a browser client complete the same Session and Plan review through real ACP connections; their hosts
+  do not construct `SessionRuntime` or mutate canonical workflow state outside the runtime contract.
+- A client discovers saved Sessions, reads bounded history, and starts an independent agent while the same Session is
+  open in the TUI. It can separately attach to a chosen live operation and see that operation's current settings.
 - An older runtime lacks a required workbench capability; the client explains incompatibility and sends no dependent
   mutation. An ordinary external ACP client continues working without the extension.
 - A duplicate action, stale revision, or wrong-Project Session reference receives the same authoritative rejection or
@@ -609,12 +628,12 @@ Current conformance evidence and unfinished checks belong in the
 [implementation audit](../acp-implementation-details.md), not a second checklist here. Protocol hardening can proceed
 independently of the Telegram proof.
 
-Optional listing, additional roots, rich media, embedded resources, and client filesystem or terminal delegation should
+Additional roots, rich media, embedded resources, and client filesystem or terminal delegation should
 be evaluated on user value. Compliance does not require advertising unsupported options.
 
-RunWield currently advertises `sessionCapabilities.delete: {}` and includes `session/delete` in its implemented-method
-metadata. This capability is reversible archive as defined in [ACP Session access](#acp-session-access), not hard
-deletion. RunWield also advertises `sessionCapabilities.list: {}` for Session discovery.
+The CLI advertises `sessionCapabilities.list`, `resume`, `close`, and `delete`, plus `loadSession: true`. Its
+implemented-method metadata lists the available calls. [ACP Session access](#acp-session-access) defines the
+RunWield-specific distinctions between saved history and live targets and between archive and Stop.
 
 RunWield currently advertises ACP image prompts. ACP image blocks use the shared Session image path: vision-capable
 models receive the image directly, while text-only models can inspect the persisted attachment through `see_image` when
@@ -622,8 +641,8 @@ models receive the image directly, while text-only models can inspect the persis
 
 **Acceptance scenarios:**
 
-- When a client initializes, delete is advertised and `session/delete` accepts the standard request and returns an empty
-  result on success. `session/list` returns active Sessions by default and accepts its own paging cursor.
+- When a client initializes the CLI server, list, resume, and delete are advertised. Listing distinguishes saved and
+  live targets, resume does not replay saved history, and archive returns an empty result on success.
 - When RunWield advertises a capability, its required protocol behavior passes interoperability checks with more than
   one client before full compliance is claimed.
 - When `session/new` or `session/load` receives a non-array MCP configuration, a stdio definition missing its required

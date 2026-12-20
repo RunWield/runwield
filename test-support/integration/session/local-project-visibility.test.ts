@@ -88,7 +88,6 @@ async function makeFixture() {
             segmentId: "remote-segment",
             segmentKind: "planning",
             recordedAt: timestamp,
-            committedGeneration: 1,
         },
     ];
     writeManifest(manifest, manifestPath(remoteDir, "remote-session"));
@@ -174,7 +173,10 @@ test("local Session ID lookup hides remote Sessions", async () => {
 
 test("local Pi Session locator lookup hides remote Sessions", async () => {
     await withFixture(({ store, local, remote }) => {
-        assertEquals(store.findSessionByLocator({ piSessionId: "local-pi" })?.projectId, local.projectId);
+        assertEquals(
+            store.findSessionByLocator({ piSessionId: "local-pi", projectId: local.projectId })?.projectId,
+            local.projectId,
+        );
         assertEquals(store.findSessionByLocator({ piSessionId: "remote-pi" }), null);
         assertEquals(store.findSessionByLocator({ piSessionId: "remote-pi", projectId: remote.projectId }), null);
     });

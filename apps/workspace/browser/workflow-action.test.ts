@@ -11,9 +11,8 @@ test("held Plan warnings require confirmation and preserve revision on retry", a
         action: "resume_from_hold",
         planId: "held",
         expectedRevision: "reviewed-revision",
-        expectedGeneration: 7,
     };
-    const submissions: typeof request[] = [];
+    const submissions: (typeof request)[] = [];
     const confirmations: string[] = [];
     try {
         Object.defineProperty(globalThis, "document", { configurable: true, value: { cookie: "rw_owner_csrf=proof" } });
@@ -31,10 +30,13 @@ test("held Plan warnings require confirmation and preserve revision on retry", a
             return Promise.resolve(
                 body.acceptResumeWarnings
                     ? Response.json({ result: { kind: "success", message: "Plan resumed to ready_for_work." } })
-                    : Response.json({
-                        requiresConfirmation: true,
-                        resumeCheck: { warnings: ["Uncommitted work exists."] },
-                    }, { status: 409 }),
+                    : Response.json(
+                          {
+                              requiresConfirmation: true,
+                              resumeCheck: { warnings: ["Uncommitted work exists."] },
+                          },
+                          { status: 409 },
+                      ),
             );
         };
         assertEquals((await submitWorkflowAction("/workflow", request)).canceled, true);
@@ -45,7 +47,6 @@ test("held Plan warnings require confirmation and preserve revision on retry", a
         assertEquals(result.result?.kind, "success");
         assertEquals(submissions.length, 3);
         assertEquals(submissions[2].expectedRevision, "reviewed-revision");
-        assertEquals(submissions[2].expectedGeneration, 7);
         assertEquals(submissions[2].requestId === "first", false);
         globalThis.fetch = () =>
             Promise.resolve(

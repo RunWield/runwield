@@ -1,16 +1,16 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { recordPlanEvent, seedPlanState } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { readAttachedAction } from "@runwield/connect";
 import { test } from "node:test";
 import type { AttachedJsonObject } from "@runwield/workflow/attached-operations";
 import { ok as assert } from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { ensureReviewHosted, stopHostedAttachedReviews } from "./review-host.ts";
 import {
     EVIDENCE,
     planWrittenInput,
+    preparePlanning,
     readRecordBytes,
     runOperation,
     spawnAttachedCli,
@@ -29,7 +29,8 @@ test("Plan page chat queues in order, replies through the saved source, and stil
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
             const before = await conversation(hosted.url);
-            const original = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
+            const { plans } = openPlanStore(await projects.open(root));
+            const original = await plans.get(workflow.plan!.planId);
             await sendChat(hosted.url, "First private question");
             await sendChat(hosted.url, "Second private question");
             let current = await status(root, workflow.workflowId);
@@ -37,10 +38,7 @@ test("Plan page chat queues in order, replies through the saved source, and stil
             assertEquals(first.message, "First private question");
             assertEquals(first.selections, [{ file: "implementation.ts", line: 1, text: "Selected value" }]);
             assertEquals(current.review?.status, "pending");
-            assertEquals(
-                (await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.markdown,
-                original?.markdown,
-            );
+            assertEquals((await plans.get(original.id)).body, original.body);
             assertEquals((await conversation(hosted.url)).revision, before.revision);
             const loaded = await loadAttachedWorkflowRecord(locateAttachedWorkflows(root), workflow.workflowId);
             assert(loaded.status === "found");
@@ -112,23 +110,16 @@ test("Plan page chat queues in order, replies through the saved source, and stil
     });
 });
 
-test("a refreshed Attached Plan tab can send chat after the saved work kind changes", async () => {
+test("a refreshed Attached Plan tab can send chat after the saved text changes", async () => {
     await withProject(async (root) => {
         try {
             const workflow = await submitReview(root);
             const hosted = await ensureReviewHosted(root, workflow, NO_OPEN_BROWSER_PORT);
             assert(hosted);
             const oldView = await readReviewPagePayload(hosted.url);
-            const before = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
-            assert(before);
-            await seedPlanState(
-                root,
-                "dark-mode-toggle",
-                { workKind: "REFACTOR" },
-                {},
-                { expectedRevision: before.revision },
-            );
-            assertEquals((await checkoutPlanDocuments.open(root).load("dark-mode-toggle"))?.attrs.workKind, "REFACTOR");
+            const { plans } = openPlanStore(await projects.open(root));
+            const before = await plans.get(workflow.plan!.planId);
+            await plans.write({ id: before.id, body: before.body.replace("Add a toggle.", "Add a selector.") });
             const refreshed = await readReviewPagePayload(hosted.url);
             assert(refreshed.documentRevision !== oldView.documentRevision);
             const stale = await fetch(reviewApi(hosted.url, "deny"), {
@@ -256,19 +247,19 @@ test("a Plan change from chat has no Feedback and opens the next round on the sa
             assertStringIncludes(JSON.stringify(instructions.result.context), "Use a selector");
             assertEquals((await readRecordBytes(root, workflow.workflowId)).includes("PRIVATE_PLAN"), false);
             assertEquals(changed.workflow.review?.outcome, undefined);
-            const plan = await checkoutPlanDocuments.open(root).load("dark-mode-toggle");
-            assert(plan);
-            assertEquals(plan.attrs.status, "draft");
-            await writeFile(plan.path, plan.markdown.replace("Add a toggle.", "Add a selector."));
+            const { plans } = openPlanStore(await projects.open(root));
+            const plan = await plans.get(workflow.plan!.planId);
+            assertEquals(plan.state.status, "draft");
+            await plans.write({ id: plan.id, body: plan.body.replace("Add a toggle.", "Add a selector.") });
+            const prepared = await preparePlanning(root, {
+                workflowId: workflow.workflowId,
+                expectedRevision: changed.workflow.revision,
+                actionId: changed.workflow.nextAction.actionId,
+            });
             const submitted = await runOperation(
                 "plan_written",
                 root,
-                planWrittenInput({
-                    workflowId: workflow.workflowId,
-                    expectedRevision: changed.workflow.revision,
-                    actionId: changed.workflow.nextAction.actionId,
-                    operationId: "new-plan-round",
-                }),
+                planWrittenInput({ ...prepared, operationId: "new-plan-round" }),
             );
             assert(submitted.ok);
             const next = await ensureReviewHosted(root, submitted.workflow, NO_OPEN_BROWSER_PORT);
@@ -320,12 +311,9 @@ test("Core advancement scrubs active Plan chat and all old operation snapshots",
                 (await reply(root, current, { turnId: pendingChat(current).turnId, text: "PRIVATE_EXTERNAL_ANSWER" }))
                     .ok,
             );
-            await recordPlanEvent({
-                cwd: root,
-                planName: "dark-mode-toggle",
-                event: "review_approved",
-                currentStatus: "draft",
-            });
+            const { plans } = openPlanStore(await projects.open(root));
+            const plan = await plans.get(workflow.plan!.planId);
+            await plans.approve(plan.id, approvalHash(plan.body));
             assertEquals((await status(root, workflow.workflowId)).state, "plan_ready");
             assertEquals((await readRecordBytes(root, workflow.workflowId)).includes("PRIVATE_EXTERNAL"), false);
         } finally {

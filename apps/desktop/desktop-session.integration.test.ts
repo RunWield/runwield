@@ -378,7 +378,9 @@ test(
             const { page } = desktop;
             await page.getByRole("button", { name: "New Session", exact: true }).click();
             await page.getByText("Ready", { exact: true }).waitFor();
-            const png = await readFile(new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url));
+            const png = await readFile(
+                new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url),
+            );
             const input = page.locator('.session-composer input[type="file"]');
             await input.setInputFiles({ name: "selected.png", mimeType: "image/png", buffer: png });
             await page.getByRole("list", { name: "Attached images", exact: true }).getByRole("img").waitFor();
@@ -469,6 +471,10 @@ test(
             await queue.getByText("A removable follow-up", { exact: true }).waitFor();
             equal(fixture.provider.requests.length, 1);
             await queue.getByRole("button", { name: "Edit", exact: true }).click();
+            await page.waitForFunction(
+                () =>
+                    document.querySelector<HTMLTextAreaElement>("#session-message")?.value === "A removable follow-up",
+            );
             equal(await page.getByLabel("Message", { exact: true }).inputValue(), "A removable follow-up");
             await page.getByLabel("Message", { exact: true }).fill("Remove this edited follow-up");
             await page.getByRole("button", { name: "Queue", exact: true }).click();

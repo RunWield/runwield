@@ -77,11 +77,10 @@ test("Claude CLI capability tools execute PATH helper binaries", () =>
             const codeText = await executeText(getTool(tools, "code_search"), { query: "Thing" });
             const webText = await executeText(getTool(tools, "web_search"), { query: "current docs" });
 
-            const admitted = projects.checkout.inspect(tempDir);
-            if (admitted.kind !== "existing") throw new Error(`Unexpected Project identity: ${admitted.kind}`);
+            const project = await projects.open(tempDir);
             assertEquals(
                 memoryText,
-                `Project memories (${admitted.identity.projectId}) — these take precedence over global memories:\nmemory-hit\n\nGlobal memories (cross-project defaults):\nmemory-hit`,
+                `Project memories (${project.id}) — these take precedence over global memories:\nmemory-hit\n\nGlobal memories (cross-project defaults):\nmemory-hit`,
             );
             assertEquals(codeText, "cymbal:--no-federate search Thing");
             assertEquals(webText, "Web - https://example.test");

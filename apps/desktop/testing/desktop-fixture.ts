@@ -1,12 +1,7 @@
 import { _electron } from "playwright-core";
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
-import {
-    desktopBuild,
-    desktopElectron,
-    desktopRoot,
-    requireDesktopArtifacts,
-} from "../../../scripts/desktop-paths.ts";
+import { desktopBuild, desktopElectron, desktopRoot, requireDesktopArtifacts } from "../../../scripts/desktop-paths.ts";
 import type { makeSessionProcessFixture } from "../../../test-support/desktop/session-process-fixture.ts";
 
 const orphanCandidatesByHome = new Map<string, Set<number>>();

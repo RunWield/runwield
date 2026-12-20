@@ -94,13 +94,15 @@ test("remote cleanup confirmation requires authenticated peer shutdown, not loca
 });
 
 test("three missed remote health checks revoke readiness", async () => {
-    const service = startRemoteControlService(identity);
+    const service = startRemoteControlService(identity, undefined, undefined, undefined, undefined, {
+        healthPeriodMs: 30,
+    });
     try {
         await request(service, "handshake", service.credential, JSON.stringify(identity));
         await request(service, "readiness");
         const deadline = Date.now() + 20_000;
         while (!service.status().shutdown && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            await new Promise((resolve) => setTimeout(resolve, 10));
         }
         assertEquals(service.status().shutdown, true);
         assertEquals(service.status().ready, false);

@@ -3,13 +3,10 @@
  * Requests, responses, and host adapter callbacks for Session Runtime interactions.
  */
 
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
-import type { SequenceReviewDecision } from "@runwield/plans/lifecycle";
-import type { PlanReviewVersion, SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { TriageMeta } from "@runwield/workflow/state";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { SessionArtifactKind } from "@runwield/session-runtime/persistence";
 import type { GuidedReviewPolicy } from "@runwield/workflow/review";
-import type { PlanApprovalAction } from "@runwield/plans/lifecycle";
 import type { ImageAttachment, RuntimeAssistantTextDeltaEvent } from "./events.ts";
 
 /** Interaction kinds hosts can route to an adapter. */
@@ -114,6 +111,45 @@ type RuntimeInteractionGuidedReview = Omit<GuidedReviewPolicy, "manualAvailable"
         stats: Partial<GuidedReviewPolicy["stats"]>;
     };
 
+export type PlanApprovalAction = "run" | "save" | "decompose";
+
+export interface PlanReviewVersion {
+    planId: string;
+    operationId: string;
+    documentRevision: string;
+}
+
+export interface SequenceReviewPresentation {
+    planId: string;
+    planName: string;
+    planPath: string;
+    body: string;
+    plan: string;
+    revision: string;
+    frontmatter: TriageMeta;
+    previousPlan?: string;
+    changed?: boolean;
+}
+
+export interface SequenceDocumentDecision {
+    planId: string;
+    feedback?: string;
+    plan?: string;
+    annotations?: readonly CodeReviewAnnotation[];
+    globalAttachments?: readonly RuntimeInteractionImageReference[];
+}
+
+export interface SequenceReviewDecision {
+    approved: boolean;
+    canceled?: boolean;
+    exit?: boolean;
+    conversationTurn?: boolean;
+    feedback?: string;
+    approvalAction?: PlanApprovalAction;
+    documentRevision?: string;
+    documents?: readonly SequenceDocumentDecision[];
+}
+
 /** Presentation and review parameters carried with a prompt. */
 export interface RuntimeInteractionRequestMetadata {
     cwd?: string;
@@ -136,14 +172,15 @@ export interface RuntimeInteractionRequestMetadata {
     expectedRevision?: string;
     expectedStatus?: string;
     previousPlan?: string;
-    planVersions?: { plan: string; timestamp: string }[];
-    triageMeta?: Partial<PlanFrontMatter>;
+    changed?: boolean;
+    triageMeta?: TriageMeta;
     displayedVersion?: PlanReviewVersion;
+    refreshPlanReview?(): Promise<import("./plan-review.ts").PlanReviewRequest>;
     reviewConversation?: ReviewConversation;
     agentLabel?: string;
     planTitle?: string;
     planContent?: string;
-    planAttrs?: Partial<PlanFrontMatter>;
+    planAttrs?: TriageMeta;
     diffText?: string;
     targetBranch?: string;
     targetBaseRef?: string;
@@ -179,6 +216,7 @@ interface RuntimeInteractionReviewRecovery {
 
 /** Review decisions and feedback returned by an interaction adapter. */
 export interface RuntimeInteractionResponseMetadata {
+    planReviewChanged?: boolean;
     approved?: boolean;
     canceled?: boolean;
     exit?: boolean;
@@ -186,7 +224,9 @@ export interface RuntimeInteractionResponseMetadata {
     cancellationReason?: string;
     feedback?: string;
     approvalAction?: PlanApprovalAction;
-    planAttrs?: Partial<PlanFrontMatter>;
+    plan?: string;
+    deviationReason?: string;
+    planAttrs?: TriageMeta;
     revision?: string;
     savedPath?: string;
     documentRevision?: string;
@@ -250,8 +290,18 @@ export interface RuntimeInteractionResult {
     error?: string;
 }
 
+/** Presentation failed before an answer. The broker keeps the request available for another presenter. */
+export class InteractionPresenterUnavailableError extends Error {
+    constructor(cause?: Error) {
+        super("The interaction presenter is unavailable.", { cause });
+        this.name = "InteractionPresenterUnavailableError";
+    }
+}
+
 /** Presents a Session's interaction using the host's user interface. */
 export interface RuntimeInteractionAdapter {
+    /** Keep requests pending after removal or an InteractionPresenterUnavailableError. */
+    detachable?: true;
     /** Resolve a prompt or stop presenting it when the supplied signal aborts. */
     requestInteraction: (
         request: RuntimeInteractionRequest,

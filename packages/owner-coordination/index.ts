@@ -1,28 +1,19 @@
-/**
- * @module shared/owner-coordination
- * Adapter-neutral owner coordination APIs.
- *
- * Slice boundaries:
- * - Workspace UI consumes these Project and Session catalog services for registration,
- *   health, restoration, relinking, and repair actions.
- * - Activation/generation, segment rollover, bounded operation receipts, and
- *   attention slices add their own migrations and APIs here.
- * - Runtime adapters and browser services must call shared APIs rather than
- *   issuing owner-database SQL directly.
- */
+/** Project registration, saved Session files, device access, and request receipts. */
 
 import {
     getOwnerCoordinationDatabaseEpoch,
     getOwnerCoordinationDatabasePath,
     OWNER_COORDINATION_DB_FILENAME,
     OWNER_COORDINATION_SCHEMA_VERSION,
+    openOwnerCoordinationDatabase,
     type OpenOwnerDatabaseOptions,
 } from "@runwield/resources/owner-database";
-import type { ProjectRegistry } from "@runwield/projects";
-import { openProjectOwnerCoordination } from "@runwield/projects/owner-coordination";
-import { openFileSessionStore, type FileSessionStore } from "@runwield/session-runtime/persistence/file-store";
+import { getHomeDir } from "@runwield/resources/home";
+import { isAbsolute } from "node:path";
+import { openLocalFileSessionStore, type LocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { listDevices, revokeDevice, verifyDeviceCredential, verifyDeviceCsrf } from "./devices.ts";
+import { openOwnerProjects, type OwnerProjects } from "./projects.ts";
 import {
     approvePairingRequest,
     claimPairingRequest,
@@ -39,61 +30,23 @@ import {
 
 export { getOwnerCoordinationDatabasePath, OWNER_COORDINATION_DB_FILENAME, OWNER_COORDINATION_SCHEMA_VERSION };
 export { OWNER_CSRF_COOKIE, OWNER_DEVICE_COOKIE, OWNER_DEVICE_MAX_AGE_SECONDS } from "./devices.ts";
+export {
+    DirectoryConfirmationRequired,
+    type OwnerProjects,
+    type ProjectHealth,
+    type ProjectRootEvidence,
+    type RegisteredProject,
+    type RegisterProjectOptions,
+    type RelinkProjectOptions,
+} from "./projects.ts";
 
 export interface OpenOwnerCoordinationStoreOptions extends OpenOwnerDatabaseOptions {
     sessionBaseDir?: string;
 }
 
-export interface OwnerCoordinationStore extends Pick<
-    FileSessionStore,
-    | "ensureRuntimeProject"
-    | "listSessionProjects"
-    | "getSessionProjectById"
-    | "ensureSessionCatalogRecord"
-    | "ensureSessionCatalogRecordAndAcquire"
-    | "findSessionByLocator"
-    | "getSessionById"
-    | "readSessionManifest"
-    | "archiveSession"
-    | "unarchiveSession"
-    | "listProjectSessions"
-    | "catalogProjectSessions"
-    | "listSessionTranscriptSegments"
-    | "listSessionArtifacts"
-    | "listSessionPlanAssociations"
-    | "getLastPlanReview"
-    | "getCurrentSessionSegment"
-    | "appendSessionTranscriptSegment"
-    | "validateSuccessorSegmentLocator"
-    | "sealSessionTranscriptSegment"
-    | "findOrphanRolloverCandidates"
-    | "inspectSegmentRolloverRecovery"
-    | "discardOrphanRolloverCandidate"
-    | "createRemoteSessionOwner"
-    | "recoverRemoteSession"
-    | "readActiveSessionTranscript"
-    | "writeActiveSessionTranscript"
-    | "migrateActiveSessionTranscript"
-    | "inspectSessionActivation"
-    | "acquireSessionActivation"
-    | "changeSessionActivationPhase"
-    | "registerSessionArtifact"
-    | "stagePlanAssociation"
-    | "recordLastPlanReview"
-    | "publishGenerationAndRelease"
-    | "commitSegmentRolloverAndPublish"
-    | "releaseUnchangedActivation"
-    | "recoverSessionControl"
-    | "markSessionReconcileRequired"
-    | "markSessionReconcileRequiredWithProof"
-    | "markSessionUncertain"
-> {
-    path: string;
+export interface OwnerCoordinationStore extends LocalFileSessionStore {
     sessionStorageDirectory: string;
-    close: () => void;
-    projects: ProjectRegistry;
-    listProjectRootEvidence: FileSessionStore["listProjectRootEvidence"];
-    requireSessionProjectRoot: (projectId: string) => string;
+    projects: OwnerProjects;
     createPairingRequest: (
         options?: Parameters<typeof createPairingRequest>[1],
     ) => ReturnType<typeof createPairingRequest>;
@@ -139,11 +92,14 @@ export interface OwnerCoordinationStore extends Pick<
  * adapters should consume this narrow method surface.
  */
 export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOptions = {}): OwnerCoordinationStore {
-    const { database, projects, executionAccountHome, projectIdForRowKey, projectRowKeys } =
-        openProjectOwnerCoordination(options);
-    let sessionStore: FileSessionStore;
+    const executionAccountHome = getHomeDir();
+    if (!isAbsolute(executionAccountHome)) throw new Error("An absolute execution account home is required.");
+    const database = openOwnerCoordinationDatabase(options);
+    let projects: ReturnType<typeof openOwnerProjects>;
+    let sessionStore: LocalFileSessionStore;
     try {
-        sessionStore = openFileSessionStore({
+        projects = openOwnerProjects(database);
+        sessionStore = openLocalFileSessionStore({
             baseDir: options.sessionBaseDir || getRunWieldSessionsBaseDir(executionAccountHome),
         });
     } catch (error) {
@@ -154,17 +110,18 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
         const direct = sessionStore.getSessionProjectById(projectId);
         if (direct) return direct;
         const workspaceProject = projects.get(projectId);
-        return workspaceProject ? sessionStore.ensureRuntimeProject({ root: workspaceProject.currentRoot }) : null;
+        if (workspaceProject?.status !== "active" || projects.getHealth(projectId).status !== "available") return null;
+        return sessionStore.ensureRuntimeProject({ root: workspaceProject.currentRoot });
     };
     function withCanonicalReceiptProject<Receipt extends { projectId: string }>(
         receipt: Receipt | null,
     ): Receipt | null {
         if (!receipt) return null;
-        const projectId = projectIdForRowKey(receipt.projectId);
+        const projectId = projects.projectIdForRowKey(receipt.projectId);
         return projectId && projectId !== receipt.projectId ? { ...receipt, projectId } : receipt;
     }
     function receiptProjectKeys(options: Parameters<typeof readOperationReceiptByRequest>[1]) {
-        return options.projectId && !options.runwieldSessionId ? projectRowKeys(options.projectId) : undefined;
+        return options.projectId && !options.runwieldSessionId ? projects.projectRowKeys(options.projectId) : undefined;
     }
     return {
         path: database.path,
@@ -192,14 +149,6 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
             const project = resolveSessionProject(locator.projectId);
             if (!project) throw new Error("Session project is unavailable");
             return sessionStore.ensureSessionCatalogRecord({ ...locator, projectId: project.projectId });
-        },
-        ensureSessionCatalogRecordAndAcquire: (catalogOptions) => {
-            const project = resolveSessionProject(catalogOptions.locator.projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            return sessionStore.ensureSessionCatalogRecordAndAcquire({
-                ...catalogOptions,
-                locator: { ...catalogOptions.locator, projectId: project.projectId },
-            });
         },
         findSessionByLocator: (locator) => sessionStore.findSessionByLocator(locator),
         getSessionById: (runwieldSessionId, projectId) => sessionStore.getSessionById(runwieldSessionId, projectId),
@@ -250,20 +199,6 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
             if (!project) throw new Error("Session project is unavailable");
             return sessionStore.appendSessionTranscriptSegment({ ...segment, projectId: project.projectId });
         },
-        validateSuccessorSegmentLocator: (locator) => {
-            const project = resolveSessionProject(locator.projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            return sessionStore.validateSuccessorSegmentLocator({ ...locator, projectId: project.projectId });
-        },
-        sealSessionTranscriptSegment: (segmentOptions) => sessionStore.sealSessionTranscriptSegment(segmentOptions),
-        findOrphanRolloverCandidates: (orphanOptions) => {
-            const project = resolveSessionProject(orphanOptions.projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            return sessionStore.findOrphanRolloverCandidates({ ...orphanOptions, projectId: project.projectId });
-        },
-        inspectSegmentRolloverRecovery: (rolloverOptions) =>
-            sessionStore.inspectSegmentRolloverRecovery(rolloverOptions),
-        discardOrphanRolloverCandidate: (orphanOptions) => sessionStore.discardOrphanRolloverCandidate(orphanOptions),
         createPairingRequest: (pairingOptions) => createPairingRequest(database, pairingOptions),
         approvePairingRequest: (code, pairingOptions) => approvePairingRequest(database, code, pairingOptions),
         getPairingRequestByProof: (proof, pairingOptions) => getPairingRequestByProof(database, proof, pairingOptions),
@@ -274,48 +209,14 @@ export function openOwnerCoordinationStore(options: OpenOwnerCoordinationStoreOp
         verifyDeviceCsrf: (deviceId, csrf) => verifyDeviceCsrf(database, deviceId, csrf),
         revokeDevice: (deviceId, deviceOptions) => revokeDevice(database, deviceId, deviceOptions),
         getDatabaseEpoch: () => getOwnerCoordinationDatabaseEpoch(database.handle),
-        createRemoteSessionOwner: (proof) => sessionStore.createRemoteSessionOwner(proof),
-        recoverRemoteSession: (sessionId, ownerInstanceId, ownerProcessKind) =>
-            sessionStore.recoverRemoteSession(sessionId, ownerInstanceId, ownerProcessKind),
-        readActiveSessionTranscript: (proof) => sessionStore.readActiveSessionTranscript(proof),
-        writeActiveSessionTranscript: (proof, contents, expectedDigestHex) =>
-            sessionStore.writeActiveSessionTranscript(proof, contents, expectedDigestHex),
-        migrateActiveSessionTranscript: (proof, contents, expectedDigestHex) =>
-            sessionStore.migrateActiveSessionTranscript(proof, contents, expectedDigestHex),
-        inspectSessionActivation: (runwieldSessionId) => sessionStore.inspectSessionActivation(runwieldSessionId),
-        acquireSessionActivation: (activationOptions) => {
-            const project = resolveSessionProject(activationOptions.projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            return sessionStore.acquireSessionActivation({ ...activationOptions, projectId: project.projectId });
-        },
-        changeSessionActivationPhase: (proof, nextPhase, activationOptions) =>
-            sessionStore.changeSessionActivationPhase(proof, nextPhase, activationOptions),
-        registerSessionArtifact: (proof, artifactOptions) =>
-            sessionStore.registerSessionArtifact(proof, artifactOptions),
-        stagePlanAssociation: (proof, entry) => sessionStore.stagePlanAssociation(proof, entry),
-        recordLastPlanReview: (proof, review) => sessionStore.recordLastPlanReview(proof, review),
-        publishGenerationAndRelease: (proof, evidence, activationOptions) =>
-            sessionStore.publishGenerationAndRelease(proof, evidence, activationOptions),
-        commitSegmentRolloverAndPublish: (proof, rolloverOptions) =>
-            sessionStore.commitSegmentRolloverAndPublish(proof, rolloverOptions),
-        releaseUnchangedActivation: (proof, activationOptions) =>
-            sessionStore.releaseUnchangedActivation(proof, activationOptions),
-        recoverSessionControl: (recoveryOptions) => {
-            const project = resolveSessionProject(recoveryOptions.projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            return sessionStore.recoverSessionControl({ ...recoveryOptions, projectId: project.projectId });
-        },
-        markSessionReconcileRequired: (session, activationOptions) => {
-            const project = resolveSessionProject(session.projectId);
-            if (!project) throw new Error("Session project is unavailable");
-            return sessionStore.markSessionReconcileRequired(
-                { ...session, projectId: project.projectId },
-                activationOptions,
-            );
-        },
-        markSessionReconcileRequiredWithProof: (proof, activationOptions) =>
-            sessionStore.markSessionReconcileRequiredWithProof(proof, activationOptions),
-        markSessionUncertain: (proof, activationOptions) => sessionStore.markSessionUncertain(proof, activationOptions),
+        readSessionTranscript: (transcript) => sessionStore.readSessionTranscript(transcript),
+        appendSessionTranscript: (transcript, entries) => sessionStore.appendSessionTranscript(transcript, entries),
+        rewriteSessionTranscript: (transcript, contents) => sessionStore.rewriteSessionTranscript(transcript, contents),
+        registerSessionArtifact: (transcript, artifactOptions) =>
+            sessionStore.registerSessionArtifact(transcript, artifactOptions),
+        recordPlanAssociation: (transcript, entry) => sessionStore.recordPlanAssociation(transcript, entry),
+        recordLastPlanReview: (transcript, review, previous) =>
+            sessionStore.recordLastPlanReview(transcript, review, previous),
         findOperationReceiptByRequest: (operationOptions) => {
             const keys = receiptProjectKeys(operationOptions);
             if (keys?.length === 0) return null;

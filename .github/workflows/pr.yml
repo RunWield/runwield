@@ -12,6 +12,86 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
+    static-checks:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  submodules: recursive
+
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version-file: .bun-version
+
+            - name: Restore Snip binary
+              id: snip-cache
+              uses: actions/cache@v4
+              with:
+                  path: ${{ runner.temp }}/runwield-ci-bin/snip
+                  key: snip-${{ runner.os }}-${{ runner.arch }}-v0.24.1
+
+            - name: Setup Go for Snip
+              if: steps.snip-cache.outputs.cache-hit != 'true'
+              uses: actions/setup-go@v6
+              with:
+                  go-version: "1.25.x"
+                  cache: false
+
+            - name: Restore Bun install cache
+              uses: actions/cache@v4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
+                  restore-keys: |
+                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
+
+            - name: Install frozen dependencies
+              run: bun run install:locked
+
+            - name: Prepare static-check environment
+              run: |
+                  git checkout -B main "$GITHUB_SHA"
+                  mkdir -p "$RUNNER_TEMP/runwield-ci-bin"
+                  if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
+                    GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
+                  fi
+                  echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
+
+            - name: Run static checks
+              run: bun run ci --static-only
+
+            - name: Retain static check timings
+              if: always()
+              uses: actions/upload-artifact@v5
+              with:
+                  name: static-checks-results-${{ github.run_attempt }}
+                  include-hidden-files: true
+                  path: .ci-cache/
+                  if-no-files-found: ignore
+
+            - name: Print static check failure logs
+              if: failure()
+              run: |
+                  for log in /tmp/*-failure-*.log; do
+                    if [[ -f "$log" ]]; then
+                      echo "::group::$log"
+                      cat "$log"
+                      echo "::endgroup::"
+                    fi
+                  done
+
+            - name: Retain static check failure evidence
+              if: failure()
+              uses: actions/upload-artifact@v5
+              with:
+                  name: static-checks-failure-${{ github.run_attempt }}
+                  include-hidden-files: true
+                  path: |
+                      /tmp/*-failure-*.log
+
     ci-shards:
         runs-on: ubuntu-latest
 
@@ -83,8 +163,6 @@ jobs:
                   if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
                     GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
                   fi
-                  mkdir -p "$HOME/.config/snip/filters"
-                  cp packages/bundled-assets/snip-filters/*.yaml "$HOME/.config/snip/filters/"
                   echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
 
             - name: Resolve Mnemoteca release tag
@@ -102,13 +180,10 @@ jobs:
             - name: Restore Mnemoteca runtime
               uses: actions/cache@v4
               with:
-                  path: |
-                      ${{ runner.temp }}/runwield-ci-bin/mnemoteca
-                      ~/.local/share/mnemoteca/lib
-                      ~/.local/share/mnemoteca/models
-                  key: mnemoteca-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
+                  path: ${{ runner.temp }}/runwield-ci-bin/mnemoteca
+                  key: mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.mnemoteca-tag.outputs.tag }}
                   restore-keys: |
-                      mnemoteca-${{ runner.os }}-${{ runner.arch }}-
+                      mnemoteca-bin-${{ runner.os }}-${{ runner.arch }}-
 
             - name: Install Mnemoteca for Work Record integration tests
               env:
@@ -131,8 +206,11 @@ jobs:
                   sudo chown root:root node_modules/electron/dist/chrome-sandbox
                   sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 
-            - name: Run source-quality gate
-              run: xvfb-run -a bun run ci --source-only
+            - name: Build embedded Workspace for source integration tests
+              run: bun run workspace:build
+
+            - name: Run isolated test shard
+              run: bun run desktop:build && xvfb-run -a bun run test:suite
 
             - name: Save source timing history
               if: always() && hashFiles('.ci-cache/tests-*-timings.json') != ''
@@ -170,132 +248,10 @@ jobs:
                   path: |
                       /tmp/*-failure-*.log
 
-    golden-shards:
-        runs-on: ubuntu-latest
-        strategy:
-            fail-fast: false
-            matrix:
-                shard: [1, 2, 3, 4]
-        env:
-            WLD_TEST_SHARD: ${{ matrix.shard }}/4
-
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v5
-              with:
-                  submodules: recursive
-
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
-              with:
-                  bun-version-file: .bun-version
-
-            - name: Restore Snip binary
-              id: snip-cache
-              uses: actions/cache@v4
-              with:
-                  path: ${{ runner.temp }}/runwield-ci-bin/snip
-                  key: snip-${{ runner.os }}-${{ runner.arch }}-v0.24.1
-
-            - name: Setup Go for Snip
-              if: steps.snip-cache.outputs.cache-hit != 'true'
-              uses: actions/setup-go@v6
-              with:
-                  go-version: "1.25.x"
-                  cache: false
-
-            - name: Restore Bun install cache
-              uses: actions/cache@v4
-              with:
-                  path: ~/.bun/install/cache
-                  key: bun-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'docs-site/bun.lock') }}
-                  restore-keys: |
-                      bun-cache-${{ runner.os }}-${{ runner.arch }}-
-
-            - name: Install frozen dependencies
-              run: bun run install:locked
-
-            - name: Restore Golden timing history
-              uses: actions/cache/restore@v4
-              with:
-                  path: .ci-cache/golden-timings.json
-                  key: golden-timings-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-                  restore-keys: |
-                      golden-timings-${{ runner.os }}-${{ matrix.shard }}-
-
-            - name: Prepare Golden environment
-              run: |
-                  mkdir -p "$RUNNER_TEMP/runwield-ci-bin"
-                  for binary in mnemoteca cymbal ketch; do
-                    cat > "$RUNNER_TEMP/runwield-ci-bin/$binary" <<'EOF'
-                  #!/usr/bin/env bash
-                  if [[ "$1" == "--help" ]]; then exit 0; fi
-                  printf '%s test stub\n' "$(basename "$0")"
-                  EOF
-                    chmod +x "$RUNNER_TEMP/runwield-ci-bin/$binary"
-                  done
-                  if [[ ! -x "$RUNNER_TEMP/runwield-ci-bin/snip" ]]; then
-                    GOBIN="$RUNNER_TEMP/runwield-ci-bin" go install github.com/edouard-claude/snip/cmd/snip@v0.24.1
-                  fi
-                  mkdir -p "$HOME/.config/snip/filters"
-                  cp packages/bundled-assets/snip-filters/*.yaml "$HOME/.config/snip/filters/"
-                  echo "$RUNNER_TEMP/runwield-ci-bin" >> "$GITHUB_PATH"
-
-            - name: Run Golden TUI gate
-              env:
-                  WLD_TEST_CONCURRENCY: "3"
-              run: bun run test:golden-tui --timings-file .ci-cache/golden-timings.json
-
-            - name: Save Golden timing history
-              if: always() && hashFiles('.ci-cache/golden-timings.json') != ''
-              uses: actions/cache/save@v4
-              with:
-                  path: .ci-cache/golden-timings.json
-                  key: golden-timings-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-            - name: Retain Golden timings and per-test results
-              if: always()
-              uses: actions/upload-artifact@v5
-              with:
-                  name: golden-results-${{ matrix.shard }}-${{ github.run_attempt }}
-                  include-hidden-files: true
-                  path: .ci-cache/
-                  if-no-files-found: ignore
-
-            - name: Print Golden failure logs
-              if: failure()
-              run: |
-                  for log in /tmp/*-failure-*.log .ci-cache/golden-*-report/failure-evidence/*.json; do
-                    if [[ -f "$log" ]]; then
-                      echo "::group::$log"
-                      cat "$log"
-                      echo "::endgroup::"
-                    fi
-                  done
-
-            - name: Retain Golden failure evidence
-              if: failure()
-              uses: actions/upload-artifact@v5
-              with:
-                  name: golden-failure-${{ matrix.shard }}-${{ github.run_attempt }}
-                  include-hidden-files: true
-                  path: |
-                      /tmp/*-failure-*.log
-                      .ci-cache/golden-*-report/failure-evidence/*.json
-                  if-no-files-found: ignore
-
     ci:
         if: always()
-        needs: ci-shards
+        needs: [static-checks, ci-shards]
         runs-on: ubuntu-latest
         steps:
-            - name: Require every source shard
-              run: test '${{ needs.ci-shards.result }}' = 'success'
-
-    golden:
-        if: always()
-        needs: golden-shards
-        runs-on: ubuntu-latest
-        steps:
-            - name: Require every Golden shard
-              run: test '${{ needs.golden-shards.result }}' = 'success'
+            - name: Require static checks and every source shard
+              run: test '${{ needs.static-checks.result }}' = 'success' && test '${{ needs.ci-shards.result }}' = 'success'

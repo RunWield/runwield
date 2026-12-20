@@ -1,4 +1,3 @@
-import { seedPlan as saveOwnedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,16 +5,12 @@ import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-
-// Seed the checkout contract still owned by the managed remote runtime.
-const savePlan: typeof saveOwnedPlan = (root, ...args) =>
-    withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
+import { deliveryStore, writeFixturePlan } from "./testing/remote-runtime-workflows-fixture.ts";
 import type { RemoteSessionRequest } from "@runwield/session-runtime/remote";
 import {
     assertRemoteStorageAbsent,
     withRemoteRuntimeFixture,
-    withRetainedRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
     type RuntimeFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
 
@@ -27,14 +22,14 @@ async function request(f: RuntimeFixture, input: RemoteSessionRequest) {
     });
 }
 
-const recordKinds = ["records", "artifact", "plan-association", "plan-review"] as const;
+const recordKinds = ["records", "plan-association", "plan-review"] as const;
 
 test("remote record receipts support identical retries and refuse conflicting, out-of-order and settled identities", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
-        await savePlan(f.remoteProject, "record-retries", "# Record retries\n", {
-            planId: "retry-plan",
-            classification: "QUICK_FIX",
-            status: "draft",
+    await withRemoteWorkflowFixture(async (f) => {
+        await writeFixturePlan(f.remoteProject, {
+            name: "record-retries",
+            body: "# Record retries\n",
+            initialSettings: { classification: "QUICK_FIX" },
         });
         let turns = 0;
         f.setModelResponseFactory(() =>
@@ -74,25 +69,24 @@ test("remote record receipts support identical retries and refuse conflicting, o
         assertEquals(result.ok, true, result.error);
         assertEquals([...tested].sort(), [...recordKinds].sort());
         assert(result.savedId);
-        assertEquals(f.store.listSessionArtifacts(result.savedId).length, 1);
         assertEquals(f.store.listSessionPlanAssociations(result.savedId).length, 1);
+        await client.close();
         for (const save of receipts) {
             const stale = await request(f, save);
             assertEquals(stale.status, 409);
             await stale.text();
         }
-        await client.close();
         await assertRemoteStorageAbsent(f);
     });
 });
 
 for (const kind of recordKinds) {
     test(`a lost remote ${kind} receipt faults the manager, stops later saves and reconnect does not replay work`, async () => {
-        await withRetainedRemoteRuntimeFixture(async (f) => {
-            await savePlan(f.remoteProject, "record-fault", "# Record fault\n", {
-                planId: "fault-plan",
-                classification: "QUICK_FIX",
-                status: "draft",
+        await withRemoteWorkflowFixture(async (f) => {
+            const { id: planId } = await writeFixturePlan(f.remoteProject, {
+                name: "record-fault",
+                body: "# Record fault\n",
+                initialSettings: { classification: "QUICK_FIX" },
             });
             let turns = 0;
             f.setModelResponseFactory(() =>
@@ -129,7 +123,7 @@ for (const kind of recordKinds) {
             const created = f.controls.find((control) => control.request.kind === "create")!.request;
             assert(created.kind === "create");
             const id = created.sessionId;
-            assertEquals(f.store.inspectSessionActivation(id).activation?.state, "uncertain");
+            assert(f.store.getCurrentSessionSegment(id));
             const count = f.modelRequests.length;
             await client.close();
             f.policy.handle = undefined;
@@ -139,11 +133,8 @@ for (const kind of recordKinds) {
             const loaded = await resumed.read();
             assertEquals(loaded.ok, true, loaded.error);
             assertEquals(f.modelRequests.length, count);
-            assertEquals(
-                f.store.listSessionArtifacts(id).length,
-                kind === "records" || kind === "plan-association" ? 0 : 1,
-            );
-            assertEquals(f.store.getLastPlanReview(id)?.planId || null, kind === "plan-review" ? "fault-plan" : null);
+            assertEquals(f.store.listSessionArtifacts(id).length, 0);
+            assertEquals(f.store.getLastPlanReview(id)?.planId || null, kind === "plan-review" ? planId : null);
             await resumed.close();
             await assertRemoteStorageAbsent(f);
         });
@@ -197,17 +188,17 @@ test("an invalid laptop record operation stays faulted and cannot be repaired by
 
 for (const contextSave of [1, 2]) {
     test(`Plan submission stops project writes after workflow-context save ${contextSave} fails`, async () => {
-        await withRetainedRemoteRuntimeFixture(async (f) => {
-            await savePlan(f.remoteProject, "context-fault", "# Context fault\n", {
-                planId: "context-fault-plan",
-                classification: "QUICK_FIX",
-                status: "draft",
+        await withRemoteWorkflowFixture(async (f) => {
+            await writeFixturePlan(f.remoteProject, {
+                name: "context-fault",
+                body: "# Context fault\n",
+                initialSettings: { classification: "QUICK_FIX" },
             });
-            const planPath = join(f.remoteProject, "docs/plans/context-fault.md");
+            const { plans } = deliveryStore(f);
             const settingsPath = join(f.remoteProject, ".wld/settings.json");
             await mkdir(join(f.remoteProject, ".wld"), { recursive: true });
             await writeFile(settingsPath, "{}\n");
-            const beforePlan = await readFile(planPath, "utf8");
+            const beforePlan = await plans.get("context-fault");
             const beforeSettings = await readFile(settingsPath, "utf8");
             let turns = 0;
             f.setModelResponseFactory(() =>
@@ -242,7 +233,7 @@ for (const contextSave of [1, 2]) {
             const result = await client.read();
             assertEquals(failed, true, JSON.stringify({ result, contexts, saves: f.saves }));
             assertEquals(result.ok, false);
-            assertEquals(await readFile(planPath, "utf8"), beforePlan);
+            assertEquals(await plans.get("context-fault"), beforePlan);
             assertEquals(await readFile(settingsPath, "utf8"), beforeSettings);
             await client.close();
             await assertRemoteStorageAbsent(f);

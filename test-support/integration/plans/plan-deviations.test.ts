@@ -1,117 +1,43 @@
 import { test } from "node:test";
-import { assertEquals, assertStringIncludes, assertThrows } from "../../assertions.ts";
-import {
-    appendPlanDeviation,
-    normalizePlanDeviations,
-    renderApprovedPlanDeviations,
-    renderPlanDeviationsForWorkRecord,
-} from "@runwield/plans/format";
+import { equal, match, rejects, deepEqual } from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { getHomeDir } from "@runwield/resources/home";
+import { projects } from "@runwield/projects";
+import { openPlanStore, approvalHash } from "@runwield/plan-store";
+import { openWorkRecordRecording } from "@runwield/workflow/work-record-recording";
 
-test("Plan Deviation normalization is strict and preserves order", () => {
-    const entries = normalizePlanDeviations([
-        {
-            id: "call-1",
-            supersededRequirement: "  Replace nav. ",
-            replacementRequirement: " Keep current nav. ",
-            reason: " User decided. ",
-            approvedAt: "2026-09-10T00:00:00.000Z",
-        },
-        {
-            id: "call-2",
-            supersededRequirement: "Use blue.",
-            replacementRequirement: "Use green.",
-            approvedAt: "2026-09-10T00:01:00.000Z",
-        },
-    ]);
-
-    assertEquals(entries, [
-        {
-            id: "call-1",
-            supersededRequirement: "Replace nav.",
-            replacementRequirement: "Keep current nav.",
-            reason: "User decided.",
-            approvedAt: "2026-09-10T00:00:00.000Z",
-        },
-        {
-            id: "call-2",
-            supersededRequirement: "Use blue.",
-            replacementRequirement: "Use green.",
-            approvedAt: "2026-09-10T00:01:00.000Z",
-        },
-    ]);
-});
-
-test("Plan Deviation normalization rejects malformed entries", () => {
-    assertThrows(
-        () => normalizePlanDeviations([{ id: "call-1", replacementRequirement: "Keep it.", approvedAt: "now" }]),
-        Error,
-        "supersededRequirement",
+test("only accepted changes appear in delivery evidence, in the order the user approved them", async () => {
+    const project = await projects.open(await mkdtemp(join(getHomeDir(), "approved-changes-")));
+    const { plans, workRecords } = openPlanStore(project);
+    const draft = await plans.write({ name: "platforms", body: "Support macOS." });
+    await plans.approve(draft.id, approvalHash(draft.body));
+    const writer = await plans.lock(draft.id, "test");
+    await plans.start(writer);
+    const first = await plans.write({ id: draft.id, body: "Support macOS and Windows." }, writer);
+    const firstHash = approvalHash(first.body);
+    await plans.decideDeviation(draft.id, firstHash, "Add Windows.", writer);
+    const current = await plans.write({ id: draft.id, body: "Support Windows." }, writer);
+    await rejects(plans.decideDeviation(draft.id, firstHash, "stale answer", writer));
+    const latest = approvalHash(current.body);
+    const accepted = await plans.decideDeviation(draft.id, latest, "Remove macOS.", writer);
+    equal(accepted.state.approvedHash, latest);
+    deepEqual(
+        accepted.state.deviations.map((d) => d.reason),
+        ["Add Windows.", "Remove macOS."],
     );
-    assertThrows(
-        () =>
-            normalizePlanDeviations([
-                {
-                    id: "call-1",
-                    supersededRequirement: "Old.",
-                    replacementRequirement: " ",
-                    approvedAt: "now",
-                },
-            ]),
-        Error,
-        "replacementRequirement",
-    );
-    assertThrows(
-        () =>
-            normalizePlanDeviations([
-                {
-                    id: "call-1",
-                    supersededRequirement: "Old.",
-                    replacementRequirement: "New.",
-                    approvedAt: "now",
-                    extra: "no",
-                },
-            ]),
-        Error,
-        "unsupported field extra",
-    );
-});
-
-test("appendPlanDeviation is idempotent by entry id", () => {
-    const first = appendPlanDeviation([], {
-        id: "call-1",
-        supersededRequirement: "Old.",
-        replacementRequirement: "New.",
-        approvedAt: "2026-09-10T00:00:00.000Z",
+    await plans.advance(writer, { type: "user_verify", at: "2026-12-15T01:02:03Z", note: "Checked on device" });
+    await plans.unlock(writer);
+    const recording = openWorkRecordRecording(project.root, {
+        runRecorder() {
+            return Promise.resolve({ kind: "submitted", sections: { title: "Delivered", summary: "Windows support" } });
+        },
     });
-    const second = appendPlanDeviation(first.entries, {
-        id: "call-1",
-        supersededRequirement: "Other old.",
-        replacementRequirement: "Other new.",
-        approvedAt: "2026-09-10T00:01:00.000Z",
-    });
-
-    assertEquals(first.alreadyCommitted, false);
-    assertEquals(second.alreadyCommitted, true);
-    assertEquals(second.entries, first.entries);
-});
-
-test("Plan Deviation renderers state precedence and Work Record facts", () => {
-    const entries = [
-        {
-            id: "call-1",
-            supersededRequirement: "Replace nav.",
-            replacementRequirement: "Keep current nav.",
-            reason: "User prefers continuity.",
-            approvedAt: "2026-09-10T00:00:00.000Z",
-        },
-    ];
-
-    const prompt = renderApprovedPlanDeviations(entries);
-    const record = renderPlanDeviationsForWorkRecord(entries);
-
-    assertStringIncludes(prompt, "## Approved Plan Deviations");
-    assertStringIncludes(prompt, "supersede conflicting original Plan text");
-    assertStringIncludes(prompt, "Approved at: 2026-09-10T00:00:00.000Z");
-    assertStringIncludes(record, "Superseded requirement: Replace nav.");
-    assertEquals(record.includes("Approved at"), false);
+    const result = await recording.retry(draft.id);
+    if (result.status !== "generated") throw Error(result.message);
+    const record = await workRecords.get(result.recordId);
+    match(record.body, /Add Windows\.[\s\S]*Remove macOS\./);
+    equal(record.body.includes("stale answer"), false);
+    equal(record.completionMode, "user_verified");
+    equal((await workRecords.search("Remove macOS."))[0].id, record.id);
 });

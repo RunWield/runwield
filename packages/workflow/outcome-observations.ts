@@ -5,7 +5,7 @@ import {
     type JournalResult,
     type WorkflowOutcome,
 } from "@runwield/workflow-metrics-journal/workflow";
-import type { WorkflowOutcomeSession, ValidationSessionPort } from "./host-contract.ts";
+import type { WorkflowOutcomeSession } from "./host-contract.ts";
 
 /** Facts to record with optional committed Session or checkout-attempt attribution. */
 export interface WorkflowOutcomeCapture extends Omit<
@@ -36,26 +36,5 @@ export async function captureWorkflowOutcome(cwd: string, observation: WorkflowO
         segmentId: attribution.segmentId,
         ts,
         planId: fields.planId || attribution.planId,
-    });
-}
-
-export interface OperationalRecoveryContext {
-    planName: string;
-    session: Pick<ValidationSessionPort, "getActiveWorkflow" | "metricsSession">;
-}
-
-/** Record a validation recovery against the active attempt. */
-export async function recordOperationalRecoveryMetric(
-    args: OperationalRecoveryContext,
-    projectRoot: string,
-): Promise<void> {
-    await captureWorkflowOutcome(projectRoot, {
-        category: "recovery",
-        event: "operational_recovery",
-        operationId: crypto.randomUUID(),
-        planName: args.planName,
-        attemptId: args.session.getActiveWorkflow()?.worktreeId,
-        session: args.session.metricsSession,
-        outcome: "ongoing",
     });
 }

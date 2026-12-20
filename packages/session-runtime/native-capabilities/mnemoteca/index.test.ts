@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { projects, ProjectIdentityEntryRequired } from "@runwield/projects";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { assertEquals, assertArrayIncludes } from "../../../../test-support/assertions.ts";
 import { match as assertMatch } from "node:assert/strict";
@@ -59,9 +59,7 @@ let projectRoot: string;
 let projectId: string;
 
 async function admit(root: string): Promise<string> {
-    const result = await projects.checkout.admit(root);
-    if (result.kind !== "existing") throw new ProjectIdentityEntryRequired(result);
-    return result.identity.projectId;
+    return (await projects.open(root)).id;
 }
 
 test.before(async () => {
@@ -161,13 +159,13 @@ test("memory stores project memory with optional core tag", async () => {
     const { getTool, calls } = setup(() => Promise.resolve({ code: 0, stdout: "stored", stderr: "" }));
     const tool = getTool("memory");
 
-    const params: MemoryParams = { action: "store", content: "Use deno task ci", core: true };
+    const params: MemoryParams = { action: "store", content: "Use bun run ci", core: true };
     const result = await executeTool(tool, params);
 
     assertEquals(result.details, params);
     assertEquals(firstText(result), "stored");
-    assertEquals(result.callMessage, "Storing project memory:\n\nUse deno task ci");
-    assertEquals(calls.at(-1)?.args, ["add", "--name", projectId, "--tag", "core", "Use deno task ci"]);
+    assertEquals(result.callMessage, "Storing project memory:\n\nUse bun run ci");
+    assertEquals(calls.at(-1)?.args, ["add", "--name", projectId, "--tag", "core", "Use bun run ci"]);
 });
 
 test("memory initializes global storage then adds memory", async () => {

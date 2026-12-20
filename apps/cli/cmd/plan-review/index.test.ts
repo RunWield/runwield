@@ -1,4 +1,5 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { withRuntimeCommandFixture } from "../testing/runtime-command-fixture.ts";
@@ -9,7 +10,10 @@ import { runPlanReviewCommand } from "./index.ts";
 
 test("/plan-review reports the live URL published by the review surface without another presentation", async () => {
     await withRuntimeCommandFixture("plan-review-command-", async ({ homeDir, projectRoot }) => {
-        await seedPlan(projectRoot, "target", "# Target", { planId: "plan-id" });
+        const { id: planId } = await openPlanStore(await projects.open(projectRoot)).plans.write({
+            name: "target",
+            body: "# Target",
+        });
         const ownerStore = openOwnerCoordinationStore({ dbPath: `${homeDir}/owner.sqlite3` });
         const runtime = createSessionRuntime({ sessionStore: ownerStore, ownerProcessKind: "test" });
         const pending = Promise.withResolvers<{ outcome: "canceled" }>();
@@ -33,7 +37,7 @@ test("/plan-review reports the live URL published by the review surface without 
                 type: RuntimeInteractionTypes.PLAN_REVIEW,
                 prompt: "Review target",
                 _meta: {
-                    planId: "plan-id",
+                    planId,
                     planName: "target",
                     planningAgentName: "planner",
                     onSurfaceReady: (surface: { url: string }) => {

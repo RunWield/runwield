@@ -1,14 +1,8 @@
-import type { AcpTransport } from "@runwield/acp";
-import {
-    connectAcpServer,
-    listSessionPage,
-    WorkspaceProjectConnection,
-    WorkspaceSessionConnection,
-} from "@runwield/acp";
-import type { AgentConnection } from "@agentclientprotocol/sdk/unstable";
+import type { AcpServerConnection, AcpTransport } from "@runwield/acp";
+import { connectAcpServer, WorkspaceProjectConnection, WorkspaceSessionConnection } from "@runwield/acp";
 import { createInteractiveSessionRuntime, type InteractiveSessionRuntime } from "@runwield/session-runtime/services";
 import { getCommandDefinition, getSlashCommandDefinition, getSlashCommandDefinitions } from "../registry.ts";
-import { ProjectRuntimeEntryRefusedError } from "@runwield/project-runtime/layout";
+import { ProjectChoiceRequiredError } from "@runwield/projects";
 import { VERSION } from "@runwield/resources/version";
 import { startBrowserQuestionServer } from "../../session-interactions/browser-question.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
@@ -18,6 +12,8 @@ import { getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readi
 import { applyUserModelSelection, listUserModelOptions } from "@runwield/session-runtime/user-selection";
 import { createAcpCommandHost } from "./commands.ts";
 import { executeSessionCommand, supportedSessionCommands, parseSessionCommand } from "./workspace-commands.ts";
+import { projects as savedProjects } from "@runwield/projects";
+import { resolve } from "node:path";
 
 interface LocalAcpServerOptions {
     diagnostic?: (message: string) => void | Promise<void>;
@@ -32,7 +28,10 @@ async function closeLocalResources(runtime: InteractiveSessionRuntime, store: Fi
 }
 
 /** Start ACP with the CLI's local Session Runtime, commands, and Session store. */
-export function startRunWieldAcpServer(transport: AcpTransport, options: LocalAcpServerOptions = {}): AgentConnection {
+export function startRunWieldAcpServer(
+    transport: AcpTransport,
+    options: LocalAcpServerOptions = {},
+): AcpServerConnection {
     const sessionStore = openLocalFileSessionStore();
     let runtime: InteractiveSessionRuntime;
     try {
@@ -42,7 +41,7 @@ export function startRunWieldAcpServer(transport: AcpTransport, options: LocalAc
         throw error;
     }
 
-    let connection: AgentConnection;
+    let connection: AcpServerConnection;
     try {
         const projects = new WorkspaceProjectConnection();
         connection = connectAcpServer({
@@ -59,9 +58,29 @@ export function startRunWieldAcpServer(transport: AcpTransport, options: LocalAc
             },
             transport,
             runtime,
-            listSessions(cwd, cursor) {
-                const project = sessionStore.ensureRuntimeProject({ root: cwd });
-                return listSessionPage(sessionStore, project.projectId, cwd, { cursor });
+            async listSavedSessions(cwd) {
+                const requestedCwd = cwd ? resolve(cwd) : undefined;
+                const root = requestedCwd ? savedProjects.primaryRoot(requestedCwd) : undefined;
+                const visibleProjects = sessionStore
+                    .listSessionProjects()
+                    .filter((project) => project.lifecycle === "enabled" && (!root || root === project.currentRoot));
+                return (
+                    await Promise.all(
+                        visibleProjects.map(async (project) => {
+                            const { sessions } = await sessionStore.listProjectSessions(project.projectId, {
+                                all: true,
+                                catalog: false,
+                            });
+                            return sessions.map((session) => ({
+                                sessionId: session.runwieldSessionId,
+                                cwd: requestedCwd ?? project.currentRoot,
+                                title: session.displayName,
+                                updatedAt: session.headerTimestamp ?? session.lastCatalogedAt,
+                                _meta: { runwield: { kind: "saved", persistedSessionId: session.runwieldSessionId } },
+                            }));
+                        }),
+                    )
+                ).flat();
             },
             agentInfo: { name: "RunWield", version: VERSION },
             terminalAuth: {
@@ -83,26 +102,40 @@ export function startRunWieldAcpServer(transport: AcpTransport, options: LocalAc
             },
             review: { startBrowserQuestionServer, requestLocalReviewInteraction },
             describeProjectRefusal(error) {
-                if (!(error instanceof ProjectRuntimeEntryRefusedError)) return undefined;
-                return {
-                    reason: error.reason,
-                    paths: error.paths,
-                    ...(error.securityAction ? { securityAction: { ...error.securityAction } } : {}),
-                };
+                if (!(error instanceof ProjectChoiceRequiredError)) return undefined;
+                return { reason: "project_choice_required", paths: error.candidates.map((project) => project.root) };
             },
         });
     } catch (error) {
         void closeLocalResources(runtime, sessionStore).catch(() => {});
         throw error;
     }
-    const closed = connection.closed.finally(() => closeLocalResources(runtime, sessionStore));
+    // A detached interaction may have no other process handle keeping the host alive.
+    const closed = connection.detached.then(async () => {
+        const keepAlive = setInterval(() => {}, 2 ** 31 - 1);
+        try {
+            await connection.closed;
+            await runtime.closeAllSessionsAfterDrain();
+        } finally {
+            clearInterval(keepAlive);
+            sessionStore.close();
+        }
+    });
+    let stopping = false;
+    function close(error?: Error) {
+        if (stopping) return;
+        stopping = true;
+        connection.close(error);
+        // Explicit signals also stop work that continued or replaced its Session after EOF.
+        for (const session of runtime.listSessions()) runtime.cancelSession(session.id);
+    }
     try {
         const diagnostic = options.diagnostic?.("RunWield ACP stdio server started");
-        if (diagnostic) void diagnostic.catch((error) => connection.close(error));
+        if (diagnostic) void diagnostic.catch((error) => close(error));
     } catch (error) {
-        connection.close(error);
+        close(error instanceof Error ? error : new Error(String(error)));
         void closed.catch(() => {});
         throw error;
     }
-    return { ...connection, closed };
+    return { ...connection, close, closed };
 }

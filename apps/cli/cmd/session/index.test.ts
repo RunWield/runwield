@@ -97,28 +97,33 @@ test("session command reads saved messages and keeps compaction usage separate f
     });
 });
 
-test("session command reports missing committed evidence without displaying invented usage", async () => {
+test("session command reports a missing saved transcript without displaying invented usage", async () => {
     await withRuntimeCommandFixture("session-command-missing-", async ({ projectRoot, setModelResponse }) => {
         setModelResponse("Saved response.");
         const store = openFileSessionStore();
         const runtime = createSessionRuntime({ sessionStore: store });
         const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "guide" });
-        let transcript = "";
         try {
             assertEquals(
                 (await runtime.promptUserTurn(sessionId, { initialRequest: "Save this conversation." })).ok,
                 true,
             );
             const id = runtime.getSessionSnapshot(sessionId)?.managed?.runwieldSessionId || "";
-            transcript = store.getCurrentSessionSegment(id)?.transcriptPath || "";
-            if (!transcript) throw new Error("A committed transcript is required");
+            const saved = store.getSessionById(id);
+            if (!saved) throw new Error("A saved Session is required");
+            await runtime.closeSession(sessionId);
+            const adopted = runtime.adoptManagedSession({ session: saved });
+            const transcript = saved.transcriptPath;
             await rename(transcript, `${transcript}.held`);
-            const { uiAPI, messages } = outputSurface();
-            await runSessionCommand([], { uiAPI, sessionRuntime: runtime, sessionId });
-            assertStringIncludes(messages.join("\n"), "Session info is unavailable");
-            assertEquals(messages.join("\n").includes("Assistant Tokens"), false);
+            try {
+                const { uiAPI, messages } = outputSurface();
+                await runSessionCommand([], { uiAPI, sessionRuntime: runtime, sessionId: adopted.sessionId });
+                assertStringIncludes(messages.join("\n"), "Session info is unavailable");
+                assertEquals(messages.join("\n").includes("Assistant Tokens"), false);
+            } finally {
+                await rename(`${transcript}.held`, transcript);
+            }
         } finally {
-            if (transcript) await rename(`${transcript}.held`, transcript);
             await runtime.closeAllSessionsWhenIdle();
             store.close();
         }

@@ -25,14 +25,16 @@ import { openFileSessionStore } from "@runwield/session-runtime/persistence/file
 import { startRemoteControlService } from "../apps/cli/cmd/remote/control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import { processLines } from "../apps/cli/cmd/remote/testing/remote-runtime-lines.ts";
-import { customEntry, makeControlFixture } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
+import { customEntry } from "../apps/cli/cmd/remote/testing/session-save-test-fixture.ts";
+import { makeSaveChannelFixture } from "../apps/cli/cmd/remote/testing/session-channel-fixture.ts";
 import type {
     RuntimeClientCommand,
     RuntimeClientReport,
 } from "../apps/cli/cmd/remote/testing/remote-runtime-test-client.ts";
 import type { RuntimeFixture, RuntimeProcess } from "../apps/cli/cmd/remote/testing/remote-runtime-test-fixture.ts";
 import {
-    deliveryPlan,
+    deliveryContextMarkdown,
+    deliveryValidationMarkdown,
     scriptReviewAndRecord,
     snapshotProjectTree,
 } from "../apps/cli/cmd/remote/testing/remote-runtime-workflows-fixture.ts";
@@ -198,12 +200,11 @@ async function main(): Promise<void> {
             ) as { runtime?: string; runtimeVersion?: string };
             equal(identity.runtime, "bun");
             equal(identity.runtimeVersion, bunVersion, "Production CLI Bun must match .bun-version");
-            const fixture = await makeControlFixture();
+            const fixture = await makeSaveChannelFixture();
             let forward: Awaited<ReturnType<typeof startForward>> | undefined;
             try {
-                await fixture.ready();
                 const port = await freePort(true);
-                forward = await startForward(["-R", `127.0.0.1:${port}:127.0.0.1:${fixture.control.port}`]);
+                forward = await startForward(["-R", `127.0.0.1:${port}:127.0.0.1:${fixture.service.port}`]);
                 const home = `${remoteRoot}/production-home`;
                 await ssh(`mkdir -p ${quote(home)}`);
                 const contents = customEntry();
@@ -219,23 +220,23 @@ async function main(): Promise<void> {
                     JSON.stringify({
                         connection: {
                             baseUrl: `http://127.0.0.1:${port}`,
-                            credential: fixture.control.credential,
-                            operation: fixture.owner.operation,
+                            credential: fixture.service.credential,
+                            operation: fixture.initialChannel.operation,
                             timeoutMs: 5000,
                         },
                         contents,
                     }),
                 );
-                equal(fixture.owner.inspect().contents, fixture.initial + contents);
-                equal(
-                    fixture.store.inspectSessionActivation(fixture.session.runwieldSessionId).generation?.generation,
-                    0,
-                );
+                equal(fixture.read(), fixture.initial + contents);
+                await fixture.initialChannel.close();
+                const fresh = await fixture.begin();
+                equal((await fresh.send("hydrate", 0)).contents, fixture.initial + contents);
+                await fresh.close();
                 await record("compiled-production-cli-save", {
                     binary: productionBinary,
                     sha256: productionHash,
                     stdout: stdout.trim(),
-                    checkpointed: true,
+                    rehydrated: true,
                 });
             } finally {
                 await forward?.close();
@@ -383,7 +384,20 @@ async function main(): Promise<void> {
                     `await (await import("node:fs/promises")).mkdir(${JSON.stringify(reviewDirectory)},{mode:448})`,
                 );
                 const browserRequests: string[] = [];
-                let service = startRemoteControlService(identity, target, undefined, review.origin);
+                const executable = `${root}/project-identity`;
+                const runtimeCommand = sourceDeployment
+                    ? `${quote(bunExecutable)} run --tsconfig-override ${quote(`${remoteRoot}/source/tsconfig.json`)} ${quote(`${remoteRoot}/source/apps/cli/cmd/remote/testing/remote-runtime-test-client.ts`)}`
+                    : quote(`${remoteRoot}/client`);
+                await writeRemote(executable, `#!/bin/sh\nexport HOME=${quote(home)}\nexec ${runtimeCommand} "$@"\n`);
+                await ssh(`chmod 700 ${quote(executable)}`);
+                const startService = () =>
+                    startRemoteControlService(identity, target, undefined, review.origin, {
+                        host: "sct",
+                        cwd: project,
+                        remoteHome: home,
+                        executable,
+                    });
+                let service = startService();
                 let publicationCut = false;
                 let cutReached = false;
                 let modelRequests = 0;
@@ -454,12 +468,12 @@ async function main(): Promise<void> {
                 }
                 async function start(): Promise<RuntimeProcess> {
                     if (service.status().closed) {
-                        service = startRemoteControlService(identity, target, undefined, review.origin);
+                        service = startService();
                         connection.credential = localConnection.credential = service.credential;
                     }
                     if (!tunnel) await ready();
                     const pidPath = `${root}/client-${clients.length}.pid`;
-                    const shell = `cd ${quote(project)} && echo $$ > ${quote(pidPath)} && exec env -i HOME=${quote(home)} WLD_TEST_SANDBOX_HOME=${quote(home)} TMPDIR=${quote(home + "/tmp")} MNEMOTECA_DB_PATH=${quote(home + "/memory.db")} PATH=${quote(root + "/bin:" + bunRuntimeRoot + "/bun-linux-x64:/usr/local/bin:/usr/bin:/bin")} ${sourceDeployment ? quote(bunExecutable) + " run --tsconfig-override " + quote(remoteRoot + "/source/tsconfig.json") + " " + quote(remoteRoot + "/source/apps/cli/cmd/remote/testing/remote-runtime-test-client.ts") : quote(remoteRoot + "/client")}`;
+                    const shell = `cd ${quote(project)} && echo $$ > ${quote(pidPath)} && exec env -i HOME=${quote(home)} WLD_TEST_SANDBOX_HOME=${quote(home)} TMPDIR=${quote(home + "/tmp")} MNEMOTECA_DB_PATH=${quote(home + "/memory.db")} PATH=${quote(root + "/bin:" + bunRuntimeRoot + "/bun-linux-x64:/usr/local/bin:/usr/bin:/bin")} ${runtimeCommand}`;
                     const child = spawnNativeProcess("/usr/bin/ssh", {
                         cwd: sourceRoot,
                         args: [
@@ -559,6 +573,9 @@ async function main(): Promise<void> {
                     memoryRequests: [],
                     store,
                     control: new RemoteSessionControl(localConnection),
+                    get laptopControl() {
+                        return new RemoteSessionControl(service);
+                    },
                     controls: [],
                     saves: [],
                     modelRequests: [],
@@ -605,14 +622,15 @@ async function main(): Promise<void> {
                 let hiddenEvidence: string[] = [];
                 let savedSessionId: string | undefined;
                 try {
-                    await ssh(`mkdir -p ${quote(`${project}/docs/plans`)}`);
-                    await writeRemote(`${project}/docs/plans/remote-delivery.md`, deliveryPlan);
                     let client = await start();
                     equal((await client.read()).kind, "ready");
                     local.setModelMessages([
                         fauxAssistantMessage(
                             fauxToolCall("plan_written", {
                                 planName: "remote-delivery",
+                                contextMarkdown: deliveryContextMarkdown,
+                                validationMarkdown: deliveryValidationMarkdown,
+                                targetBranch: "main",
                                 executionAgent: "engineer",
                                 collaborationRecommendation: "autonomous",
                             }),
@@ -652,8 +670,9 @@ async function main(): Promise<void> {
                     assert(planned.savedId);
                     const id = planned.savedId;
                     savedSessionId = id;
-                    equal(store.listSessionArtifacts(id)[0]?.kind, "plan");
-                    equal(store.listSessionPlanAssociations(id)[0]?.planId, "remote-delivery-plan");
+                    const association = store.listSessionPlanAssociations(id)[0];
+                    equal(association?.planName, "remote-delivery");
+                    assert(association?.planId);
                     local.setModelMessages([
                         fauxAssistantMessage(
                             fauxToolCall("write", { path: "sentinel.txt", content: "remote implemented\n" }),
@@ -667,7 +686,7 @@ async function main(): Promise<void> {
                     equal(execution.result?.executionComplete, true, JSON.stringify(execution));
                     const executionCwd = execution.result?.executionContext?.executionCwd;
                     assert(executionCwd);
-                    assert(executionCwd.startsWith(home));
+                    assert(executionCwd.startsWith(resources + "/projects/"));
                     assert(executionCwd !== project);
                     await record(`${journey}:isolated-execution`, { id, project, executionCwd });
                     // Every journey disconnects after rollover and resumes through the production /resume command.
@@ -718,11 +737,10 @@ async function main(): Promise<void> {
                         assert(!saved.includes('"outcome":"verified"'));
                         equal((await counts()).pushes, 1, "Publication must precede the missing result save");
                         if (journey === "publication-uncertain") {
-                            hiddenEvidence = JSON.parse(
-                                await remoteJs(
-                                    `const fs=await import("node:fs/promises");const root=${JSON.stringify(home + "/project-runtime")};const paths=[${JSON.stringify(project + "/docs/plans/remote-delivery.md")}];async function walk(p){for(const e of await fs.readdir(p,{withFileTypes:true})){const f=p+"/"+e.name;if(e.isDirectory())await walk(f);else if(f.endsWith("worktrees.json")||f.includes("/controller/plans/"))paths.push(f)}}await walk(root);for(let i=0;i<paths.length;i++)await fs.rename(paths[i],${JSON.stringify(home)}+"/hidden-"+i);console.log(JSON.stringify(paths));`,
-                                ),
-                            );
+                            const marker: { id: string } = JSON.parse(await readRemote(`${project}/.wld/project.json`));
+                            assert(/^[a-zA-Z0-9_-]+$/.test(marker.id));
+                            hiddenEvidence = [`${resources}/projects/${marker.id}/plans/remote-delivery`];
+                            await ssh(`mv ${quote(hiddenEvidence[0])} ${quote(`${home}/hidden-0`)}`);
                         }
                     } else {
                         const validated = await result(client);
@@ -816,12 +834,14 @@ async function main(): Promise<void> {
                             pushes: (await counts()).pushes,
                         });
                     }
-                    const branch = execution.result?.executionContext?.triageMeta?.deliveryBranch || "main";
+                    await client.send({ kind: "local-recovery" });
+                    const publication = await client.read();
+                    equal(publication.publicationPhase, "published");
+                    assert(publication.publicationBranch);
+                    equal(publication.workRecordCount, 1);
+                    const branch = publication.publicationBranch;
                     const delivered = await git(["show", `${branch}:sentinel.txt`], upstream);
                     equal(delivered, journey === "delivery" ? "remote delivered" : "remote implemented");
-                    assert(
-                        (await git(["ls-tree", "-r", "--name-only", branch], upstream)).includes("docs/work-records/"),
-                    );
                     const saved = (await f.control.list(id))[0].contents || "";
                     await writeFile(join(evidenceRoot, `${journey}-saved-session.txt`), saved);
                     if (!journey.startsWith("publication")) {

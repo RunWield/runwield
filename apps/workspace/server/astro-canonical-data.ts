@@ -1,13 +1,17 @@
 // Compiled Workspace injects its bundled adapter. Astro dev can fall back to a native dynamic import
 import { stat } from "node:fs/promises";
-import { StalePlanBodyError } from "@runwield/plans/store";
 import { getCwd } from "@runwield/resources/home";
 // so both surfaces use the canonical adapter without reimplementing it.
 
 import { isAstroDevelopmentMode } from "@runwield/browser-review/server/astro-dev-mode";
 
 import type { DevPlanCatalogVariant } from "./dev-owner-fixtures.ts";
-import type { PlanDetailResource, WorkspacePlanDetailOptions, WorkspacePlanSummary } from "./plan-adapter.ts";
+import type {
+    PlanDetailResource,
+    WorkspacePlanDetailOptions,
+    WorkspacePlanSummary,
+    WorkspaceLifecycleRequest,
+} from "./plan-adapter.ts";
 
 type WorkspaceAdapter = typeof import("./plan-adapter.ts");
 type WorkspaceAdapterImporter = (specifier: string) => Promise<WorkspaceAdapter>;
@@ -156,7 +160,11 @@ export async function loadCanonicalWorkspaceDetail(
     return await adapter.loadWorkspaceDetail(cwd, planId, options);
 }
 
-export async function applyCanonicalDevLifecycleAction<TPayload>(cwd: string, planId: string, payload: TPayload) {
+export async function applyCanonicalDevLifecycleAction(
+    cwd: string,
+    planId: string,
+    payload: WorkspaceLifecycleRequest | null,
+) {
     if (!devMode()) throw new Error("In-memory lifecycle actions are only available in Workspace dev mode.");
     const adapter = await workspaceAdapter();
     const state = await loadDevWorkspace(cwd);
@@ -189,7 +197,7 @@ export async function saveCanonicalDevPlanBody(cwd: string, planId: string, body
     if (plan.capabilities?.bodyEditing === false) {
         throw new Error("Epic Plan bodies are not editable in the workspace body editor.");
     }
-    if (plan.bodyHash !== expectedBodyHash) throw new StalePlanBodyError(expectedBodyHash, plan.bodyHash);
+    if (plan.bodyHash !== expectedBodyHash) throw new adapter.StaleWorkspacePlanBodyError(plan.bodyHash);
     const bodyHash = await sha256Hex(body);
     const resource = {
         ...plan,

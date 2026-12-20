@@ -1,9 +1,7 @@
-import { seedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
-
 import { parseAttachedMcpArgs } from "./index.ts";
 import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
 import { compactResult, compactStatus } from "./presentation.ts";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { rm as fsRm } from "node:fs/promises";
 import { test } from "node:test";
 import { captureForegroundProcess } from "@runwield/resources/process";
@@ -15,9 +13,9 @@ import {
     activateInput,
     EVIDENCE,
     CLI_PATH,
-    DENO_CONFIG_PATH,
     pendingTriage,
     planWrittenInput,
+    preparePlanning,
     projectFixture,
     reachPlanning,
     readRecordBytes,
@@ -55,7 +53,10 @@ test("separate Core processes activate, accept Triage once, and replay the saved
         const d = await spawnAttachedCli("status", projectRoot, { workflowId: triage.workflowId, evidence: EVIDENCE });
         assertEquals(d.result, compactStatus(b.result, null));
         assertEquals(await readRecordBytes(projectRoot, triage.workflowId), bytesAfterB);
-        assertEquals(await git(projectRoot, ["status", "--porcelain", "--ignored"]), "");
+        assertEquals(
+            await git(projectRoot, ["status", "--porcelain", "--untracked-files=all"]),
+            "?? .wld/project.json",
+        );
     });
 });
 
@@ -98,11 +99,8 @@ test("two processes racing on one revision leave exactly one accepted outcome", 
 test("CLI plan_written accepts the Plan and matches the coordinator replay", async () => {
     await withProject(async (projectRoot) => {
         const { planning } = await reachPlanning(projectRoot);
-        await seedPlan(projectRoot, "dark-mode-toggle", "# Toggle\n", {
-            status: "draft",
-            classification: "PLANNED_CHANGE",
-        });
-        const input = planWrittenInput(planning);
+        const prepared = await preparePlanning(projectRoot, planning);
+        const input = planWrittenInput({ ...prepared, contextMarkdown: "# Toggle" });
         const cli = await spawnAttachedCli("plan_written", projectRoot, input);
         assertEquals(cli.code, 0, cli.stderr);
         assertEquals(cli.result.ok && cli.result.workflow.state, "awaiting_review");
@@ -116,17 +114,7 @@ test("CLI plan_written accepts the Plan and matches the coordinator replay", asy
 test("the removed submit CLI name prints a usage error", async () => {
     await withProject(async (projectRoot) => {
         const result = await captureForegroundProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--quiet",
-                "--no-check",
-                "--config",
-                DENO_CONFIG_PATH,
-                CLI_PATH,
-                "attached",
-                "submit",
-            ]),
+            args: bunRunArgs(CLI_PATH, "attached", "submit"),
             cwd: projectRoot,
         });
         assertEquals(result.code, 1);

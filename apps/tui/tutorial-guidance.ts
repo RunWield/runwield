@@ -1,8 +1,7 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { workRecordCollections } from "@runwield/plans/project-store-collections";
+import { openPlanStore, type Plan } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { executionRoles } from "@runwield/workflow/decisions";
 import { toolRegistry } from "@runwield/tools";
-import { hasPlanDeliveryEvidence } from "@runwield/plans/checkout-plan-continuation";
 
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
 
@@ -19,10 +18,6 @@ type TutorialExplanation = {
     text: string;
     recap?: boolean;
     checkpoint?: boolean;
-};
-
-type VerifiedTutorialPlan = {
-    planPath: string;
 };
 
 type PresentTutorialEventOptions = {
@@ -128,37 +123,31 @@ function associatedPlanId(snapshot: SessionSnapshot): string | null {
     return snapshot.planAssociations?.some((association) => association.planId === planId) ? planId : null;
 }
 
-async function readVerifiedTutorialPlan(
-    snapshot: SessionSnapshot,
-    planId: string,
-    projectRoot: string,
-): Promise<VerifiedTutorialPlan | null> {
-    const association = snapshot.planAssociations?.find((entry) => entry.planId === planId);
-    if (!association?.planName) return null;
-    const plan = await checkoutPlanDocuments
-        .open(projectRoot)
-        .evidenceById(planId)
+async function readVerifiedTutorialPlan(snapshot: SessionSnapshot, planId: string, projectRoot: string) {
+    if (!snapshot.planAssociations?.some((association) => association.planId === planId)) return null;
+    const project = projects.inspect(projectRoot);
+    if (!project) return null;
+    const plan = await openPlanStore(project)
+        .plans.get(planId)
         .catch(() => null);
-    if (!plan || plan.planName !== association.planName || plan.attrs.planId !== planId) return null;
-    if (plan.attrs.status !== "verified") return null;
-    if (!(await hasPlanDeliveryEvidence(projectRoot, association.planName, planId))) return null;
-    return { planPath: plan.path };
+    if (!plan || plan.id !== planId || plan.state.status !== "verified") return null;
+    const publication = plan.state.publication.status;
+    return plan.state.validation.status === "passed" && (publication === "published" || publication === "in_place")
+        ? plan
+        : null;
 }
 
-async function buildRecap(
-    snapshot: SessionSnapshot,
-    planId: string,
-    verifiedPlan: VerifiedTutorialPlan,
-    projectRoot: string,
-): Promise<string> {
-    const lines: string[] = [];
-    lines.push(`Plan: ${verifiedPlan.planPath}`);
+async function buildRecap(snapshot: SessionSnapshot, plan: Plan, projectRoot: string): Promise<string> {
+    const lines = [`Plan: ${plan.name} (wld load-plan ${plan.id})`];
     try {
-        const records = await workRecordCollections.forCheckout(projectRoot).list();
-        const workRecord = records.find((record) => record.attrs.provenance?.sourcePlans?.includes(planId));
-        if (workRecord) lines.push(`Work Record: ${workRecord.relativePath}`);
+        const project = projects.inspect(projectRoot);
+        if (project) {
+            const records = await openPlanStore(project).workRecords.list();
+            const record = records.find((candidate) => candidate.planIds.includes(plan.id));
+            if (record) lines.push(`Work Record: ${record.name} (wld wr read ${record.id})`);
+        }
     } catch {
-        // Missing optional artifacts do not change verified workflow truth.
+        // The Work Record may still be saving when the workflow finishes.
     }
     for (const artifact of snapshot.artifacts || []) {
         if (artifact.kind !== "report" || !/(review|qa)/i.test(`${artifact.title} ${artifact.path}`)) continue;
@@ -179,7 +168,7 @@ export async function restoreVerifiedTutorialRecap({
     const projectRoot = runtime.getSessionProjectRoot(sessionId) || snapshot.cwd;
     const verified = await readVerifiedTutorialPlan(snapshot, context.planId, projectRoot);
     if (!verified) return;
-    const recap = await buildRecap(snapshot, context.planId, verified, projectRoot);
+    const recap = await buildRecap(snapshot, verified, projectRoot);
     uiAPI.appendSystemMessage(
         `The change passed Workflow Validation and publication was confirmed.\n\n${recap}`,
         false,
@@ -205,7 +194,7 @@ export async function presentTutorialEvent({
         followsExecution && activeAssociatedPlanId ? activeAssociatedPlanId : context.planId || activeAssociatedPlanId;
     if ((!context.planId || followsExecution) && planId !== context.planId) {
         const associated = await runtime.updateTutorialContext(sessionId, { planId });
-        // A live Plan review can precede the transcript generation that commits
+        // A live Plan review can appear before the transcript records
         // its association. Present guidance now; bind only after that evidence commits.
         if (!associated.ok && associated.error !== "tutorial_context_plan_association_required") return;
         snapshot = runtime.getSessionSnapshot(sessionId);
@@ -247,7 +236,7 @@ export async function presentTutorialEvent({
         const waitsForPublication =
             event.type === RuntimeEventTypes.SYSTEM_STATUS && event.validationProgress?.stage === "terminal";
         const attempts = waitsForPublication ? 101 : 1;
-        let verifiedPlan: VerifiedTutorialPlan | null = null;
+        let verifiedPlan: Plan | null = null;
         const projectRoot = runtime.getSessionProjectRoot(sessionId) || snapshot.cwd;
         for (let attempt = 0; attempt < attempts; attempt += 1) {
             snapshot = runtime.getSessionSnapshot(sessionId);
@@ -258,7 +247,7 @@ export async function presentTutorialEvent({
             if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (!verifiedPlan) return;
-        const recap = await buildRecap(snapshot, planId || "", verifiedPlan, projectRoot);
+        const recap = await buildRecap(snapshot, verifiedPlan, projectRoot);
         uiAPI.appendSystemMessage(`${explanation.text}\n\n${recap}`, false, explanation.header);
         await runtime.updateTutorialContext(sessionId, {
             shownExplanationIds: [...context.shownExplanationIds, explanation.id],

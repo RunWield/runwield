@@ -1,27 +1,21 @@
-import { seedPlan as saveOwnedPlan } from "../../../../test-support/integration/plans/testing/plan-state-fixture.ts";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals } from "../../../../test-support/assertions.ts";
 
-import { withRetainedPlanFixture } from "../../../../test-support/integration/plans/testing/retained-plan-fixture.ts";
-
-// Seed the checkout contract still owned by the managed remote runtime.
-const savePlan: typeof saveOwnedPlan = (root, ...args) =>
-    withRetainedPlanFixture(root, () => saveOwnedPlan(root, ...args));
+import { writeFixturePlan } from "./testing/remote-runtime-workflows-fixture.ts";
 import {
     assertRemoteStorageAbsent,
     withRemoteRuntimeFixture,
-    withRetainedRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
 } from "./testing/remote-runtime-test-fixture.ts";
 
-test("remote plan_written commits its exact artifact, association and review and a fresh runtime reopens the saved review", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
-        await savePlan(f.remoteProject, "remote-records", "# Remote records\n\nPreserve laptop records.\n", {
-            planId: "remote-records-plan",
-            classification: "QUICK_FIX",
-            complexity: "LOW",
-            status: "draft",
+test("remote plan_written commits its association and review and a fresh runtime reopens the saved review", async () => {
+    await withRemoteWorkflowFixture(async (f) => {
+        const { id: planId } = await writeFixturePlan(f.remoteProject, {
+            name: "remote-records",
+            body: "# Remote records\n\nPreserve laptop records.\n",
+            initialSettings: { classification: "QUICK_FIX", complexity: "LOW" },
         });
         let turns = 0;
         f.setModelResponseFactory(() =>
@@ -37,17 +31,13 @@ test("remote plan_written commits its exact artifact, association and review and
         assertEquals(written.reviewCount, 1);
         assert(written.savedId);
         const id = written.savedId;
-        const artifacts = f.store.listSessionArtifacts(id);
-        assertEquals(artifacts.length, 1);
-        assertEquals(artifacts[0].path, "plans/remote-records-plan/context.md");
-        assertEquals(artifacts[0].kind, "plan");
         const associations = f.store.listSessionPlanAssociations(id);
         assertEquals(associations.length, 1);
-        assertEquals(associations[0].planId, "remote-records-plan");
-        assert(Number.isInteger(associations[0].committedGeneration));
+        assertEquals(associations[0].planId, planId);
+        assertEquals(associations[0].segmentId, f.store.getCurrentSessionSegment(id)?.segmentId);
         const reference = f.store.getLastPlanReview(id);
         assertEquals(reference?.planName, "remote-records");
-        assertEquals(reference?.planId, "remote-records-plan");
+        assertEquals(reference?.planId, planId);
         assertEquals(reference?.planningAgentName, "remote-runtime");
         assertEquals(written.canReopen, true);
         await client.close();
@@ -57,8 +47,8 @@ test("remote plan_written commits its exact artifact, association and review and
         const loaded = await resumed.read();
         assertEquals(loaded.ok, true, loaded.error);
         assertEquals(loaded.canReopen, true);
-        assertEquals(loaded.planAssociations?.[0].planId, "remote-records-plan");
-        await resumed.send({ kind: "plan-sessions", planId: "remote-records-plan" });
+        assertEquals(loaded.planAssociations?.[0].planId, planId);
+        await resumed.send({ kind: "plan-sessions", planId });
         const found = await resumed.read();
         assertEquals(found.candidates?.length, 1);
         const candidate = found.candidates![0];
@@ -75,13 +65,13 @@ test("remote plan_written commits its exact artifact, association and review and
                 version: 1,
                 recapShown: false,
                 guidanceEnabled: true,
-                planId: "remote-records-plan",
+                planId,
                 shownExplanationIds: ["saved-review"],
             },
         });
         const tutorial = await resumed.read();
         assertEquals(tutorial.ok, true, tutorial.error);
-        assertEquals(tutorial.tutorialContext?.planId, "remote-records-plan");
+        assertEquals(tutorial.tutorialContext?.planId, planId);
         await resumed.send({ kind: "reopen-review" });
         const review = await resumed.read();
         assertEquals(review.reviewCount, 1);
@@ -93,7 +83,7 @@ test("remote plan_written commits its exact artifact, association and review and
         await fresh.send({ kind: "load", sessionId: id });
         const roundtrip = await fresh.read();
         assertEquals(roundtrip.tutorialContext?.shownExplanationIds, ["saved-review"]);
-        assertEquals(roundtrip.tutorialContext?.planId, "remote-records-plan");
+        assertEquals(roundtrip.tutorialContext?.planId, planId);
         await fresh.close();
         await assertRemoteStorageAbsent(f);
     });

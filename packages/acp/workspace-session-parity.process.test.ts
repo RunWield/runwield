@@ -13,7 +13,9 @@ import {
 
 const png = {
     mimeType: "image/png",
-    base64: readFileSync(new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url)).toString("base64"),
+    base64: readFileSync(new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url)).toString(
+        "base64",
+    ),
 };
 
 test(
@@ -513,7 +515,12 @@ test("a lost process receipt cannot acknowledge an uncertain prompt", { timeout:
         const orphan = spawnSync(
             fixture.bunExecutable,
             [
-                fileURLToPath(new URL("../../test-support/integration/session/testing/history-runtime-process.ts", import.meta.url)),
+                fileURLToPath(
+                    new URL(
+                        "../../test-support/integration/session/testing/history-runtime-process.ts",
+                        import.meta.url,
+                    ),
+                ),
                 "orphan-receipt",
                 durable,
             ],

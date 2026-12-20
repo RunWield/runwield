@@ -1,3 +1,5 @@
+import { createRunningPlanFixture } from "./testing-plan.ts";
+import { planTriage } from "@runwield/workflow/state";
 import { workflowMetrics } from "@runwield/workflow/metrics";
 import { test } from "node:test";
 import { setSystemTime } from "bun:test";
@@ -37,6 +39,7 @@ async function readUsage(projectRoot: string): Promise<UsageRow[]> {
 
 test("production Pi turns link committed implementation, but not earlier or unscoped discussion", async () => {
     await withRuntimeCommandFixture("model-plan-scope-", async ({ projectRoot, setModelResponse }) => {
+        const { project, plan } = await createRunningPlanFixture(projectRoot, { name: "implementation" });
         await setCustomSetting("workflowMetrics", true, "project", projectRoot);
         setModelResponse("Fixture answer.");
         const runtime = createSessionRuntime();
@@ -50,7 +53,7 @@ test("production Pi turns link committed implementation, but not earlier or unsc
             assertEquals(
                 (
                     await runtime.recordPlanAssociation(sessionId, {
-                        planId: "plan-implementation",
+                        planId: plan.id,
                         planName: "implementation",
                         purpose: "execution",
                     })
@@ -69,7 +72,10 @@ test("production Pi turns link committed implementation, but not earlier or unsc
                     await runtime.setActiveExecutionWorkflow(sessionId, {
                         planName: "implementation",
                         executionAgent: "engineer",
-                        triageMeta: { classification: "PLANNED_CHANGE" },
+                        project,
+                        executionId: plan.state.executionId,
+                        executionStarted: true,
+                        triageMeta: planTriage(plan),
                     })
                 ).ok,
                 true,
@@ -80,7 +86,7 @@ test("production Pi turns link committed implementation, but not earlier or unsc
             );
             const rows = await readUsage(projectRoot);
             assertEquals(rows.length, 3);
-            assertEquals(rows[2].planId, "plan-implementation");
+            assertEquals(rows[2].planId, plan.id);
             assert(rows[2].managedSessionId && rows[2].segmentId);
             assertEquals(rows.slice(0, 2), discussion);
             assertEquals(rows[1].planId, undefined);

@@ -35,8 +35,6 @@ test("background read delegation returns before an isolated child model turn set
             assertEquals(hostedSession.backgroundTasks.status(taskId).state, "running");
             assertEquals(hostedSession.getDelegatedAgentLeaseState().readers, 1);
             assertEquals(hostedSession.getActiveSteeringTargetSession(), null);
-            hostedSession.dehydrateManagedSession();
-            assertEquals(hostedSession.getDelegatedAgentLeaseState().readers, 1);
             const settled = await hostedSession.backgroundTasks.wait(taskId);
             assertEquals(settled.state, "completed", JSON.stringify(settled));
             assertEquals(settled.output, undefined);

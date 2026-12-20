@@ -1,4 +1,4 @@
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import { spawnNativeProcess } from "@runwield/resources/process";
 import { readFileSync, chmodSync } from "node:fs";
 import { stat as fsStat, chmod as fsChmod, readFile as fsReadFile, rename as fsRename } from "node:fs/promises";
@@ -476,13 +476,7 @@ async function interruptInstallAtPrompt(
     `,
     );
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--config",
-            new URL("../../../../deno.json", import.meta.url).pathname,
-            script,
-        ]),
+        args: bunRunArgs(script),
         cwd: projectRoot,
         env: { HOME: homeDir, WLD_TEST_SANDBOX_HOME: homeDir },
         stdin: "null",

@@ -8,8 +8,9 @@ import {
     createRootSessionManager,
     resolveCreatedRootSessionPath,
     openPersistedRootSession,
+    sessionDirForRoot,
 } from "@runwield/session-runtime/persistence/host";
-import { captureTranscriptEvidence } from "@runwield/session-runtime/transcript";
+import { getHomeDir } from "@runwield/resources/home";
 import { sessionBelongsToOwnerProject } from "./server/owner-projects.ts";
 import { assertEquals } from "../../test-support/assertions.ts";
 import {
@@ -57,7 +58,7 @@ test("Workspace stores receipts but leaves Session authority in files", async ()
     const databasePath = join(rootDir, "workspace.sqlite3");
     await fsMkdir(projectRoot);
     const canonicalProjectRoot = await fsRealpath(projectRoot);
-    const sessionDir = join(sessionBaseDir, projects.directory.sessionKey(canonicalProjectRoot));
+    const sessionDir = sessionDirForRoot(sessionBaseDir, canonicalProjectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
     const piSessionId = "workspace-file-session";
@@ -85,7 +86,6 @@ test("Workspace stores receipts but leaves Session authority in files", async ()
             requestHash: "hash-1",
             runwieldSessionId,
             projectId: workspaceProject.projectId,
-            expectedGeneration: null,
             kind: "continuation",
         });
 
@@ -117,7 +117,8 @@ test("Workspace relink preserves registration and history; removing SQLite leave
         const home = await fsRealpath(await fsMkdtemp(join(tmpdir(), "workspace-project-continuity-")));
         const root = join(home, "original"),
             moved = join(home, "moved");
-        const previous = process.env.HOME;
+        const hadHome = Object.hasOwn(process.env, "HOME");
+        const previous = getHomeDir();
         process.env.HOME = home;
         try {
             await fsMkdir(root);
@@ -138,23 +139,9 @@ test("Workspace relink preserves registration and history; removing SQLite leave
                 transcriptPath: path,
                 transcriptCwd: root,
             });
-            let proof = store.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "workspace",
-                ownerProcessKind: "test",
-                phase: "bootstrap",
-            });
-            const evidence = await captureTranscriptEvidence({ transcriptPath: path, transcriptCwd: root });
-            store.publishGenerationAndRelease(store.changeSessionActivationPhase(proof, "checkpointing"), {
-                generation: 0,
-                byteLength: evidence.byteLength,
-                digestHex: evidence.digestHex,
-                terminalEntryId: evidence.terminalEntryId,
-            });
-            assertEquals((await projects.checkout.admit(root)).kind, "existing");
+            assertEquals((await projects.open(root)).id, project.projectId);
             await rename(root, moved);
-            assertEquals((await projects.checkout.admit(moved)).kind, "existing");
+            assertEquals((await projects.open(moved)).id, project.projectId);
             const relinked = store.projects.relink({ projectId: registered.projectId, newRoot: moved });
             assertEquals(relinked.projectId, registered.projectId);
             assertEquals(
@@ -176,14 +163,6 @@ test("Workspace relink preserves registration and history; removing SQLite leave
             await fsRm(dbPath);
             const core = openFileSessionStore();
             assertEquals((await liveSession.listResumable(moved, core)).length, 1);
-            proof = core.acquireSessionActivation({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "core",
-                ownerProcessKind: "test",
-                expectedGeneration: 0,
-                phase: "preparing",
-            });
             const reopened = await openPersistedRootSession({
                 cwd: moved,
                 sessionId: session.piSessionId,
@@ -194,19 +173,12 @@ test("Workspace relink preserves registration and history; removing SQLite leave
                 timestamp: Date.now(),
                 content: [{ type: "text", text: "Core after SQLite removal" }],
             });
-            const continued = await captureTranscriptEvidence({ transcriptPath: path, transcriptCwd: root });
-            core.publishGenerationAndRelease(
-                core.changeSessionActivationPhase(
-                    core.changeSessionActivationPhase(proof, "hydrated"),
-                    "checkpointing",
-                ),
-                {
-                    generation: 1,
-                    byteLength: continued.byteLength,
-                    digestHex: continued.digestHex,
-                    terminalEntryId: continued.terminalEntryId,
-                },
-            );
+            const continued = await openPersistedRootSession({
+                cwd: moved,
+                sessionId: session.piSessionId,
+                sessionPath: path,
+            });
+            assert.match(JSON.stringify(continued.sessionManager.getBranch()), /Core after SQLite removal/);
             core.close();
             const registeredAgain = openOwnerCoordinationStore({ dbPath });
             const registration = registeredAgain.projects.register({ root: moved });
@@ -218,7 +190,7 @@ test("Workspace relink preserves registration and history; removing SQLite leave
             );
             registeredAgain.close();
         } finally {
-            if (previous === undefined) delete process.env.HOME;
+            if (!hadHome) delete process.env.HOME;
             else process.env.HOME = previous;
             await fsRm(home, { recursive: true, force: true });
         }
@@ -232,7 +204,8 @@ test("scoped Workspace catalogs and lists Sessions in its launch account", async
         const scopedHome = join(dir, "scoped-home");
         const root = join(dir, "project");
         for (const path of [processHome, scopedHome, root]) await fsMkdir(path);
-        const previous = process.env.HOME;
+        const hadHome = Object.hasOwn(process.env, "HOME");
+        const previous = getHomeDir();
         process.env.HOME = processHome;
         const recordSession = async (store: ReturnType<typeof openOwnerCoordinationStore>, label: string) => {
             const registration = store.projects.register({ root });
@@ -257,32 +230,36 @@ test("scoped Workspace catalogs and lists Sessions in its launch account", async
             const outside = openOwnerCoordinationStore();
             try {
                 const first = await recordSession(outside, "Process account Session");
-                assert.ok(first.transcriptPath.startsWith(join(processHome, ".wld", "sessions") + sep));
-                const second = await projects.launch.withContext(
-                    {
-                        executionAccountHome: scopedHome,
-                        personalOwner: { kind: "execution-account", identity: scopedHome },
-                    },
-                    async () => {
-                        const scoped = openOwnerCoordinationStore();
-                        try {
-                            assertEquals(scoped.path, join(scopedHome, ".wld", "owner-coordination.sqlite3"));
-                            assertEquals(scoped.projects.list(), []);
-                            assertEquals(scoped.listSessionProjects(), []);
-
-                            const recorded = await recordSession(scoped, "Scoped account Session");
-                            assert.ok(recorded.transcriptPath.startsWith(join(scopedHome, ".wld", "sessions") + sep));
-                            const listed = await scoped.listProjectSessions(recorded.registration.projectId);
-                            assertEquals(
-                                listed.sessions.map(({ runwieldSessionId }) => runwieldSessionId),
-                                [recorded.session.runwieldSessionId],
-                            );
-                            return recorded;
-                        } finally {
-                            scoped.close();
-                        }
-                    },
+                assert.ok(
+                    first.transcriptPath.startsWith(
+                        join(processHome, ".wld", "projects", first.registration.projectId, "sessions") + sep,
+                    ),
                 );
+                process.env.HOME = scopedHome;
+                const scoped = openOwnerCoordinationStore();
+                const second = await (async () => {
+                    try {
+                        assertEquals(scoped.path, join(scopedHome, ".wld", "owner-coordination.sqlite3"));
+                        assertEquals(scoped.projects.list(), []);
+                        assertEquals(scoped.listSessionProjects(), []);
+
+                        const recorded = await recordSession(scoped, "Scoped account Session");
+                        assert.ok(
+                            recorded.transcriptPath.startsWith(
+                                join(scopedHome, ".wld", "projects", recorded.registration.projectId, "sessions") + sep,
+                            ),
+                        );
+                        const listed = await scoped.listProjectSessions(recorded.registration.projectId);
+                        assertEquals(
+                            listed.sessions.map(({ runwieldSessionId }) => runwieldSessionId),
+                            [recorded.session.runwieldSessionId],
+                        );
+                        return recorded;
+                    } finally {
+                        scoped.close();
+                        process.env.HOME = processHome;
+                    }
+                })();
                 assertEquals(second.registration.projectId, first.registration.projectId);
                 assertEquals(outside.projects.get(second.registration.projectId), first.registration);
                 assertEquals(outside.getSessionById(second.session.runwieldSessionId), null);
@@ -295,7 +272,7 @@ test("scoped Workspace catalogs and lists Sessions in its launch account", async
                 outside.close();
             }
         } finally {
-            if (previous === undefined) delete process.env.HOME;
+            if (!hadHome) delete process.env.HOME;
             else process.env.HOME = previous;
             await fsRm(dir, { recursive: true });
         }

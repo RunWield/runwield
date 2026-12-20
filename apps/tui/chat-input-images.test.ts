@@ -10,7 +10,6 @@ import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwie
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { createChatView } from "./chat-view.ts";
 import { createChatInputController } from "./chat-input-controller.ts";
-import { createManagedSessionSyncController, SYSTEM_MANAGED_SESSION_TIMER } from "./managed-session-sync.ts";
 import { VirtualTerminal } from "./testing/virtual-terminal.ts";
 
 async function waitFor(check: () => boolean) {
@@ -34,14 +33,9 @@ async function createImageInput(projectRoot: string) {
         sessionRuntime: runtime,
         suppressStartupHeader: true,
         setActiveModel: async (model, provider) => {
-            await runtime.setSessionModel(sessionId, model, provider);
+            await runtime.reconfigureSessionModel(sessionId, model, provider);
             return { status: "active" };
         },
-    });
-    const sync = createManagedSessionSyncController({
-        runtime,
-        getSessionId: () => sessionId,
-        timer: SYSTEM_MANAGED_SESSION_TIMER,
     });
     const controller = createChatInputController({
         view,
@@ -49,7 +43,6 @@ async function createImageInput(projectRoot: string) {
         runtime,
         getSessionId: () => sessionId,
         getProjectRoot: () => projectRoot,
-        managedSyncController: sync,
         shouldBlockForModelSetup: () => false,
         isModelSetupRecoveryCommand: () => false,
         isInitCommandAvailable: () => false,
@@ -62,7 +55,7 @@ async function createImageInput(projectRoot: string) {
     });
     tui.start();
     view.focusEditor();
-    return { runtime, sessionId, terminal, tui, view, sync, controller };
+    return { runtime, sessionId, terminal, tui, view, controller };
 }
 
 test("rejected image submissions preserve exact drafts and previews until a supported model sends them once", async () => {
@@ -78,7 +71,7 @@ test("rejected image submissions preserve exact drafts and previews until a supp
             "project",
             projectRoot,
         );
-        const { runtime, sessionId, terminal, tui, view, sync, controller } = await createImageInput(projectRoot);
+        const { runtime, sessionId, terminal, tui, view, controller } = await createImageInput(projectRoot);
         try {
             const image = {
                 base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -134,7 +127,7 @@ test("rejected image submissions preserve exact drafts and previews until a supp
                 "project",
                 projectRoot,
             );
-            await runtime.setSessionModel(sessionId, "fixture-model", "runtime-command-fixture");
+            await runtime.reconfigureSessionModel(sessionId, "fixture-model", "runtime-command-fixture");
             view.editor.setText("describe corrected image");
             terminal.pressEnter();
             await waitFor(() => requests.length === 1 && !controller.isProcessingSubmission());
@@ -144,7 +137,6 @@ test("rejected image submissions preserve exact drafts and previews until a supp
             assertEquals(view.editor.getText(), "");
         } finally {
             await controller.dispose();
-            await sync.dispose();
             view.dispose();
             tui.stop();
             await runtime.closeAllSessionsWhenIdle();
@@ -178,7 +170,7 @@ test("rejected image steering restores the draft and preview without queuing ano
                     return fauxAssistantMessage(fauxText("Corrected image accepted."));
                 },
             ]);
-            const { runtime, sessionId, terminal, tui, view, sync, controller } = await createImageInput(projectRoot);
+            const { runtime, sessionId, terminal, tui, view, controller } = await createImageInput(projectRoot);
             try {
                 view.editor.setText("Start the first request");
                 terminal.pressEnter();
@@ -219,7 +211,7 @@ test("rejected image steering restores the draft and preview without queuing ano
                 await writeFile(modelsPath, JSON.stringify(models));
                 const { getModelRegistry } = await import("@runwield/pi-ai");
                 await getModelRegistry().refresh();
-                await runtime.setSessionModel(sessionId, "fixture-model", "runtime-command-fixture");
+                await runtime.reconfigureSessionModel(sessionId, "fixture-model", "runtime-command-fixture");
                 terminal.pressEnter();
                 await waitFor(() => requests.length === 2 && !controller.isProcessingSubmission());
                 assertStringIncludes(requests[1], draft.trim());
@@ -230,7 +222,6 @@ test("rejected image steering restores the draft and preview without queuing ano
             } finally {
                 release.resolve();
                 await controller.dispose();
-                await sync.dispose();
                 view.dispose();
                 tui.stop();
                 await runtime.closeAllSessionsWhenIdle();

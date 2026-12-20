@@ -155,8 +155,8 @@ package does not establish complete workflow acceptance; Codex's desktop and CLI
 
 `wld attached activate` binds one host request to one Attached Workflow Record. Current Router instructions are
 available explicitly by action ID. `triage_report` hands a `PLANNED_CHANGE` request to the Planner or closes a conversational
-route with a role handoff. `plan_written` assigns the Plan ID and Triage front matter. The Plan stays an ordinary draft that Core can open and execute. Claude starts the
-plugin MCP server and lists its tools when the plugin loads; Codex does the same. Before a tool call, Core inspects no prompt or repository
+route with a role handoff. A submitted Plan appears as a draft with a stable ID and its work classification.
+Claude and Codex make the RunWield tools available when the plugin loads. Before a tool call, Core inspects no prompt or repository
 and writes no workflow state.
 
 **Requirement: Keep the marketplace brand and short plugin identity distinct.**
@@ -413,32 +413,29 @@ extend the [Codex qualification evidence](#codex-acceptance) or claim an unobser
 
 ### Shared Plan and verification outcomes
 
-**Local canonical access:** Ordinary local/manual-SSH entry uses Core’s personal Project store, including an empty
-store. New authoring submits Markdown prose and typed definition facts; hosts do not write protected metadata or rely
-on checkout Plan copies. Read and review operations revalidate their own Project/action/revision authority. Restricted
-hosts continue through authorized Plan and Work Record operations without requiring arbitrary home-directory access.
-Managed-remote ownership activation remains deferred; its current admitted contract is preserved.
+**Open the same saved work across clients.** Connect and other RunWield clients show the same saved Plans and
+Work Records for the Project. A Plan imported from Markdown opens as a draft. Browsing a Project with only
+unimported checkout documents shows an empty Plan list. If saved text has changed, submitting a stale edit
+prompts the user to refresh.
 
-**Acceptance:** A Plan imported or authored through one local surface is the same ID and current revision when read
-from another. Unimported checkout documents remain invisible and stale action evidence cannot authorize a save.
+Saved documents remain available when the execution checkout is missing. Resuming unfinished work still
+requires RunWield to confirm the original attempt. Running RunWield directly in an SSH shell uses the remote
+account's store by default. With an explicit mount or a managed remote connection, saved Plans and Work Records
+stay with the laptop account, including after a disconnect. See [Core remote connection](runwield-core-prd.md#remote-connection).
 
-**Internally admitted package path:** Connect reads the same home Plan identity through Core's `read_plan` tool.
-Workers receive explicit instructions to read the current action's Plan before acting, including validation workers.
-`work_record_search` and `work_record_read` reuse Core's canonical Work Record retrieval and role-based current/all
-policy. A stable record ID identifies a Work Record within the workflow's Project; a filesystem path never authorizes
-access. Search hydrates canonical records and reports stale index candidates and status/supersession notices.
+**Read saved documents without home directory access.** The external host can read the selected Plan and find
+permitted Work Records for the current action. Search shows whether a record is current or has been replaced.
+If a document changes during a read, the host asks for a fresh read. If the host refuses access and no permitted
+route remains, the worker stops the affected work.
 
-**Requirement: Deliver canonical documents without host home access.** Current action identity scopes each read.
-Bounded UTF-8 pages include a document revision; continuation requires that revision and rejects changed input. Reads
-and rejected requests do not advance workflow or modify canonical documents. The external host authorizes the MCP
-call; Core supplies the text from its own authorized store. If the host denies tools and no authorized route remains,
-the worker stops dependent work. Core does not grant host roots or create repository copies or links. Public default
-package admission is current for ordinary local and manual-SSH launches; managed-remote ownership activation remains target scope.
+**Acceptance scenarios**
 
-**Acceptance:** A restricted host unable to read canonical home files can read the selected Plan and searchable Work
-Records through the real Core MCP carrier. Invalid paths, stale action identities, unavailable record IDs and stale
-page revisions return no content and preserve documents and workflow state. Current-only roles cannot read archived
-or superseded records; Recorder retains all-status access. Reconnect reads the same edited canonical content.
+- A Plan saved through one client opens in another with the same ID and current text, including when the
+  execution checkout is missing.
+- A host restricted from reading home files can still read the selected Plan and search permitted Work Records.
+  Rejected requests reveal no content and leave saved documents and workflow untouched. Recorder can find
+  archived and superseded records. Roles limited to current records see only those records.
+- After reconnecting, the host opens the same Project and sees the latest saved edits.
 
 **Scope and maturity:** The Claude FEATURE Preview delivers Plan review, Feedback, approval, and readiness through
 Plannotator and Core. Review decisions are durable before browser acknowledgment. Claude retrieves Feedback and image
@@ -844,11 +841,11 @@ cannot take over its execution attempt. Compatibility, consent, current-action, 
 
 **Move/link acceptance scenarios:**
 
-- Given a pending workflow in an admitted Project, moving and re-entering it lets a fresh process restore the same
+- After RunWield confirms a Project move, re-entering the Project lets a fresh process restore the same
   workflow and action IDs. Its next accepted operation advances the existing revision once; replay changes no bytes.
 - Given accepted linked clones, lookup reaches their bound histories. A declined clone or foreign workflow ID grants no
   mutation authority, and incompatible hosts retain their existing refusal.
-- Given a workflow created between successive admitted moves, restore and continuation retain its intermediate
+- Given a workflow created between successive confirmed moves, restore and continuation retain its intermediate
   historical root and original storage directory.
 - Given an unrelated directory reusing a moved Project's old root, status reports the location mismatch, latest-open
   restore excludes the old workflow, and instructions and callbacks retain the foreign-Project refusal.
@@ -925,13 +922,11 @@ owner is gone; elapsed time alone does not establish interruption. Shared Core o
 - **Saved planning context:** Given process loss before Triage or planning completes, `/wld:plan-review` restores
   the pending action. `get_instructions` returns the saved explicit request and, for the Planner, the saved Triage
   outcome. A new conversation does not need the old conversation's text.
-- **Existing-Plan planning handoff:** Given a user-selected draft Epic child on its target branch and a dirty invoking
-  checkout, native activation or continuation binds that exact Plan identity. Before Planner edits, an explicit Core
-  planning operation prepares a source checkout on the target branch. The Planner reads the canonical Plan with
-  `read_plan` and submits its edits with `plan_written`. A child stored only in Git requires explicit import. Retrying the same action
-  reuses preparation and preserves unrelated invoking-checkout changes. Passive status, instruction, and document reads
-  do not create planning worktrees. Preparation failures stop dependent work for repair and native retry; they do not
-  authorize manual worktrees, proxy instructions, or implementation of another child.
+- **Continue planning an existing Epic child.** Starting or resuming work on a chosen draft child opens that
+  saved Plan for editing. A child stored only in Git needs an explicit import. If planning needs an isolated
+  checkout, RunWield checks the target branch and preserves unrelated changes in the user's checkout. Checking
+  status, reading instructions, and viewing the Plan leave worktrees untouched. If preparation fails, the user
+  can retry the same child after resolving the issue.
 - **Saved delivery recovery:** Given process loss during Code Review, recording, artifact sealing, publication, or
   cleanup, a fresh Claude conversation uses `status` and `/wld:validate` to resume from shared durable evidence.
   Accepted sections and decisions are not repeated. Plans, work, Work Records, and recovery evidence remain available;

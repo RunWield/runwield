@@ -1,6 +1,6 @@
 /**
- * Serialize tests that temporarily mutate process-wide state such as Deno.env
- * or Deno.cwd while Deno test modules run concurrently.
+ * Serialize tests that temporarily mutate process-wide state such as
+ * process.env or process.cwd().
  */
 
 import { rmSync } from "node:fs";
@@ -9,16 +9,14 @@ import { join } from "node:path";
 import { env, pid, platform } from "node:process";
 import { clearInterval, setInterval } from "node:timers";
 
-// The state this guards (cwd, env) is per-process, but Deno gives each test
-// module its own realm, so an in-memory mutex would not be shared and the lock
-// has to live on disk. That makes the key load-bearing in two directions: it
-// must be identical across every realm of this process, and distinct from any
-// other process (notably the Golden TUI child processes, which have their own
-// cwd and must not serialize against the test runner). Deno.pid is both.
+// The state this guards (cwd, env) is per-process, so any concurrent test
+// sharing a process must serialize on an on-disk lock keyed identically across
+// realms while staying distinct from any other process (notably child processes,
+// which have their own cwd and must not serialize against the test runner).
+// process.pid is both.
 //
-// It was previously keyed on Deno.cwd(), evaluated once per realm at import
-// time. A file that initialized during another file's chdir window computed a
-// different path and the lock excluded nobody.
+// Previously keyed on process.cwd() at import time, which could capture a
+// temporary chdir window and compute a different lock path.
 // The lock path must be identical for every realm in this process, and nothing
 // in the repo mutates these temporary-directory variables.
 const LOCK_ROOT = env.TMPDIR || env.TEMP || env.TMP || (platform === "win32" ? "C:\\Windows\\Temp" : "/tmp");
@@ -110,7 +108,7 @@ async function acquireProcessGlobalTestLock() {
 /**
  * Release this process's lock synchronously.
  *
- * For termination handlers, which cannot await and whose `Deno.exit` skips the
+ * For termination handlers, which cannot await and whose `process.exit` skips the
  * `finally` in `withProcessGlobalTestLock`. Reaping would clear the directory
  * eventually; releasing here means the next run does not have to wait out
  * STALE_LOCK_MS to find that out.

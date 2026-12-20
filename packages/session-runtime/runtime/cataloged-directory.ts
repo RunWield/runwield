@@ -1,5 +1,5 @@
 import { catalogedTranscriptCheckout, liveExecutionCheckout } from "./cataloged-checkout.ts";
-import { projects } from "@runwield/projects";
+import { isSameFilesystemPath, projects } from "@runwield/projects";
 import type { CatalogedSession, FileSessionManifest, LocalFileSessionStore } from "../persistence.ts";
 import type { HostedSession } from "../host.ts";
 import type { SessionTranscriptSegment } from "../persistence/file-session-store-types.ts";
@@ -11,7 +11,6 @@ import {
 } from "../persistence/session-checkout.ts";
 export { admittedTranscriptCheckout } from "../persistence/session-checkout.ts";
 import type { RuntimeServices } from "./base.ts";
-import { SessionTurnInProgressError } from "../turn-in-progress.ts";
 import { observeExecutionWorkflow } from "../execution-workflow-snapshot.ts";
 
 /** Resolve the checkout admitted by the catalog for an existing Session. */
@@ -70,21 +69,20 @@ async function checkedLiveCommandDirectory(
     const cwd = hosted.getActiveExecutionCwd();
     const manager = hosted.getRootSessionManager();
     const transcriptPath = manager?.getSessionFile?.();
-    const segment =
-        manifest.segments.find((item) => item.transcriptPath === transcriptPath) ?? currentResumeSegment(manifest);
+    const segment = manifest.segments.find((item) => item.segmentId === hosted.getManagedMetadata()?.currentSegmentId);
     const active = hosted.getActiveExecutionWorkflow();
     const { retiredWorkflow } = observeExecutionWorkflow(manager);
     const baseDir = store.sessionStorageDirectory ?? store.path;
     const execution = await liveExecutionCheckout(baseDir, manifest, segment, active, retiredWorkflow);
     if (execution !== undefined) {
-        if (execution?.cwd === cwd) return cwd;
+        if (execution && (await isSameFilesystemPath(execution.cwd, cwd))) return cwd;
         throw new Error("The Session checkout no longer belongs to this Project.");
     }
     const projectRoot = requireTranscriptProjectRoot(baseDir, {
         projectId: manifest.projectId,
         transcriptPath: transcriptPath ?? segment?.transcriptPath ?? "",
     });
-    if (!projects.checkout.matchesProject(cwd, projectRoot, manifest.projectId))
+    if (projects.inspect(cwd)?.id !== manifest.projectId || projects.inspect(projectRoot)?.id !== manifest.projectId)
         throw new Error("The Session checkout no longer belongs to this Project.");
     return cwd;
 }
@@ -106,17 +104,17 @@ export async function catalogedResumeDirectory(
     return selected?.cwd ?? null;
 }
 
-/** Resolve commands from the writer or from the current committed transcript while dormant. */
+/** Resolve commands from the selected execution or saved transcript. */
 export async function catalogedCommandDirectory(
     store: LocalFileSessionStore,
     manifest: FileSessionManifest,
     hosted?: HostedSession | null,
 ): Promise<string> {
     if (hosted?.getRootSessionManager()) return await checkedLiveCommandDirectory(store, manifest, hosted);
-    if (manifest.activation.state === "active") throw new SessionTurnInProgressError(manifest.runwieldSessionId);
-    const segmentId = manifest.generation?.currentSegmentId ?? manifest.currentSegmentId;
-    const segment = manifest.segments.find((candidate) => candidate.segmentId === segmentId);
-    if (!segment) throw new Error("The Session's committed checkout is unavailable.");
+    const segment = hosted
+        ? manifest.segments.find(({ segmentId }) => segmentId === hosted.getManagedMetadata()?.currentSegmentId)
+        : currentResumeSegment(manifest);
+    if (!segment) throw new Error("The Session's saved checkout is unavailable.");
     const selected = await catalogedTranscriptCheckout(
         segment.transcriptCwd,
         store.sessionStorageDirectory ?? store.path,
@@ -130,19 +128,13 @@ export async function catalogedCommandDirectory(
 export async function hostedCommandDirectory(
     services: Pick<RuntimeServices, "sessionStore" | "remotePersistence">,
     hosted: HostedSession,
-    requireCurrentGeneration = false,
 ): Promise<string> {
-    if (services.remotePersistence)
-        return await services.remotePersistence.commandDirectory(hosted, requireCurrentGeneration);
+    if (services.remotePersistence) return await services.remotePersistence.commandDirectory(hosted);
     const store = services.sessionStore;
     const managed = hosted.getManagedMetadata();
     if (!store || !managed) return hosted.getActiveExecutionCwd();
     const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
-    if (!manifest) throw new Error("The Session's committed checkout is unavailable.");
+    if (!manifest) throw new Error("The Session's saved checkout is unavailable.");
     if (hosted.getRootSessionManager()) return await checkedLiveCommandDirectory(store, manifest, hosted);
-    const localGeneration = managed.acknowledgedGeneration ?? managed.generation ?? null;
-    const committedGeneration = manifest.generation?.generation ?? null;
-    if (requireCurrentGeneration && committedGeneration !== null && localGeneration !== committedGeneration)
-        throw new Error("The Session changed on another surface. Refresh it before submitting a command.");
     return await catalogedCommandDirectory(store, manifest, hosted);
 }

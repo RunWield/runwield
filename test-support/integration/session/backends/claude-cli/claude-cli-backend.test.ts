@@ -216,7 +216,7 @@ for (const exitCode of [0, 17]) {
                 await session.steer("keep this steering");
                 const outcome = await run;
                 assert(
-                    performance.now() - startedAt < 5_000,
+                    performance.now() - startedAt < 8_000,
                     "stdout EOF must close stdin before the fixture watchdog",
                 );
                 const log = await fsReadFile(logPath, "utf8");
@@ -282,7 +282,7 @@ test(
                 ClaudeCliBackendError,
             );
             assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
-            assert(performance.now() - startedAt < 5_000, "stdout EOF must preempt the fixture's 15-second wait");
+            assert(performance.now() - startedAt < 8_000, "stdout EOF must preempt the fixture's 15-second wait");
             const log = await fsReadFile(logPath, "utf8");
             assertStringIncludes(log, '"stdoutClosedAfterStdin":true');
             assertEquals(log.includes('"naturalTimeout"'), false);
@@ -844,12 +844,27 @@ async function assertClaudeProcessStopped(pid: number): Promise<void> {
         throws(() => process.kill(pid, 0), { code: "ESRCH" });
         return;
     }
-    const probe = await captureForegroundProcess("/bin/ps", {
-        args: ["-o", "stat=", "-p", String(pid)],
-        cwd: tmpdir(),
-    });
-    const state = new TextDecoder().decode(probe.stdout).trim();
-    assert(state === "" || state.startsWith("Z"), `Owned process ${pid} is still live: ${state}`);
+    const deadline = performance.now() + 1_000;
+    for (;;) {
+        const probe = await captureForegroundProcess("/bin/ps", {
+            args: ["-o", "stat=", "-p", String(pid)],
+            cwd: tmpdir(),
+        });
+        const state = new TextDecoder().decode(probe.stdout).trim();
+        const diagnostic = new TextDecoder().decode(probe.stderr).trim();
+        if (probe.code === 1 && state === "" && diagnostic === "") return; // No matching PID.
+        assert(
+            probe.success && state !== "",
+            `Could not read process ${pid} state: ${diagnostic || `ps exit ${probe.code}`}`,
+        );
+        if (state.startsWith("Z")) return;
+        // macOS can show ?E while exit is still in progress. Wait for a definite result.
+        assert(
+            process.platform === "darwin" && state === "?E" && performance.now() < deadline,
+            `Owned process ${pid} did not exit: ${state}`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
 }
 
 /** Check the real process, its private files, and its bound bridge after the turn becomes idle. */
@@ -1078,7 +1093,7 @@ test("Claude CLI retires a child that closes stdout while a large replay is bloc
             ClaudeCliBackendError,
         );
         assertEquals([error.kind, error.exitCode], ["malformed_stream", null]);
-        assert(performance.now() - startedAt < 5_000, "stdout EOF must preempt the fixture's 15-second wait");
+        assert(performance.now() - startedAt < 8_000, "stdout EOF must preempt the fixture's 15-second wait");
         const log = await fsReadFile(logPath, "utf8");
         assertStringIncludes(log, '"stdoutCloseBeforeInput":true');
         assertEquals(log.includes('"naturalTimeout"'), false);

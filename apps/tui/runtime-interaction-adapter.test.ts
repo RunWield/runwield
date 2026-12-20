@@ -1,5 +1,6 @@
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
+import { capturePlanReview, reviewRequest } from "@runwield/session-runtime/plan-review";
 import { mkdtemp, rm } from "node:fs/promises";
 import { test } from "node:test";
 import { join } from "node:path";
@@ -80,27 +81,26 @@ test("TUI presents the full Plan Deviation before accepting or canceling it", as
     }
 });
 
-test("TUI Plan review returns feedback and remains usable after a missing Plan", async () => {
+test("TUI Plan review returns feedback and remains usable when the review request has no Plan", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "runwield-review-progress-"));
     const view = createUiApiFixture();
     const scripted = createScriptedReviewBrowser("deny", { feedback: "Add a test" });
     const adapter = createTuiInteractionAdapter(view.uiAPI, { browser: scripted.browser });
     try {
-        await seedPlan(cwd, "plan", "# Plan\n\nDo the work.\n", {
-            planId: "tui-review-plan",
-            classification: "PLANNED_CHANGE",
-            status: "draft",
-        });
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const plan = await plans.write({ name: "plan", body: "# Plan\n\nDo the work.\n" });
+        const snapshot = await capturePlanReview(plans, plan.id);
         const request = {
             type: "plan_review" as const,
             prompt: "Review the Plan",
-            _meta: { cwd, planName: "plan", planPath: (await checkoutPlanDocuments.open(cwd).load("plan"))!.path },
+            _meta: reviewRequest(snapshot, "planner", cwd),
         };
         const response = await adapter.requestInteraction(request);
         assertEquals(response.outcome, "selected");
         assertEquals(response._meta?.feedback, "Add a test");
-        await rm(request._meta.planPath);
-        await assertRejects(() => adapter.requestInteraction(request));
+        assertEquals(response._meta?.documentRevision, snapshot.version.documentRevision);
+        const missing = await adapter.requestInteraction({ ...request, _meta: { cwd } });
+        assertEquals(missing.outcome, "unsupported");
         const next = adapter.requestInteraction({ type: "text", prompt: "Continue after failed review" });
         view.terminal.typeText("retry");
         view.terminal.pressEnter();

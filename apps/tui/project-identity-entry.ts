@@ -1,28 +1,35 @@
-import {
-    projects,
-    ProjectIdentityEntryRequired,
-    type ProjectCloneChoice,
-    type ProjectIdentity,
-    type ProjectIdentityPending,
-} from "@runwield/projects";
+import { projects, ProjectChoiceRequiredError, type Project } from "@runwield/projects";
 import process from "node:process";
-import { Key, matchesKey, TuiAltScreen } from "@earendil-works/pi-tui";
-import { initRunWieldTheme } from "@runwield/terminal-theme";
-import { PromptSelectBlock } from "./blocks.ts";
-import { getTUI, initTUI, stopTUI } from "./tui.ts";
 
-/** Interactive action admission leaves runtime preparation to the action's existing owner. */
-export async function admitProjectWithIdentityChoice(root: string): Promise<ProjectIdentity | false> {
-    let choice: ProjectCloneChoice | undefined;
+/** Resolve a saved Project before starting work in its checkout. */
+export async function admitProjectWithIdentityChoice(root: string): Promise<Project | false> {
+    let choice: string | undefined;
+    let expectedMatches: string[] | undefined;
     for (;;) {
-        const result = await projects.checkout.admit(root, { choice });
-        if (result.kind === "existing") return result.identity;
-        if (result.kind !== "pending") throw new ProjectIdentityEntryRequired(result);
-        choice = await chooseProject(result);
-        if (choice.kind === "cancel") return false;
+        try {
+            return await projects.open(root, { choice, expectedMatches });
+        } catch (error) {
+            if (!(error instanceof ProjectChoiceRequiredError)) throw error;
+            expectedMatches = error.candidates.map((candidate) => candidate.id);
+            choice = await chooseProject(error);
+            if (choice === undefined) return false;
+        }
     }
 }
-async function chooseProject(pending: ProjectIdentityPending): Promise<ProjectCloneChoice> {
+async function chooseProject(pending: ProjectChoiceRequiredError): Promise<string | undefined> {
+    const [
+        { Key, matchesKey, TuiAltScreen },
+        { basename },
+        { initRunWieldTheme },
+        { PromptSelectBlock },
+        { getTUI, initTUI, stopTUI },
+    ] = await Promise.all([
+        import("@earendil-works/pi-tui"),
+        import("node:path"),
+        import("@runwield/terminal-theme"),
+        import("./blocks.ts"),
+        import("./tui.ts"),
+    ]);
     let existingTui = false;
     try {
         getTUI();
@@ -30,7 +37,7 @@ async function chooseProject(pending: ProjectIdentityPending): Promise<ProjectCl
     } catch {
         /* Startup has not opened a terminal. */
     }
-    if (!existingTui && !process.stdin.isTTY) throw new ProjectIdentityEntryRequired(pending);
+    if (!existingTui && !process.stdin.isTTY) throw pending;
     initRunWieldTheme();
     const tui = initTUI();
     const previousFocus = tui instanceof TuiAltScreen ? tui.getFocusedComponent() : null;
@@ -40,8 +47,8 @@ async function chooseProject(pending: ProjectIdentityPending): Promise<ProjectCl
             { value: "cancel", label: "Cancel" },
             { value: "new", label: "Create a separate Project" },
             ...pending.candidates.map((candidate) => ({
-                value: candidate.projectId,
-                label: `${candidate.displayName} (${candidate.projectId})`,
+                value: candidate.id,
+                label: `${basename(candidate.root)} (${candidate.id})`,
             })),
         ],
     );
@@ -50,9 +57,11 @@ async function chooseProject(pending: ProjectIdentityPending): Promise<ProjectCl
     try {
         const selected = await new Promise<string>((resolve) => {
             closed = () => resolve("cancel");
-            process.stdin.on("end", closed);
-            process.stdin.on("close", closed);
-            if (process.stdin.readableEnded || process.stdin.destroyed) resolve("cancel");
+            if (!existingTui) {
+                process.stdin.on("end", closed);
+                process.stdin.on("close", closed);
+                if (process.stdin.readableEnded || process.stdin.destroyed) resolve("cancel");
+            }
             block.list.onSelect = (item) => resolve(item.value);
             block.list.onCancel = closed;
             removeListener = tui.addInputListener((data) => {
@@ -65,11 +74,7 @@ async function chooseProject(pending: ProjectIdentityPending): Promise<ProjectCl
             tui.setFocus(block);
             tui.requestRender();
         });
-        const { candidates } = pending;
-        if (selected === "new" || selected === "cancel") return { kind: selected, candidates };
-        const candidate = candidates.find(({ projectId }) => projectId === selected);
-        if (!candidate) throw new ProjectIdentityEntryRequired(pending);
-        return { kind: "link", projectId: candidate.projectId, candidates };
+        return selected === "cancel" ? undefined : selected;
     } finally {
         if (closed) {
             process.stdin.off("end", closed);

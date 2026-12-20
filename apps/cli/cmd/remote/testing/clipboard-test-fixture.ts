@@ -1,5 +1,5 @@
 import { decodeTextStream } from "../../../../../test-support/decode-text-stream.ts";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { tmpdir } from "node:os";
 import { mkdtemp as fsMkdtemp, writeFile as fsWriteFile, chmod as fsChmod, rm as fsRm } from "node:fs/promises";
 import { join } from "node:path";
@@ -80,14 +80,7 @@ await service.close();
 `,
     );
     const child = spawnNativeProcess(process.execPath, {
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--config",
-            new URL("../../../../../deno.json", import.meta.url).pathname,
-            script,
-        ]),
+        args: bunRunArgs(script),
         env: {
             PATH: `${root}:${process.env["PATH"]}`,
             CLIPBOARD_MODE_PATH: modePath,

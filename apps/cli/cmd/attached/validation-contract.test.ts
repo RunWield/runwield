@@ -73,7 +73,7 @@ test("validation decisions preserve the user's answer without host metadata or h
     assert(parsed.ok);
     assertEquals(parsed.envelope.payload.answer, {
         outcome: "submitted",
-        value: false,
+        value: "false",
         valueLabel: undefined,
         message: undefined,
     });

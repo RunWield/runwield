@@ -1,9 +1,8 @@
-import { projects } from "@runwield/projects";
+import { sessionDirForRoot } from "@runwield/session-runtime/persistence/host";
 import { assertEquals } from "../../test-support/assertions.ts";
 import {
     mkdir as fsMkdir,
     mkdtemp as fsMkdtemp,
-    readFile as fsReadFile,
     realpath as fsRealpath,
     rm as fsRm,
     writeFile as fsWriteFile,
@@ -12,7 +11,6 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { ok as assert } from "node:assert/strict";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { openFileSessionStore } from "./persistence/file-session-store.ts";
 import { findPlanAssociatedSessions } from "@runwield/session-runtime/transcript";
 
@@ -24,7 +22,7 @@ async function makeFixture() {
     const sessionBaseDir = join(rootDir, "sessions");
     await fsMkdir(projectRoot);
     const canonicalProjectRoot = await fsRealpath(projectRoot);
-    const sessionDir = join(sessionBaseDir, projects.directory.sessionKey(canonicalProjectRoot));
+    const sessionDir = sessionDirForRoot(sessionBaseDir, canonicalProjectRoot);
     await fsMkdir(sessionDir, { recursive: true });
     return { rootDir, projectRoot, sessionBaseDir, sessionDir };
 }
@@ -35,36 +33,20 @@ async function writeTranscript(sessionDir: string, cwd: string, id: string) {
     return path;
 }
 
-async function publishAssociation(
+function recordAssociation(
     store: ReturnType<typeof openFileSessionStore>,
     session: Awaited<ReturnType<ReturnType<typeof openFileSessionStore>["ensureSessionCatalogRecord"]>>,
-    projectId: string,
     purpose: "planning" | "review" | "execution" | "recovery" = "planning",
 ) {
-    let proof = store.acquireSessionActivation({
-        runwieldSessionId: session.runwieldSessionId,
-        projectId,
-        ownerInstanceId: "owner",
-        ownerProcessKind: "test",
-    });
     const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
     assert(segment);
-    store.stagePlanAssociation(proof, {
+    store.recordPlanAssociation(segment, {
         planId: "plan-1",
         planName: "example-plan",
         purpose,
         segmentId: segment.segmentId,
         segmentKind: segment.kind,
         recordedAt: TIMESTAMP,
-    });
-    proof = store.changeSessionActivationPhase(proof, "hydrated");
-    proof = store.changeSessionActivationPhase(proof, "checkpointing");
-    const bytes = await fsReadFile(session.transcriptPath);
-    store.publishGenerationAndRelease(proof, {
-        generation: 0,
-        byteLength: bytes.byteLength,
-        terminalEntryId: null,
-        digestHex: createHash("sha256").update(bytes).digest("hex"),
     });
 }
 
@@ -81,7 +63,7 @@ test("findPlanAssociatedSessions returns safe planning candidates from manifests
             transcriptCwd: fixture.projectRoot,
             source: "created",
         });
-        await publishAssociation(store, session, project.projectId);
+        recordAssociation(store, session);
 
         const candidates = await findPlanAssociatedSessions(store, { cwd: fixture.projectRoot, planId: "plan-1" });
 
@@ -135,7 +117,7 @@ test("findPlanAssociatedSessions does not catalog lineage transcripts during loo
     }
 });
 
-test("findPlanAssociatedSessions ignores raw transcript associations that were not published", async () => {
+test("findPlanAssociatedSessions ignores raw transcript associations that are absent from the manifest", async () => {
     const fixture = await makeFixture();
     try {
         const store = openFileSessionStore({ baseDir: fixture.sessionBaseDir });
@@ -183,7 +165,7 @@ test("Plan lookup includes archived Sessions and their archive status", async ()
             transcriptPath,
             transcriptCwd: fixture.projectRoot,
         });
-        await publishAssociation(store, session, project.projectId);
+        recordAssociation(store, session);
         const archived = store.archiveSession(session.runwieldSessionId);
         const candidates = await findPlanAssociatedSessions(store, { cwd: fixture.projectRoot, planId: "plan-1" });
         assertEquals(candidates.length, 1);
@@ -200,7 +182,7 @@ for (const scenario of [
     { name: "saved title", title: "Dashboard planning", expected: "Dashboard planning" },
     { name: "first user message", title: "   ", expected: "Build a reliable usage dashboard" },
 ]) {
-    test(`Plan Session labels use the ${scenario.name} from committed history`, async () => {
+    test(`Plan Session labels use the ${scenario.name} from saved history`, async () => {
         const fixture = await makeFixture();
         const store = openFileSessionStore({ baseDir: fixture.sessionBaseDir });
         try {
@@ -222,7 +204,7 @@ for (const scenario of [
                     .join("\n") + "\n",
                 { flag: "a" },
             );
-            await publishAssociation(store, session, project.projectId);
+            recordAssociation(store, session);
 
             const candidates = await findPlanAssociatedSessions(store, { cwd: fixture.projectRoot, planId: "plan-1" });
 

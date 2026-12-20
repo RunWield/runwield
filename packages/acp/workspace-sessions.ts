@@ -102,6 +102,7 @@ function required(value: string): string {
     return value;
 }
 interface BoundSession {
+    eventsAfterGeneration?: number | null;
     context: WorkspaceProjectContext;
     durableId: string;
     operationId: string;
@@ -232,9 +233,8 @@ export class WorkspaceSessionConnection {
         const cursor = request.cursor ? decode(request.cursor) : null;
         if (cursor && (cursor.sessionId !== request.sessionId || cursor.projectId !== context.projectId))
             throw new Error("History cursor belongs to another Session.");
-        const inspected = service.store.inspectSessionActivation(request.sessionId);
-        if (cursor && cursor.generation !== inspected.generation?.generation)
-            throw new Error("History generation changed. Reload history.");
+        const revision = service.historyRevision(request.sessionId, context.projectId);
+        if (cursor && cursor.generation !== revision) throw new Error("History generation changed. Reload history.");
         const result = await service.readVerifiedTimeline(request.sessionId, {
             projectId: context.projectId,
             latest: !cursor,
@@ -245,7 +245,7 @@ export class WorkspaceSessionConnection {
             throw new Error("message" in result ? result.message : "Committed history is unavailable.");
         const snapshot = parseWorkspaceRequest(JSON.stringify(result.snapshot));
         const string = (key: string) => (typeof snapshot[key] === "string" ? String(snapshot[key]) : "");
-        const session = service.store.getSessionById(request.sessionId)!;
+        const session = service.store.getSessionById(request.sessionId, context.projectId)!;
         const segments = service.store.listSessionTranscriptSegments(request.sessionId);
         let previewBytes = 0;
         const events = result.events.map((value) => {
@@ -324,8 +324,12 @@ export class WorkspaceSessionConnection {
         if (bound && local?.runwieldSessionId) bound.durableId = local.runwieldSessionId;
         const durableId = bound?.durableId || request.sessionId;
         const live =
-            bound && !bound.durableId
-                ? { state: local ? "active" : "idle", generation: null, operation: local }
+            bound && (!bound.durableId || local?.status === "running")
+                ? {
+                      state: local ? "active" : "idle",
+                      generation: bound.eventsAfterGeneration ?? null,
+                      operation: local ? { ...local, eventsAfterGeneration: bound.eventsAfterGeneration ?? -1 } : null,
+                  }
                 : await this.owner().liveSession(request.context.projectId, durableId);
         const operation = live.operation ? parseWorkspaceRequest(JSON.stringify(live.operation)) : null;
         const events = operation?.events;
@@ -432,19 +436,42 @@ export class WorkspaceSessionConnection {
             if (!binding.durableId || !this.commands.usesContext(request.text)) {
                 return await this.commands.execute(request.text, owner.runtime);
             }
-            const { generation } = owner.store.inspectSessionActivation(binding.durableId);
-            if (!generation) throw new Error("Session history is not available.");
-            const adopted = await owner.adoptIdleManagedSession(binding.durableId, generation.generation);
+            const session = owner.store.getSessionById(binding.durableId, binding.context.projectId);
+            if (!session) throw new Error("Session history is not available.");
+            const adopted = owner.runtime.adoptManagedSession({ session });
             opened = adopted.sessionId;
             return await this.commands.execute(request.text, owner.runtime, opened);
         } finally {
-            if (opened) owner.releasePreflightSession(binding.durableId, { sessionId: opened });
+            if (opened) await owner.runtime.closeSessionWhenIdle(opened);
         }
     }
     async configure(request: WorkspaceConfigureRequest) {
         this.admit(request);
         required(request.requestId);
-        return await this.owner().configureSession({
+        const owner: SessionContinuationService = this.owner();
+        owner.validateThinkingSelection(
+            request.thinkingLevel,
+            await owner.listSessionOptions(request.context.projectId),
+        );
+        const live = await owner.liveSession(request.context.projectId, request.sessionId);
+        if (!live.operation) {
+            const session = owner.store.getSessionById(request.sessionId, request.context.projectId);
+            if (!session) throw new Error("Session not found.");
+            const { sessionId } = owner.runtime.adoptManagedSession({ session });
+            try {
+                await owner.applyPendingConfiguration(sessionId, request);
+                if (request.thinkingLevel) {
+                    const result = await owner.runtime.setSessionThinkingLevel(sessionId, request.thinkingLevel);
+                    if (!result.ok) throw new Error(result.error);
+                }
+                return { ok: true, status: "applied", pendingConfiguration: null };
+            } finally {
+                await owner.runtime.closeSessionWhenIdle(sessionId);
+            }
+        }
+        return await owner.configureSession({
+            operationId: live.operation.operationId,
+            selection: live.operation.selection,
             ...request,
             projectId: request.context.projectId,
             runwieldSessionId: request.sessionId,
@@ -628,12 +655,13 @@ export class WorkspaceSessionConnection {
         if (!binding.durableId)
             binding.createRequest = { requestId: meta.requestId, configuration: meta.configuration };
         const creating = binding.createRequest?.requestId === meta.requestId;
+        binding.eventsAfterGeneration = creating ? null : meta.expectedGeneration;
         const acceptance = !creating
             ? service.startContinuation({
                   projectId: binding.context.projectId,
                   runwieldSessionId: binding.durableId,
                   requestId: meta.requestId,
-                  expectedGeneration: meta.expectedGeneration,
+                  legacyExpectedGeneration: meta.expectedGeneration,
                   text: message,
                   images,
               })
@@ -671,6 +699,7 @@ export class WorkspaceSessionConnection {
                             projectId: binding.context.projectId,
                             runwieldSessionId: binding.durableId,
                             operationId: accepted.operationId,
+                            selection: operation.selection,
                             interactionId: interaction.interactionId,
                             requestId: `elicitation-${interaction.interactionId}`,
                             response,
@@ -701,12 +730,21 @@ export class WorkspaceSessionConnection {
         const service = this.owner();
         const local = binding.operationId ? service.operations.get(binding.operationId) : null;
         if (local?.status === "running" && !local.remote) {
-            await service.cancelOperation({ operationId: binding.operationId });
+            if (local.runtimeSessionId) return void service.runtime.cancelSession(local.runtimeSessionId, "stop");
+            await service.cancelOperation({
+                operationId: binding.operationId,
+                selection: service.getOperation(binding.operationId).selection,
+            });
             return;
         }
         if (binding.durableId) {
             try {
                 const live = await service.liveSession(binding.context.projectId, binding.durableId);
+                if (live.operation?.operationId === "retained:" + binding.durableId) {
+                    const retained = service.retainedTaskOwner(binding.context.projectId, binding.durableId);
+                    if (retained) service.runtime.cancelSession(retained, "stop");
+                    return;
+                }
                 binding.operationId = live.operation?.operationId || "";
                 if (live.state === "active" && !binding.operationId) {
                     throw new RequestError(-32002, "This Session is still starting or stopping. Try again.", {
@@ -719,7 +757,11 @@ export class WorkspaceSessionConnection {
                 binding.operationId = "";
             }
         }
-        if (binding.operationId) await service.cancelOperation({ operationId: binding.operationId });
+        if (binding.operationId)
+            await service.cancelOperation({
+                operationId: binding.operationId,
+                selection: service.getOperation(binding.operationId).selection,
+            });
     }
     async closeSession(request: StandardRequest) {
         const binding = this.bound(request, true);
@@ -764,10 +806,17 @@ export class WorkspaceSessionConnection {
         };
         const durableId = bound?.durableId || required(request.sessionId!);
         this.projects.admitContext(context, durableId);
+        const live = await this.owner().liveSession(context.projectId, durableId);
+        if (live.operation) {
+            if (!meta.confirmed) throw new Error("This Session is busy. Confirm to stop its work and archive it.");
+            await this.owner().cancelOperation({
+                operationId: live.operation.operationId,
+                selection: live.operation.selection,
+            });
+        }
         await this.owner().archiveSession({
             projectId: context.projectId,
             runwieldSessionId: durableId,
-            confirmed: meta.confirmed,
         });
         return {};
     }
@@ -787,6 +836,7 @@ export class WorkspaceSessionConnection {
         const result = await this.owner().steerOperation({
             projectId: binding.context.projectId,
             operationId: live.operation.operationId,
+            selection: live.operation.selection,
             requestId: required(meta.requestId),
             text: request.text,
             images: request.images || [],
@@ -820,7 +870,6 @@ export async function listSessionPage(
         pageSize: limit,
         archiveState,
         includeTotal: false,
-        requireReadableHistory: true,
     });
     return {
         sessions: result.sessions.map((session) => ({

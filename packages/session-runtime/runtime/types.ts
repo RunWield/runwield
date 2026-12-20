@@ -94,7 +94,7 @@ export interface PromptSessionOptions extends UserPromptOptions {
     initialTutorialContext?: import("../tutorial-context-session.ts").TutorialContext;
     planName?: string;
     planContent?: string;
-    triageMeta?: Partial<import("@runwield/plans").PlanFrontMatter>;
+    triageMeta?: import("@runwield/workflow/state").TriageMeta;
 }
 
 export interface PromptSessionResult {
@@ -144,12 +144,6 @@ export interface RuntimeQueuedMessageState {
 export interface QueueSourceSubscription {
     sourceSession: import("./support.ts").RuntimeAgentSession;
     unsubscribe(): void;
-}
-
-export interface ManagedSyncOptions {
-    emitEvents?: boolean;
-    replayFromStart?: boolean;
-    limit?: number;
 }
 
 export interface ManagedOperationFailure {

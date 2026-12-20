@@ -30,6 +30,7 @@ import { initVerificationCommandDefinition } from "./definitions/init-verificati
 import { manualQaCompletedDefinition } from "./definitions/manual-qa-completed.ts";
 import { pairCheckpointDefinition } from "./definitions/pair-checkpoint.ts";
 import { planDeviationDefinition } from "./definitions/plan-deviation.ts";
+import { writePlanDefinition } from "./definitions/write-plan.ts";
 import { planWrittenDefinition } from "./definitions/plan-written.ts";
 import { qaChecklistGeneratedDefinition } from "./definitions/qa-checklist-generated.ts";
 import { reviewDiffDefinition } from "./definitions/review-diff.ts";
@@ -203,6 +204,7 @@ const entries = freezeDescriptor({
         /** Trim the confirmation text, dropping an omitted or blank reason. */
         prepare: preparePlanDeviation,
     },
+    [writePlanDefinition.name]: fixedTool(writePlanDefinition),
     [planWrittenDefinition.name]: {
         ...fixedTool(planWrittenDefinition),
         /** Accept a filename or docs/plans path before the Plan store checks the canonical name. */

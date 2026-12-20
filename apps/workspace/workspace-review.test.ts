@@ -7,7 +7,7 @@ import {
     writeRuntimeExecutableFixture,
 } from "../../test-support/runtime-executable-fixture.ts";
 import { delimiter } from "node:path";
-import { runtimeSourceArgs } from "../../test-support/runtime-source-args.ts";
+import { bunEvalArgs } from "../../test-support/runtime-source-args.ts";
 import { captureForegroundProcess } from "@runwield/resources/process";
 import { mkdir as fsMkdir, mkdtemp as fsMkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -91,14 +91,12 @@ interface ReviewFileComparisonResponse {
     newContent: string;
 }
 
-// Anchored to the shared runtime root, not Deno.cwd(): test realms share one
+// Anchored to the shared runtime root, not process.cwd(): test realms share one
 // process, so a concurrent file's chdir would otherwise pin this to its temp
 // directory.
 const TEST_PROJECT_ROOT = RUNWIELD_ROOT;
 const REVIEW_AGENT_PROJECT_ROOT = makeToolProjectFixture("runwield-workspace-review-agent-");
 const GUIDE_EVENT_PREFIX = "RUNWIELD_GUIDED_REVIEW_EVENT ";
-
-const UNUSED_MNEMOTECA_PORT = { run: () => Promise.reject(new Error("Fixture Mnemoteca command should not run.")) };
 
 const UNUSED_GUIDE_COMMAND = () => Promise.reject(new Error("Fixture guide command should not run."));
 
@@ -162,14 +160,14 @@ async function runReviewGuideJob(state: ReturnType<typeof createReviewAgentState
 }
 
 test("workspace static assets bypass token checks for tokenized pages", async () => {
-    const app = createWorkspaceApp({ cwd: getCwd(), token: "secret", mnemotecaPort: UNUSED_MNEMOTECA_PORT }).handler();
+    const app = createWorkspaceApp({ cwd: getCwd(), token: "secret" }).handler();
     for (const path of ["/tokens.css", "/components.css", "/workspace.css", "/theme.css", "/brand/logo.svg"]) {
         const response = await app(new Request(`http://localhost${path}`));
         assertEquals(response.status, 200);
     }
 });
 
-test("review request forwarding does not inherit Deno.serve's legacy abort signal", async () => {
+test("review request forwarding does not inherit server request abort signal", async () => {
     const script = `
         import { serveHttp } from "@runwield/resources/http-server";
         import { rebuildRequestWithHeaders } from "./packages/browser-review/server/request.ts";
@@ -181,7 +179,7 @@ test("review request forwarding does not inherit Deno.serve's legacy abort signa
         await server.shutdown();
     `;
     const output = await captureForegroundProcess(process.execPath, {
-        args: runtimeSourceArgs(["eval", script]),
+        args: bunEvalArgs(script),
         cwd: TEST_PROJECT_ROOT,
     });
 
@@ -1160,7 +1158,7 @@ test("invalid Plan approval execution policy leaves review open for retry", asyn
                     "x-runwield-review-token": token,
                 },
                 body: JSON.stringify({
-                    approvalAction: "later",
+                    approvalAction: "save",
                     executionAgent: "engineer",
                     collaborationRecommendation: "autonomous",
                 }),
@@ -1171,7 +1169,7 @@ test("invalid Plan approval execution policy leaves review open for retry", asyn
         assertEquals(await promise, {
             approved: true,
             annotations: [],
-            approvalAction: "later",
+            approvalAction: "save",
             executionAgent: "engineer",
             collaborationRecommendation: "autonomous",
             feedback: undefined,

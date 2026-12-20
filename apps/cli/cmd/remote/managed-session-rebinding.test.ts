@@ -2,7 +2,7 @@ import { projects } from "@runwield/projects";
 import { test } from "node:test";
 import { equal, ok, rejects } from "node:assert/strict";
 import { rename, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import { withProcessGlobalTestLock } from "../../../../test-support/process-global-lock.ts";
 import { getHomeDir } from "@runwield/resources/home";
 import { defineCommittedGitFixture, git } from "../../../../test-support/git-test-fixture.ts";
@@ -13,13 +13,50 @@ import { startRemoteControlService } from "./control.ts";
 import { RemoteSessionControl } from "@runwield/session-runtime/remote";
 import type { ResolvedRemoteTarget } from "./target.ts";
 import { listSavedRemoteSessions } from "./laptop-session-control.ts";
+import { resolveRemoteProjectIdentity } from "./project-identity.ts";
+import { withRemoteWorkflowFixture } from "./testing/remote-runtime-test-fixture.ts";
 
 const repository = defineCommittedGitFixture({ "README.md": "Remote Session rebinding\n" });
+
+test("a remote Git URI restores the laptop Project and saves the Session inside it", async () => {
+    await withRemoteWorkflowFixture(async (f) => {
+        await git(f.projectRoot, ["init"]);
+        await git(f.projectRoot, ["remote", "add", "origin", "https://example.invalid/team/project.git"]);
+        await git(f.remoteProject, ["remote", "add", "origin", "git@example.invalid:team/project.git"]);
+        const local = await projects.open(f.projectRoot);
+        const evidence = await resolveRemoteProjectIdentity(
+            {
+                host: "fixture-host",
+                cwd: f.remoteProject,
+                remoteHome: f.remoteHome,
+                executable: join(f.remoteHome, "wld"),
+            },
+            AbortSignal.timeout(5_000),
+        );
+        equal(evidence?.projectId, local.id);
+        equal(projects.identify(f.remoteProject).id, undefined);
+        const client = await f.start();
+        try {
+            equal((await client.read()).kind, "ready");
+            equal(projects.identify(f.remoteProject).id, local.id);
+            equal((await projects.byId(local.id))?.root, f.projectRoot);
+            await client.send({ kind: "turn", text: "Save to the matched Project." });
+            const completed = await client.read();
+            equal(completed.ok, true, completed.error ?? "The remote turn failed.");
+            ok(completed.savedId);
+            const segment = f.store.getCurrentSessionSegment(completed.savedId);
+            equal(segment?.projectId, local.id);
+            ok(relative(local.path, segment!.transcriptPath).startsWith("sessions/remote/"));
+        } finally {
+            await client.close();
+        }
+    });
+});
 
 for (const retainIdentity of [true, false])
     test(
         retainIdentity
-            ? "managed Guide Sessions retain verified identity and writer exclusion across a repository rename"
+            ? "managed Guide Sessions retain verified identity and allow independent saves across a repository rename"
             : "a remote rename cannot inherit a Session after its Project identity is replaced",
         async () => {
             await withProcessGlobalTestLock(async () => {
@@ -93,15 +130,16 @@ for (const retainIdentity of [true, false])
                     };
                 }
                 try {
-                    const admit = () =>
-                        projects.checkout.admit(root, {
-                            context: {
-                                executionAccountHome: remoteHome,
-                                personalOwner: { kind: "managed-remote", identity: getHomeDir() },
-                            },
-                        });
-                    const admitted = await admit();
-                    ok(admitted.kind === "existing");
+                    const openRemoteProject = async () => {
+                        const laptopHome = getHomeDir();
+                        process.env.HOME = remoteHome;
+                        try {
+                            return await projects.open(root);
+                        } finally {
+                            process.env.HOME = laptopHome;
+                        }
+                    };
+                    const admitted = await openRemoteProject();
                     const first = await connect();
                     const sessionId = crypto.randomUUID();
                     const operation = await first.client.create(sessionId);
@@ -123,22 +161,18 @@ for (const retainIdentity of [true, false])
                         }) + "\n",
                     );
                     const project = listProjectsFromDisk(baseDir)[0];
-                    equal(project.projectId, admitted.identity.projectId);
-                    equal(
-                        listManifests(project.sessionDirectory, true)[0].manifest.projectId,
-                        admitted.identity.projectId,
-                    );
-                    await first.client.checkpoint(operation);
-                    equal(projects.home.find(admitted.identity.projectId, admitted.identity.repositoryId), null);
+                    equal(project.projectId, admitted.id);
+                    equal(listManifests(project.sessionDirectory, true)[0].manifest.projectId, admitted.id);
+                    await first.client.close(operation);
+                    equal(projects.byIdSync(admitted.id), undefined);
                     equal((await first.client.list())[0].id, sessionId);
                     await first.service.close();
                     root = `${root}-renamed`;
                     await rename(originalRoot, root);
+                    const markerPath = join(root, ".wld", "project.json");
                     if (!retainIdentity) {
-                        for (const key of ["runwield.projectId", "runwield.repositoryId"]) {
-                            await git(root, ["config", "--unset", key]);
-                        }
-                        equal((await admit()).kind, "existing");
+                        await rm(markerPath);
+                        ok((await openRemoteProject()).id !== admitted.id);
                     }
                     const next = await connect();
                     const sessions = await next.client.list();
@@ -156,13 +190,13 @@ for (const retainIdentity of [true, false])
                     ok(contents.includes("Managed rename sentinel"));
                     equal(JSON.parse(contents.split("\n")[0]).cwd, originalRoot);
                     const records = await next.save(resumed, 1, "records");
-                    equal(JSON.parse(records.contents).projectId, admitted.identity.projectId);
+                    equal(JSON.parse(records.contents).projectId, admitted.id);
                     const contender = await connect();
-                    await rejects(contender.client.begin(sessionId), /refused begin/);
-                    await next.client.checkpoint(resumed);
                     const acquired = await contender.client.begin(sessionId);
-                    await contender.save(acquired, 0, "hydrate");
-                    await contender.client.checkpoint(acquired);
+                    equal((await contender.save(acquired, 0, "hydrate")).contents, contents);
+                    await next.client.close(resumed);
+                    equal(JSON.parse((await contender.save(acquired, 1, "records")).contents).projectId, admitted.id);
+                    await contender.client.close(acquired);
                     host.hostKeyFingerprint = "SHA256:another-host";
                     const wrongHost = await connect();
                     equal((await wrongHost.client.list()).length, 0);
@@ -179,26 +213,26 @@ for (const retainIdentity of [true, false])
                     } finally {
                         process.env.HOME = originalHome;
                     }
-                    for (const key of ["runwield.projectId", "runwield.repositoryId"]) {
-                        const original = await git(root, ["config", "--get", key]);
-                        await git(root, ["config", key, crypto.randomUUID()]);
-                        try {
-                            const wrongRepository = await connect();
-                            equal((await wrongRepository.client.list()).length, 0);
-                            await rejects(wrongRepository.client.begin(sessionId), /refused begin/);
-                        } finally {
-                            await git(root, ["config", key, original]);
-                        }
-                    }
-                    const checkoutMarker = join(root, ".git", "runwield-checkout-id");
-                    const marker = await readFile(checkoutMarker, "utf8");
-                    await writeFile(checkoutMarker, crypto.randomUUID());
+                    const marker = await readFile(markerPath, "utf8");
+                    await writeFile(markerPath, JSON.stringify({ id: crypto.randomUUID() }));
                     try {
+                        const wrongProject = await connect();
+                        equal((await wrongProject.client.list()).length, 0);
+                        await rejects(wrongProject.client.begin(sessionId), /refused begin/);
+                    } finally {
+                        await writeFile(markerPath, marker);
+                    }
+                    const renamedRoot = root;
+                    root = await realpath(await repository.checkout());
+                    try {
+                        await mkdir(join(root, ".wld"));
+                        await writeFile(join(root, ".wld", "project.json"), marker);
                         const wrongCheckout = await connect();
                         equal((await wrongCheckout.client.list()).length, 0);
                         await rejects(wrongCheckout.client.begin(sessionId), /refused begin/);
                     } finally {
-                        await writeFile(checkoutMarker, marker);
+                        await rm(root, { recursive: true, force: true });
+                        root = renamedRoot;
                     }
                     equal((await next.client.list())[0].id, sessionId);
                     equal(listSavedRemoteSessions(baseDir).length, 1);

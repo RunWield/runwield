@@ -1,8 +1,9 @@
+import { legacyMetricKey } from "../../legacy-metric-key.ts";
 import { workflowMetrics, type WorkflowMetricV2Input } from "@runwield/workflow/metrics";
 import { projects } from "@runwield/projects";
 import { setSystemTime } from "bun:test";
 import { getCwd } from "@runwield/resources/home";
-import { runtimeSourceArgs } from "../../runtime-source-args.ts";
+import { bunRunArgs } from "../../runtime-source-args.ts";
 import { spawnNativeProcess, captureForegroundProcess } from "@runwield/resources/process";
 import {
     mkdir as fsMkdir,
@@ -18,10 +19,7 @@ import process from "node:process";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertThrows } from "../../assertions.ts";
 import { basename, dirname, join } from "node:path";
-import {
-    withCollidingMetricProjects,
-    withWorkflowMetricsFixture,
-} from "../tools/testing/tool-metrics-fixture.ts";
+import { withCollidingMetricProjects, withWorkflowMetricsFixture } from "../tools/testing/tool-metrics-fixture.ts";
 import { sessionExecutionRecording } from "@runwield/session-runtime/execution-recording";
 import { UsageReporter, usageProjectIdentityForRoot } from "@runwield/workflow/usage-reporting";
 import { openNativeFileLock } from "@runwield/resources/fs";
@@ -407,15 +405,7 @@ console.log("ready"); await (await import("node:events")).once((await import("no
 console.log(JSON.stringify(await workflowMetrics.journal.append((await import("node:process")).argv.slice(2)[0], (await import("node:process")).argv.slice(2)[1], {v:2,event:"model_usage", eventId:"stale"}, invocation)));`,
         );
         const child = spawnNativeProcess(process.execPath, {
-            args: runtimeSourceArgs([
-                "run",
-                "-A",
-                "--config",
-                new URL("../../../deno.json", import.meta.url).pathname,
-                script,
-                path,
-                projectRoot,
-            ]),
+            args: bunRunArgs(script, path, projectRoot),
             env: { HOME: homeDir },
             stdin: "piped",
             stdout: "piped",
@@ -647,15 +637,7 @@ for (let seq=0;seq<6;seq++) console.log(JSON.stringify(await workflowMetrics.rec
         const outputs = await Promise.all(
             ["a", "b"].map((id) =>
                 captureForegroundProcess(process.execPath, {
-                    args: runtimeSourceArgs([
-                        "run",
-                        "-A",
-                        "--config",
-                        new URL("../../../deno.json", import.meta.url).pathname,
-                        script,
-                        projectRoot,
-                        id,
-                    ]),
+                    args: bunRunArgs(script, projectRoot, id),
                     env: { HOME: homeDir },
                     cwd: getCwd(),
                 }),
@@ -961,7 +943,7 @@ test("new cache-exclusive CLI rows count known cache tokens while old unknown ro
 test("R2-1: lossy-name Projects keep separate reports and clear histories", async () => {
     await withWorkflowMetricsFixture(async () => {
         await withCollidingMetricProjects(async (roots) => {
-            assertEquals(projects.directory.sessionKey(roots[0]), projects.directory.sessionKey(roots[1]));
+            assertEquals(legacyMetricKey(roots[0]), legacyMetricKey(roots[1]));
             for (const root of roots) {
                 await fsMkdir(root, { recursive: true });
                 await setCustomSetting("workflowMetrics", true, "project", root);
@@ -999,7 +981,8 @@ test("R2-1: lossy-name Projects keep separate reports and clear histories", asyn
 
 test("R2-1: legacy adoption preserves journal and checkpoint bytes and report rows", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
-        const legacy = join(homeDir, ".wld", "workflow-metrics", projects.directory.sessionKey(projectRoot));
+        await projects.open(projectRoot);
+        const legacy = join(homeDir, ".wld", "workflow-metrics", legacyMetricKey(projectRoot));
         await fsMkdir(legacy, { recursive: true });
         const historyEpoch = "legacy-history";
         const bytes =
@@ -1038,7 +1021,7 @@ test("a moved Project adopts its v10 root-hashed journal under the canonical Pro
         const canonical = await fsRealpath(root);
         const moved = `${canonical}-moved`;
         try {
-            const original = projects.checkout.admitForStorage(canonical);
+            const original = await projects.open(canonical);
             const hash = await workflowMetrics.projects.hashRoot(canonical);
             const label = basename(canonical)
                 .replace(/[^a-zA-Z0-9_-]/g, "_")
@@ -1056,7 +1039,7 @@ test("a moved Project adopts its v10 root-hashed journal under the canonical Pro
             const report = new UsageReporter().query([moved], period, zone);
             assertEquals(
                 report.projects.map((item) => item.projectId),
-                [original.projectId],
+                [original.id],
             );
             assertEquals(report.totals.tokens.value, 19);
             assertEquals(await fsReadFile(workflowMetrics.projects.journalPath(moved), "utf8"), bytes);
@@ -1069,7 +1052,7 @@ test("a moved Project adopts its v10 root-hashed journal under the canonical Pro
 
 test("passive reporting and recorder startup leave an unadmitted Project untouched", async () => {
     await withWorkflowMetricsFixture(async ({ projectRoot }) => {
-        assertEquals(projects.checkout.inspect(projectRoot).kind, "fresh");
+        assertEquals(projects.inspect(projectRoot), undefined);
         sessionExecutionRecording.create({ projectRoot });
         assertEquals(new UsageReporter().query([projectRoot], period, zone).projects, []);
         await setCustomSetting("workflowMetrics", false, "project", projectRoot);
@@ -1077,25 +1060,19 @@ test("passive reporting and recorder startup leave an unadmitted Project untouch
             (await workflowMetrics.recording.record({ category: "command", event: "help" }, projectRoot)).reason,
             "disabled",
         );
-        assertEquals(projects.checkout.inspect(projectRoot).kind, "fresh");
+        assertEquals(projects.inspect(projectRoot), undefined);
     });
 });
 
 test("R2-1: collided legacy history reports only attributable rows and keeps the source", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir }) => {
         await withCollidingMetricProjects(async (roots) => {
-            assertEquals(projects.directory.sessionKey(roots[0]), projects.directory.sessionKey(roots[1]));
+            assertEquals(legacyMetricKey(roots[0]), legacyMetricKey(roots[1]));
             for (const root of roots) {
                 await fsMkdir(root, { recursive: true });
-                projects.checkout.admitForStorage(root);
+                await projects.open(root);
             }
-            const legacy = join(
-                homeDir,
-                ".wld",
-                "workflow-metrics",
-                projects.directory.sessionKey(roots[0]),
-                "metrics.jsonl",
-            );
+            const legacy = join(homeDir, ".wld", "workflow-metrics", legacyMetricKey(roots[0]), "metrics.jsonl");
             await fsMkdir(dirname(legacy), { recursive: true });
             const data = await Promise.all(
                 roots.map(async (root, index) =>
@@ -1133,10 +1110,10 @@ test("R2-1: real-root and symlink spellings share the canonical Project ID and j
             const key = await workflowMetrics.projects.hashRoot(canonical);
             const path = workflowMetrics.projects.journalPath(alias);
             assertEquals(path, workflowMetrics.projects.journalPath(projectRoot));
-            const id = projects.checkout.inspect(projectRoot);
-            if (id.kind !== "existing") throw new Error("Expected admitted Project");
-            assertEquals(basename(dirname(path)), id.identity.projectId);
-            assertEquals(usageProjectIdentityForRoot(alias), id.identity.projectId);
+            const project = projects.inspect(projectRoot);
+            if (!project) throw new Error("Expected admitted Project");
+            assertEquals(basename(dirname(path)), project.id);
+            assertEquals(usageProjectIdentityForRoot(alias), project.id);
             assert((await workflowMetrics.recording.record({ category: "command", event: "alias" }, alias)).persisted);
             const rows = (await fsReadFile(path, "utf8"))
                 .trim()
@@ -1151,8 +1128,9 @@ test("R2-1: real-root and symlink spellings share the canonical Project ID and j
 
 test("R2-1: busy legacy adoption withholds history and retries without changing the source", async () => {
     await withWorkflowMetricsFixture(async ({ homeDir, projectRoot }) => {
-        projects.checkout.admitForStorage(projectRoot);
-        const legacy = join(homeDir, ".wld", "workflow-metrics", projects.directory.sessionKey(projectRoot));
+        await projects.open(projectRoot);
+        await projects.open(projectRoot);
+        const legacy = join(homeDir, ".wld", "workflow-metrics", legacyMetricKey(projectRoot));
         await fsMkdir(legacy, { recursive: true });
         const bytes =
             JSON.stringify(

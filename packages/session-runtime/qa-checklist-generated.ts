@@ -1,6 +1,7 @@
 import { toolRegistry } from "@runwield/tools";
 import { type AgentToolResult, defineTool } from "@earendil-works/pi-coding-agent";
-import { workflowEpicArtifacts } from "@runwield/plans/workflow-epic-artifacts";
+import { projects } from "@runwield/projects";
+import { openPlanStore } from "@runwield/plan-store";
 import { workflowEvents } from "@runwield/workflow/events";
 import type { HostedSession } from "@runwield/session-runtime/host";
 
@@ -28,11 +29,27 @@ export function createQaChecklistGeneratedTool(options: QaChecklistGeneratedTool
 
         async execute(toolCallId, params): Promise<QaChecklistGeneratedResult> {
             try {
-                const artifacts = await workflowEpicArtifacts(options.projectRoot, options.epicPlanName);
-                const result = await artifacts.appendManualQaSection(options.childPlanName, {
-                    childHeading: options.childHeading,
-                    checklistMarkdown: params.checklistMarkdown,
-                });
+                const { plans } = openPlanStore(await projects.open(options.projectRoot));
+                const parent = await plans.get(options.epicPlanName);
+                const entry = (await plans.list()).find(
+                    (child) =>
+                        child.parentId === parent.id &&
+                        (child.name === options.childPlanName || child.id === options.childPlanName),
+                );
+                if (!entry) throw new Error("The checklist needs an existing child of this Epic.");
+                const existing = options.hostedSession?.getActiveExecutionWorkflow()?.writer;
+                const writer = existing?.id === entry.id ? existing : await plans.lock(entry.id, "QA checklist");
+                let status: "recorded" | "already_present";
+                try {
+                    const recorded = await plans.saveManualQa(
+                        writer,
+                        options.childHeading + "\n\n" + params.checklistMarkdown,
+                    );
+                    status = recorded ? "recorded" : "already_present";
+                } finally {
+                    if (existing !== writer) await plans.unlock(writer);
+                }
+                const result = { status, relativePath: "qa/" + entry.id };
                 const details = { outcome: result.status, relativePath: result.relativePath };
                 if (options.hostedSession) {
                     workflowEvents(options.hostedSession).publish({

@@ -60,7 +60,8 @@ async function reviewModule() {
 export async function withReview(verify, reviewedPlan, options = {}) {
     const overrides = options.payload || options;
     const browser = new Window({ url: "http://localhost/review" });
-    browser.document.fonts = new browser.EventTarget();
+    // happy-dom has no FontFaceSet; components wait on fonts.ready before measuring.
+    browser.document.fonts = Object.assign(new browser.EventTarget(), { ready: Promise.resolve() });
     const names = [
         "window",
         "document",
@@ -98,6 +99,7 @@ export async function withReview(verify, reviewedPlan, options = {}) {
     let confirmResult = false;
     let revision = 0;
     let nextPlan = reviewedPlan;
+    let previousPlan: string | undefined;
     let root;
     let rejectNext = false;
     let heldStatus;
@@ -162,7 +164,10 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                     revision > 0 && emptyPolls-- <= 0
                         ? {
                               interactionId: `review-${revision}`,
-                              request: { type: "plan_review", planReview: { sequenceDocuments: nextDocuments } },
+                              request: {
+                                  type: "plan_review",
+                                  planReview: { sequenceDocuments: nextDocuments },
+                              },
                           }
                         : null;
                 return Promise.resolve(
@@ -182,6 +187,7 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                             revision: rearmError ? revision - 1 : revision,
                             error: revision > 0 ? rearmError : undefined,
                             plan: nextPlan,
+                            previousPlan,
                             sequenceDocuments: nextDocuments,
                             events: statusEvents,
                         },
@@ -293,8 +299,9 @@ export async function withReview(verify, reviewedPlan, options = {}) {
                         .click(),
                 );
             },
-            revise: (markdown) => {
+            revise: (markdown, previous) => {
                 nextPlan = markdown;
+                previousPlan = previous;
             },
             confirm: (value) => {
                 confirmResult = value;

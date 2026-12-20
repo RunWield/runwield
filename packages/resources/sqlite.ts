@@ -30,7 +30,7 @@ interface BunSqliteModule {
 interface DatabaseOptions {
     readOnly?: boolean;
 }
-// Keep this synchronous: top-level await makes Deno's bundled command graph stall on its import cycles.
+// Keep this synchronous so callers do not stall on top-level await import cycles.
 const bunSqlite: BunSqliteModule | null = versions.bun ? createRequire(import.meta.url)("bun:sqlite") : null;
 
 /** The shared synchronous subset used by RunWield's durable stores. */

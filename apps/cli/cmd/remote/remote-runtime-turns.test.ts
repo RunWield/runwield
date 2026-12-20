@@ -4,24 +4,13 @@ import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { dirname, join } from "node:path";
 import { Buffer } from "node:buffer";
-import {
-    createRemoteRootTranscript,
-    listProjectsFromDisk,
-    saveImageAttachment,
-} from "@runwield/session-runtime/persistence/host";
-import { savePlanReviewImages, type SegmentAppendOptions } from "@runwield/session-runtime/persistence";
-import {
-    parseRemoteSessionTranscript,
-    serializeSessionTranscript,
-    sessionDigest,
-} from "@runwield/session-runtime/persistence/jsonl";
-import { appendExecutionWorkflowSnapshot, recordSegmentLineageEvidence } from "@runwield/session-runtime/transcript";
-import { REMOTE_SESSION_IDENTITY_ENTRY } from "@runwield/session-runtime/remote";
-import { readTranscriptEvidence } from "../../../../test-support/integration/session-runtime/testing/managed-session-fixture.ts";
+import { saveImageAttachment } from "@runwield/session-runtime/persistence/host";
+import { savePlanReviewImages } from "@runwield/session-runtime/persistence";
+import { sessionDigest } from "@runwield/session-runtime/persistence/jsonl";
 import { git } from "../../../../test-support/git-test-fixture.ts";
-import { getRemoteSessionOwner } from "@runwield/session-runtime/persistence/file-store";
+import { recordApprovedReview, sessionChannel } from "./testing/session-channel-fixture.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { type SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
     assertRemoteStorageAbsent,
     assertSmallControlBodies,
@@ -49,7 +38,7 @@ test("remote SessionRuntime stays unsaved until the first submitted message", as
     });
 });
 
-test("a dormant SSH client waits for the laptop writer to settle its changed command checkout", async () => {
+test("a remote channel keeps its command checkout while another turn switches checkouts", async () => {
     await withRemoteRuntimeFixture(async (f) => {
         const linked = join(f.remoteHome, "catalog-linked");
         await git(f.remoteProject, ["worktree", "add", "-b", "catalog-linked", linked]);
@@ -92,29 +81,26 @@ test("a dormant SSH client waits for the laptop writer to settle its changed com
                     }
                 })(),
             );
-            assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "active");
-            const [committed] = await f.control.list(sessionId);
-            assertEquals(committed?.active, true);
-            assertEquals(committed?.contents?.includes(linked), false);
+            const [saved] = await f.control.list(sessionId);
+            assertStringIncludes(saved.contents || "", linked);
             await owner.send({ kind: "catalog" });
             const live = await owner.read();
             assertEquals(live.promptNames?.includes("linked-only"), true, live.error);
             assertEquals(live.promptNames?.includes("primary-only"), false);
             const controlStart = f.controls.length;
             await reader.send({ kind: "catalog" });
-            const busy = await reader.read();
-            assertEquals(busy.ok, false);
-            assertStringIncludes(busy.error || "", "SessionTurnInProgressError");
-            assertEquals(busy.promptNames, undefined);
-            assertEquals(
-                f.controls.slice(controlStart).map(({ request }) => request.kind),
-                ["list"],
-            );
+            const independent = await reader.read();
+            assertEquals(independent.promptNames?.includes("primary-only"), true, independent.error);
+            assertEquals(independent.promptNames?.includes("linked-only"), false);
+            assertEquals(f.controls.slice(controlStart), []);
         } finally {
             await writeFile(join(f.remoteProject, "block-release"), "release");
         }
         const settled = await owner.read();
         assertEquals(settled.ok, true, settled.error);
+        await reader.send({ kind: "load", sessionId });
+        const reopened = await reader.read();
+        assertEquals(reopened.ok, true, reopened.error);
         await reader.send({ kind: "catalog" });
         const after = await reader.read();
         assertEquals(after.promptNames?.includes("linked-only"), true, after.error);
@@ -135,7 +121,7 @@ test("a dormant SSH client waits for the laptop writer to settle its changed com
     });
 });
 
-test("remote named turn refuses when another owner advances the laptop generation before admission", async () => {
+test("remote named turns use the selected checkout and refuse a foreign replacement", async () => {
     await withRemoteRuntimeFixture(async (f) => {
         const linked = join(f.remoteHome, "command-checkout");
         await git(f.remoteProject, ["worktree", "add", "-b", "command-checkout", linked]);
@@ -160,162 +146,68 @@ test("remote named turn refuses when another owner advances the laptop generatio
         const initial = await client.read();
         assert(initial.ok && initial.savedId);
         const sessionId = initial.savedId;
-        let winningGeneration: number | null = null;
-        f.policy.before = async (request) => {
-            if (request.kind !== "begin" || request.expectedGeneration === undefined || winningGeneration !== null)
-                return;
-            const operation = await f.control.begin(sessionId);
-            const owner = getRemoteSessionOwner(operation);
-            const hydrated = owner.handle({ operation, sequence: 0, kind: "hydrate", contents: "" });
-            const manager = SessionManager.inMemory(
-                f.remoteProject,
-                undefined,
-                parseRemoteSessionTranscript(hydrated.contents),
-            );
-            appendExecutionWorkflowSnapshot(manager, {
-                planName: "command-checkout",
-                executionAgent: "engineer",
-                projectRoot: f.remoteProject,
-                executionCwd: linked,
-                triageMeta: { classification: "QUICK_FIX" },
-            });
-            const entry = manager.getEntries().at(-1);
-            assert(entry?.type === "custom");
-            owner.handle({ operation, sequence: 1, kind: "append", contents: JSON.stringify(entry) + "\n" });
-            await f.control.checkpoint(operation);
-            winningGeneration = f.store.inspectSessionActivation(sessionId).generation?.generation ?? null;
-            assert(winningGeneration !== null);
-        };
-        const command = { kind: "turn", text: "/lease-check use winning context", image: true } as const;
-        await client.send(command);
-        const refused = await client.read();
-        assertEquals(refused.ok, false);
-        assertEquals(refused.error, "refresh_required");
-        assertEquals(refused.submittedRequest, command.text);
-        assert(refused.submittedRequest);
-        assert(winningGeneration !== null);
-        assertEquals(f.store.inspectSessionActivation(sessionId).generation?.generation, winningGeneration);
-        assertEquals(f.store.inspectSessionActivation(sessionId).activation?.state, "idle");
-        assertEquals(inputs.length, 1);
-        assertEquals((await f.control.list(sessionId))[0].contents?.includes("use winning context"), false);
+        const owner = await f.start();
+        await owner.read();
+        await owner.send({ kind: "load", sessionId });
+        assertEquals((await owner.read()).ok, true);
+        await owner.send({ kind: "seed-rollover-context", catalogCheckout: linked });
+        const seeded = await owner.read();
+        assertEquals(seeded.ok, true, seeded.error);
 
-        await client.send({ ...command, text: refused.submittedRequest });
-        const retried = await client.read();
-        assertEquals(retried.ok, true, retried.error);
-        assertStringIncludes(inputs.at(-1) || "", "Winning command checkout");
-        assertStringIncludes(inputs.at(-1) || "", "use winning context");
-        assertStringIncludes(inputs.at(-1) || "", '"type":"image"');
-        assertEquals((inputs.at(-1) || "").includes("Original command checkout"), false);
+        const reopened = await f.start();
+        await reopened.read();
+        await reopened.send({ kind: "load", sessionId });
+        const loaded = await reopened.read();
+        assertEquals(loaded.ok, true, loaded.error);
+        assertEquals(loaded.activeWorkflow?.executionCwd, linked);
+        await reopened.send({ kind: "turn", text: "/lease-check use winning context", image: true });
+        const named = await reopened.read();
+        assertEquals(named.ok, true, named.error);
+        assertStringIncludes(inputs[1], "Winning command checkout");
+        assertStringIncludes(inputs[1], "use winning context");
+        assertStringIncludes(inputs[1], '"type":"image"');
+        assertEquals(inputs[1].includes("Original command checkout"), false);
 
-        const reconnected = await f.start();
-        await reconnected.read();
+        const parked = join(f.remoteHome, "command-checkout-parked");
+        await rename(linked, parked);
         try {
-            await reconnected.send({ kind: "load", sessionId });
-            const resumed = await reconnected.read();
-            assertEquals(resumed.ok, true, resumed.error);
-
-            const parked = join(f.remoteHome, "command-checkout-parked");
-            await rename(linked, parked);
-            try {
-                await mkdir(join(linked, ".wld", "prompts"), { recursive: true });
-                await git(linked, ["init", "-b", "foreign"]);
-                await writeFile(join(linked, ".wld", "prompts", "lease-check.md"), "Foreign command body");
-                const before = inputs.length;
-                for (const session of [client, reconnected]) {
-                    await session.send({ kind: "turn", text: "/lease-check must not read a foreign checkout" });
-                    const denied = await session.read();
-                    assertEquals(denied.ok, false);
-                    assertStringIncludes(denied.error || "", "checkout no longer belongs to this Project");
-                }
-                assertEquals(inputs.length, before);
-                const saved = (await f.control.list(sessionId))[0].contents || "";
-                assertEquals(saved.includes("Foreign command body"), false);
-                assertEquals(saved.includes("must not read a foreign checkout"), false);
-            } finally {
-                await rm(linked, { recursive: true, force: true });
-                await rename(parked, linked);
+            await mkdir(join(linked, ".wld", "prompts"), { recursive: true });
+            await git(linked, ["init", "-b", "foreign"]);
+            await writeFile(join(linked, ".wld", "prompts", "lease-check.md"), "Foreign command body");
+            for (const session of [owner, reopened]) {
+                await session.send({ kind: "turn", text: "/lease-check must not read a foreign checkout" });
+                const denied = await session.read();
+                assertEquals(denied.ok, false);
+                assertStringIncludes(denied.error || "", "checkout no longer belongs to this Project");
             }
+            assertEquals(inputs.length, 2);
+            const saved = (await f.control.list(sessionId))[0].contents || "";
+            assertEquals(saved.includes("Foreign command body"), false);
+            assertEquals(saved.includes("must not read a foreign checkout"), false);
         } finally {
-            await reconnected.close();
+            await rm(linked, { recursive: true, force: true });
+            await rename(parked, linked);
         }
 
-        // A historical successor has its durable identity and lineage but no execution workflow snapshot.
-        const predecessor = f.store.getCurrentSessionSegment(sessionId);
-        const beforeRollover = f.store.inspectSessionActivation(sessionId).generation;
-        assert(predecessor && beforeRollover && retried.activeWorkflow?.executionCwd === linked);
-        const project = listProjectsFromDisk(f.store.path).find(({ projectId }) => projectId === predecessor.projectId);
-        assert(project);
-        const piSessionId = crypto.randomUUID();
-        const segmentId = crypto.randomUUID();
-        const { transcriptPath } = createRemoteRootTranscript(f.store.path, {
-            project,
-            piSessionId,
-            headerVersion: predecessor.headerVersion ?? 3,
-            cwd: f.remoteProject,
-        });
-        const manager = SessionManager.inMemory(
-            f.remoteProject,
-            undefined,
-            parseRemoteSessionTranscript(await fsReadFile(transcriptPath, "utf8")),
-        );
-        manager.appendCustomEntry(REMOTE_SESSION_IDENTITY_ENTRY, {
-            projectId: project.projectId,
-            currentSegmentId: segmentId,
-            piSessionId,
-        });
-        recordSegmentLineageEvidence(manager, {
-            segmentId,
-            runwieldSessionId: sessionId,
-            parentSegmentId: predecessor.segmentId,
-            parentPiSessionId: predecessor.piSessionId,
-            lineageGroupKey: predecessor.segmentId,
-            kind: "execution",
-        });
-        await writeFile(transcriptPath, serializeSessionTranscript([manager.getHeader()!, ...manager.getEntries()]));
-        const successor: SegmentAppendOptions = {
-            runwieldSessionId: sessionId,
-            projectId: project.projectId,
-            piSessionId,
-            transcriptPath,
-            transcriptCwd: f.remoteProject,
-            kind: "execution",
-            lineageParentSegmentId: predecessor.segmentId,
-            lineageParentPiSessionId: predecessor.piSessionId,
-            lineageGroupKey: predecessor.segmentId,
-            idFactory: () => segmentId,
-        };
-        const successorSafeLocator = await f.store.validateSuccessorSegmentLocator(successor);
-        let proof = f.store.acquireSessionActivation({
-            runwieldSessionId: sessionId,
-            projectId: project.projectId,
-            expectedGeneration: beforeRollover.generation,
-            expectedCurrentSegmentId: predecessor.segmentId,
-            ownerInstanceId: "remote-command-laptop-rollover",
-            ownerProcessKind: "workspace",
-        });
-        proof = f.store.changeSessionActivationPhase(proof, "hydrated");
-        proof = f.store.changeSessionActivationPhase(proof, "checkpointing");
-        f.store.commitSegmentRolloverAndPublish(proof, {
-            predecessorSegmentId: predecessor.segmentId,
-            predecessorEvidence: await readTranscriptEvidence(predecessor.transcriptPath),
-            successor,
-            successorSafeLocator,
-            generationEvidence: {
-                generation: beforeRollover.generation + 1,
-                currentSegmentId: segmentId,
-                ...(await readTranscriptEvidence(transcriptPath)),
-            },
-        });
-
-        await client.send({ kind: "turn", text: "/lease-check use the current segment" });
-        const continued = await client.read();
+        // The first channel did not adopt the other channel's workflow. Its successor has no checkout override.
+        await client.send({ kind: "rollover", segmentKind: "execution" });
+        const rolled = await client.read();
+        assertEquals(rolled.ok, true, rolled.error);
+        assert(rolled.rollover);
+        await reopened.send({ kind: "load", sessionId });
+        const successor = await reopened.read();
+        assertEquals(successor.ok, true, successor.error);
+        assertEquals(successor.piSessionId, rolled.rollover.piSessionId);
+        await reopened.send({ kind: "turn", text: "/lease-check use the current segment" });
+        const continued = await reopened.read();
         assertEquals(continued.ok, true, continued.error);
         assertEquals(continued.savedId, sessionId);
-        assertEquals(continued.piSessionId, piSessionId);
+        assertEquals(continued.piSessionId, rolled.rollover.piSessionId);
         assertEquals(continued.activeWorkflow, null);
-        assertStringIncludes(inputs.at(-1) || "", "Original command checkout");
-        assertStringIncludes(inputs.at(-1) || "", "use the current segment");
-        assertEquals((inputs.at(-1) || "").includes("Winning command checkout"), false);
+        assertStringIncludes(inputs[2], "Original command checkout");
+        assertStringIncludes(inputs[2], "use the current segment");
+        assertEquals(inputs[2].includes("Winning command checkout"), false);
+        assertSmallControlBodies(f);
         await assertRemoteStorageAbsent(f);
     });
 });
@@ -387,7 +279,7 @@ test("remote normal turns wait for laptop user-save acknowledgement and resume c
         const first = await firstReport;
         assertEquals(first.ok, true, first.error);
         assert(first.savedId);
-        assertEquals(first.dormant, true);
+        assertEquals(first.dormant, false);
         const firstEvidence = (await f.control.list(first.savedId))[0].contents || "";
         assert(
             contexts.length >= 3,
@@ -398,16 +290,17 @@ test("remote normal turns wait for laptop user-save acknowledgement and resume c
         assertStringIncludes(contexts[1], "remote initial");
         assertEquals(await fsReadFile(join(f.remoteProject, "sentinel.txt"), "utf8"), "remote edited\n");
         assertEquals(await fsReadFile(join(f.projectRoot, "sentinel.txt"), "utf8"), "laptop initial\n");
-        assertEquals(f.store.inspectSessionActivation(first.savedId).activation?.state, "idle");
         const evidence = (await f.control.list(first.savedId))[0];
         assert(evidence.contents);
         assertStringIncludes(evidence.contents, "Remote edit complete");
         assertStringIncludes(evidence.contents, '"role":"toolResult"');
+        const controlStart = f.controls.length;
         await child.send({ kind: "turn", text: "What did we do earlier?" });
         const later = await child.read();
         assertEquals(later.ok, true, later.error);
         assertEquals(later.savedId, first.savedId);
         assertStringIncludes(contexts[3], "Remote edit complete");
+        assertEquals(f.controls.slice(controlStart), [], "Continuing uses the existing channel");
         const fresh = await f.start();
         await fresh.read();
         await fresh.send({ kind: "load", sessionId: first.savedId });
@@ -527,16 +420,7 @@ test("a managed remote successor reads a 17 MiB review image from its original S
         const runwieldSessionId = first.savedId;
         const original = f.store.getCurrentSessionSegment(runwieldSessionId);
         assert(original);
-        const proof = f.store.acquireSessionActivation({
-            runwieldSessionId,
-            projectId: original.projectId,
-            ownerInstanceId: "workspace-review-owner",
-            ownerProcessKind: "workspace",
-            expectedCurrentSegmentId: original.segmentId,
-            expectedGeneration: f.store.inspectSessionActivation(runwieldSessionId).generation?.generation,
-        });
         const review = { planId: "image-review-plan", planName: "image-review", planningAgentName: "planner" };
-        f.store.recordLastPlanReview(proof, review);
         const smallPng = Buffer.from(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
             "base64",
@@ -558,17 +442,13 @@ test("a managed remote successor reads a 17 MiB review image from its original S
             join(dirname(original.transcriptPath), `${original.piSessionId}_images`),
         );
         assert(unrelated.ref);
-        f.store.recordLastPlanReview(proof, {
-            ...review,
-            submission: {
-                planId: review.planId,
-                operationId: crypto.randomUUID(),
-                documentRevision: "a".repeat(64),
-                decisionDigest: "b".repeat(64),
-            },
-            approvalImages,
-        });
-        f.store.releaseUnchangedActivation(proof);
+        const reviewChannel = sessionChannel(f.control, await f.control.begin(runwieldSessionId));
+        await recordApprovedReview(reviewChannel, review, approvalImages);
+        await reviewChannel.close();
+        // Open a new channel to pick up the approval recorded by the review channel.
+        await child.send({ kind: "load", sessionId: runwieldSessionId });
+        const loaded = await child.read();
+        assertEquals(loaded.ok, true, loaded.error);
 
         await child.send({ kind: "rollover", segmentKind: "execution" });
         const rolled = await child.read();

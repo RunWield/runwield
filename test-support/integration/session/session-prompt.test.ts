@@ -150,7 +150,7 @@ sessionPromptTest("assembleNativeSystemPrompt suppresses the Session naming remi
     }
 });
 
-sessionPromptTest("assembleNativeSystemPrompt includes Git branch and clean state for Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes the Git branch for a clean Project", async () => {
     const projectRoot = await promptGitFixture.checkout({ prefix: "runwield-prompt-git-clean-" });
     try {
         const { prompt } = await assembleNativeSystemPrompt({
@@ -167,13 +167,13 @@ sessionPromptTest("assembleNativeSystemPrompt includes Git branch and clean stat
             cwd: projectRoot,
         });
 
-        assertStringIncludes(prompt, "- Git Branch: main\n- Git Work tree: clean");
+        assertStringIncludes(prompt, "### Git\n\n## main");
     } finally {
         await fsRm(projectRoot, { recursive: true }).catch(() => {});
     }
 });
 
-sessionPromptTest("assembleNativeSystemPrompt includes Git branch and dirty state for Git projects", async () => {
+sessionPromptTest("assembleNativeSystemPrompt includes the active branch after a Git checkout", async () => {
     const projectRoot = await promptGitFixture.checkout({ prefix: "runwield-prompt-git-dirty-" });
     try {
         await fsWriteFile(join(projectRoot, "dirty.txt"), "changed\n");
@@ -193,7 +193,7 @@ sessionPromptTest("assembleNativeSystemPrompt includes Git branch and dirty stat
             cwd: projectRoot,
         });
 
-        assertStringIncludes(prompt, "- Git Branch: feature/git-prompt-state\n- Git Work tree: dirty");
+        assertStringIncludes(prompt, "### Git\n\n## feature/git-prompt-state");
     } finally {
         await fsRm(projectRoot, { recursive: true }).catch(() => {});
     }
@@ -423,11 +423,9 @@ sessionPromptTest("core memories stored from the checkout are injected into its 
     const pathSeparator = process.platform === "win32" ? ";" : ":";
     try {
         await git(projectRoot, ["worktree", "add", "-b", "memory-feature", worktree]);
-        const project = await projects.checkout.admit(projectRoot);
-        const linked = await projects.checkout.admit(worktree);
-        assert(project.kind === "existing" && linked.kind === "existing");
-        const { projectId } = project.identity;
-        assertEquals(linked.identity.projectId, projectId);
+        const { id: projectId } = await projects.open(projectRoot);
+        const linked = await projects.open(worktree);
+        assertEquals(linked.id, projectId);
         await fsMkdir(fakeBin);
         const executable = join(fakeBin, "mnemoteca");
         await fsWriteFile(
@@ -699,7 +697,7 @@ test("runPrompt compacts Engineer before Pi's configured threshold", async () =>
             } finally {
                 unsubscribeCompactionEvents();
                 subscriber.unsubscribe();
-                built.session.dispose();
+                await built.session.dispose();
             }
         },
         { contextWindow: 100 },
@@ -756,7 +754,7 @@ test("runPrompt sends fallback image markers without raw image content to text-o
                 );
             } finally {
                 subscriber.unsubscribe();
-                built.session.dispose();
+                await built.session.dispose();
             }
         },
         { additionalModels: [{ id: "vision", name: "Vision fallback" }] },
@@ -853,7 +851,7 @@ test("ensureRootAgentSession scopes real roots and transcripts to each HostedSes
 test("ensureRootAgentSession rejects a real replacement for a closed HostedSession", async () => {
     await withRuntimeCommandFixture("session-root-closed-", async ({ projectRoot }) => {
         const hostedSession = makeHostedRuntimeSession(projectRoot, "closed-before-build");
-        hostedSession.dispose();
+        await hostedSession.dispose();
 
         await assertRejects(
             () => ensureRootAgentSession({ hostedSession, agentName: "operator" }),
@@ -970,7 +968,7 @@ test("a runaway root turn is recorded as failed and a new instruction gets a fre
             assertEquals(completedAttempts.at(-1)?.phase, "completed");
             assertEquals(completedAttempts.at(-1)?.requestId === attempts.at(-1)?.requestId, false);
         } finally {
-            hostedSession.dispose();
+            await hostedSession.dispose();
         }
     });
 });
@@ -1003,8 +1001,8 @@ test("runIsolatedAgentSession keeps real disposable agents scoped to their Hoste
         assertEquals(hostedB.getSubAgentSessions().size, 0);
         assertEquals(hostedA.getAgentInfoStack(), []);
         assertEquals(hostedB.getAgentInfoStack(), []);
-        hostedA.dispose();
-        hostedB.dispose();
+        await hostedA.dispose();
+        await hostedB.dispose();
     });
 });
 
@@ -1025,7 +1023,7 @@ test("runIsolatedAgentSession clears its real child after an external model fail
         assertEquals(hostedSession.getActiveSteeringTargetSession(), null);
         assertEquals(hostedSession.getSubAgentSessions().size, 0);
         assertEquals(hostedSession.getAgentInfoStack(), []);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -1070,6 +1068,6 @@ test("runIsolatedAgentSession does not call the external model when already canc
         assertEquals(modelCalls, 0);
         assertEquals(hostedSession.getSubAgentSessions().size, 0);
         assertEquals(hostedSession.getAgentInfoStack(), []);
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });

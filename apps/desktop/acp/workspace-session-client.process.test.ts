@@ -581,8 +581,9 @@ test(
             const canonical = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
             try {
                 await waitForSession(() => {
-                    const evidence = canonical.inspectSessionActivation(runtime.view().durableSessionId);
-                    return evidence.generation!.generation > generation;
+                    const id = runtime.view().durableSessionId;
+                    const evidence = canonical.readSessionManifest(id, canonical.getSessionById(id)!.projectId);
+                    return Boolean(evidence && Date.parse(evidence.updatedAt) > generation);
                 });
             } finally {
                 canonical.close();

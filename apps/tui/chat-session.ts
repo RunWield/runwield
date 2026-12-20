@@ -1,4 +1,3 @@
-import { SessionTurnInProgressError } from "@runwield/session-runtime";
 import type { SessionRuntime as RuntimeContract } from "@runwield/session-runtime";
 import { projects } from "@runwield/projects";
 import { admitProjectWithIdentityChoice } from "./project-identity-entry.ts";
@@ -20,7 +19,6 @@ import { setTerminalTitleForName } from "./terminal-title.ts";
 import { SYSTEM_BROWSER_PORT } from "@runwield/resources/browser";
 import { attachTuiRuntimeAdapter } from "./runtime-adapter.ts";
 import { notifyRunWieldEventQuietly } from "./system-notifications.ts";
-import { createManagedSessionSyncController, SYSTEM_MANAGED_SESSION_TIMER } from "./managed-session-sync.ts";
 import { requireRuntimeBinary } from "@runwield/resources/runtime-binaries";
 import { restoreVerifiedTutorialRecap } from "./tutorial-guidance.ts";
 import {
@@ -36,7 +34,7 @@ import {
     EMPTY_PROJECT_DIRECTORY_PROMPT_NOTE,
     EMPTY_PROJECT_DIRECTORY_WELCOME_BODY,
     isEmptyProjectDirectory,
-} from "@runwield/project-runtime/empty-project";
+} from "./empty-project.ts";
 import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import {
     setCustomSetting,
@@ -161,21 +159,28 @@ export async function startInteractiveSession(
     if (!(await confirmProjectDirectory(getCwd(), false, options.startupNotice))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
-    let suppressAutomaticProjectOffers = projects.directory.inspect(getCwd()).classified;
+    const startupCwd = getCwd();
+    const primaryRoot = projects.primaryRoot(startupCwd);
+    let suppressAutomaticProjectOffers =
+        projects.directory.inspect(startupCwd).classified || projects.directory.inspect(primaryRoot).classified;
     const chatBuiltinSlashNames = new Set<string>();
     for (const command of getSlashCommandDefinitions()) chatBuiltinSlashNames.add(command.name);
     const sessionStartMode = options.sessionStartMode || "new";
     const shouldDeferManagedActivation = sessionStartMode === "new";
-    if (!(await confirmProjectDirectory(projects.checkout.primaryRoot(getCwd()), false, options.startupNotice))) {
+    if (!(await confirmProjectDirectory(primaryRoot, false, options.startupNotice))) {
+        throw new DirectoryStartupCanceled("Project startup canceled");
+    }
+    const opensLocalProject = !options.remoteSessionControl && !suppressAutomaticProjectOffers;
+    if (opensLocalProject && !(await admitProjectWithIdentityChoice(startupCwd))) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
     const continuation =
         !options.remoteSessionControl && sessionStartMode === "continue"
-            ? await resolveSessionContinuation(getCwd(), options.resumeSessionId)
+            ? await resolveSessionContinuation(startupCwd, options.resumeSessionId)
             : null;
     if (continuation?.kind === "checkout_unavailable") throw new Error(SESSION_CHECKOUT_UNAVAILABLE);
     if (continuation) {
-        for (const root of [continuation.cwd, projects.checkout.primaryRoot(continuation.cwd)]) {
+        for (const root of [continuation.cwd, projects.primaryRoot(continuation.cwd)]) {
             const confirmed = continuation.managed
                 ? await confirmMissingManagedProjectDirectory(root)
                 : await confirmProjectDirectory(root);
@@ -185,13 +190,7 @@ export async function startInteractiveSession(
             ).classified;
         }
     }
-    const sessionCwd = continuation?.resumeCwd ?? getCwd();
-    if (
-        (initialUserRequest || sessionStartMode === "continue") &&
-        !(await admitProjectWithIdentityChoice(sessionCwd))
-    ) {
-        throw new DirectoryStartupCanceled("Project startup canceled");
-    }
+    const sessionCwd = continuation?.resumeCwd ?? startupCwd;
     const sessionStore =
         options.remoteSessionControl || shouldDeferManagedActivation ? null : openLocalFileSessionStore();
     const sessionRuntime = createSessionRuntime({
@@ -203,9 +202,9 @@ export async function startInteractiveSession(
     let uiAPIForDispose: UiAPI | null = null;
     let lifecycleDisposed = false;
     const historyReplay = new AbortController();
-    let inputControllerForPause: ChatInputController | null = null;
+    let activeInputController: ChatInputController | null = null;
     const lifecycleHandle: InteractiveLifecycleHandle = {
-        isProcessingSubmission: () => inputControllerForPause?.isProcessingSubmission() || false,
+        isProcessingSubmission: () => activeInputController?.isProcessingSubmission() || false,
         dispose: async () => {
             if (lifecycleDisposed) return;
             lifecycleDisposed = true;
@@ -268,7 +267,7 @@ export async function startInteractiveSession(
         let sessionStartedEmptyProjectDirectory = false;
         try {
             sessionStartedEmptyProjectDirectory =
-                !suppressAutomaticProjectOffers && (await isEmptyProjectDirectory(getCwd()));
+                !suppressAutomaticProjectOffers && (await isEmptyProjectDirectory(primaryRoot));
         } catch {
             sessionStartedEmptyProjectDirectory = false;
         }
@@ -361,11 +360,7 @@ export async function startInteractiveSession(
             onSessionReplaced: ({ newSessionId }) => replaceRuntimeSession(newSessionId, { oldRetired: true }),
             pauseTutorialPresentation: sessionStartMode === "continue",
             onSessionComplete: (completedSessionId, workRecordFailed, workRecordPlanName) =>
-                inputControllerForPause?.offerSessionCompletion(
-                    completedSessionId,
-                    workRecordFailed,
-                    workRecordPlanName,
-                ),
+                activeInputController?.offerSessionCompletion(completedSessionId, workRecordFailed, workRecordPlanName),
         });
         disposables.push(() => tuiRuntimeAdapter.dispose());
         view.requestRender();
@@ -375,36 +370,16 @@ export async function startInteractiveSession(
             await requireRuntimeBinary("cymbal");
             await requireRuntimeBinary("ketch");
         }
-        let externalCatalog: Awaited<ReturnType<SessionRuntime["listCatalogedSessionCommands"]>> | undefined;
         let [promptTemplates, skills] = options.skipModelWelcome
             ? [[], []]
             : await Promise.all([
                   sessionRuntime.listSessionPromptTemplates(sessionId),
                   sessionRuntime.listSessionSkills(sessionId),
-              ]).catch(
-                  async (
-                      error: Error,
-                  ): Promise<
-                      [
-                          Awaited<ReturnType<SessionRuntime["listSessionPromptTemplates"]>>,
-                          Awaited<ReturnType<SessionRuntime["listSessionSkills"]>>,
-                      ]
-                  > => {
-                      if (!(error instanceof SessionTurnInProgressError)) throw error;
-                      const managed = runtimeSnapshot().managed;
-                      if (managed?.projectId && managed.runwieldSessionId) {
-                          externalCatalog = await sessionRuntime
-                              .listCatalogedSessionCommands(managed.projectId, managed.runwieldSessionId)
-                              .catch(() => undefined);
-                      }
-                      return [[], []];
-                  },
-              );
-        let builtinSlashInvocationNames = new Set<string>();
+              ]);
         let invokablePromptTemplates = promptTemplates;
         let blockedPromptTemplates = promptTemplates.slice(0, 0);
         const refreshPromptTemplateCommandGroups = (): void => {
-            builtinSlashInvocationNames = new Set(
+            const builtinSlashInvocationNames = new Set(
                 Array.from(chatBuiltinSlashNames).flatMap((name) => getCommandInvocationNames(commandRegistry[name])),
             );
             invokablePromptTemplates = promptTemplates.filter(
@@ -414,40 +389,17 @@ export async function startInteractiveSession(
                 builtinSlashInvocationNames.has(template.name),
             );
         };
+        let unsubscribeInputEvents: (() => void) | null = null;
         let catalogRevision = 0;
-        const refreshActiveWriterCatalog = async (observedSessionId: string): Promise<void> => {
-            if (sessionId !== observedSessionId) return;
-            const managed = runtimeSnapshot().managed;
-            if (!managed?.projectId || !managed.runwieldSessionId) return;
-            const revision = catalogRevision;
-            const catalog = await sessionRuntime
-                .listCatalogedSessionCommands(managed.projectId, managed.runwieldSessionId)
-                .catch(() => ({ templates: [], skills: [] }));
-            if (sessionId !== observedSessionId || revision !== catalogRevision) return;
-            if (externalCatalog && JSON.stringify(externalCatalog) === JSON.stringify(catalog)) return;
-            externalCatalog = catalog;
-            promptTemplates = [];
-            skills = [];
-            refreshPromptTemplateCommandGroups();
-            installAutocompleteProvider();
-            view.requestRender();
-        };
-        const managedSyncController = createManagedSessionSyncController({
-            runtime: sessionRuntime,
-            getSessionId: () => sessionId,
-            timer: SYSTEM_MANAGED_SESSION_TIMER,
-            isPaused: () => inputControllerForPause?.isProcessingSubmission() || false,
-            onError: () => {},
-            onActiveWriter: refreshActiveWriterCatalog,
-        });
-        disposables.push(() => managedSyncController.dispose());
-        let unsubscribeCommandCatalog: (() => void) | null = null;
-        const subscribeCommandCatalog = (): void => {
-            unsubscribeCommandCatalog?.();
-            unsubscribeCommandCatalog = sessionRuntime.subscribeSessionEvents(sessionId, (event) => {
+        const subscribeInputEvents = (): void => {
+            unsubscribeInputEvents?.();
+            catalogRevision += 1;
+            unsubscribeInputEvents = sessionRuntime.subscribeSessionEvents(sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.BUSY_CHANGED && !event.busy) {
+                    activeInputController?.drainQueuedSubmissions();
+                }
                 if (event.type !== RuntimeEventTypes.COMMAND_CATALOG_CHANGED) return;
-                catalogRevision++;
-                externalCatalog = undefined;
+                catalogRevision += 1;
                 promptTemplates = event.promptTemplates;
                 skills = event.skills;
                 refreshPromptTemplateCommandGroups();
@@ -462,8 +414,6 @@ export async function startInteractiveSession(
                 sessionRuntime.closeSession(previousSessionId);
             }
             sessionId = nextSessionId;
-            catalogRevision++;
-            externalCatalog = undefined;
             documentLinks.rebind(runtimeSnapshot().cwd);
             options.onSessionReplaced?.(sessionId, sessionRuntime);
             footer.rebindSession(sessionId);
@@ -479,13 +429,37 @@ export async function startInteractiveSession(
                     workRecordFailed?: boolean,
                     workRecordPlanName?: string,
                 ) =>
-                    inputControllerForPause?.offerSessionCompletion(
+                    activeInputController?.offerSessionCompletion(
                         completedSessionId,
                         workRecordFailed,
                         workRecordPlanName,
                     ),
             });
-            subscribeCommandCatalog();
+            subscribeInputEvents();
+            const replacementId = sessionId;
+            const revision = catalogRevision;
+            promptTemplates = [];
+            skills = [];
+            refreshPromptTemplateCommandGroups();
+            installAutocompleteProvider();
+            if (!options.skipModelWelcome) {
+                void Promise.all([
+                    sessionRuntime.listSessionPromptTemplates(replacementId),
+                    sessionRuntime.listSessionSkills(replacementId),
+                ])
+                    .then(([templates, replacementSkills]) => {
+                        if (catalogRevision !== revision || lifecycleDisposed) return;
+                        promptTemplates = templates;
+                        skills = replacementSkills;
+                        refreshPromptTemplateCommandGroups();
+                        installAutocompleteProvider();
+                        view.requestRender();
+                    })
+                    .catch((error: Error) => {
+                        if (catalogRevision !== revision || lifecycleDisposed) return;
+                        uiAPI.appendSystemMessage(error.message, true, "Commands");
+                    });
+            }
             view.resetForSessionReplacement();
             tui.requestRender();
         };
@@ -604,11 +578,6 @@ export async function startInteractiveSession(
                         argumentHint: template.argumentHint,
                         description: template.description,
                     })),
-                    ...(externalCatalog?.templates || []).filter(({ name }) => !builtinSlashInvocationNames.has(name)),
-                    ...(externalCatalog?.skills || []).map(({ name, description }) => ({
-                        name: `skill:${name}`,
-                        description,
-                    })),
                     ...skills
                         .filter((skill) => skill.description && skill.description !== "No description provided")
                         .map((skill) => ({ name: `skill:${skill.name}`, description: skill.description })),
@@ -619,7 +588,6 @@ export async function startInteractiveSession(
             view.installAutocompleteProvider(autocompleteProvider);
         };
         installAutocompleteProvider();
-        let inputController: ReturnType<typeof createChatInputController> | null = null;
         const markOnboardingOfferHandled = async (): Promise<void> => {
             await setCustomSetting(
                 ONBOARDING_TUTORIAL_OFFER_HANDLED_SETTING_KEY,
@@ -767,9 +735,12 @@ export async function startInteractiveSession(
             }
 
             uiAPI.appendSystemMessage(ONBOARDING_DISCOVERY_EXPLANATION, false, "Tutorial · Choose an improvement");
-            await inputController?.submitTutorialRequest(ONBOARDING_TUTORIAL_REQUEST, createInitialTutorialContext());
+            await activeInputController?.submitTutorialRequest(
+                ONBOARDING_TUTORIAL_REQUEST,
+                createInitialTutorialContext(),
+            );
         };
-        inputController = createChatInputController({
+        const inputController = createChatInputController({
             view,
             uiAPI,
             runtime: sessionRuntime,
@@ -779,17 +750,15 @@ export async function startInteractiveSession(
             isModelSetupRecoveryCommand,
             shouldBlockForModelSetup,
             isInitCommandAvailable: () => initCommandAvailable,
-            managedSyncController,
             replaceRuntimeSession,
             markCtrlCPendingExit: footer.markCtrlCPendingExit,
             isCtrlCPendingExit: footer.isCtrlCPendingExit,
             beginOnboarding,
         });
+        activeInputController = inputController;
         disposables.push(() => inputController.dispose());
-        subscribeCommandCatalog();
-        managedSyncController.start();
-        disposables.push(() => unsubscribeCommandCatalog?.());
-        inputControllerForPause = inputController;
+        subscribeInputEvents();
+        disposables.push(() => unsubscribeInputEvents?.());
         const savedThinkingLevel = modelPreferences.defaults(runtimeSnapshot().cwd).thinkingLevel;
         if (sessionStartMode === "new" && savedThinkingLevel) {
             await sessionRuntime.setSessionThinkingLevel(sessionId, savedThinkingLevel);

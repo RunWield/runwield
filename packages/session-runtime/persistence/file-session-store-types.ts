@@ -1,6 +1,6 @@
 import type { ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { SessionSegmentLineageEvidence } from "./segment-lineage.ts";
-import type { ReviewAnswerReference } from "@runwield/plans/lifecycle";
+import type { ReviewAnswerReference } from "@runwield/plan-lifecycle";
 import type { ManifestPlanAssociation, PlanAssociation } from "../plan-association.ts";
 
 /**
@@ -8,16 +8,19 @@ import type { ManifestPlanAssociation, PlanAssociation } from "../plan-associati
  * Domain contracts for file-authoritative Session storage.
  */
 
-export interface SessionTranscriptSegment {
+/** The transcript selected by one execution. The manifest may default to a different segment. */
+export interface SessionTranscriptReference {
     segmentId: string;
     runwieldSessionId: string;
     projectId: string;
     piSessionId: string;
     transcriptPath: string;
     transcriptCwd: string;
+}
+
+export interface SessionTranscriptSegment extends SessionTranscriptReference {
     ordinal: number;
     kind: string;
-    sealedAt: string | null;
     headerVersion: number | null;
     headerTimestamp: string | null;
     firstCatalogedAt: string;
@@ -26,9 +29,6 @@ export interface SessionTranscriptSegment {
     lineageParentPiSessionId: string | null;
     lineageGroupKey: string | null;
     lineageRecordedAt: string | null;
-    sealedByteLength: number | null;
-    sealedDigestHex: string | null;
-    sealedTerminalEntryId: string | null;
 }
 
 export interface SessionLineageDiagnostic {
@@ -37,7 +37,6 @@ export interface SessionLineageDiagnostic {
     message: string;
 }
 
-export type SessionPhase = "bootstrap" | "preparing" | "hydrated" | "turning" | "checkpointing";
 export type ProcessKind = "workspace" | "tui" | "acp" | "test";
 
 export type SessionArtifactKind = ArtifactKind;
@@ -87,10 +86,10 @@ export interface RegisterSessionArtifactOptions {
 
 export interface RemoteSessionProjectBinding {
     projectId: string;
-    repositoryId: string;
-    checkoutId: string;
     personalOwnerIdentity: string;
     executionAccountHome: string;
+    checkoutRoot: string;
+    checkoutDirectory: string;
 }
 
 export interface SessionRemoteHost {
@@ -147,74 +146,11 @@ export interface FileSessionManifest {
     createdAt: string;
     updatedAt: string;
     currentSegmentId: string;
-    fence: number;
     archivedAt?: string | null;
-    activation: FileSessionActivation;
-    generation: FileSessionGeneration | null;
     segments: SessionTranscriptSegment[];
     artifacts?: SessionArtifactReference[];
     planAssociations?: ManifestPlanAssociation[];
     lastPlanReview?: LastPlanReviewReference;
-}
-
-export interface PendingTranscriptMigration {
-    beforeByteLength: number;
-    beforeDigestHex: string;
-    after: TranscriptEvidence;
-    headerVersion: number;
-}
-
-export interface FileSessionActivation {
-    state: "uninitialized" | "idle" | "active" | "uncertain" | "reconcile_required";
-    phase: SessionPhase | null;
-    ownerInstanceId: string | null;
-    ownerProcessKind: ProcessKind | null;
-    operationId: string | null;
-    expectedGeneration: number | null;
-    expectedCurrentSegmentId?: string | null;
-    acquiredAt: string | null;
-    blockedReason: string | null;
-    baselineByteLength?: number | null;
-    baselineDigestHex?: string | null;
-    pendingMigration?: PendingTranscriptMigration;
-}
-
-export interface FileSessionGeneration {
-    runwieldSessionId: string;
-    projectId: string;
-    generation: number;
-    evidenceVersion: number;
-    digestAlgorithm: string;
-    byteLength: number;
-    terminalEntryId: string | null;
-    digestHex: string;
-    operationId: string;
-    fence: number;
-    currentSegmentId: string;
-    committedAt: string;
-}
-
-export interface FileActivationProof {
-    runwieldSessionId: string;
-    projectId: string;
-    ownerInstanceId: string;
-    ownerProcessKind: ProcessKind;
-    operationId: string;
-    fence: number;
-    phase: SessionPhase;
-    expectedGeneration: number | null;
-    expectedCurrentSegmentId?: string | null;
-}
-
-/** Operations retained after acquiring a Session writer lock. */
-export interface SessionWriterLockHandle {
-    unlockSync(): void;
-    close(): void;
-}
-
-export interface HeldFileLock {
-    file: SessionWriterLockHandle;
-    manifestPath: string;
 }
 
 export interface OpenFileSessionStoreOptions {
@@ -231,15 +167,6 @@ export interface EnsureSessionCatalogOptions {
     headerTimestamp?: string | null;
     source?: "catalog" | "created" | "imported";
     idFactory?: () => string;
-    now?: () => string;
-}
-
-export interface InitialSessionActivationOptions {
-    ownerInstanceId: string;
-    ownerProcessKind: ProcessKind;
-    operationId?: string;
-    idFactory?: () => string;
-    phase?: SessionPhase;
     now?: () => string;
 }
 
@@ -336,145 +263,14 @@ export interface SegmentAppendOptions {
 }
 
 export interface TranscriptEvidence {
-    generation?: number;
-    evidenceVersion?: number;
-    digestAlgorithm?: string;
     byteLength: number;
     terminalEntryId: string | null;
     digestHex: string;
-    currentSegmentId?: string | null;
 }
 
 export interface SessionTranscriptSnapshot {
     contents: string;
     evidence: TranscriptEvidence;
-}
-
-export interface SegmentSealOptions {
-    runwieldSessionId: string;
-    segmentId: string;
-    evidence?: TranscriptEvidence;
-    now?: () => string;
-}
-
-export interface OrphanSearchOptions {
-    runwieldSessionId: string;
-    projectId: string;
-    transcriptCwd: string;
-}
-
-export interface OrphanRolloverCandidate {
-    runwieldSessionId: string;
-    projectId: string;
-    transcriptPath: string;
-    transcriptCwd: string;
-    piSessionId: string;
-    parentSegmentId: string;
-    parentPiSessionId: string | null;
-    lineageGroupKey: string | null;
-}
-
-export interface InspectRolloverOptions extends OrphanSearchOptions {
-    successorTranscriptPath?: string | null;
-    predecessorSegmentId?: string | null;
-}
-
-export interface RolloverInspection {
-    state: "no_op_retry" | "removable_orphan" | "recoverable_orphan" | "database_ahead";
-    transcriptPath: string | null;
-    segmentId: string | null;
-    reason: string;
-}
-
-export interface DiscardOrphanOptions {
-    runwieldSessionId: string;
-    transcriptPath: string;
-}
-
-export interface SuccessorLocator {
-    runwieldSessionId: string;
-    projectId: string;
-    piSessionId: string;
-    transcriptPath: string;
-    transcriptCwd: string;
-}
-
-export interface ActivationOptions extends InitialSessionActivationOptions {
-    runwieldSessionId: string;
-    projectId: string;
-    expectedGeneration?: number | null;
-    expectedCurrentSegmentId?: string | null;
-}
-
-export interface SessionActivationView {
-    runwieldSessionId: string;
-    projectId: string;
-    state: FileSessionActivation["state"];
-    phase: SessionPhase | null;
-    latestGeneration: number | null;
-    fence: number;
-    ownerInstanceId: string | null;
-    ownerProcessKind: ProcessKind | null;
-    operationId: string | null;
-    expectedGeneration: number | null;
-    currentSegmentId: string;
-    expectedCurrentSegmentId: string | null | undefined;
-    acquiredAt: string | null;
-    updatedAt: string;
-    blockedReason: string | null;
-}
-
-export interface SessionControlSnapshot {
-    activation: SessionActivationView | null;
-    generation: FileSessionGeneration | null;
-}
-
-export interface SessionRecoveryOptions {
-    runwieldSessionId: string;
-    projectId: string;
-    expectedFence: number;
-    expectedGeneration: number | null;
-    expectedCurrentSegmentId?: string | null;
-    ownerInstanceId: string;
-    ownerProcessKind: ProcessKind;
-    operationId?: string;
-    transcriptEvidence: TranscriptEvidence;
-    now?: () => string;
-    idFactory?: () => string;
-}
-
-export interface NativeSessionRecoveryOptions {
-    runwieldSessionId: string;
-    projectId?: string;
-    ownerInstanceId: string;
-    ownerProcessKind: ProcessKind;
-}
-
-export interface ReconcileSession {
-    runwieldSessionId: string;
-    projectId: string;
-}
-
-export interface ReconcileOptions {
-    reason?: string;
-    now?: () => string;
-}
-
-export interface RolloverOptions {
-    /** Transfer the native handle to a fresh preparing activation instead of releasing it. */
-    retainActivation?: boolean;
-    predecessorSegmentId: string;
-    predecessorEvidence: TranscriptEvidence;
-    successor: SegmentAppendOptions;
-    successorSafeLocator: CatalogedTranscriptLocator;
-    generationEvidence: TranscriptEvidence & { generation: number };
-    now?: () => string;
-}
-
-export interface RolloverCommitResult extends SessionControlSnapshot {
-    successorProof?: FileActivationProof;
-    predecessor: SessionTranscriptSegment;
-    successor: SessionTranscriptSegment;
 }
 
 export interface LocalFileSessionStore {
@@ -495,14 +291,6 @@ export interface LocalFileSessionStore {
     archiveSession(runwieldSessionId: string, projectId?: string): CatalogedSession;
     unarchiveSession(runwieldSessionId: string, projectId?: string): CatalogedSession;
     ensureSessionCatalogRecord(locator: EnsureSessionCatalogOptions): Promise<CatalogedSession>;
-    ensureSessionCatalogRecordAndAcquire(options: {
-        locator: EnsureSessionCatalogOptions;
-        activation: InitialSessionActivationOptions;
-    }): Promise<{
-        session: CatalogedSession;
-        segment: SessionTranscriptSegment;
-        proof: FileActivationProof;
-    }>;
     listProjectSessions(projectId: string, options?: ListSessionOptions): Promise<SessionListResult>;
     catalogProjectSessions(projectId: string, options?: ListSessionOptions): Promise<SessionCatalogResult>;
     listSessionTranscriptSegments(runwieldSessionId: string): SessionTranscriptSegment[];
@@ -510,39 +298,17 @@ export interface LocalFileSessionStore {
     listSessionPlanAssociations(runwieldSessionId: string, projectId?: string): ManifestPlanAssociation[];
     getLastPlanReview(runwieldSessionId: string, projectId?: string): LastPlanReviewReference | null;
     getCurrentSessionSegment(runwieldSessionId: string): SessionTranscriptSegment | null;
+    readSessionTranscript(transcript: SessionTranscriptReference): string;
+    appendSessionTranscript(transcript: SessionTranscriptReference, entries: string): void;
+    rewriteSessionTranscript(transcript: SessionTranscriptReference, contents: string): void;
     appendSessionTranscriptSegment(options: SegmentAppendOptions): Promise<SessionTranscriptSegment>;
-    sealSessionTranscriptSegment(options: SegmentSealOptions): SessionTranscriptSegment;
-    findOrphanRolloverCandidates(options: OrphanSearchOptions): Promise<OrphanRolloverCandidate[]>;
-    inspectSegmentRolloverRecovery(options: InspectRolloverOptions): Promise<RolloverInspection>;
-    discardOrphanRolloverCandidate(options: DiscardOrphanOptions): Promise<void>;
-    validateSuccessorSegmentLocator(options: SuccessorLocator): Promise<CatalogedTranscriptLocator>;
-    /** Admission and I/O both run while this store holds the actual native writer lock. */
-    readActiveSessionTranscript(proof: FileActivationProof): string;
-    writeActiveSessionTranscript(
-        proof: FileActivationProof,
-        contents: string,
-        expectedDigestHex: string,
-    ): TranscriptEvidence;
-    /** Laptop migration also advances the baseline from which interrupted saves recover. */
-    migrateActiveSessionTranscript(
-        proof: FileActivationProof,
-        contents: string,
-        expectedDigestHex: string,
-    ): FileActivationProof;
-    inspectSessionActivation(runwieldSessionId: string): SessionControlSnapshot;
-    acquireSessionActivation(options: ActivationOptions): FileActivationProof;
-    changeSessionActivationPhase(
-        proof: FileActivationProof,
-        nextPhase: SessionPhase,
-        options?: { now?: () => string },
-    ): FileActivationProof;
     registerSessionArtifact(
-        proof: FileActivationProof,
+        transcript: SessionTranscriptReference,
         options: RegisterSessionArtifactOptions,
     ): SessionArtifactReference;
-    stagePlanAssociation(proof: FileActivationProof, entry: PlanAssociation): ManifestPlanAssociation;
+    recordPlanAssociation(transcript: SessionTranscriptReference, entry: PlanAssociation): ManifestPlanAssociation;
     recordLastPlanReview(
-        proof: FileActivationProof,
+        transcript: SessionTranscriptReference,
         review: Pick<
             LastPlanReviewReference,
             | "planId"
@@ -553,26 +319,6 @@ export interface LocalFileSessionStore {
             | "workspaceSubmission"
             | "approvalImages"
         >,
+        previous?: LastPlanReviewReference,
     ): LastPlanReviewReference;
-    publishGenerationAndRelease(
-        proof: FileActivationProof,
-        evidence: TranscriptEvidence & { generation: number },
-        options?: { now?: () => string },
-    ): SessionControlSnapshot;
-    releaseUnchangedActivation(proof: FileActivationProof, options?: { now?: () => string }): SessionControlSnapshot;
-    recoverSessionControl(options: SessionRecoveryOptions): SessionControlSnapshot;
-    markSessionReconcileRequired(session: ReconcileSession, options?: ReconcileOptions): SessionControlSnapshot;
-    markSessionUncertain(proof: FileActivationProof, options?: ReconcileOptions): SessionControlSnapshot;
-    markSessionReconcileRequiredWithProof(
-        proof: FileActivationProof,
-        options?: ReconcileOptions,
-    ): SessionControlSnapshot;
-    commitSegmentRolloverAndPublish(proof: FileActivationProof, options: RolloverOptions): RolloverCommitResult;
-}
-
-/** Native host operations on the same bound store and writer context. */
-export interface NativeSessionFileStore extends LocalFileSessionStore {
-    inspectActiveSessionTranscript(proof: FileActivationProof): SessionTranscriptSnapshot;
-    inspectSettledSessionTranscript(proof: FileActivationProof): SessionTranscriptSnapshot;
-    recoverNativeSession(options: NativeSessionRecoveryOptions): SessionControlSnapshot;
 }

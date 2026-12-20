@@ -42,8 +42,9 @@ export async function runPlanningAgent({
     // Recording it before the turn is what makes the draft reachable after
     // compaction: the transcript is lossy, so a pointer parsed back out of it is
     // exactly the thing that goes missing.
-    if (planName) hostedSession.setWorkflowPlanName(planName);
     const planId = typeof triageMeta?.planId === "string" ? triageMeta.planId : "";
+    if (planName && planId) hostedSession.setWorkflowExecutionContext({ planName, triageMeta });
+    else if (planName) hostedSession.setWorkflowPlanName(planName);
     if (planName && planId && hostedSession.getManagedOperationCapability?.()) {
         hostedSession.recordPlanAssociation({ planId, planName, purpose: associationPurpose });
     }

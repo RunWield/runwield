@@ -4,10 +4,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { projects } from "@runwield/projects";
 import { listInstalledMetricsExporters } from "@runwield/workflow/metrics-exporters";
-import type {
-    InstalledMetricsExporter,
-    MetricsExporterCredentialField,
-} from "@runwield/workflow/metrics-exporters";
+import type { InstalledMetricsExporter, MetricsExporterCredentialField } from "@runwield/workflow/metrics-exporters";
 import { remotePersonalResourcesActive } from "../../cli/cmd/remote/personal-resources.ts";
 import { getCustomSetting, getMergedCustomSetting, refreshNativeSettings } from "@runwield/pi-ai/settings";
 import {
@@ -105,7 +102,7 @@ export class UsageSettingsError extends Error {
 }
 
 function canonicalRoot(root: string) {
-    const primary = projects.checkout.primaryRoot(root);
+    const primary = projects.primaryRoot(root);
     try {
         return realpathSync(primary);
     } catch {

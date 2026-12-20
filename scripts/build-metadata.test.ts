@@ -33,8 +33,9 @@ async function fixture() {
         "packages/owner-coordination",
         "packages/parsing",
         "packages/pi-ai",
-        "packages/plans/storage-format",
-        "packages/project-runtime",
+        "packages/plan-lifecycle",
+        "packages/plan-server",
+        "packages/plan-store",
         "packages/projects",
         "packages/resources",
         "packages/session-files",
@@ -78,8 +79,8 @@ test("common identity changes for dirty included source and resources, not gener
     try {
         const identity = () => computeBuildIdentity(root, "bun:1.4.3", ["compile", "--bundle"]);
         const first = await identity();
-        await fsWriteFile(join(root, "deno.json"), "obsolete Deno configuration");
-        await fsWriteFile(join(root, "deno.lock"), "obsolete Deno lock");
+        await fsWriteFile(join(root, "obsolete.json"), "obsolete runtime configuration");
+        await fsWriteFile(join(root, "obsolete.lock"), "obsolete runtime lock");
         assertEquals(await identity(), first);
         await writeBuildIdentityFile(join(root, "packages/resources/build-identity.ts"), first);
         await fsWriteFile(join(root, "packages/resources/version.ts"), "release");
@@ -105,9 +106,9 @@ test("common identity changes for dirty included source and resources, not gener
             "packages/pi-ai/image-resize-worker.ts",
             "packages/parsing/front-matter.ts",
             "packages/pi-ai/index.ts",
-            "packages/plans/index.ts",
-            "packages/plans/storage-format/index.ts",
-            "packages/project-runtime/index.ts",
+            "packages/plan-lifecycle/index.ts",
+            "packages/plan-server/index.ts",
+            "packages/plan-store/index.ts",
             "packages/projects/registry.ts",
             "packages/resources/home.ts",
             "packages/resources/runtime-root.ts",

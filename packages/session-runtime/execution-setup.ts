@@ -42,7 +42,14 @@ export function sessionExecutionPreparationHost(session: HostedSession): Executi
         },
         emitStatus: (message, level) =>
             emitSystemStatus(session, message, { header: "RunWield", ...(level === "warning" && { level }) }),
-        requestInteraction: (request) =>
-            requestHostedSessionInteraction(session, request, undefined, session.getManagedOperationCapability()),
+        requestInteraction: async (request) => {
+            const response = await requestHostedSessionInteraction(
+                session,
+                request,
+                undefined,
+                session.getManagedOperationCapability(),
+            );
+            return { ...response, value: typeof response.value === "string" ? response.value : undefined };
+        },
     };
 }

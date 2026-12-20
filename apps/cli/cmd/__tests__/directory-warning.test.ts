@@ -89,7 +89,7 @@ test("leading acknowledgement reaches real plans listing and help is exempt", as
     }
 });
 
-test("Plan import explains how to recover a disconnected Git worktree and can be retried", async () => {
+test("Plan import leaves disconnected Git worktrees intact and can be retried", async () => {
     const fixture = defineCommittedGitFixture({ "plan.md": "# Import fixture\n" });
     const root = await fixture.checkout();
     const linked = await mkdtemp(join(tmpdir(), "plans-import-disconnected-"));
@@ -107,55 +107,22 @@ test("Plan import explains how to recover a disconnected Git worktree and can be
         await git(root, ["worktree", "add", "--detach", linked]);
         await rm(join(linked, ".git"));
 
-        const blocked = await runPlans("import", "plan.md");
-        const error = decode(blocked.stderr);
-        assertEquals(blocked.code, 1);
-        assertStringIncludes(error, "Preparing project storage for Plan import");
-        assertStringIncludes(error, "Could not prepare project storage");
-        assertStringIncludes(error, await realpath(linked));
-        assertStringIncludes(error, "git worktree prune --dry-run --verbose");
-        assertStringIncludes(error, "git worktree prune --verbose");
-        assertEquals(error.includes("Fatal error"), false);
-        assertEquals(error.includes("To reopen your last saved Session"), false);
-        assertEquals((await readdir(linked)).sort(), ["plan.md"]);
-        assertStringIncludes(await git(root, ["worktree", "list", "--porcelain"]), "prunable");
-
-        await git(root, ["worktree", "prune"]);
         const imported = await runPlans("import", "plan.md");
         assertEquals(imported.code, 0, decode(imported.stderr));
-        assertStringIncludes(decode(imported.stdout), "Imported 1 Plan");
-
-        const archived = join(root, "docs", "plans", "archived");
-        await mkdir(archived, { recursive: true });
-        const incomplete = join(archived, "incomplete.md");
-        await writeFile(incomplete, "# Archived fixture without archive metadata\n");
-        const recovered = await runPlans("import", await realpath(incomplete));
-        assertEquals(recovered.code, 0, decode(recovered.stderr));
-        const archives = await runPlans("archive");
-        assertEquals(archives.code, 0, decode(archives.stderr));
-        assertStringIncludes(decode(archives.stdout), "incomplete");
-        assertStringIncludes(decode(archives.stdout), "Archive date: unknown");
-
-        const plans = join(root, "docs", "plans");
-        await writeFile(join(archived, "newly-selected.md"), "# Another archived Plan\n");
-        await writeFile(join(plans, "broken.md"), "---\nstatus: draft\n");
-        await writeFile(join(plans, "working.md"), "# Another good Plan\n");
-        const bulk = await runPlans("import", "docs/plans");
-        const report = decode(bulk.stdout);
+        assertStringIncludes(decode(imported.stdout), "Imported Plan plan");
+        assertEquals(await readdir(linked), ["plan.md"]);
+        assertStringIncludes(await git(root, ["worktree", "list", "--porcelain"]), "prunable");
+        const before = await runPlans("list");
+        const retry = await runPlans("import", await realpath(join(root, "plan.md")));
+        assertEquals(retry.code, 0, decode(retry.stderr));
+        assertEquals(decode((await runPlans("list")).stdout), decode(before.stdout));
+        const subdir = join(root, "notes");
+        await mkdir(subdir);
+        const body = "---\nstatus: draft\n";
+        await writeFile(join(subdir, "literal.md"), body);
+        const bulk = await runPlans("import", "notes");
         assertEquals(bulk.code, 0, decode(bulk.stderr));
-        assertStringIncludes(report, "Imported 1 Plan (0 already present)");
-        assertStringIncludes(report, "Use --include-archived");
-        assertStringIncludes(report, "Skipped 1 file");
-        assertStringIncludes(report, "docs/plans/broken.md");
-        assertStringIncludes(report, "Unclosed Markdown front matter");
-        assertEquals(
-            report.trimEnd().endsWith("Review the named file or conflicting Plan, then retry the import."),
-            true,
-        );
-        const withArchive = await runPlans("import", "--include-archived", "docs/plans");
-        assertEquals(withArchive.code, 0, decode(withArchive.stderr));
-        assertStringIncludes(decode(withArchive.stdout), "Imported 1 Plan (2 already present)");
-        assertEquals(decode(withArchive.stdout).includes("Use --include-archived"), false);
+        assertEquals(decode((await runPlans("read", "literal", "--stdout")).stdout), body);
     } finally {
         await rm(linked, { recursive: true, force: true });
         await rm(root, { recursive: true, force: true });

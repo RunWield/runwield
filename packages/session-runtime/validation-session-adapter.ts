@@ -1,8 +1,3 @@
-import { checkoutWorkflowPreparation } from "@runwield/plans/checkout-workflow-preparation";
-import { checkoutPlanUpdates } from "@runwield/plans/checkout-plan-updates";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { SYSTEM_WORK_RECORD_MNEMOTECA_PORT, type WorkRecordMnemotecaPort } from "@runwield/plans/work-record-mnemoteca";
-
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
     emitAssistantMessage,
@@ -20,19 +15,22 @@ import { runFeaturePostVerificationHandoffs } from "./interactive-validation-han
 import { runAgentUntilWorkflowEvent } from "@runwield/session-runtime/agent-workflow-step";
 import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 
-import { workflowMetrics } from "@runwield/workflow/metrics";
-import { getLockHostname } from "@runwield/resources/locks";
-import { makeValidationCheckpoint } from "@runwield/workflow/state";
-import { validationAttempt } from "@runwield/workflow/validation-attempt";
 import { createReviewCompletedTool } from "@runwield/session-runtime/review-complete-tool";
 import { createQaChecklistGeneratedTool } from "./qa-checklist-generated.ts";
 import { workflowEvents } from "@runwield/workflow/events";
-import { releaseActiveAgent, switchActiveAgent } from "./active-agent.ts";
+import { releaseActiveAgent, runActiveAgentTurn, switchActiveAgent } from "./active-agent.ts";
+import { readPersistedPendingSegmentContinuationEntry } from "./workflow-context-session.ts";
+import {
+    acknowledgeTaskCompletion,
+    claimPendingValidationRepairCompletion,
+    releaseTaskCompletion,
+} from "@runwield/workflow/completion-outbox";
+import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
 import {
     type AgentTurnOutcome,
-    type IndependentRepairTurnRequest,
     type IsolatedAgentSessionOutcome,
     type IsolatedAgentSessionRequest,
+    type SemanticRepairTurnRequest,
     type ValidationSessionPort,
 } from "@runwield/workflow/host-contract";
 import type { LiveValidationInteractionMetadata } from "@runwield/workflow/validation-types";
@@ -43,8 +41,6 @@ import {
     SYSTEM_SEMANTIC_REVIEW_PORT,
     type SemanticReviewPort,
 } from "@runwield/session-runtime/validation-reviewer";
-
-import process from "node:process";
 
 const { isolated: isolatedAgentIds } = agentRegistry.ids;
 /**
@@ -109,7 +105,6 @@ async function runIsolatedRequest(
         hostedSession,
         { ...request, kind: request.conversationTurn ? "conversation" : "validation" },
         async (turn) => {
-            if (!request.conversationTurn) await prepareRepairInvocation(hostedSession, request.cwd);
             // An automatic repair is fresh non-generated work, not a continuation of the completed task.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
             hostedSession.backgroundTasks.resumeDelivery();
@@ -156,11 +151,11 @@ async function runIsolatedRequest(
 }
 
 /** Returned messages are presentation only; only an accepted tool can complete repair. */
-async function acceptedRepairOutcome(
+function acceptedRepairOutcome(
     hostedSession: HostedSession,
     event: import("@runwield/workflow/events").WorkflowToolEvent | null,
-    kind: IndependentRepairTurnRequest["kind"] = "validation",
-): Promise<AgentTurnOutcome> {
+    deferSettlement = false,
+): AgentTurnOutcome {
     if (event?.kind !== "task_completed") {
         return {
             completed: false,
@@ -169,86 +164,82 @@ async function acceptedRepairOutcome(
         };
     }
     const payload = event.payload as import("@runwield/workflow/events").TaskCompletedEventPayload;
-    const workflow = event.workflow;
-    if (kind === "validation" && workflow?.validationRepairGeneration && workflow.executionCwd) {
-        hostedSession.getManagedOperationCapability?.()?.assertLive();
-        await validationAttempt
-            .recordRepairCompletion({
-                projectRoot: workflow.executionCwd,
-                planName: workflow.planName,
-                repairGeneration: workflow.validationRepairGeneration,
-                report: payload.message,
-                session: hostedSession,
-                owner: { pid: process.pid, hostname: getLockHostname() },
-            })
-            .catch((error) => {
-                workflowEvents(hostedSession).release(event);
-                throw error;
-            });
-    }
-    workflowEvents(hostedSession).settle(event);
-    return { completed: true, report: payload.message };
+    const events = workflowEvents(hostedSession);
+    if (!deferSettlement) events.settle(event);
+    return {
+        completed: true,
+        report: payload.message,
+        ...(deferSettlement && {
+            completionClaim: {
+                settle: () => events.settle(event),
+                release: () => events.release(event),
+            },
+        }),
+    };
 }
 
-/** Bind every repair invocation to current durable state, never a cached prior repair. */
-async function prepareRepairInvocation(hostedSession: HostedSession, cwd: string): Promise<void> {
+function claimRepairCompletion(hostedSession: HostedSession, generation: string): AgentTurnOutcome | undefined {
+    const completion = claimPendingValidationRepairCompletion(hostedSession, generation);
+    if (!completion) return undefined;
+    return {
+        completed: true,
+        report: completion.report,
+        completionClaim: {
+            settle: () => acknowledgeTaskCompletion(hostedSession, completion),
+            release: () => releaseTaskCompletion(hostedSession, completion),
+        },
+    };
+}
+
+async function runSemanticRepairTurn(
+    hostedSession: HostedSession,
+    request: SemanticRepairTurnRequest,
+): Promise<AgentTurnOutcome | null> {
+    const managed = hostedSession.getManagedMetadata();
+    const manager = hostedSession.getRootSessionManager();
+    const marker = readPersistedPendingSegmentContinuationEntry(manager);
+    const continuation = marker && workflowSegmentHandoffs.readRecorded(marker.payload);
     const workflow = hostedSession.getActiveExecutionWorkflow();
-    if (!workflow?.planName) return;
-    await checkoutWorkflowPreparation.prepareWorkflow(cwd, workflow.planName);
-    const plan = await checkoutPlanDocuments.open(cwd).load(workflow.planName);
-    if (!plan) return;
-    const prior = plan.attrs.validationCheckpoint;
-    const repairGeneration =
-        prior?.state === "awaiting_repair" && !prior.repairCompletedOperationId
-            ? prior.repairGeneration || crypto.randomUUID()
-            : crypto.randomUUID();
-    const reviewState =
-        prior?.reviewState ||
-        (workflow.reviewLedger && workflow.repairBaselineTree
-            ? {
-                  semanticRound: workflow.semanticRound || 0,
-                  reviewLedger: workflow.reviewLedger,
-                  repairBaselineTree: workflow.repairBaselineTree,
-                  lastRepairReport: workflow.lastRepairReport,
-              }
-            : undefined);
-    const checkpoint = makeValidationCheckpoint({
-        attemptId: workflow.worktreeId || "in-place",
-        generation: prior?.generation || workflow.validationGeneration || crypto.randomUUID(),
-        status: plan.attrs.status,
-        phase: "mechanical",
-        state: "awaiting_repair",
-        ownerPid: prior?.ownerPid,
-        ownerHostname: prior?.ownerHostname,
-        repairKind: reviewState ? "semantic" : "ci",
-        repairGeneration,
-        reviewState,
-        lastSettledOperationId: prior?.lastSettledOperationId,
+    if (!managed || !manager || !marker || continuation?.kind !== "semantic_repair" || !workflow) return null;
+    if (
+        continuation.repair.repairGeneration !== request.repairGeneration ||
+        continuation.plan.planId !== workflow.triageMeta.planId ||
+        !workflowSegmentHandoffs.matchesExecutionAttempt(continuation.activeWorkflow, workflow)
+    )
+        return null;
+    if (continuation.session.runwieldSessionId !== managed.runwieldSessionId)
+        throw new Error("The repair segment belongs to a different Session.");
+
+    const pending = claimRepairCompletion(hostedSession, request.repairGeneration);
+    if (pending) return pending;
+    const paused = {
+        completed: false,
+        report: "",
+        blockerText: "The Engineer has not reported completion. Continue the repair in this Session.",
+    };
+    if (workflowSegmentHandoffs.wasDispatched(marker)) return paused;
+
+    const resolved = await workflowSegmentHandoffs.resolvePending({
+        marker,
+        projectRoot: hostedSession.cwd,
+        runwieldSessionId: managed.runwieldSessionId,
+        expectedPlanName: workflow.planName,
     });
-    hostedSession.getManagedOperationCapability?.()?.assertLive();
-    await checkoutPlanUpdates.saveValidationCheckpoint(cwd, workflow.planName, checkpoint, {
-        expectedPlanId: plan.attrs.planId,
-        expectedRevision: plan.revision,
-        expectedControllerRevision: plan.controllerRevision,
+    if (resolved.kind !== "pending")
+        throw new Error("message" in resolved ? resolved.message : "The repair segment cannot be resumed.");
+    await runActiveAgentTurn({
+        hostedSession,
+        agentName: agentRegistry.ids.primary.REVIEWER_FEEDBACK_ENGINEER,
+        userRequest: request.userRequest,
+        cwd: request.cwd,
+        dispatchKind: "validation_repair",
+        taskId: request.repairGeneration,
     });
-    hostedSession.setActiveExecutionWorkflow({ ...workflow, validationRepairGeneration: repairGeneration });
-    await workflowMetrics.outcomes.capture(cwd, {
-        category: "recovery",
-        event: "repair_round",
-        operationId: repairGeneration,
-        roundId: repairGeneration,
-        attemptId: workflow.worktreeId,
-        planName: workflow.planName,
-        round: checkpoint.repairKind === "semantic" ? reviewState?.semanticRound : plan.attrs.validationCiAttempts,
-        phase: checkpoint.repairKind === "semantic" ? "semantic" : "mechanical",
-        outcome: "ongoing",
-        session: hostedSession,
-    });
+    return claimRepairCompletion(hostedSession, request.repairGeneration) ?? paused;
 }
 
 /** External services and reviewer input available to a live validation turn. */
 export interface ValidationSessionOptions {
-    workRecordMnemotecaPort?: WorkRecordMnemotecaPort;
     semanticReviewPort?: SemanticReviewPort;
     reviewerInput?: ReviewerInput;
 }
@@ -256,14 +247,12 @@ export interface ValidationSessionOptions {
 /** Bind validation to a live Session and its external Agent runner. */
 export function createValidationSessionPort(
     hostedSession: HostedSession,
-    {
-        semanticReviewPort,
-        reviewerInput,
-        workRecordMnemotecaPort = SYSTEM_WORK_RECORD_MNEMOTECA_PORT,
-    }: ValidationSessionOptions = {},
+    { semanticReviewPort, reviewerInput }: ValidationSessionOptions = {},
 ): ValidationSessionPort<LiveValidationInteractionMetadata> {
     const isolatedSessions = semanticReviewPort || SYSTEM_SEMANTIC_REVIEW_PORT;
     const runReviewer = createHostedValidationReviewer(hostedSession, isolatedSessions, reviewerInput);
+    const segmentSessionId = hostedSession.getManagedMetadata()?.runwieldSessionId;
+    const stopSignal = hostedSession.operationStopSignal;
     return {
         assertLive: () => hostedSession.getManagedOperationCapability?.()?.assertLive(),
         cwd: hostedSession.cwd,
@@ -306,35 +295,26 @@ export function createValidationSessionPort(
             emitAssistantMessage(hostedSession, agentName, text, options);
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },
-        requestInteraction: (request) =>
-            requestHostedSessionInteraction(
-                hostedSession,
-                request,
-                undefined,
-                hostedSession.getManagedOperationCapability?.() || null,
-            ),
+        async requestInteraction(request) {
+            if (stopSignal.aborted) return { outcome: "canceled" };
+            return await requestValidationInteraction(hostedSession, request);
+        },
         registerActiveInteraction: (id, abortController) => hostedSession.addActiveInteraction(id, { abortController }),
         unregisterActiveInteraction: (id) => hostedSession.removeActiveInteraction(id),
-        runIndependentRepairTurn: async ({ kind, userRequest, cwd }) => {
+        ...(segmentSessionId && {
+            segmentSessionId,
+            runSemanticRepairTurn: (request: SemanticRepairTurnRequest) =>
+                runSemanticRepairTurn(hostedSession, request),
+        }),
+        runIndependentRepairTurn: async ({ kind, userRequest, cwd, repairGeneration }) => {
             hostedSession.getManagedOperationCapability?.()?.assertLive();
+            const pending = repairGeneration && claimRepairCompletion(hostedSession, repairGeneration);
+            if (pending) return pending;
             const agentName = isolatedAgentIds.REVIEWER_FEEDBACK_ENGINEER;
             return await hostedValidationAgents.repair.run(
                 hostedSession,
                 { kind, userRequest, cwd, agentName },
                 async (turn) => {
-                    if (kind === "validation") {
-                        await prepareRepairInvocation(hostedSession, cwd);
-                    } else {
-                        // Publication owns its saved attempt and Git checkout. It must not
-                        // manufacture a CI/review checkpoint in that independent clone.
-                        const workflow = hostedSession.getActiveExecutionWorkflow();
-                        if (workflow) {
-                            hostedSession.setActiveExecutionWorkflow({
-                                ...workflow,
-                                validationRepairGeneration: undefined,
-                            });
-                        }
-                    }
                     hostedSession.getManagedOperationCapability?.()?.assertLive();
                     hostedSession.backgroundTasks.resumeDelivery();
                     const { event } = await runAgentUntilWorkflowEvent(
@@ -347,14 +327,13 @@ export function createValidationSessionPort(
                         },
                         "task_completed",
                     );
-                    return acceptedRepairOutcome(hostedSession, event, kind);
+                    return acceptedRepairOutcome(hostedSession, event, Boolean(repairGeneration));
                 },
             );
         },
         continueLastRepairTurn: async (userRequest) => {
             hostedSession.getManagedOperationCapability?.()?.assertLive();
             return await hostedValidationAgents.repair.continueLast(hostedSession, userRequest, async (turn) => {
-                await prepareRepairInvocation(hostedSession, turn.cwd);
                 hostedSession.getManagedOperationCapability?.()?.assertLive();
                 hostedSession.backgroundTasks.resumeDelivery();
                 const { event } = await runAgentUntilWorkflowEvent(
@@ -393,15 +372,48 @@ export function createValidationSessionPort(
                 forceRebuild: true,
             });
         },
-        runPostVerificationHandoffs: async ({ planName, planContent, projectRoot, pendingPublication }) => {
+        runPostVerificationHandoffs: async ({
+            planName,
+            planId,
+            planContent,
+            projectRoot,
+            pendingPublication,
+            recordOnly,
+        }) => {
             await runFeaturePostVerificationHandoffs({
                 hostedSession,
                 planName,
                 planContent,
                 projectRoot,
-                mnemotecaPort: workRecordMnemotecaPort,
                 pendingPublication,
+                recordOnly,
+                planId,
+                runEpicChecklist: (request) =>
+                    runIsolatedRequest(hostedSession, isolatedSessions, request, runReviewer),
             });
         },
     };
+}
+
+export async function requestValidationInteraction(
+    hostedSession: HostedSession,
+    request: Parameters<ValidationSessionPort<LiveValidationInteractionMetadata>["requestInteraction"]>[0],
+) {
+    const { onSurfaceReady, ...meta } = request._meta ?? {};
+    const response = await requestHostedSessionInteraction(
+        hostedSession,
+        {
+            ...request,
+            prompt: request.prompt ?? request.message ?? "",
+            _meta: {
+                ...meta,
+                onSurfaceReady:
+                    onSurfaceReady &&
+                    ((surface) => onSurfaceReady(typeof surface === "string" ? { url: surface } : surface)),
+            },
+        },
+        undefined,
+        hostedSession.getManagedOperationCapability?.() || null,
+    );
+    return { ...response, value: typeof response.value === "string" ? response.value : undefined };
 }

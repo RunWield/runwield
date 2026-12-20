@@ -1,11 +1,13 @@
 import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { mkdir as fsMkdir, readFile as fsReadFile, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, type TranscriptContext } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { agentRegistry } from "@runwield/agents";
 import { type WorkflowContext } from "@runwield/session-runtime/events";
+import type { ActiveExecutionWorkflow } from "@runwield/workflow/state";
 import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
+import { getRunWieldSessionsBaseDir } from "@runwield/session-runtime/persistence/host";
 import { sessionDirForProject } from "@runwield/session-runtime/persistence/testing";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 
@@ -16,6 +18,7 @@ type ManagedSessionFixtureOptions = {
     dbPath?: string;
     assistantMessages?: string[];
     workflowContext?: WorkflowContext;
+    executionWorkflow?: ActiveExecutionWorkflow;
 };
 type RecordedModelRequest = {
     messages: string;
@@ -60,7 +63,7 @@ export async function appendTranscriptEntry(transcriptPath: string, entryId: str
         type: "message",
         id: entryId,
         timestamp: "2026-01-01T00:00:01.000Z",
-        message: { role: "assistant", content: [{ type: "text", text: content }] },
+        message: fauxAssistantMessage(fauxText(content)),
     };
     await fsWriteFile(transcriptPath, `${JSON.stringify(entry)}\n`, { flag: "a" });
 }
@@ -71,6 +74,7 @@ async function writeManagedTranscript(
     piSessionId: string,
     assistantMessages: string[] = [],
     workflowContext?: WorkflowContext,
+    executionWorkflow?: ActiveExecutionWorkflow,
 ): Promise<string> {
     await fsMkdir(sessionDir, { recursive: true });
     const timestamp = "2026-01-01T00:00:00.000Z";
@@ -89,7 +93,7 @@ async function writeManagedTranscript(
             type: "message",
             id: "entry-assistant",
             timestamp,
-            message: { role: "assistant", content: [{ type: "text", text: "Committed hello." }] },
+            message: fauxAssistantMessage(fauxText("Committed hello.")),
         },
         ...(workflowContext
             ? [
@@ -102,22 +106,31 @@ async function writeManagedTranscript(
                   },
               ]
             : []),
+        ...(executionWorkflow
+            ? [
+                  {
+                      type: "custom",
+                      id: "entry-execution",
+                      timestamp,
+                      customType: "runwield.execution_workflow",
+                      data: { version: 1, workflow: executionWorkflow },
+                  },
+              ]
+            : []),
     ];
-    const savedEntries = assistantMessages.length
-        ? [
-              ...entries.map((entry, index) => ({
-                  ...entry,
-                  ...(index === 0 ? { version: 3 } : { parentId: index === 1 ? null : entries[index - 1].id }),
-              })),
-              ...assistantMessages.map((text, index) => ({
-                  type: "message",
-                  id: `saved-reply-${index}`,
-                  parentId: index === 0 ? entries.at(-1)?.id : `saved-reply-${index - 1}`,
-                  timestamp: "2026-01-01T00:00:05.000Z",
-                  message: fauxAssistantMessage(fauxText(text)),
-              })),
-          ]
-        : entries;
+    const savedEntries = [
+        ...entries.map((entry, index) => ({
+            ...entry,
+            ...(index === 0 ? { version: 3 } : { parentId: index === 1 ? null : entries[index - 1].id }),
+        })),
+        ...assistantMessages.map((text, index) => ({
+            type: "message",
+            id: `saved-reply-${index}`,
+            parentId: index === 0 ? entries.at(-1)?.id : `saved-reply-${index - 1}`,
+            timestamp: "2026-01-01T00:00:05.000Z",
+            message: fauxAssistantMessage(fauxText(text)),
+        })),
+    ];
     await fsWriteFile(transcriptPath, `${savedEntries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
     return transcriptPath;
 }
@@ -127,11 +140,11 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
     const home = options.home ?? createdHome ?? "";
     const projectRoot = options.projectRoot ?? join(home, "project");
     const dbPath = options.dbPath ?? join(home, ".wld", "owner-coordination.sqlite3");
-    const sessionBaseDir = join(home, ".wld", "sessions");
+    const sessionBaseDir = getRunWieldSessionsBaseDir();
     await fsMkdir(projectRoot, { recursive: true });
     const modelRequests: RecordedModelRequest[] = [];
     const store = openOwnerCoordinationStore({ dbPath, sessionBaseDir });
-    const project = store.projects.register({ root: projectRoot, now: () => "t0" });
+    const project = store.projects.register({ root: projectRoot });
     const sessionDir = sessionDirForProject(sessionBaseDir, store.ensureRuntimeProject({ root: projectRoot }));
     const piSessionId = "pi-managed-fixture";
     const transcriptPath = await writeManagedTranscript(
@@ -140,6 +153,7 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
         piSessionId,
         options.assistantMessages,
         options.workflowContext,
+        options.executionWorkflow,
     );
     const session = await store.ensureSessionCatalogRecord({
         projectId: project.projectId,
@@ -150,32 +164,6 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
         idFactory: idFactory(`session-${crypto.randomUUID()}`),
         now: () => "t1",
     });
-    let proof = store["acquireSessionActivation"]({
-        runwieldSessionId: session.runwieldSessionId,
-        projectId: project.projectId,
-        ownerInstanceId: "fixture-bootstrap",
-        ownerProcessKind: "test",
-        operationId: "fixture-bootstrap-op",
-        expectedGeneration: null,
-        phase: "bootstrap",
-        now: () => "2026-01-01T00:00:02.000Z",
-    });
-    proof = store["changeSessionActivationPhase"](proof, "checkpointing", {
-        now: () => "2026-01-01T00:00:03.000Z",
-    });
-    const evidence = await readTranscriptEvidence(transcriptPath);
-    store["publishGenerationAndRelease"](
-        proof,
-        {
-            generation: 0,
-            currentSegmentId: store.getCurrentSessionSegment(session.runwieldSessionId)?.segmentId ?? null,
-            ...evidence,
-        },
-        {
-            now: () => "2026-01-01T00:00:04.000Z",
-        },
-    );
-
     const openStore = () => openOwnerCoordinationStore({ dbPath, sessionBaseDir });
     const openRuntime = (
         ownerProcessKind: "workspace" | "tui" | "acp" | "test",
@@ -187,12 +175,7 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
             ownerProcessKind,
             ownerInstanceId,
         });
-        const activation = runtimeStore.inspectSessionActivation(session.runwieldSessionId);
-        const adopted = runtime.adoptManagedSession({
-            session,
-            generation: activation.generation?.generation ?? 0,
-            hostedSessionId: session.runwieldSessionId,
-        });
+        const adopted = runtime.adoptManagedSession({ session });
         return {
             store: runtimeStore,
             runtime,
@@ -212,7 +195,7 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
     const recordFixtureModelRequest = (request: RecordedModelRequest) => {
         modelRequests.push(request);
     };
-    const recordedModelResponse = (text: string) => (context: { messages: Array<unknown> }) => {
+    const recordedModelResponse = (text: string) => (context: TranscriptContext) => {
         recordFixtureModelRequest({ messages: JSON.stringify(context.messages) });
         return fauxAssistantMessage(fauxText(text));
     };
@@ -221,6 +204,7 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
         home,
         projectRoot,
         dbPath,
+        sessionBaseDir,
         sessionDir,
         project,
         session,
@@ -233,26 +217,17 @@ export async function makeManagedSessionFixture(options: ManagedSessionFixtureOp
         openRuntime,
         restartRuntime,
         registerArtifact(path: string, title: string) {
-            const proof = store["acquireSessionActivation"]({
-                runwieldSessionId: session.runwieldSessionId,
-                projectId: project.projectId,
-                ownerInstanceId: "fixture-artifact",
-                ownerProcessKind: "test",
-                operationId: `fixture-artifact-${title}`,
-                expectedGeneration: 0,
-            });
-            const artifact = store["registerSessionArtifact"](proof, {
+            const segment = store.getCurrentSessionSegment(session.runwieldSessionId);
+            if (!segment) throw new Error("Fixture transcript segment is missing");
+            return store.registerSessionArtifact(segment, {
                 kind: "plan",
                 path,
                 title,
                 registeredBy: "managed-session-fixture",
             });
-            store["releaseUnchangedActivation"](proof);
-            return artifact;
         },
         async readCanonicalFacts() {
             return {
-                activation: store.inspectSessionActivation(session.runwieldSessionId),
                 currentSegment: store.getCurrentSessionSegment(session.runwieldSessionId),
                 transcriptEvidence: await readTranscriptEvidence(transcriptPath),
             };

@@ -290,7 +290,8 @@ export interface WorkspaceCommandRequest {
 }
 
 /** Evidence about this connection's work, not a cancellation notification acknowledgement. */
-export type WorkspaceSettlementResult = import("@runwield/session-runtime/session-submission-contract").OwnedWorkSettlement;
+export type WorkspaceSettlementResult =
+    import("@runwield/session-runtime/session-submission-contract").OwnedWorkSettlement;
 export type WorkspaceSessionSettlement =
     import("@runwield/session-runtime/session-submission-contract").OwnedSessionSettlement;
 export type WorkspaceSubmissionKind = import("@runwield/session-runtime/session-submission-contract").SubmissionKind;

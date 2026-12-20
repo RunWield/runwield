@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-// @ts-nocheck: this Deno-only stylesheet bundler is imported by the server, not the Astro browser program.
+// @ts-nocheck: this server-only stylesheet loader is imported by the runtime server, not the Astro browser program.
 /** @module ui/workspace/workspace-styles */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

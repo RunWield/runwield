@@ -91,7 +91,7 @@ test("runLocalCI emits one semantic validation tool lifecycle", async () => {
             ui.toolResults.some((result) => !result.isError),
             true,
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -104,7 +104,8 @@ test("runLocalCI streams large validation output without failing the process buf
         );
         ui.promptText = () =>
             Promise.resolve(
-                `${JSON.stringify(process.execPath)} -e "process.stdout.write('x'.repeat(1200000) + '\\n', () => setTimeout(() => console.error('tail-marker'), 50))"`,
+                // A single pipe preserves the order of the large output and the tail marker.
+                `${JSON.stringify(process.execPath)} -e "console.log('x'.repeat(1200000)); console.log('tail-marker')"`,
             );
 
         const result = await sessionMechanicalValidation.run({ hostedSession, cwd: projectRoot });
@@ -118,7 +119,7 @@ test("runLocalCI streams large validation output without failing the process buf
             ui.toolResults.some((result) => !result.isError),
             true,
         );
-        hostedSession.dispose();
+        await hostedSession.dispose();
     });
 });
 
@@ -161,7 +162,7 @@ test("Mechanical Validation runs real checklist and session machinery after CI p
             "manual_qa",
             "terminal",
         ]);
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -193,7 +194,7 @@ test("Mechanical Validation repairs through the real Engineer turn and then pass
         assertEquals(result, { passed: true, attempts: 1 });
         assertEquals(ci.calls, [projectRoot, projectRoot]);
         assertEquals(fixture.hostedSession.getRootAgentName(), "engineer");
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -271,7 +272,7 @@ test("Mechanical Validation ignores task completion from an earlier Engineer tur
             );
             assertEquals(retry.reason, "canceled");
             assertEquals(readExecutionWorkflowSnapshot(manager)?.workflow, firstPending);
-            fixture.hostedSession.dispose();
+            await fixture.hostedSession.dispose();
         },
     );
 });
@@ -314,7 +315,7 @@ test("Mechanical Validation stops after three real Engineer repair completions",
                 .some((entry) => entry.type === "custom" && entry.customType === "runwield.manual_qa_checklist"),
             false,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });
 
@@ -343,6 +344,6 @@ test("Mechanical Validation preserves the Engineer session when local CI is canc
             fixture.ui.messages.some((message) => message.includes("quick fix tests were stopped")),
             true,
         );
-        fixture.hostedSession.dispose();
+        await fixture.hostedSession.dispose();
     });
 });

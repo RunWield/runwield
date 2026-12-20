@@ -57,13 +57,13 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 4. [ ] **Needs Plan — Keep unpublished workflows recoverable.** Automatically repair internal records and recover from
        unexpected Reviewer failures. User verification must preserve delivery continuation. Hold must remain available
        for unpublished validated work. End only after proven publication or deliberate abandonment; preserve unmerged
-       work. Evidence: [recovery actions](apps/cli/cmd/load-plan/plan-recovery-actions.ts),
+       work. Evidence: [recovery actions](apps/cli/cmd/load-plan/plan-menu.ts),
        [validation recovery](packages/workflow/validation-recovery.ts),
-       [lifecycle](packages/plans/lifecycle.ts).
+       [lifecycle](packages/plan-lifecycle/index.ts).
 
 5. [ ] **Needs Plan — Recover malformed Plan metadata without blocking other Plans.** Preserve the latest user body and
        existing decisions. One damaged Plan must not disable the entire listing or require users to edit internal
-       fields. Evidence: [Plan store](packages/plans/README.md), [Plan loading](apps/cli/cmd/load-plan/index.ts).
+       fields. Evidence: [Plan store](packages/plan-store/index.ts), [Plan loading](apps/cli/cmd/load-plan/index.ts).
 
 6. [ ] **Quick win — Preserve annotation locations.** Matching free-text feedback must not remove an annotation's file
        and line reference. Keep this separate from the larger review work below. Evidence:
@@ -87,21 +87,20 @@ Plans and current uncommitted work before creating new ones. Explicit future PRD
 
 10. [ ] **Needs Plan — Keep optional vision settings local to the correct Project.** Broken fallback setup must not
         block text-only conversation. Workspace must use the Session Project's settings, not the server's working
-        directory. Evidence: [vision settings](packages/plans/collaboration/settings.ts), [Agent setup](packages/session-runtime/native-session.ts).
+        directory. Evidence: [vision settings](packages/session-runtime/image-attachments.ts), [Agent setup](packages/session-runtime/native-session.ts).
 
-11. [ ] **Needs Plan — Isolate malformed Work Records.** Listing, reading, search, backfill, and index rebuild must
-        remain useful when an unrelated record is malformed. Report the affected record without treating it as approved
-        guidance or discarding a usable index before replacement succeeds. Evidence:
-        [record store](packages/plans/work-record-store.ts), [index rebuild](packages/plans/work-records/index-storage.ts).
+11. [ ] **Needs Plan — Isolate malformed Work Records.** Keep listing, reading, search and backfill available when
+        one Work Record is malformed. Identify the damaged record and omit it from guidance. See the
+        [Work Record store](packages/plan-store/work-records.ts).
 
-12. [ ] **Needs Plan — Keep same-named Projects' knowledge separate.** Independent repositories named `app`, for
-        example, must not share project memories or overwrite each other's Work Record index. Preserve access to
-        existing knowledge. Evidence: [memory collection](packages/project-runtime/memory-collection.ts),
-        [record index](packages/plans/work-records/index-storage.ts).
+12. [ ] **Needs Plan — Keep same-named Projects' knowledge separate.** Independent repositories named `app` must
+        have separate project memories. Preserve access to existing knowledge. See
+        [memory collection](packages/session-runtime/native-capabilities/mnemoteca/operations.ts) and the
+        [Project identity rules](packages/projects/index.ts).
 
 13. [ ] **Quick win — Back up the correct memories during Sleep.** In a linked worktree, use the same project collection
         as normal memory operations. Coordinate with the Project separation work above if it changes first. Evidence:
-        [Sleep](apps/cli/cmd/sleep/index.ts), [memory collection](packages/project-runtime/memory-collection.ts).
+        [Sleep](apps/cli/cmd/sleep/index.ts), [memory collection](packages/session-runtime/native-capabilities/mnemoteca/operations.ts).
 
 14. [ ] **Quick win — Restore the visible theme when preview is cancelled.** If the saved theme is missing, cancelling a
         preview must return to the previous usable theme, not leave the preview active. Keep the saved choice unchanged.
@@ -119,3 +118,11 @@ changes.
       with real Pi. Use the backend's available queue evidence and preserve input when ownership is uncertain.
       [Core Session continuity](docs/prd/runwield-core-prd.md#background-tasks) ·
       [Turn-control design record](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md)
+
+## Plannotator follow-ups
+
+- [ ] Consider Plannotator's pull request features for Code Review: Forgejo, Gitea and Bitbucket Cloud pull
+      requests, bulk approve and merge, and risk ranking. These live in Plannotator's own app and Inbox, so RunWield
+      must build them. Upstream added them in v0.28.63 to v0.29.34. The shared types are in
+      `third_party/plannotator/packages/shared/pr-types.ts` and `pr-provider.ts`.
+      [Plannotator releases](https://github.com/backnotprop/plannotator/releases)

@@ -22,7 +22,6 @@ async function fixture() {
         join(root, "package.json"),
         JSON.stringify({
             type: "module",
-            engines: manifest.engines,
             scripts: { "workspace:check": manifest.scripts["workspace:check"] },
         }),
     );

@@ -112,17 +112,21 @@ screen. Your laptop browser also needs a one-time pairing at this new address.
 ## Try moving between screens
 
 1. On your computer, run `wld` from the linked repository and send a message.
-2. In the TUI, enter `/name Phone test` to make this Session easy to find.
-3. Leave the TUI open. On your phone, open **Phone test** in the project's Session list. You should see the same
-   conversation.
-4. Send the next message from your phone. The reply should also appear in the TUI.
-5. Send another message from the TUI and check that it appears on your phone.
+2. In the terminal, enter `/name Phone test` to make the Session easy to find.
+3. Leave the terminal open. On your phone, open **Phone test** in the Project's Session list to read saved history.
+4. Send from the saved view to start independent work. The terminal keeps its own context. Use `/resume` in the
+   terminal to reopen the saved conversation and read changes from the phone.
 
-You can also begin with **New Session** in Workspace, then run `wld` from that repository and use `/resume` to open it
-in the TUI. A truly empty Session is hidden from lists, so send its first message before looking for it elsewhere.
+You can also begin with **New Session** in Workspace and use `/resume` in the terminal to open it after sending a
+first message.
 
-While the agent is working, **Steer** changes its direction and **Queue** schedules a follow-up after the current turn.
-Pending steering and queued follow-ups belong to the screen where you sent them; they do not need to move with you.
+To follow an agent that is already working, choose **Connect to running agent**, select the agent, and choose
+**Connect**. You can answer that agent's questions, **Steer** it while it works, or **Stop** it. A connection does not
+stop or restart the agent.
+
+Choose **Start another agent** to return to independent input. Your next send starts from saved history without
+stopping the agent you were following. If Workspace already knows another agent is working, the composer shows a
+warning and still sends your message. The agents do not share live changes.
 
 ## Stop and start again
 
@@ -164,12 +168,11 @@ Workspace refuses to listen on a non-local address without `--trust-tls-terminat
 ## What Workspace can do
 
 Workspace shows every linked project's Sessions and its Plan Board. From the browser you can continue conversations,
-answer an Agent's questions, review Plans and code, and steer or queue messages. Some actions that change your
+answer an Agent's questions, review Plans and code, and steer a selected agent. Some actions that change your
 repository directly, such as running shell commands, still need the terminal.
 
-When a terminal Session is open on the same conversation, it picks up messages sent from Workspace automatically and
-keeps whatever you were typing. If both screens send at the same moment, RunWield refreshes the terminal and asks you to
-send again.
+Use **Archive** in the Session list to hide a saved conversation without stopping its agents. Direct links and Plan
+links still open it. In Project settings, choose **Archived Sessions**, then **Unarchive** to restore it to the list.
 
 For a quick Plan Board of the current checkout without linking a project or pairing, run `wld plans ui`.
 

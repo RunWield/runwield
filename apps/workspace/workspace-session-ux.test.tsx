@@ -16,7 +16,6 @@ import {
     sessionRequestKey,
     SessionSurface,
     shouldApplyOperationPoll,
-    shouldRefreshSessionAvailability,
 } from "./islands/SessionSurface.tsx";
 import {
     compactToolLine,
@@ -68,7 +67,7 @@ test("Session composer keeps provider/model identities and opens slash choices b
     assertEquals(models.includes("<strong>openai-codex/gpt-5.6-luna</strong>"), true);
 });
 
-test("Workspace refreshes command suggestions when a writer changes or settles at the same generation", async () => {
+test("Workspace validates slash commands against current options without attaching in saved history", async () => {
     const browser = new Window({ url: "http://localhost" });
     const globals = [
         "window",
@@ -89,11 +88,9 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
     let renderer;
     const { createElement, act } = await import("react");
     const { create } = await import("react-test-renderer");
-    let state = "active";
-    let commandCatalogKey = "opening-writer";
     let commands = null;
     const submitted = [];
-    const configured = [];
+    const liveReads = [];
     const agents = [{ name: "guide", displayName: "Guide" }];
     const models = [{ provider: "openai-codex", id: "gpt-5.6-luna", name: "Luna" }];
     const configurationCommands = [
@@ -136,9 +133,11 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
                     return Response.json({
                         projects: [{ projectId: "catalog-project", displayName: "Catalog Project" }],
                     });
-                if (path.endsWith("/configure")) {
-                    configured.push(JSON.parse(options.body));
-                    return Response.json({ status: "staged" });
+                if (path.endsWith("/live")) {
+                    liveReads.push(path);
+                    return Response.json({
+                        targets: [{ operationId: "do-not-follow", runtimeSessionId: "other-execution" }],
+                    });
                 }
                 if (path.endsWith("/command-metrics")) return Response.json({});
                 if (options.method === "POST") {
@@ -146,13 +145,9 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
                     return Response.json({ error: "Fixture keeps the draft." }, { status: 422 });
                 }
                 return Response.json({
-                    generation: 4,
-                    state,
-                    commandCatalogKey,
                     events: [],
                     complete: true,
                     snapshot: {},
-                    operation: null,
                 });
             });
         await act(() => {
@@ -179,7 +174,7 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
         assertEquals(optionReads > 0, true);
         commands = configurationCommands;
         await submit("/agent Guide");
-        assertEquals(configured, [{ expectedGeneration: 4, agentName: "guide" }]);
+        assertEquals(composer().props.agentValue, "guide");
         assertEquals(composer().props.draft, "");
 
         commands = null;
@@ -188,34 +183,13 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
         assertEquals(composer().props.draft, "/model openai-codex/gpt-5.6-luna");
         commands = configurationCommands;
         await submit("/model openai-codex/gpt-5.6-luna");
-        assertEquals(configured.at(-1), { expectedGeneration: 4, provider: "openai-codex", model: "gpt-5.6-luna" });
+        assertEquals(composer().props.modelValue, "openai-codex\u001fgpt-5.6-luna");
         assertEquals(composer().props.draft, "");
         await act(() => composer().props.onDraftChange("/owner-command keep this draft"));
-        state = "idle";
-        commandCatalogKey = undefined;
-        commands = [{ name: "primary", kind: "prompt", description: "Primary prompt" }];
         await refresh();
-        assertEquals(names(), ["primary"]);
-        assertEquals(composer().props.draft, "/owner-command keep this draft");
-
-        state = "active";
-        commandCatalogKey = "writer-first-checkout";
-        await refresh();
-        const beforeChange = optionReads;
-        commandCatalogKey = "writer-selected-checkout";
-        commands = [{ name: "owner-command", kind: "prompt", description: "Execution prompt" }];
-        await refresh();
-        assertEquals(optionReads, beforeChange + 1);
-        assertEquals(names(), ["owner-command"]);
-        assertEquals(composer().props.draft, "/owner-command keep this draft");
-        await refresh();
-        assertEquals(optionReads, beforeChange + 1);
-
-        state = "idle";
-        commandCatalogKey = undefined;
-        await refresh();
+        assertEquals(liveReads, []);
+        assertEquals(composer().props.sendLabel, "Send");
         commands = [{ name: "late-command", kind: "prompt", description: "Just added" }];
-        assertEquals(names(), ["owner-command"]);
         await submit("/owner-command never send this removed prompt");
         assertEquals(submitted, []);
         assertEquals(composer().props.draft, "/owner-command never send this removed prompt");
@@ -226,6 +200,10 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
             ["/late-command send current catalog"],
         );
         assertEquals(composer().props.draft, "/late-command send current catalog");
+        assertEquals(submitted[0].agentName, "guide");
+        assertEquals(submitted[0].model, "gpt-5.6-luna");
+        assertEquals(submitted[0].expectedGeneration, undefined);
+        assertEquals(liveReads, []);
 
         for (const previousOptions of [
             null,
@@ -285,7 +263,7 @@ test("Workspace refreshes command suggestions when a writer changes or settles a
     }
 });
 
-test("Session surface retains an HTTP-rejected image draft and sends a corrected draft once", async () => {
+test("Session surface retains rejected drafts and starts once after an explicit retry", async () => {
     const browser = new Window({ url: "http://localhost" });
     const globals = [
         "window",
@@ -305,10 +283,10 @@ test("Session surface retains an HTTP-rejected image draft and sends a corrected
     const sessionId = crypto.randomUUID();
     const draftKey = sessionDraftKey(projectId, sessionId);
     const attachmentsKey = sessionAttachmentsKey(projectId, sessionId);
-    const requestKey = sessionRequestKey(projectId, sessionId);
     const images = [{ id: "image-1", name: "draft.png", mimeType: "image/png", base64: btoa("img") }];
     let mascot = false;
     const submissions = [];
+    const requests = [];
     let renderer;
     const { createElement, act } = await import("react");
     const { create } = await import("react-test-renderer");
@@ -322,6 +300,7 @@ test("Session surface retains an HTTP-rejected image draft and sends a corrected
         globalThis.fetch = (url, options = {}) =>
             Promise.resolve().then(() => {
                 const path = String(url);
+                requests.push({ path, method: options.method || "GET" });
                 if (options.method === "POST") {
                     submissions.push(JSON.parse(options.body));
                     return submissions.length === 1
@@ -331,13 +310,25 @@ test("Session surface retains an HTTP-rejected image draft and sends a corrected
                                   status: 422,
                               },
                           )
-                        : Response.json({ operationId: "accepted-image", status: "running" }, { status: 202 });
+                        : submissions.length === 2
+                          ? Response.json({ error: "The server rejected this start. Try again." }, { status: 409 })
+                          : Response.json(
+                                { operationId: "accepted-image", status: "running", overlap: true },
+                                { status: 202 },
+                            );
                 }
                 if (path.includes("session-options")) {
                     return Response.json({ mascot, agents: [], models: [], commands: [], defaults: {} });
                 }
                 if (path.includes("session-operations")) return Response.json({ status: "completed", events: [] });
-                return Response.json({ state: "idle", generation: 0, events: [], complete: true, snapshot: {} });
+                return Response.json({
+                    state: "active",
+                    generation: 0,
+                    operation: { operationId: "another-execution" },
+                    events: [],
+                    complete: true,
+                    snapshot: {},
+                });
             });
         await saveSessionDraft(draftKey, "  describe image  ");
         await saveSessionDraft(attachmentsKey, JSON.stringify(images));
@@ -354,7 +345,7 @@ test("Session surface retains an HTTP-rejected image draft and sends a corrected
         assertEquals(composer().props.draft, "  describe image  ");
         assertEquals(composer().props.imageAttachments, images);
         assertEquals(readSessionDraft(draftKey), "  describe image  ");
-        assertEquals(JSON.parse(readSessionDraft(requestKey)).status, "validation-error");
+        assertEquals(JSON.parse(readSessionDraft(sessionRequestKey(projectId, sessionId))).status, "rejected");
         assertStringIncludes(
             JSON.stringify(renderer.toJSON()),
             "Antigravity (agy-cli) was removed. Choose a supported model.",
@@ -373,11 +364,45 @@ test("Session surface retains an HTTP-rejected image draft and sends a corrected
         await act(async () => {
             await composer().props.onSubmit();
         });
+        assertEquals(submissions.length, 2);
+        assertEquals(composer().props.draft, "  corrected image request  ");
+        assertEquals(composer().props.imageAttachments, images);
+        assertStringIncludes(JSON.stringify(renderer.toJSON()), "The server rejected this start. Try again.");
+        await act(() => renderer.unmount());
+        await act(() => {
+            renderer = create(createElement(SessionSurface, { projectId, runwieldSessionId: sessionId }));
+        });
+        assertEquals(submissions.length, 2);
+        await act(async () => {
+            await composer().props.onSubmit();
+        });
         assertEquals(
             submissions.map((item) => item.text),
-            ["  describe image  ", "  corrected image request  "],
+            ["  describe image  ", "  corrected image request  ", "  corrected image request  "],
         );
-        assertEquals(submissions[1].images, [{ base64: btoa("img"), mimeType: "image/png" }]);
+        assertEquals(submissions[2].images, [{ base64: btoa("img"), mimeType: "image/png" }]);
+        const advisory = renderer.root.findAllByProps({ className: "session-start-advisory" });
+        assertEquals(advisory.length, 1);
+        assertEquals(advisory[0].parent.props["aria-live"], "polite");
+        assertEquals(advisory[0].parent.parent.props.className, "session-stream-panel");
+        assertEquals(composer().props.disabled, false);
+        assertStringIncludes(advisory[0].children.join(""), "starts from saved history");
+        assertEquals(
+            requests.filter(({ path }) => /\/live(?:\/|$)/.test(path)),
+            [],
+        );
+        assertEquals(
+            requests.filter(({ method }) => method === "POST").map(({ path }) => path),
+            Array(3).fill(`/api/owner/projects/${projectId}/sessions/${sessionId}/continue`),
+        );
+        assertEquals(
+            requests.some(({ path }) => path.includes("/session-operations/accepted-image")),
+            true,
+        );
+        assertEquals(
+            requests.some(({ path }) => path.includes("another-execution")),
+            false,
+        );
         assertEquals(composer().props.draft, "");
         assertEquals(composer().props.imageAttachments, []);
     } finally {
@@ -511,17 +536,6 @@ test("Session interaction answers preserve Runtime outcome identity", () => {
         outcome: "text",
         value: "typed answer",
     });
-});
-
-test("Session availability observes idle Sessions too, so TUI turns appear automatically", () => {
-    assertEquals(shouldRefreshSessionAvailability({ mode: "detail", state: "active" }), true);
-    assertEquals(
-        shouldRefreshSessionAvailability({ mode: "detail", state: "active", localOperationActive: true }),
-        false,
-    );
-    assertEquals(shouldRefreshSessionAvailability({ mode: "detail", state: "idle" }), true);
-    assertEquals(shouldRefreshSessionAvailability({ mode: "detail", state: "idle", queuedMessageCount: 1 }), true);
-    assertEquals(shouldRefreshSessionAvailability({ mode: "new", state: "active" }), false);
 });
 
 test("Session timeline puts usage and stop time on the assistant block", () => {
@@ -882,17 +896,15 @@ test("mobile Session context keeps covered chat out of keyboard navigation", asy
                 select.dispatchEvent(new browser.Event("change", { bubbles: true }));
             });
         }
-        assertEquals(configurations, [
-            { expectedGeneration: 7, agentName: "engineer" },
-            { expectedGeneration: 7, provider: "anthropic", model: "model-b" },
-            { expectedGeneration: 7, thinkingLevel: "high" },
-        ]);
-        assertStringIncludes(container.textContent, "Session settings updated.");
+        assertEquals(configurations, []);
+        assertEquals(container.querySelector('select[aria-label="Agent"]').value, "engineer");
+        assertEquals(container.querySelector('select[aria-label="Model"]').value, "anthropic\u001fmodel-b");
+        assertEquals(container.querySelector('select[aria-label="Thinking"]').value, "high");
         await act(() => header.querySelector('[aria-label="Show Session sidebar"]').click());
         await act(() => sessionTab.click());
-        assertEquals(fields().Agent, "Engineer");
-        assertEquals(fields().Model, "anthropic/model-b");
-        assertEquals(fields().Thinking, "high");
+        assertEquals(fields().Agent, "Guide");
+        assertEquals(fields().Model, "openai/model-a");
+        assertEquals(fields().Thinking, "low");
         await act(() => header.querySelector('[aria-label="Collapse Session sidebar"]').click());
 
         await act(() => header.querySelector('[aria-label="Show Session sidebar"]').click());
@@ -1321,6 +1333,7 @@ test("Session composer preserves drafts across focus changes and shares one Stop
     let stopped = 0;
     let sent = 0;
     let focused = 0;
+    const stopButton = { classList: { contains: (name) => name === "session-send-button" } };
     const props = {
         id: "focus-composer",
         draft: "",
@@ -1343,6 +1356,7 @@ test("Session composer preserves drafts across focus changes and shares one Stop
         await act(() => {
             renderer = create(createElement(SessionComposer, props), {
                 createNodeMock(element) {
+                    if (element.props["aria-label"] === "Stop") return stopButton;
                     return element.type === "textarea"
                         ? {
                               style: {},
@@ -1367,6 +1381,8 @@ test("Session composer preserves drafts across focus changes and shares one Stop
         assertEquals(summary().props.title, "Planner · openai/gpt-model · high");
         assertEquals(primary().props["aria-label"], "Stop");
         assertEquals(primary().props.disabled, false);
+        await act(() => form().props.onFocusCapture({ target: stopButton }));
+        assertEquals(form().props["data-expanded"], false);
         await act(() => primary().props.onClick());
         assertEquals(stopped, 1);
         assertEquals(sent, 0);
@@ -1572,7 +1588,7 @@ test("live updates finish saved running tools without dropping later repeated us
     assertEquals(items[2].timestamp, "2026-09-19T20:03:00Z");
 });
 
-test("Workflow Resume submits the committed version and reports progress and errors inside the mobile sidebar", async () => {
+test("Workflow Resume submits the Plan revision and reports progress and errors inside the mobile sidebar", async () => {
     const browser = new Window({ url: "http://localhost" });
     const globals = [
         "window",
@@ -1620,7 +1636,7 @@ test("Workflow Resume submits the committed version and reports progress and err
         }
         globalThis.IS_REACT_ACT_ENVIRONMENT = true;
         const submissions = [];
-        let generation = 7;
+        const expectedRevision = "saved-revision";
         let planStatus = "implemented";
         let timelineReads = 0;
         let settle;
@@ -1634,9 +1650,7 @@ test("Workflow Resume submits the committed version and reports progress and err
                 });
             }
             if (path.endsWith("/live")) {
-                return Promise.resolve(
-                    Response.json({ state: liveOperation ? "active" : "idle", generation, operation: liveOperation }),
-                );
+                return Promise.resolve(Response.json({ targets: [] }));
             }
             if (path.includes("/session-operations/")) return Promise.resolve(Response.json(liveOperation));
             if (path.includes("session-options")) {
@@ -1648,7 +1662,7 @@ test("Workflow Resume submits the committed version and reports progress and err
                     state: "idle",
                     plan: { status: planStatus },
                     canResume: true,
-                    generation,
+                    expectedRevision,
                     events: [],
                     complete: true,
                     snapshot: {
@@ -1674,20 +1688,19 @@ test("Workflow Resume submits the committed version and reports progress and err
         assertEquals(submissions.length, 1);
         assertEquals(submissions[0].action, "resume");
         assertEquals(submissions[0].planId, "repair-plan");
-        assertEquals(submissions[0].expectedGeneration, 7);
+        assertEquals(submissions[0].expectedRevision, expectedRevision);
         assertEquals(resume().disabled, true);
         assertStringIncludes(sidebar().querySelector('[role="status"]').textContent, "Resume in progress");
         await act(() => resume().click());
         assertEquals(submissions.length, 1);
         await act(() => {
-            generation = 8;
             settle(Response.json({ kind: "paused", reason: "Code Review is ready." }, { status: 202 }));
         });
         assertEquals(resume().disabled, false);
         assertEquals(timelineReads > readsBefore, true);
         assertEquals(sidebar().querySelector('[role="status"]').textContent, "Code Review is ready.");
         await act(() => resume().click());
-        assertEquals(submissions[1].expectedGeneration, 8);
+        assertEquals(submissions[1].expectedGeneration, undefined);
         await act(() =>
             settle(Response.json({ error: "Session is busy. Try again when the turn finishes." }, { status: 409 })),
         );
@@ -1717,7 +1730,7 @@ test("Workflow Resume submits the committed version and reports progress and err
                     },
                 ],
             };
-            globalThis.dispatchEvent(new Event("focus"));
+            settle(Response.json({ operationId: liveOperation.operationId, status: "running" }, { status: 202 }));
         });
         assertStringIncludes(sidebar().textContent, "Running the tests in the execution worktree.");
         assertEquals(sidebar().querySelector('li[aria-current="step"] span').textContent, "Verification Command");
@@ -1725,7 +1738,6 @@ test("Workflow Resume submits the committed version and reports progress and err
         await act(() => resume().click());
         assertEquals(container.querySelector(".session-stream-panel").inert, false);
         assertEquals(header.querySelector('[aria-label="Show Session sidebar"]') !== null, true);
-        await act(() => settle(Response.json({ kind: "paused", reason: "Validation paused." }, { status: 202 })));
         liveOperation = null;
         planStatus = "ready_for_work";
         await act(async () =>
@@ -1819,13 +1831,14 @@ test("mobile Answer agent reveals the waiting question", async () => {
             events: [],
             liveInteraction: { interactionId: "question", request: { type: "text", prompt: "Which option?" } },
         };
+        const projectId = crypto.randomUUID();
+        const sessionId = crypto.randomUUID();
+        await saveSessionDraft(
+            sessionRequestKey(projectId, sessionId),
+            JSON.stringify({ operationId: liveOperation.operationId }),
+        );
         globalThis.fetch = (url) => {
             const path = String(url);
-            if (path.endsWith("/live")) {
-                return Promise.resolve(
-                    Response.json({ state: liveOperation ? "active" : "idle", generation, operation: liveOperation }),
-                );
-            }
             if (path.includes("/session-operations/")) return Promise.resolve(Response.json(liveOperation));
             if (path.includes("session-options")) {
                 return Promise.resolve(Response.json({ agents: [], models: [], commands: [], defaults: {} }));
@@ -1848,8 +1861,8 @@ test("mobile Answer agent reveals the waiting question", async () => {
         await act(async () =>
             root.render(
                 (await import("react")).createElement(SessionSurface, {
-                    projectId: crypto.randomUUID(),
-                    runwieldSessionId: crypto.randomUUID(),
+                    projectId,
+                    runwieldSessionId: sessionId,
                 }),
             ),
         );
@@ -2432,7 +2445,7 @@ test("New Session terminal stream message followed by error does not report an i
     );
 });
 
-test("Session history confirms busy archive before any request and guards duplicate actions", async () => {
+test("Session history archives without stopping an agent and guards duplicate actions", async () => {
     const { SessionList } = await import("./components/SessionList.tsx");
     const { createElement, act } = await import("react");
     const { create } = await import("react-test-renderer");
@@ -2470,12 +2483,6 @@ test("Session history confirms busy archive before any request and guards duplic
             renderer.root
                 .findAllByType("button")
                 .find((button) => button.props["aria-label"] === "Archive Busy Session");
-        await act(async () => {
-            await archive().props.onClick();
-        });
-        assertEquals(requests.length, 0);
-        assertEquals(renderer.root.findAllByProps({ className: "session-list-name" }).length, 1);
-        globalThis.confirm = () => true;
         const action = archive().props.onClick;
         let pending;
         await act(() => {
@@ -2487,7 +2494,7 @@ test("Session history confirms busy archive before any request and guards duplic
         });
         assertEquals(requests.length, 1);
         assertEquals(requests[0].url, "/api/owner/projects/project%20one/sessions/busy%20one/archive");
-        assertEquals(requests[0].body, { confirmed: true });
+        assertEquals(requests[0].body, {});
         assertEquals(requests[0].headers["x-runwield-csrf"], "archive-token");
         await act(async () => {
             finish(Response.json({}));
@@ -2540,7 +2547,7 @@ test("Idle archive failure keeps its open link and supports retry; archived rows
         await act(async () => {
             await button().props.onClick();
         });
-        assertEquals(requests[0].body, { confirmed: false });
+        assertEquals(requests[0].body, {});
         assertStringIncludes(renderer.root.findByProps({ role: "alert" }).children.join(""), "Try again.");
         assertEquals(
             renderer.root.findAllByType("a").some((link) => link.props.href === "/projects/p/sessions/saved"),
@@ -2691,7 +2698,7 @@ test("fresh Session history restores a previously removed ID and empty later pag
     }
 });
 
-test("Plan Session archive keeps the row and switches its action; stale idle busy conflict confirms retry", async () => {
+test("Plan Session archive keeps the row and switches its action after a retry", async () => {
     const { SessionList } = await import("./components/SessionList.tsx");
     const { createElement, act } = await import("react");
     const { create } = await import("react-test-renderer");
@@ -2701,17 +2708,18 @@ test("Plan Session archive keeps the row and switches its action; stale idle bus
     const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
     let renderer;
     const requests = [];
-    let confirmed = false;
     try {
         globalThis.IS_REACT_ACT_ENVIRONMENT = true;
         Object.defineProperty(globalThis, "document", { configurable: true, value: { cookie: "" } });
-        globalThis.confirm = () => confirmed;
+        globalThis.confirm = () => {
+            throw new Error("Archive does not request confirmation.");
+        };
         globalThis.fetch = (url, options) => {
             requests.push({ url: String(url), body: JSON.parse(options.body) });
             return Promise.resolve(
                 requests.length === 1
                     ? Response.json(
-                          { error: "This Session is busy. Confirm to stop its work and archive it." },
+                          { error: "Could not write archive metadata." },
                           {
                               status: 409,
                           },
@@ -2737,18 +2745,13 @@ test("Plan Session archive keeps the row and switches its action; stale idle bus
         await act(async () => {
             await action().props.onClick();
         });
-        await act(async () => {
-            await action().props.onClick();
-        });
         assertEquals(requests.length, 1);
-        confirmed = true;
         await act(async () => {
             await action().props.onClick();
         });
-        assertEquals(requests[1].body, { confirmed: true });
+        assertEquals(requests[1].body, {});
         assertEquals(renderer.root.findByProps({ className: "session-list-status" }).children, ["Archived"]);
         assertEquals(action().props["aria-label"], "Unarchive Plan Session");
-        confirmed = false;
         await act(async () => {
             await action().props.onClick();
         });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { AgentTurnTarget } from "../agent-turn-control.ts";
 import { isRemovedAgyProvider } from "@runwield/pi-ai/models";
 import { agentRegistry } from "@runwield/agents";
@@ -6,36 +7,20 @@ import { getModelRegistry } from "@runwield/pi-ai";
 import type { RunWieldModelRegistry } from "@runwield/pi-ai/models";
 import { parseProviderModel } from "@runwield/pi-ai";
 import { getSettingsManager } from "@runwield/pi-ai/settings";
-import { isGitRepository } from "@runwield/project-runtime/git-probe";
-import { executionWorktreePathExists } from "@runwield/project-runtime/retained-worktrees";
 import { readPersistedWorkflowContext } from "../workflow-context-session.ts";
 
-import { prepareWorktreeRegistry } from "@runwield/plans/checkout-worktree-registry";
 import type { LocalFileSessionStore } from "../persistence.ts";
-import type { CommittedTranscriptEvidence } from "../persistence/transcript-evidence.ts";
 import { releasedSessionProjectRoot } from "./cataloged-checkout.ts";
 import type { HostedSession } from "../host.ts";
 
 /** Read publication release before opening a Session manager that can migrate the transcript. */
-export async function readPublishedSessionProjectRoot(
-    session: HostedSession,
-    store: LocalFileSessionStore,
-    captured?: CommittedTranscriptEvidence,
-) {
+export async function readPublishedSessionProjectRoot(session: HostedSession, store: LocalFileSessionStore) {
     const managed = session.getManagedMetadata();
     if (!managed) return;
-    const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
-    if (!segment) return;
     const manifest = store.readSessionManifest(managed.runwieldSessionId, managed.projectId);
-    if (!manifest || segment.segmentId !== manifest.generation?.currentSegmentId) return;
-    // Dormant synchronization only needs a release check if its checkout went away.
-    // A foreign writer can migrate the committed prefix while its activation is held.
-    if (
-        !captured &&
-        (manifest.activation.state !== "idle" || (await executionWorktreePathExists(session.getActiveExecutionCwd())))
-    )
-        return;
-    return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment, captured);
+    const segment = manifest?.segments.find(({ segmentId }) => segmentId === managed.currentSegmentId);
+    if (!manifest || !segment || existsSync(session.getActiveExecutionCwd())) return;
+    return await releasedSessionProjectRoot(store.sessionStorageDirectory ?? store.path, manifest, segment);
 }
 
 /** A delivered execution keeps its transcript origin, but runs in the registered project. */
@@ -48,10 +33,6 @@ export function rebindPublishedSessionProjectRoot(session: HostedSession, projec
 export type RuntimeRootSessionManager = import("@earendil-works/pi-coding-agent").SessionManager & {
     dispose?(): void;
 };
-
-export async function enterGitProjectRuntime(cwd: string) {
-    if (await isGitRepository(cwd)) await prepareWorktreeRegistry(cwd);
-}
 
 export function isRuntimeRootSessionManager(
     manager:
@@ -266,24 +247,6 @@ export function resolvePersistedResumeModel(sessionManager: import("@earendil-wo
     }
 }
 
-/**
- * @param {NonNullable<import('../host.ts').ManagedSessionMetadata['syncState']> | null | undefined} previous
- * @param {NonNullable<import('../host.ts').ManagedSessionMetadata['syncState']>} next
- * @returns {boolean}
- */
-export function isSameManagedSyncState(
-    previous: NonNullable<import("../host.ts").ManagedSessionMetadata["syncState"]> | null | undefined,
-    next: NonNullable<import("../host.ts").ManagedSessionMetadata["syncState"]>,
-) {
-    return (
-        previous?.status === next.status &&
-        previous.localGeneration === next.localGeneration &&
-        previous.latestGeneration === next.latestGeneration &&
-        previous.owningSurfaceKind === next.owningSurfaceKind &&
-        previous.message === next.message
-    );
-}
-
 interface SemanticRepairSource {
     triageMeta?: SemanticTriageMeta;
     semanticRound?: number;
@@ -341,7 +304,7 @@ export function buildSemanticRepairCiState(
  * @returns {Array<import("@runwield/workflow/state").WorkflowProgressFact>}
  */
 export function workflowProgressFactsFromActiveMeta(
-    activeWorkflowMeta: Partial<import("@runwield/plans").PlanFrontMatter> & SemanticWorkflowMeta,
+    activeWorkflowMeta: import("@runwield/workflow/state").TriageMeta & SemanticWorkflowMeta,
 ): import("@runwield/workflow/state").WorkflowProgressFact[] {
     const facts: import("@runwield/workflow/state").WorkflowProgressFact[] = [];
     const checkpoint = activeWorkflowMeta.validationCheckpoint;

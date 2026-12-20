@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { SequenceReviewPresentation } from "@runwield/plans/lifecycle";
+import type { SequenceReviewPresentation } from "@runwield/session-runtime/interactions";
 
 interface SavedReviewPayload {
     agentLabel?: string;
@@ -29,6 +29,8 @@ export interface SavedReviewSnapshot {
     reviewRevision: number;
     revision: number;
     plan: string;
+    previousPlan?: string;
+    changed?: boolean;
     sequenceDocuments?: Omit<SequenceReviewPresentation, "body">[];
     rawPatch: string;
     reviewStatus?: SavedReviewStatus;
@@ -43,9 +45,17 @@ export interface SavedReviewMessage {
 export function mergeSavedReviewMessages(messages: SavedReviewMessage[], snapshot: SavedReviewSnapshot) {
     const result = new Map(messages.map((message) => [message.id, message]));
     for (const turn of snapshot.turns) {
-        result.set(`user-${turn.turnId}`, { id: `user-${turn.turnId}`, role: "user", body: turn.message });
+        result.set(`user-${turn.turnId}`, {
+            id: `user-${turn.turnId}`,
+            role: "user",
+            body: turn.message,
+        });
         if (turn.reply !== undefined)
-            result.set(`agent-${turn.turnId}`, { id: `agent-${turn.turnId}`, role: "agent", body: turn.reply });
+            result.set(`agent-${turn.turnId}`, {
+                id: `agent-${turn.turnId}`,
+                role: "agent",
+                body: turn.reply,
+            });
     }
     for (const event of snapshot.events) {
         if (event.delta)
@@ -73,7 +83,9 @@ export function useSavedReviewConversation(
         let timer: ReturnType<typeof setTimeout>;
         const poll = async () => {
             try {
-                const response = await fetch(payload.conversationStatusUrl!, { signal: controller.signal });
+                const response = await fetch(payload.conversationStatusUrl!, {
+                    signal: controller.signal,
+                });
                 if (!response.ok)
                     throw new Error(
                         `The review host stopped. Reopen the review in ${payload.agentLabel || "your session"}.`,

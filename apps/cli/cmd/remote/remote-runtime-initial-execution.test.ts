@@ -1,115 +1,66 @@
 import { projects } from "@runwield/projects";
-import { openProjectPlanStore } from "@runwield/plans/store";
-import {
-    read as readPlanPackage,
-    readReservedContext,
-} from "../../../../test-support/integration/plans/testing/plan-package-fixture.ts";
 import { test } from "node:test";
 import { ok as assert, rejects } from "node:assert/strict";
-import { readFile, rename, stat } from "node:fs/promises";
+import { rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
 import { WORKFLOW_TOOL_EVENT_CUSTOM_TYPE } from "@runwield/workflow/events";
 import {
     assertRemoteStorageAbsent,
-    latch,
-    within,
-    withRemoteRuntimeFixture,
-    withRetainedRemoteRuntimeFixture,
+    withRemoteWorkflowFixture,
     type RuntimeFixture,
     type RuntimeProcess,
 } from "./testing/remote-runtime-test-fixture.ts";
 import type { RuntimeClientReport } from "./testing/remote-runtime-test-client.ts";
 import {
     deliveryContextMarkdown,
+    deliveryStore,
+    deliveryValidationMarkdown,
     prepareDelivery,
     prepareDeliveryProject,
 } from "./testing/remote-runtime-workflows-fixture.ts";
 import { readReviewPagePayload } from "../../../../test-support/browser-review/scripted-review-browser.ts";
 
-for (const planSource of ["mounted-store", "retained-checkout"] as const) {
-    for (const agentName of ["planner", "router"]) {
-        test(`Approve and Run from a remote ${agentName} turn starts execution for the ${planSource} Plan`, async () => {
-            await withRemoteRuntimeFixture(
-                async (f) => {
-                    const canonical = planSource === "mounted-store";
-                    if (canonical) await prepareDeliveryProject(f);
-                    else await prepareDelivery(f);
-                    const model = scriptInitialExecution(f, agentName, canonical ? deliveryContextMarkdown : undefined);
-                    const client = await f.start();
-                    try {
-                        assertEquals((await client.read()).kind, "ready");
-                        await client.send({
-                            kind: "workflow-plan",
-                            agentName,
-                            text: "Plan the remote sentinel delivery.",
-                        });
-                        const ready = await client.read();
-                        if (canonical && agentName === "planner") {
-                            await approveRefreshedPlan(f, ready);
-                        } else {
-                            await approveAndRun(f, ready);
-                        }
-                        const completed = await client.read();
-                        assertEquals(completed.ok, true, completed.error);
-                        assert(completed.savedId);
-                        const segments = f.store.listSessionTranscriptSegments(completed.savedId);
-                        assertEquals(segments.length, 2, "Approve and Run must create an execution successor");
-                        assertEquals(segments[1].kind, "execution");
-                        assert(segments[0].sealedDigestHex, "The planning predecessor is sealed before execution");
-                        assertEquals(
-                            f.store.getCurrentSessionSegment(completed.savedId)?.segmentId,
-                            segments[1].segmentId,
-                        );
-                        assertEquals(model.engineerRequests(), 1);
-                        if (canonical && agentName === "planner")
-                            assertStringIncludes(model.engineerInput(), changedPlanBody.trim());
-                        if (canonical) await assertCanonicalExecution(f, completed, agentName === "planner");
-                    } catch (error) {
-                        await client.terminate();
-                        throw error;
-                    } finally {
-                        await client.close();
-                    }
-                    await assertRemoteStorageAbsent(f);
-                },
-                { planSource },
-            );
+for (const agentName of ["planner", "router"]) {
+    test(`Approve and Run from a remote ${agentName} turn starts execution for the mounted Plan`, async () => {
+        await withRemoteWorkflowFixture(async (f) => {
+            await prepareDeliveryProject(f);
+            const model = scriptInitialExecution(f, agentName, deliveryContextMarkdown);
+            const client = await f.start();
+            try {
+                assertEquals((await client.read()).kind, "ready");
+                await client.send({ kind: "workflow-plan", agentName, text: "Plan the remote sentinel delivery." });
+                const ready = await client.read();
+                if (agentName === "planner") await approveRefreshedPlan(f, ready);
+                else await approveAndRun(f, ready);
+                const completed = await client.read();
+                assertEquals(completed.ok, true, completed.error);
+                assert(completed.savedId);
+                const segments = f.store.listSessionTranscriptSegments(completed.savedId);
+                assertEquals(segments.length, 2, "Approve and Run must create an execution successor");
+                assertEquals(segments[1].kind, "execution");
+                assertEquals(f.store.getCurrentSessionSegment(completed.savedId)?.segmentId, segments[1].segmentId);
+                assertEquals(model.engineerRequests(), 1);
+                if (agentName === "planner") assertStringIncludes(model.engineerInput(), changedPlanBody.trim());
+                const plan = await deliveryStore(f).plans.get("remote-delivery");
+                const edited = agentName === "planner" ? changedPlanBody : "";
+                assertEquals(plan.body, `${deliveryContextMarkdown.trim()}\n\n${deliveryValidationMarkdown}${edited}`);
+                assertEquals(plan.state.status, "in_progress");
+                assertEquals(completed.activeWorkflow?.executionId, plan.state.executionId);
+                await rejects(stat(join(f.remoteProject, "docs/plans/remote-delivery.md")), { code: "ENOENT" });
+            } catch (error) {
+                await client.terminate();
+                throw error;
+            } finally {
+                await client.close();
+            }
+            await assertRemoteStorageAbsent(f);
         });
-    }
-}
-
-function laptopStore(f: RuntimeFixture) {
-    const inspected = projects.checkout.inspect(f.remoteProject, {
-        context: {
-            executionAccountHome: f.remoteHome,
-            personalOwner: { kind: "managed-remote", identity: f.homeDir },
-        },
     });
-    assert(inspected.kind === "existing", "Planning must admit a canonical Project owner");
-    const { projectId, repositoryId } = inspected.identity;
-    const owner = projects.home.find(projectId, repositoryId);
-    assert(owner, "The laptop must see the Project record written through the mount");
-    return { store: openProjectPlanStore(projectId, { admitted: owner }), owner };
 }
 
 const changedPlanBody = "\nA laptop editor clarified the requirements.\n";
-
-async function assertCanonicalExecution(f: RuntimeFixture, completed: RuntimeClientReport, edited: boolean) {
-    const { store, owner } = laptopStore(f);
-    const catalog = await store.list();
-    const plan = catalog.resources.find(({ name }) => name === "remote-delivery");
-    assert(plan?.planId);
-    assertEquals(plan.body.trim(), (deliveryContextMarkdown + (edited ? changedPlanBody : "")).trim());
-    await rejects(stat(join(f.remoteProject, "docs/plans/remote-delivery.md")), { code: "ENOENT" });
-    const retained = await readPlanPackage(owner, plan.planId);
-    assert(completed.activeWorkflow?.packageSelection);
-    assertEquals(completed.activeWorkflow.packageAttemptId, retained.metadata.workflow?.attempt?.attemptId);
-    const frozen = await readReservedContext(owner, plan.planId);
-    assertEquals(completed.activeWorkflow.packageInput, frozen.input);
-    assertEquals(frozen.context.trim(), (deliveryContextMarkdown + (edited ? changedPlanBody : "")).trim());
-}
 
 interface AcceptedPlanEntry {
     type?: string;
@@ -162,7 +113,7 @@ function scriptInitialExecution(f: RuntimeFixture, agentName = "planner", contex
                         ? {}
                         : {
                               contextMarkdown,
-                              validationMarkdown: "Read the sentinel and run the fixture verification command.\n",
+                              validationMarkdown: deliveryValidationMarkdown,
                               targetBranch: "main",
                               definition: {
                                   summary: "Deliver a remote-only sentinel change",
@@ -220,14 +171,14 @@ async function approveAndRun(f: RuntimeFixture, ready: RuntimeClientReport) {
 async function approveRefreshedPlan(f: RuntimeFixture, ready: RuntimeClientReport) {
     const page = reviewPage(ready);
     const old = await readReviewPagePayload(page, f.review.socketPath);
-    const { store } = laptopStore(f);
-    const plan = (await store.list()).resources.find(({ name }) => name === "remote-delivery");
-    assert(plan?.planId);
-    const { planId } = plan;
-    await store.editBody(planId, { body: plan.body + changedPlanBody, expectedRevision: plan.revision });
+    const project = projects.inspect(f.remoteProject);
+    assert(project);
+    const { plans } = deliveryStore(f);
+    const plan = await plans.get("remote-delivery");
+    await writeFile(join(project.path, "plans", plan.name, "body.md"), plan.body + changedPlanBody);
     const rejected = await submitApproval(f, page, old);
     assertEquals(rejected.status, 409, await rejected.text());
-    assertEquals((await store.read(planId)).attrs.status, "draft");
+    assertEquals((await plans.get(plan.id)).state.status, "draft");
     const current = await readReviewPagePayload(page, f.review.socketPath);
     assert(current.documentRevision !== old.documentRevision);
     assertStringIncludes(current.plan, changedPlanBody.trim());
@@ -242,80 +193,39 @@ async function startPlanning(client: RuntimeProcess) {
     return await client.read();
 }
 
-test("canceling Approve and Run during the planning checkpoint prevents initial execution", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+test("canceling a pending remote Plan review prevents initial execution", async () => {
+    await withRemoteWorkflowFixture(async (f) => {
         await prepareDelivery(f);
         const model = scriptInitialExecution(f);
-        const checkpoint = latch();
-        const releaseCheckpoint = latch();
-        let accepted = false;
-        let held = false;
-        f.policy.handle = async (request, path, response) => {
-            if (
-                request.kind === "append" &&
-                response.ok &&
-                "contents" in request &&
-                containsAcceptedExecution(request.contents)
-            )
-                accepted = true;
-            if (path === "/session/control" && request.kind === "checkpoint" && response.ok && accepted && !held) {
-                held = true;
-                checkpoint.release();
-                await releaseCheckpoint.promise;
-            }
-            return response;
-        };
         const client = await f.start();
         try {
-            await approveAndRun(f, await startPlanning(client));
-            await within(checkpoint.promise);
+            const ready = await startPlanning(client);
+            assert(reviewPage(ready));
             await client.send({ kind: "cancel" });
-            const canceled = await client.read();
-            assertEquals(canceled.kind, "cancel");
-            assertEquals(canceled.ok, true);
-            assert(canceled.savedId);
-            assertEquals(f.store.listSessionTranscriptSegments(canceled.savedId).length, 1);
-            assertEquals(model.engineerRequests(), 0);
-            const requestsBeforeRelease = f.modelRequests.length;
-            releaseCheckpoint.release();
-            const completed = await client.read();
-            assertEquals(completed.kind, "workflow-plan", JSON.stringify(completed));
-            assert(completed.savedId);
-            const segments = f.store.listSessionTranscriptSegments(completed.savedId);
-            console.log(
-                "checkpoint cancellation evidence",
-                JSON.stringify({
-                    segments: segments.map((segment) => segment.kind),
-                    engineerRequests: model.engineerRequests(),
-                    newProviderRequests: f.modelRequests.length - requestsBeforeRelease,
-                }),
-            );
+            const replies = [await client.read(), await client.read()];
+            const canceled = replies.find(({ kind }) => kind === "cancel");
+            const completed = replies.find(({ kind }) => kind === "workflow-plan");
+            assertEquals(canceled?.ok, true, canceled?.error);
+            assert(completed?.savedId);
             assertEquals(
-                {
-                    executionSegments: segments.filter((segment) => segment.kind === "execution").length,
-                    engineerRequests: model.engineerRequests(),
-                    newProviderRequests: f.modelRequests.length - requestsBeforeRelease,
-                },
-                {
-                    executionSegments: 0,
-                    engineerRequests: 0,
-                    newProviderRequests: 0,
-                },
-                "Cancellation before successor creation must stop execution and its provider turn",
+                f.store.listSessionTranscriptSegments(completed.savedId).map(({ kind }) => kind),
+                ["planning"],
             );
+            assertEquals(model.engineerRequests(), 0);
         } finally {
-            releaseCheckpoint.release();
             await client.close();
         }
     });
 });
 
 test("Approve and Run keeps the saved approval and clears the Agent transition when its revision is unavailable", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         await prepareDelivery(f);
         const model = scriptInitialExecution(f);
-        const planPath = join(f.remoteProject, "docs/plans/remote-delivery.md");
-        const hiddenPath = join(f.remoteHome, "accepted-plan.md");
+        const project = projects.inspect(f.remoteProject);
+        assert(project);
+        const planPath = join(project.path, "plans", "remote-delivery");
+        const hiddenPath = join(project.path, "accepted-plan");
         let faultApplied = false;
         f.policy.handle = async (request, _path, response) => {
             if (
@@ -326,8 +236,8 @@ test("Approve and Run keeps the saved approval and clears the Agent transition w
                 containsAcceptedExecution(request.contents)
             ) {
                 // The accepted event is already in the owner's real transcript. Review succeeded.
-                const approvedPlan = await readFile(planPath, "utf8");
-                assert(approvedPlan.includes('status: "ready_for_work"'), approvedPlan);
+                const approvedPlan = await deliveryStore(f).plans.get("remote-delivery");
+                assert(approvedPlan.state.approvedHash);
                 await rename(planPath, hiddenPath);
                 faultApplied = true;
             }
@@ -343,8 +253,7 @@ test("Approve and Run keeps the saved approval and clears the Agent transition w
             assert(
                 completed.workflowSystemStatuses?.some(
                     (status) =>
-                        status.message ===
-                            "Plan approval was saved. Its reviewed revision is unavailable. Open the saved Plan to continue." &&
+                        status.message === "The saved Plan changed. Review the current Plan before starting." &&
                         status.isAgentTransitioning,
                 ),
                 JSON.stringify(completed),
@@ -364,7 +273,7 @@ test("Approve and Run keeps the saved approval and clears the Agent transition w
 });
 
 test("Approve and Run TURN_END results do not expose the private execution handoff", async () => {
-    await withRetainedRemoteRuntimeFixture(async (f) => {
+    await withRemoteWorkflowFixture(async (f) => {
         await prepareDelivery(f);
         scriptInitialExecution(f);
         const client = await f.start();

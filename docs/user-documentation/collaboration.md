@@ -7,8 +7,7 @@ with it.
 This guide uses placeholder addresses such as `https://plans.example.com`; replace them with your own.
 
 The current `Containerfile` and `compose.yml` are **test-only, non-hardened Bun definitions**. They retain a nonroot
-user, loopback publishing, persistent `/data`, and Compose read-only/capability restrictions. Bun does not enforce the
-former Deno read/write allowlists or subprocess denial. Equivalent isolation is deferred; do not mount credentials or
+user, loopback publishing, persistent `/data`, and Compose read-only/capability restrictions. Do not mount credentials or
 sensitive host directories into these test containers. The deployment profiles below describe operational requirements,
 not production qualification of the current image.
 

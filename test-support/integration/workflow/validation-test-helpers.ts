@@ -1,17 +1,14 @@
-import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { saveRestoredPlan as savePlan } from "@runwield/plans/checkout-plan-writes";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
-import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
-import { injectFrontMatter, parsePlanFrontMatter } from "@runwield/plans/format";
 import { join } from "node:path";
-import { captureForegroundProcess } from "@runwield/resources/process";
-import { getCwd } from "@runwield/resources/home";
-import { mkdtemp as fsMkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import type { PlanFrontMatterInput } from "@runwield/plans";
+import { mkdtemp } from "node:fs/promises";
+import { getCwd } from "@runwield/resources/home";
+import { captureForegroundProcess } from "@runwield/resources/process";
+import { approvalHash, openPlanStore, planRevision, type PlanType } from "@runwield/plan-store";
+import type { PlanStatus } from "@runwield/plan-lifecycle";
+import { projects, projectGit } from "@runwield/projects";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
 import type { runCodeReview } from "@runwield/browser-review/code-review";
 import type { UiAPI } from "../../../apps/tui/api.ts";
-import type { GitPort } from "@runwield/project-runtime/git-port";
 import { HostedSession, type SessionRuntimeEventSink } from "@runwield/session-runtime/host";
 import {
     createSessionRuntimeEvent,
@@ -23,7 +20,8 @@ import {
     runValidationPhase as runValidationPhaseImpl,
     type ValidationLoopArgs,
 } from "@runwield/session-runtime/host/validation";
-
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { initialPlanSettings, type TriageMeta } from "@runwield/workflow/state";
 export async function git(cwd: string, args: string[]) {
     const output = await captureForegroundProcess("git", { cwd, args });
     const text = new TextDecoder().decode(output.stdout);
@@ -70,7 +68,7 @@ export function makeUi() {
         promptSelections.push("prompted");
         return Promise.resolve("stop");
     };
-    const promptText: UiAPI["promptText"] = () => Promise.resolve("deno task test");
+    const promptText: UiAPI["promptText"] = () => Promise.resolve("bun run test");
     const recorder = {
         messages,
         systemCalls,
@@ -179,149 +177,92 @@ export const NO_ISOLATED_AGENT_PORT = Object.freeze({
     runIsolatedAgentSession: () => Promise.reject(new Error("Unexpected isolated Agent session in validation test")),
 });
 
-/**
- * A real project root for a validation test.
- *
- * Workflow Validation settles its outcomes through the actual transaction layer,
- * which takes Plan locks and writes recovery journals under `.wld/`. That needs a
- * writable directory holding a real Plan — a placeholder path like `/primary`
- * fails, and the repository's own root would let tests write into the developer's
- * checkout and interfere with each other.
- *
- * One root per test keeps them independent: a journal a failure path leaves behind
- * blocks later work on that Plan, which is the intended behavior and must not leak
- * into the next test.
+interface ValidationFixtureInput extends Omit<TriageMeta, "status" | "humanReviewDecision"> {
+    status?: PlanStatus;
+    type?: PlanType;
+    executionMode?: "non_git_in_place";
+    humanReviewMode?: "none" | "ask" | "always";
+    humanReviewDecision?: null;
+}
 
- */
+/** Create one saved Plan through the same store and lifecycle operations a caller uses. */
 export async function makeValidationProjectRoot(
     planName = "p",
-    attrs: PlanFrontMatterInput = {},
-    markdown = `# ${planName}\n\nvalidation fixture\n`,
+    input: ValidationFixtureInput = {},
+    body = `# ${planName}
+
+Validation fixture.
+`,
     existingRoot?: string,
 ) {
-    const root = existingRoot || (await fsMkdtemp(join(tmpdir(), "runwield-validation-root-")));
-    const { ensurePlanIdentity } = await import("@runwield/plans/checkout-plan-identity");
-    const { seedPlanState } = await import("../plans/testing/plan-state-fixture.ts");
-    const { pickControllerState } = await import("@runwield/plans/controller-state");
-    await savePlan(root, planName, markdown, {
-        classification: "PLANNED_CHANGE",
-        summary: "validation fixture",
-        affectedPaths: [],
-        planId: crypto.randomUUID(),
-        ...attrs,
-        status: "draft",
+    const root = existingRoot ?? (await mkdtemp(join(tmpdir(), "runwield-validation-root-")));
+    const project = await projects.open(root);
+    const { plans } = openPlanStore(project);
+    const { status = "in_progress", type, dependencies, humanReviewDecision, ...triage } = input;
+    const draft = await plans.write({
+        name: planName,
+        type: type ?? (triage.classification === "PROJECT" ? "epic" : "change"),
+        dependencies,
+        initialSettings: initialPlanSettings(triage),
+        body,
     });
-    await ensurePlanIdentity(root, planName);
-    if (attrs.classification !== "PROJECT") {
-        const { checkoutPlanAccess } = await import("@runwield/plans/checkout-access");
-
-        const { recordPlanEvent } = await import("../plans/testing/plan-state-fixture.ts");
-        workflowExecutionPreferences.rememberNonGitConsent(root, "featurePlan");
-        await checkoutPlanAccess.withWorkflow(root, planName, async () => {
-            await recordPlanEvent({ cwd: root, planName, event: "review_approved", currentStatus: "draft" });
-            await recordPlanEvent({ cwd: root, planName, event: "readiness_passed", currentStatus: "approved" });
-            const ready = await checkoutPlanDocuments.open(root).load(planName);
-            if (!ready) throw new Error("Validation fixture Plan was not saved.");
-            const attempt = await (
-                await openCheckoutWorkflow({ cwd: root, planName, planId: ready.attrs.planId })
-            ).startOrResume({ executionCheckout: root });
-            await attempt.acceptCompletion({});
-        });
+    if (input.humanReviewMode) setExactProjectCustomSetting("codereview", input.humanReviewMode, project.root);
+    if (status === "draft") return project.root;
+    const writer = await plans.lock(draft.id, "validation fixture");
+    try {
+        const approved = await plans.approve(draft.id, approvalHash(draft.body), writer);
+        if (status === "ready_for_decomposition" || status === "ready_for_work") {
+            await plans.advance(writer, { type: "set_status", status });
+            return project.root;
+        }
+        if (status === "approved") return project.root;
+        workflowExecutionPreferences.rememberNonGitConsent(project.root, "featurePlan");
+        const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+        if (status === "in_progress") return project.root;
+        const implemented = await plans.advance(writer, { type: "implement" }, planRevision(started));
+        if (status === "implemented") return project.root;
+        if (status !== "reviewed") throw new Error(`Unsupported validation fixture status: ${status}.`);
+        const reviewed = await plans.advance(writer, { type: "set_status", status: "reviewed" });
+        if (humanReviewDecision === null) {
+            await plans.saveValidationCheckpoint(
+                writer,
+                JSON.stringify({
+                    version: 1,
+                    attemptId: implemented.state.executionId,
+                    approval: reviewed.state.approvedHash,
+                    generation: crypto.randomUUID(),
+                    step: "human",
+                    state: "ready",
+                    expectedStatus: "reviewed",
+                    updatedAt: new Date().toISOString(),
+                    rounds: 1,
+                    repairs: 0,
+                    ledger: { items: [], sequence: 0 },
+                }),
+                planRevision(reviewed),
+            );
+        }
+    } finally {
+        await plans.unlock(writer);
     }
-    const plan = await checkoutPlanDocuments.open(root).load(planName);
-    if (!plan) throw new Error("Validation fixture Plan was not saved.");
-    const supplied = parsePlanFrontMatter(injectFrontMatter(plan.markdown, { status: "in_progress", ...attrs })).attrs;
-    await seedPlanState(
-        root,
-        planName,
-        {
-            validationCheckpoint: undefined,
-            ...pickControllerState(supplied),
-            ...(attrs.humanReviewDecision === null ? { humanReviewDecision: null } : {}),
-            status: supplied.status,
-            validationPhase:
-                supplied.validationPhase ??
-                (supplied.status === "reviewed"
-                    ? "delivery"
-                    : supplied.status === "validated_ci"
-                      ? "semantic"
-                      : undefined),
-        },
-        plan.attrs,
-        {
-            expectedRevision: plan.revision,
-        },
-    );
-    return root;
+    return project.root;
 }
 
-/**
- * A stub Git boundary for tests that do not run a real repository.
- *
- * Git is a genuine external boundary, so faking it is legitimate — but it has to be
- * asked for. These answers used to be handed out implicitly: `getBranchHead` and
- * `isCommitAncestorOfBranch` were replaced with constants whenever a test injected
- * `mergeExecutionWorktree`, so a test faking a merge also got an ancestry check that
- * always said yes, without requesting either. Tests that exercise real publication
- * must pass no port at all and use a real repository instead.
-
- */
-export function makeStubGitPort(overrides: Partial<GitPort> = {}): GitPort {
-    return {
-        branchHead: () => Promise.resolve("b".repeat(40)),
-        isAncestor: () => Promise.resolve(true),
-        captureTree: () => Promise.resolve("stub-tree"),
-        diffTrees: () => Promise.resolve(""),
-        diffAgainstTree: () => Promise.resolve(""),
-        ...overrides,
-    };
-}
-
-/**
- * Required external boundaries for validation tests that do not exercise them.
- *
- * Git is a stable, stateless fake because it is an external subprocess boundary.
- * CI fails loudly so a phase change cannot accidentally run a nested real test suite.
- */
-export const UNEXPECTED_VALIDATION_PORTS = Object.freeze({
-    git: makeStubGitPort(),
-    localCI: Object.freeze({
+const validationPorts = {
+    git: projectGit,
+    localCI: {
         run: () => Promise.reject(new Error("Unexpected Local CI run in validation test")),
-    }),
-    workRecordMnemotecaPort: Object.freeze({
-        run: () => Promise.reject(new Error("Unexpected Mnemoteca run in validation test")),
-    }),
-});
+    },
+};
 
-type FixturePortName = keyof typeof UNEXPECTED_VALIDATION_PORTS;
-
+type FixturePortName = keyof typeof validationPorts;
 export type ValidationTestArgs = Omit<ValidationLoopArgs, FixturePortName> &
     Partial<Pick<ValidationLoopArgs, FixturePortName>>;
 
-/** Run the public loop with explicit external-boundary fixtures. */
 export function runValidationLoop(args: ValidationTestArgs) {
-    return runValidationLoopImpl({ ...UNEXPECTED_VALIDATION_PORTS, ...args });
+    return runValidationLoopImpl({ ...validationPorts, ...args });
 }
 
-/** Run one public phase with explicit external-boundary fixtures. */
 export function runValidationPhase(args: ValidationTestArgs) {
-    return runValidationPhaseImpl({ ...UNEXPECTED_VALIDATION_PORTS, ...args });
-}
-
-/**
- * Publication-proof stand-ins for tests whose worktree is not a real repository.
- *
- * `checkpointExecutionWorktree` and `assertPreMergeCandidateUnchanged` are
- * RunWield's own proof policy, not Git, so they are on the machinery denylist and are
- * meant to lose their seams as tests move to real worktrees. Until then they must at
- * least be requested out loud: they used to be swapped for these same no-ops purely
- * because a test injected `mergeExecutionWorktree`, which is how a suite ends up
- * exercising a path that exists only under fakes.
-
- */
-export function noOpPublicationProofDeps() {
-    return {
-        checkpointExecutionWorktree: () => Promise.resolve({ executionCommit: "a".repeat(40) }),
-        assertPreMergeCandidateUnchanged: () => Promise.resolve(),
-    };
+    return runValidationPhaseImpl({ ...validationPorts, ...args });
 }

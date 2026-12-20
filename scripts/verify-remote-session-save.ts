@@ -25,13 +25,11 @@ async function main() {
     // Storage settings precede every Session, model, and settings import.
     const root = await fsMkdtemp(join(tmpdir(), "wld-session-live-"));
     const sourceRoot = getCwd();
-    const cache = process.env["DENO_DIR"];
     const path = process.env["PATH"] ?? "/usr/bin:/bin";
     for (const key of Object.keys({ ...process.env })) delete process.env[key];
     process.env["PATH"] = path;
     process.env["HOME"] = `${root}/home`;
     process.env["MNEMOTECA_DB_PATH"] = `${root}/memory.sqlite3`;
-    if (cache) process.env["DENO_DIR"] = cache;
     await fsMkdir(`${root}/home`);
     const events: string[] = [];
     async function record<T>(label: string, value: T) {
@@ -42,8 +40,8 @@ async function main() {
     }
     await record("owned-local-scratch", root);
     const { createHash } = await import("node:crypto");
-    const { makeControlFixture, deferred, within } =
-        await import("../apps/cli/cmd/remote/testing/session-save-test-fixture.ts");
+    const { deferred, within } = await import("../apps/cli/cmd/remote/testing/session-save-test-fixture.ts");
+    const { makeSaveChannelFixture } = await import("../apps/cli/cmd/remote/testing/session-channel-fixture.ts");
     const { makeSaveModelRuntime } = await import("../apps/cli/cmd/remote/testing/session-save-agent-fixture.ts");
     const { LocalModelBridge, handleModelRequest } = await import("@runwield/pi-ai/remote-models");
     const { parseRemoteSessionTranscript } = await import("@runwield/session-runtime/persistence/jsonl");
@@ -57,7 +55,7 @@ async function main() {
         failed?: boolean;
         readStopped?: boolean;
         writeStopped?: boolean;
-        checkpointStopped?: boolean;
+        inspectStopped?: boolean;
         samples?: SaveSample[];
         hydratedContents?: string;
         stopped?: boolean;
@@ -121,19 +119,15 @@ async function main() {
     let nativeControlPort = 0;
     let tunnel: import("@runwield/resources/process").NativeProcess | undefined;
     let tunnelOutput: ReturnType<typeof collectProcessOutput> | undefined;
-    let fixture: Awaited<ReturnType<typeof makeControlFixture>> | undefined;
+    let fixture: Awaited<ReturnType<typeof makeSaveChannelFixture>> | undefined;
     let server: ReturnType<typeof serveHttp> | undefined;
     let modelBridge: InstanceType<typeof LocalModelBridge> | undefined;
     const release = deferred();
     const stalled = deferred();
     let stall = false;
     const processes: import("@runwield/resources/process").NativeProcess[] = [];
-    let healthTimer: ReturnType<typeof setInterval> | undefined;
-    let healthInFlight = Promise.resolve();
     async function cleanup() {
         release.resolve();
-        clearInterval(healthTimer);
-        await healthInFlight;
         for (const child of processes) {
             try {
                 child.kill("SIGTERM");
@@ -221,26 +215,19 @@ async function main() {
                 )} + "/" + name);`,
             )}`,
         );
-        fixture = await makeControlFixture();
+        fixture = await makeSaveChannelFixture();
         const f = fixture;
         await record("owned-laptop-store-scratch", {
             root: f.root,
             baseDir: f.baseDir,
-            transcriptPath: f.transcriptPath,
+            transcriptPath: f.segment.transcriptPath,
         });
-        nativeControlPort = f.control.port;
-        await f.ready();
-        healthTimer = setInterval(() => {
-            healthInFlight = f
-                .post("/health", "")
-                .then((reply) => reply.text())
-                .then(() => undefined);
-        }, 1000);
+        nativeControlPort = f.service.port;
         const contexts: string[] = [];
         modelBridge = new LocalModelBridge(await makeSaveModelRuntime(contexts));
         const models = modelBridge;
         server = serveHttp({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (request) => {
-            if (request.headers.get("Authorization") !== `Bearer ${f.control.credential}`) {
+            if (request.headers.get("Authorization") !== `Bearer ${f.service.credential}`) {
                 return new Response(null, { status: 401 });
             }
             const pathname = new URL(request.url).pathname;
@@ -320,7 +307,7 @@ async function main() {
         )} PATH=/usr/bin:/bin ${quote(`${remoteRoot}/client`)}`;
         const client = (
             mode: string,
-            owner: import("@runwield/session-runtime/persistence/file-store").RemoteSessionOwner,
+            channel: Awaited<ReturnType<typeof f.begin>>,
             supervisor = false,
             timeoutMs = 5000,
         ) => {
@@ -341,11 +328,11 @@ async function main() {
                         measure: true,
                         connection: {
                             baseUrl: `http://127.0.0.1:${remotePort}`,
-                            credential: f.control.credential,
-                            operation: owner.operation,
+                            credential: f.service.credential,
+                            operation: channel.operation,
                             timeoutMs,
                         },
-                        modelConnection: { port: remotePort, credential: f.control.credential },
+                        modelConnection: { port: remotePort, credential: f.service.credential },
                         cwd: `${remoteRoot}/project`,
                         home: `${remoteRoot}/home`,
                         mount: `${remoteRoot}/mount`,
@@ -380,70 +367,52 @@ async function main() {
                 },
             };
         };
-        const nextOwner = () => {
-            const state = f.store.inspectSessionActivation(f.session.runwieldSessionId);
-            const proof = f.store.acquireSessionActivation({
-                runwieldSessionId: f.session.runwieldSessionId,
-                projectId: f.session.projectId,
-                ownerInstanceId: "live-laptop",
-                ownerProcessKind: "test",
-                phase: "preparing",
-                expectedGeneration: state.generation?.generation ?? null,
-            });
-            const owner = f.store.createRemoteSessionOwner(proof);
-            f.control.registerSessionOperation(owner.operation);
-            return owner;
-        };
         startTunnel();
         await tunnelReady();
-        const full = await client("turn", f.owner).result();
+        const full = await client("turn", f.initialChannel).result();
         await record("full-remote-turn", full);
         assertEquals(full.parsed[0].effects, 1);
         assertEquals(full.parsed[0].file, null);
         assertEquals(full.parsed[0].roles, ["system", "user", "assistant", "toolResult", "assistant"]);
         assert(full.parsed[0].summary?.includes("Actual compaction summary"));
         assert(contexts.some((context) => context.includes("remote-effect-complete")));
-        const saved = f.owner.inspect().contents;
+        const saved = f.read();
         await fsWriteFile(`${root}/laptop-full-turn.jsonl`, saved);
         await record("laptop-evidence", {
             digest: createHash("sha256").update(saved).digest("hex"),
             entries: parseRemoteSessionTranscript(saved).length - 1,
         });
+        await f.initialChannel.close();
         await stopTunnel();
         startTunnel();
         await tunnelReady();
-        const fresh = nextOwner();
+        const fresh = await f.begin();
         const requestsBeforeReload = contexts.length;
         const reload = await client("reload", fresh).result();
         assertEquals(contexts.length, requestsBeforeReload);
         assertEquals(reload.parsed[1].hydratedContents, saved);
         await record("fresh-ssh-rehydrate-no-replay", reload);
         assertEquals((await ssh(`cat ${quote(`${remoteRoot}/project/effect-marker`)}`)).stdout, "effect\n");
-        const faultOwner = nextOwner();
+        await fresh.close();
+        const faultChannel = await f.begin();
         stall = true;
-        const blocked = client("fault", faultOwner, false, 1500);
+        const blocked = client("fault", faultChannel, false, 1500);
         await within(stalled.promise, 20_000);
         const faultResult = await blocked.result();
         assertEquals(faultResult.parsed[0].failed, true);
-        assertEquals(faultResult.parsed[0].checkpointStopped, true);
+        assertEquals(faultResult.parsed[0].inspectStopped, true);
         assert(
             faultResult.parsed[1].samples?.some(
                 (sample) => !sample.accepted && sample.latencyMs >= 1400 && sample.latencyMs < 4000,
             ),
         );
         await record("finite-blocked-save", faultResult);
-        faultOwner.markUncertain();
-        faultOwner.recoverUncertain();
-        const stopOwner = nextOwner();
-        const beforeStop = stopOwner.inspect().contents;
-        const stopping = client("fault", stopOwner, true, 15000);
+        await faultChannel.close();
+        const stopChannel = await f.begin();
+        const beforeStop = f.read();
+        const stopping = client("fault", stopChannel, true, 15000);
         // Inspect current laptop evidence against the immutable pre-launch snapshot.
-        for (
-            let attempt = 0;
-            !stopOwner.inspect().contents.includes('"effect":"already finished"') ||
-            stopOwner.inspect().contents === beforeStop;
-            attempt++
-        ) {
+        for (let attempt = 0; !f.read().includes('"effect":"already finished"') || f.read() === beforeStop; attempt++) {
             if (attempt > 1000) throw new Error("Supervised save did not reach laptop");
             await new Promise((resolve) => setTimeout(resolve, 10));
         }
@@ -456,17 +425,17 @@ async function main() {
             "Stop must finish while the save is still blocked, before its deadline",
         );
         await record("independent-process-group-stop", stopped);
-        stopOwner.markUncertain();
-        stopOwner.recoverUncertain();
+        await stopChannel.close();
         release.resolve();
         stall = false;
-        const recovered = nextOwner();
-        const exact = recovered.inspect().contents;
+        const recovered = await f.begin();
+        const exact = f.read();
         const requestsBeforeRecovery = contexts.length;
         const recoveredResult = await client("reload", recovered).result();
         assertEquals(contexts.length, requestsBeforeRecovery);
         assertEquals(recoveredResult.parsed[1].hydratedContents, exact);
         assertEquals((await ssh(`cat ${quote(`${remoteRoot}/project/effect-marker`)}`)).stdout, "effect\n");
+        await recovered.close();
         await record("post-fault-fresh-operation-no-effect-replay", recoveredResult);
         await fsWriteFile(`${root}/laptop-recovered.jsonl`, exact);
         const scan = await ssh(

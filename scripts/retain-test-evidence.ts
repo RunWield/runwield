@@ -7,7 +7,6 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import type { JsonRecord, JsonValue } from "@runwield/parsing/jsonc";
-import type { PublicationPhase } from "@runwield/workflow/publication";
 
 const evidenceDirectory = /^runwield-golden-tui-(?:timeout|child-failure|failure)-[a-z0-9]+$/i;
 const safeLabel = /^[a-z0-9_-]{1,120}$/i;
@@ -39,7 +38,6 @@ const runtimeEventKinds = new Set([
     "busy_changed",
     "cancellation",
     "interaction_resolved",
-    "managed_sync_state_changed",
     "queued_message_changed",
     "system_status",
     "tool_end",
@@ -159,7 +157,7 @@ const publicationPhases = [
     "target_published",
     "publication_verified",
     "cleanup_complete",
-] as const satisfies readonly PublicationPhase[];
+] as const;
 const checkStates = ["pending", "running", "passed", "failed", "skipped", "canceled"];
 
 function enumValue(value: JsonValue | undefined, accepted: readonly string[]): string | undefined {

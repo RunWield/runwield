@@ -7,7 +7,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { mkdirSync, openSync, writeSync, fsyncSync, closeSync, statSync, fstatSync, readSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/plans/review-images";
+import { MAX_REVIEW_IMAGE_BYTES } from "@runwield/session-files";
 import type { ImageAttachment, SessionAttachmentData } from "../image-attachment.ts";
 import { MAX_SESSION_BYTES } from "./session-jsonl.ts";
 import type {

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import { publishExecutionWorktreeIsolated } from "@runwield/workflow/isolated-publication";
-import { RUNWIELD_GITIGNORE_BLOCK } from "@runwield/project-runtime/owned-paths";
+import { projects } from "@runwield/projects";
 import { checkPackagedCodemode } from "./codemode.ts";
 import { checkPackagedImageResize } from "./image-resize.ts";
 import { checkPackagedRemoteSessionSave } from "./remote-session-save.ts";
@@ -146,14 +146,12 @@ async function checkPublicationFlow(env: Record<string, string>): Promise<void> 
     const localAppData = requiredEnv("LOCALAPPDATA");
     const project = join(localAppData, "publication-project");
     const remote = join(localAppData, "publication-remote.git");
-    const publicationRoot = join(localAppData, "publication-worktree-root");
     await fsMkdir(project, { recursive: true });
     await run("git", ["init", "-b", "main"], { cwd: project, env });
     await run("git", ["config", "user.email", "runwield-package-check@example.invalid"], { cwd: project, env });
     await run("git", ["config", "user.name", "RunWield Package Check"], { cwd: project, env });
-    await fsWriteFile(join(project, ".gitignore"), RUNWIELD_GITIGNORE_BLOCK);
     await fsWriteFile(join(project, "published.txt"), "base package check\n");
-    await run("git", ["add", ".gitignore", "published.txt"], { cwd: project, env });
+    await run("git", ["add", "published.txt"], { cwd: project, env });
     await run("git", ["commit", "-m", "Initialize package publication fixture"], { cwd: project, env });
     await run("git", ["init", "--bare", remote], { env });
     await run("git", ["remote", "add", "origin", remote], { cwd: project, env });
@@ -163,16 +161,14 @@ async function checkPublicationFlow(env: Record<string, string>): Promise<void> 
     await run("git", ["commit", "-am", "Apply package publication fixture"], { cwd: project, env });
     const sealedExecutionCommit = (await run("git", ["rev-parse", "HEAD"], { cwd: project, env })).stdout.trim();
     const result = await publishExecutionWorktreeIsolated({
-        projectRoot: project,
-        executionCwd: project,
-        executionBranch: "runwield/package-publication-smoke",
-        targetBranch: "main",
-        planName: "package-publication-smoke",
-        sealedExecutionCommit,
-        allowedPlanPaths: [],
-        publicationRoot,
+        project: await projects.open(project),
+        planId: "package-publication-smoke",
+        landingBranch: "main",
+        sourceCommit: sealedExecutionCommit,
+        remote: { name: "origin", ref: "refs/heads/main" },
+        assertCurrent: async () => {},
     });
-    if (result.publicationMode !== "remote") throw new Error("Publication smoke did not use the remote path.");
+    if (result !== sealedExecutionCommit) throw new Error("Publication smoke did not land the sealed commit.");
     const remoteText = await run("git", ["show", "main:published.txt"], { cwd: remote, env });
     if (!remoteText.stdout.includes("published by package check")) {
         throw new Error("Publication smoke did not deliver the expected file content.");

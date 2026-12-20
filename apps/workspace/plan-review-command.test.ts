@@ -1,5 +1,5 @@
-import { ensurePlanIdentity } from "@runwield/plans/checkout-plan-identity";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import { assertEquals } from "../../test-support/assertions.ts";
 // @ts-nocheck: Owner-service result records have implicit types.
 import { test } from "node:test";
@@ -18,28 +18,19 @@ test("owner Plan review command opens a saved review through the authorized rout
             const store = fixture.openStore();
             let app;
             try {
-                await seedPlan(fixture.projectRoot, "saved", "# Saved\n\n## Context\n\nReview this plan.", {
-                    planId: "saved-id",
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    affectedPaths: [],
+                const project = await projects.open(projectRoot);
+                const { plans } = openPlanStore(project);
+                const plan = await plans.write({
+                    name: "saved",
+                    body: "# Saved\n\n## Context\n\nReview this plan.",
                 });
-                const plan = await ensurePlanIdentity(fixture.projectRoot, "saved");
-                const activation = store.inspectSessionActivation(fixture.session.runwieldSessionId);
-                const proof = store.acquireSessionActivation({
-                    runwieldSessionId: fixture.session.runwieldSessionId,
-                    projectId: fixture.project.projectId,
-                    ownerInstanceId: "review-setup",
-                    ownerProcessKind: "test",
-                    expectedGeneration: activation.generation.generation,
-                    expectedCurrentSegmentId: activation.generation.currentSegmentId,
-                });
-                store.recordLastPlanReview(proof, {
-                    planId: plan.attrs.planId,
+                const segment = store.getCurrentSessionSegment(fixture.session.runwieldSessionId);
+                assert(segment);
+                store.recordLastPlanReview(segment, {
+                    planId: plan.id,
                     planName: "saved",
                     planningAgentName: "planner",
                 });
-                store.releaseUnchangedActivation(proof);
                 const pairing = store.createPairingRequest({
                     codeFactory: () => "REV123",
                     proofFactory: () => "review-proof",
@@ -54,26 +45,18 @@ test("owner Plan review command opens a saved review through the authorized rout
                 assertEquals(options.commands.find((command) => command.name === "plan-review")?.kind, "action");
                 const base = `http://127.0.0.1:8787/api/owner/projects/${fixture.project.projectId}/sessions/${fixture.session.runwieldSessionId}`;
                 const cookie = `rw_owner_device=${device.credential}; rw_owner_csrf=review-csrf`;
-                const get = async (path) =>
-                    (
-                        await app.handler()(
-                            new Request(`${base}/${path}`, {
-                                headers: { cookie },
-                            }),
-                        )
-                    ).json();
                 const post = (requestId) =>
                     app.handler()(
                         new Request(`${base}/plan-review`, {
                             method: "POST",
                             headers: { origin: "http://127.0.0.1:8787", cookie, "x-runwield-csrf": "review-csrf" },
-                            body: JSON.stringify({ requestId, expectedGeneration: 0 }),
+                            body: JSON.stringify({ requestId }),
                         }),
                     );
                 const forbidden = await app.handler()(
                     new Request(`${base}/plan-review`, {
                         method: "POST",
-                        body: JSON.stringify({ requestId: "unpaired", expectedGeneration: 0 }),
+                        body: JSON.stringify({ requestId: "unpaired" }),
                     }),
                 );
                 assertEquals(forbidden.status, 403);
@@ -84,14 +67,14 @@ test("owner Plan review command opens a saved review through the authorized rout
                 assertEquals((await (await post("open-saved")).json()).operationId, accepted.operationId);
                 let review;
                 for (let index = 0; index < 300; index++) {
-                    const live = await get("live");
-                    review = live.operation?.liveInteraction?.request;
+                    const live = app.sessionContinuation.getOperation(accepted.operationId);
+                    review = live.liveInteraction?.request;
                     if (review?.reviewUrl) break;
-                    if (live.operation?.status === "failed") throw new Error(live.operation.error);
+                    if (live.status === "failed") throw new Error(live.error);
                     await new Promise((resolve) => setTimeout(resolve, 10));
                 }
                 assert(
-                    review?.reviewUrl?.startsWith(`/projects/${fixture.project.projectId}/plans/saved-id?`),
+                    review?.reviewUrl?.startsWith(`/projects/${fixture.project.projectId}/plans/${plan.id}?`),
                     JSON.stringify({
                         review,
                         plan,
@@ -99,7 +82,6 @@ test("owner Plan review command opens a saved review through the authorized rout
                     }),
                 );
                 assertEquals(review.type, "plan_review");
-                assertEquals((await get("live")).operation.operationId, accepted.operationId);
                 const reopened = await (await post("open-again")).json();
                 assertEquals(reopened.kind, "live");
                 assertEquals(reopened.operationId, accepted.operationId);

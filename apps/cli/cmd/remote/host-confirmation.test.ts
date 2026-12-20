@@ -76,7 +76,7 @@ async function saveSession(baseDir: string, target: ResolvedRemoteTarget) {
                     },
                 }) + "\n",
         });
-        await control.handle({ kind: "checkpoint", operation: operation! });
+        await control.handle({ kind: "close", operation: operation! });
     } finally {
         control.close();
     }
@@ -121,7 +121,7 @@ for (const change of ["address", "key"] as const) {
                     contents: "",
                 });
                 match(saved.contents || "", /Saved host sentinel/);
-                await control.handle({ kind: "checkpoint", operation: operation! });
+                await control.handle({ kind: "close", operation: operation! });
             } finally {
                 control.close();
             }

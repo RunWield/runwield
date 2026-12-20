@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { ok as assert, deepStrictEqual as equal } from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
-import { runtimeSourceArgs } from "../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../test-support/runtime-source-args.ts";
 import {
     CLI_PATH,
     activateInput,
@@ -28,13 +28,7 @@ for (const host of ["claude-code", "codex"] as const) {
             await withProject(async (root) => {
                 const transport = new StdioClientTransport({
                     command: process.execPath,
-                    args: runtimeSourceArgs([
-                        "run",
-                        CLI_PATH,
-                        "attached",
-                        "mcp",
-                        ...(host === "codex" ? ["codex"] : []),
-                    ]),
+                    args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host === "codex" ? ["codex"] : [])),
                     cwd: root,
                     env: Object.fromEntries(
                         Object.entries(process.env).filter(

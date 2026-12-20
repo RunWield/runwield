@@ -52,7 +52,7 @@ export interface TuiSessionSidebarSnapshot {
         validationContinuation?: boolean;
         validationRepairGeneration?: string | null;
     } | null;
-    managed?: { generation?: number | null } | null;
+    managed?: { runwieldSessionId: string } | null;
     sessionStats?: {
         userMessages: number;
         assistantMessages: number;
@@ -103,7 +103,6 @@ export function tuiSessionSidebarProjection(snapshot: TuiSessionSidebarSnapshot)
         activeAgent: snapshot.activeAgent,
         activeModel: snapshot.activeModel?.model,
         thinkingLevel: snapshot.thinkingLevel,
-        generation: snapshot.managed?.generation,
         userMessages: snapshot.sessionStats?.userMessages,
         assistantMessages: snapshot.sessionStats?.assistantMessages,
         toolCalls: snapshot.sessionStats?.toolCalls,

@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 import type {
     CatalogedTranscriptLocator,
     EnsureSessionCatalogOptions,
@@ -6,7 +8,7 @@ import type {
 } from "./file-session-store-types.ts";
 import { FILE_SESSION_STORE_VERSION, isoNow } from "./file-session-storage.ts";
 
-/** Initialize one cataloged transcript's segment, activation, and generation together. */
+/** Initialize the saved metadata for a transcript. */
 export function createInitialSessionManifest(
     projectId: string,
     safe: CatalogedTranscriptLocator,
@@ -14,7 +16,10 @@ export function createInitialSessionManifest(
     now?: () => string,
 ): FileSessionManifest {
     const timestamp = isoNow(locator.now || now);
-    const runwieldSessionId = locator.idFactory ? locator.idFactory() : crypto.randomUUID();
+    const runwieldSessionId =
+        locator.source === "created"
+            ? (locator.idFactory?.() ?? crypto.randomUUID())
+            : `import-${createHash("sha256").update(realpathSync.native(safe.sessionPath)).digest("hex")}`;
     const segmentId = `${runwieldSessionId}-segment-0`;
     const segment: SessionTranscriptSegment = {
         segmentId,
@@ -25,7 +30,6 @@ export function createInitialSessionManifest(
         transcriptCwd: safe.headerCwd,
         ordinal: 0,
         kind: "planning",
-        sealedAt: null,
         headerVersion: safe.headerVersion,
         headerTimestamp: safe.headerTimestamp,
         firstCatalogedAt: timestamp,
@@ -34,9 +38,6 @@ export function createInitialSessionManifest(
         lineageParentPiSessionId: null,
         lineageGroupKey: null,
         lineageRecordedAt: null,
-        sealedByteLength: null,
-        sealedDigestHex: null,
-        sealedTerminalEntryId: null,
     };
     return {
         version: FILE_SESSION_STORE_VERSION,
@@ -48,21 +49,6 @@ export function createInitialSessionManifest(
         createdAt: timestamp,
         updatedAt: timestamp,
         currentSegmentId: segmentId,
-        fence: 0,
-        activation: {
-            state: "uninitialized",
-            phase: null,
-            ownerInstanceId: null,
-            ownerProcessKind: null,
-            operationId: null,
-            expectedGeneration: null,
-            expectedCurrentSegmentId: null,
-            acquiredAt: null,
-            blockedReason: null,
-            baselineByteLength: null,
-            baselineDigestHex: null,
-        },
-        generation: null,
         segments: [segment],
         artifacts: [],
     };

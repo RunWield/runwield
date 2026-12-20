@@ -669,29 +669,12 @@ export function SessionClientSurface({ client, projects, workbench }: SessionCli
                                         return;
                                     }
                                     if (persistent) {
-                                        const previous = intent!;
-                                        setDrafts((old) => ({
-                                            ...old,
-                                            [identity]: {
-                                                text: item.text,
-                                                requestId: item.requestId,
-                                                images: item.images.map((image) => ({
-                                                    ...image,
-                                                    id: crypto.randomUUID(),
-                                                    name: "Queued image",
-                                                })),
-                                            },
-                                        }));
                                         void persistent
                                             .editQueuedDraft(binding, item.requestId)
-                                            .catch((caught: Error) => {
-                                                setDrafts((old) =>
-                                                    old[identity]?.requestId === item.requestId
-                                                        ? { ...old, [identity]: previous }
-                                                        : old,
-                                                );
-                                                setError(caught.message);
-                                            });
+                                            .then((composer) => {
+                                                setDrafts((old) => ({ ...old, [identity]: composer }));
+                                            })
+                                            .catch((caught: Error) => setError(caught.message));
                                         return;
                                     }
                                     setDraft(item.text);

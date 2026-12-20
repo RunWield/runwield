@@ -56,7 +56,7 @@ test(
                 archived.sessions.map((row) => row.sessionId),
                 [durable],
             );
-            const base = join(fixture.home, ".wld", "sessions");
+            const base = join(fixture.home, ".wld", "projects", projectId, "sessions");
             const files = (await readdir(base, { recursive: true })).filter(
                 (path) => path.endsWith("manifest.json") || path.endsWith(".jsonl"),
             );
@@ -256,11 +256,11 @@ test(
 );
 
 test(
-    "generation-less history bootstraps without provider setup and preserves a conflicting writer",
+    "saved history reads the Project manifest without provider setup or changing the transcript",
     { timeout: 60000 },
     async () => {
         const fixture = await makeSessionProcessFixture();
-        let writer: import("node:child_process").ChildProcessWithoutNullStreams | null = null;
+
         try {
             const runtime = fixture.launch(true);
             const registered = await runtime.client.registerProject({ root: fixture.project });
@@ -283,38 +283,13 @@ test(
                 return result.stdout.trim();
             };
             const seeded: { sessionId: string; transcriptPath: string } = JSON.parse(run("seed", projectId));
-            const uninitialized = run("inspect", seeded.sessionId);
-            ok(uninitialized.includes('"generation":null'), uninitialized);
+            const before = run("inspect", seeded.sessionId);
             const transcriptBefore = await readFile(seeded.transcriptPath, "utf8");
-            writer = spawn(fixture.bunExecutable, [helper, "hold", seeded.sessionId], {
-                cwd: fixture.project,
-                env: fixture.env,
-                stdio: ["pipe", "pipe", "pipe"],
-            });
-            let ready = "";
-            let stderr = "";
-            writer.stdout.on("data", (chunk: Buffer) => (ready += chunk.toString()));
-            writer.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-            await waitForSession(
-                () => ready.includes("\n"),
-                () => stderr,
-            );
-            const heldBefore = run("inspect", seeded.sessionId);
             const reader = fixture.launch(true);
             const { context } = await reader.client.readProject({ projectId });
-            await rejects(reader.client.history({ context, sessionId: seeded.sessionId }));
-            equal(
-                run("inspect", seeded.sessionId),
-                heldBefore,
-                "a read must not replace or settle another process's writer",
-            );
-            equal(await readFile(seeded.transcriptPath, "utf8"), transcriptBefore);
-            const exited = new Promise<void>((resolve) => writer!.once("close", () => resolve()));
-            writer.stdin.end("release\n");
-            await exited;
-            writer = null;
             const history = await reader.client.history({ context, sessionId: seeded.sessionId });
-            equal(history.generation, 0);
+            ok(history.generation > 0);
+            equal(run("inspect", seeded.sessionId), before);
             ok(
                 history.events.some((event) => JSON.stringify(event).includes("Saved without a model.")),
                 JSON.stringify(history),
@@ -329,36 +304,10 @@ test(
             );
             await reader.client.openProject({ projectId });
             await reader.client.load(seeded.sessionId);
-            ready = "";
-            writer = spawn(fixture.bunExecutable, [helper, "hold", seeded.sessionId], {
-                cwd: fixture.project,
-                env: fixture.env,
-                stdio: ["pipe", "pipe", "pipe"],
-            });
-            writer.stdout.on("data", (chunk: Buffer) => (ready += chunk.toString()));
-            writer.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-            await waitForSession(
-                () => ready.includes("\n"),
-                () => stderr,
-            );
-            const otherWriter = run("inspect", seeded.sessionId);
-            await reader.client.close(reader.binding());
-            equal(reader.view().sessionId, "", "Close detaches this client's binding");
-            equal(
-                run("inspect", seeded.sessionId),
-                otherWriter,
-                "Close must not stop or change another process's writer",
-            );
-            equal(writer.exitCode, null, "the separate owner remains alive after Close");
-            equal(await readFile(seeded.transcriptPath, "utf8"), transcriptBefore);
-            const released = new Promise<void>((resolve) => writer!.once("close", () => resolve()));
-            writer.stdin.end("release\n");
-            await released;
-            writer = null;
+            equal(run("inspect", seeded.sessionId), before);
             equal(fixture.provider.requests.length, 0);
             deepEqual(fixture.provider.failures, []);
         } finally {
-            writer?.kill("SIGKILL");
             await fixture.cleanup();
         }
     },
@@ -379,9 +328,9 @@ test(
             await writer.client.create();
             const png = {
                 mimeType: "image/png",
-                base64: (await readFile(new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url))).toString(
-                    "base64",
-                ),
+                base64: (
+                    await readFile(new URL("../../packages/browser-review/static/pwa/icon-192.png", import.meta.url))
+                ).toString("base64"),
             };
             fixture.provider.enqueue({ text: "First canonical answer." });
             await writer.client.sendImages(writer.binding(), "First canonical image.", [png]);
@@ -405,13 +354,13 @@ test(
             const associations = store.listSessionPlanAssociations(durable);
             equal(associations.length, 1);
             equal(associations[0].planId, "saved-plan-id");
-            const inspected = store.inspectSessionActivation(durable);
-            ok(inspected.generation);
+            const inspected = store.readSessionManifest(durable, projectId);
+            ok(inspected);
             const canonical = await projectAggregateTranscript({
                 cwd: fixture.project,
-                sessionDir: getRunWieldSessionDir(fixture.project),
+
                 runwieldSessionId: durable,
-                generation: inspected.generation,
+                currentSegmentId: inspected.currentSegmentId,
                 segments,
                 latest: true,
                 limit: 200,
@@ -434,7 +383,7 @@ test(
                 ],
             );
             deepEqual(original.events, expected, "all event identities and order must match verified segment evidence");
-            const base = join(fixture.home, ".wld", "sessions");
+            const base = join(fixture.home, ".wld", "projects", projectId, "sessions");
             const evidence = async () =>
                 Promise.all(
                     (await readdir(base, { recursive: true }))
@@ -457,7 +406,7 @@ test(
             deepEqual(archived.events, expected);
             deepEqual(archived.configuration, original.configuration);
             deepEqual(await evidence(), before, "passive open and reads must not write canonical files");
-            deepEqual(store.inspectSessionActivation(durable), inspected, "no passive writer may be acquired");
+            deepEqual(store.readSessionManifest(durable, projectId), inspected, "no passive writer may be acquired");
             deepEqual(store.listSessionPlanAssociations(durable), associations);
             await reader.client.unarchive({ context: next.context, sessionId: durable });
             await reader.client.close(reader.binding());
@@ -502,29 +451,21 @@ test(
             await writer.wait((view) => view.items.some((item) => item.text === "First bootstrap held response."));
             const sessionId = writer.view().durableSessionId;
             ok(sessionId);
-            equal(writer.view().generation, null);
+
             const store = openFileSessionStore({ baseDir: join(fixture.home, ".wld", "sessions") });
             try {
-                const active = store.inspectSessionActivation(sessionId);
-                equal(active.activation?.state, "active");
-                equal(active.generation, null);
-                await rejects(
-                    reader.client.history({ context, sessionId }),
-                    "uncommitted live output is not saved history",
-                );
-                deepEqual(
-                    store.inspectSessionActivation(sessionId),
-                    active,
-                    "passive history cannot settle the bootstrap writer",
-                );
+                const active = store.readSessionManifest(sessionId, projectId);
+                const pending = await reader.client.history({ context, sessionId });
+                ok(!pending.events.some((event) => event.delta === "First bootstrap held response."));
+                deepEqual(store.readSessionManifest(sessionId, projectId), active);
                 fixture.provider.release();
                 await turn;
                 for (const name of ["settings", "auth", "models"])
                     await writeFile(join(fixture.home, ".wld", `${name}.json`), "{}");
-                const committed = store.inspectSessionActivation(sessionId);
-                ok(committed.generation);
+                const committed = store.readSessionManifest(sessionId, projectId);
+                ok(committed);
                 const history = await reader.client.history({ context, sessionId });
-                equal(history.generation, committed.generation.generation);
+                equal(history.generation, Date.parse(committed.updatedAt));
                 deepEqual(
                     history.events
                         .filter((event) => ["user_message", "assistant_text_delta"].includes(event.type))
@@ -533,7 +474,7 @@ test(
                 );
                 deepEqual(await reader.client.history({ context, sessionId }), history);
                 deepEqual(
-                    store.inspectSessionActivation(sessionId),
+                    store.readSessionManifest(sessionId, projectId),
                     committed,
                     "fresh committed reads do not acquire a writer",
                 );

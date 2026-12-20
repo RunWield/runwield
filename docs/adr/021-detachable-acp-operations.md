@@ -1,59 +1,53 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Detachable ACP operations
 
-## Context and Constraints
-
-`wld acp` runs its Session runtime in its own process. When the client closes the connection, `closeMachinery` in
-`apps/cli/cmd/acp/server.ts` cancels the active turn, waits for it to settle, and the process exits. A client restart during a
-Plan execution therefore interrupts it.
-
-The owner requires that running work continue when an ACP client restarts. RunWield Remote, Desktop, and Factory need
-this. The owner rejects a daemon: no long-lived `wld` service that outlives its work.
-
-Existing constraints:
-
-- [ADR-014](014-file-authoritative-session-bundles.md): the Session writer lock belongs to the active managed operation;
-  no lease, heartbeat, or forced takeover. Each managed operation opens a private local socket that another process can
-  use to observe, answer, steer, and cancel it.
-- [ADR-017](017-remote-ssh-local-personal-authority.md) rejects a permanent daemon.
-  [ADR-020](020-electron-workspace-acp-client.md) defers an always-on service.
-- ACP v1 defines `session/cancel` and `session/close` as explicit stops. It does not define what happens to running
-  work when a connection drops, so either choice is compliant.
-
 ## Decision and Rationale
 
-**Closing an ACP connection detaches running work instead of cancelling it.** The process keeps running until its
-current managed operation settles, including a wait on an unanswered question, and then exits. Explicit
-`session/cancel` and `session/close` still cancel.
+**Closing an ACP transport detaches the client and leaves the execution running.** `wld acp` removes the disconnected
+client's update delivery, response gates, and question presenters. The execution process keeps its turns, pending
+questions, Background Tasks, and task-result turns alive. An idle host exits. A detached host exits when its work
+settles. Explicit `session/cancel`, `session/close`, and process shutdown still stop work.
 
-**A new connection reaches detached work through standard ACP plus the existing live-operation socket.** `session/list`
-reports whether each Session is idle, running in another process, or waiting for input. `session/resume` attaches the
-new connection. While another process runs the operation, the new process relays the pending question and its answer,
-live progress from the moment of attachment, and the final result over that operation's socket. Updates produced while
-no client was attached are not replayed. The final outcome is also in committed history.
+**Saved history and live attachment have different targets.** [ADR-014](014-file-authoritative-session-bundles.md)
+defines the stable saved Session. `session/list` exposes that saved history and each reachable live operation as
+separate entries. `session/load` replays history for a saved ID; `session/resume` opens without history replay.
+`session/new` with `_meta.runwield.persistedSessionId` opens another independent context with a fresh ACP ID. Load or
+resume of a live ID connects to that operation without replay; an ended target reports unavailability. Several clients
+can attach to the same operation, and several agents can work against the same saved Session. No transfer of control
+or exclusive writer admission is required. Live attachment preserves and reports the original execution's settings
+and tools. See the [ACP implementation details](../acp-implementation-details.md#current-session-discovery-and-reattachment).
 
-Alternatives considered:
+**The operation process owns the live endpoint and its questions.** It publishes a temporary descriptor after the
+private Unix socket or Windows pipe is ready. The descriptor identifies the saved Session, Project, runtime execution,
+operation, cwd, and wire version. Discovery probes endpoints only on request, with a bounded wait. Stale or incompatible
+endpoints cannot block saved-history access or independent starts. Settlement removes only that operation's descriptor.
+There is no heartbeat, permanent presence service, or Session-wide active pointer.
 
-| Option                                                                   | Why not chosen                                                                                           |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| Keep cancel on disconnect                                                | Fails the owner requirement.                                                                             |
-| `wld acp` as a stdio proxy to a long-lived runtime process per Project   | A daemon; the owner rejected it.                                                                         |
-| A custom local-socket transport so clients reconnect to the same process | Needs a longer-lived process and a documented custom transport, and helps only first-party clients.      |
-| Exactly-once replay of missed updates with Core event positions          | Needs an ordered event log across processes; deferred until users need missed progress.                  |
-| Pi Durable checkpoints so a new process continues the work itself        | Experimental API; covers the agent loop only; replaces Session storage. Factory plans to adopt it first. |
+Attachment registers for updates and captures current state together. The client receives the current activity and
+pending interactions, later Runtime events, and a terminal outcome after work and saves settle. Missed live tokens are
+not replayed. A slow or failed subscriber cannot delay the execution or other subscribers. Answers, steering, and Stop
+reach the selected operation and, for answers, the selected question. Failed form delivery or a failed question-link
+notification leaves the broker's pending wait intact. A later client can present and answer the same question.
+
+## Alternatives considered
+
+| Option                                                             | Why not chosen                                                                                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Cancel on connection loss                                          | Interrupts work when the client transport closes.                                                                              |
+| Permanent runtime daemon                                           | The owner chose a process lifetime bounded by work.                                                                            |
+| Require the client to implement a new transport                    | ACP clients can use ordinary stdio to a new `wld acp` process. The private live endpoint stays between RunWield processes.     |
+| Replay missed tokens or restore in-memory work after process death | Requires a durable event log or execution checkpoints. Saved transcript and workflow evidence do not reconstruct a live agent. |
 
 ## Implications
 
-- Every ACP client gets detach without code changes. A client that relied on disconnect to stop work must send
-  `session/cancel` or `session/close`.
-- A client that launches `wld acp` must not kill it when the client exits. For example, it must use a separate process
-  group, and `KillMode=process` under systemd.
-- An orphaned `wld acp` is bounded by its operation. It holds no lock and runs no process after settlement.
-- A detached question with no client waits, as it does in the TUI. `session/list` makes it findable.
-- If the process running the work dies, crash recovery from durable evidence still applies. Surviving process death
-  needs durable checkpoints, such as Pi Durable, and is out of scope.
-- The live-operation socket becomes a cross-version contract between `wld` binaries. It needs a version field and must
-  refuse versions it does not know.
+- A client must leave the execution process alive to reattach. A restart policy that kills `wld acp` ends the agent.
+  This decision does not qualify any external client's restart policy.
+- A question can wait without any clients. Explicit answers, declines, or Stop still settle the intended question or
+  execution. A reconnecting client receives a final outcome update, with no response sent for the old request ID.
+- After process loss or settlement, users can reopen saved history. RunWield does not recreate a dead target or repeat
+  uncertain tool calls, prompts, or publication effects.
+- This decision covers local detach and reattachment. It does not ship the [proposed desktop workbench](020-electron-workspace-acp-client.md),
+  network runtime access, or public ACP protocol-package distribution.

@@ -1,8 +1,7 @@
 import { Editor, TuiAltScreen } from "@earendil-works/pi-tui";
-import { projects } from "@runwield/projects";
 import process from "node:process";
 import * as fs from "node:fs";
-import { seedPlan } from "../../test-support/integration/plans/testing/plan-state-fixture.ts";
+import { writeSavedTuiPlan } from "./testing/saved-plan-fixture.ts";
 import { after, test } from "node:test";
 
 import { installFakeClipboardCommands } from "./testing/clipboard-command-fixture.ts";
@@ -15,15 +14,13 @@ import {
     rm,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "../../test-support/git-test-fixture.ts";
 import { statSync as fsStatSync, rmSync } from "node:fs";
 import { ok as assert, throws as assertThrows } from "node:assert/strict";
 import { assertEquals, assertRejects, assertStringIncludes } from "../../test-support/assertions.ts";
-import { Type } from "typebox";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { NO_OPEN_BROWSER_PORT } from "@runwield/resources/browser";
 import { withRuntimeCommandFixture } from "../cli/cmd/testing/runtime-command-fixture.ts";
-import { openOwnerCoordinationStore } from "@runwield/owner-coordination";
+import { openLocalFileSessionStore } from "@runwield/session-runtime/persistence";
 import { createInteractiveSessionRuntime as createSessionRuntime } from "@runwield/session-runtime/services";
 import { getRunWieldSessionDir } from "@runwield/session-runtime/persistence/host";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
@@ -39,11 +36,6 @@ import { mock } from "bun:test";
 interface DeferredSignal {
     promise: Promise<void>;
     resolve(): void;
-}
-
-interface ResumeManagedFixture {
-    runwieldSessionId: string;
-    projectId: string;
 }
 
 function deferredSignal(): DeferredSignal {
@@ -113,203 +105,45 @@ async function startComposition(
     return { composition, terminal };
 }
 
-test("composed TUI refreshes commands after another owner changes the execution checkout", async () => {
+test("reloading local commands updates autocomplete and keeps the editor draft", async () => {
     await withRuntimeCommandFixture(
-        "chat-input-authoritative-commands-",
-        async ({ alternateRoot, setModelResponseFactories }) => {
-            await git(alternateRoot, ["init", "-b", "main"]);
-            await git(alternateRoot, [
-                "-c",
-                "user.name=RunWield",
-                "-c",
-                "user.email=runwield@example.test",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "Initial project",
-            ]);
-            const linked = join(alternateRoot, "..", "tui-command-checkout");
-            await git(alternateRoot, ["worktree", "add", "-b", "commands", linked]);
-            const prompts = join(linked, ".wld", "prompts");
+        "chat-input-local-commands-",
+        async ({ alternateRoot, setModelResponseFactory }) => {
+            const prompts = join(alternateRoot, ".wld", "prompts");
             await fsMkdir(prompts, { recursive: true });
-            const oldPrompts = join(alternateRoot, ".wld", "prompts");
-            await fsMkdir(oldPrompts, { recursive: true });
-            await fsWriteFile(join(oldPrompts, "verified-old-checkout.md"), "# Previous checkout suggestion\n");
-            await fsWriteFile(
-                join(prompts, "verified-checkout-command.md"),
-                "# Checkout command available for completion\n",
-            );
-            let modelInput = "";
-            setModelResponseFactories([
-                () => fauxAssistantMessage(fauxText("Ready for a second surface.")),
-                () => fauxAssistantMessage(fauxToolCall("hold_tui_catalog_writer", {})),
-                () => fauxAssistantMessage(fauxText("The writer finished.")),
-                (context) => {
-                    modelInput = JSON.stringify(context.messages.findLast(({ role }) => role === "user"));
-                    return fauxAssistantMessage(fauxText("The execution checkout supplied this command."));
-                },
-            ]);
+            await fsWriteFile(join(prompts, "verified-old.md"), "# Previous suggestion\n");
+            const modelInputs: string[] = [];
+            setModelResponseFactory((context) => {
+                modelInputs.push(JSON.stringify(context.messages));
+                return fauxAssistantMessage(fauxText("Used the local command."));
+            });
             const { composition, terminal } = await startComposition();
-            const store = openOwnerCoordinationStore();
-            const writer = createSessionRuntime({ ownerProcessKind: "workspace" });
             try {
-                await submitText(terminal, "Prepare the conversation.");
-                await waitFor(
-                    () => terminal.getScrollbackText().includes("Ready for a second surface"),
-                    "first model turn",
-                );
-                await composition.waitForIdle();
-                const sessionId = composition.sessionId;
-                const managed = composition.runtime.getSessionSnapshot(sessionId)?.managed;
-                assert(managed?.runwieldSessionId);
-                const saved = store.getSessionById(managed.runwieldSessionId);
-                const committed = store.inspectSessionActivation(managed.runwieldSessionId).generation;
-                assert(saved && committed);
-                terminal.typeText("/verified");
-                await terminal.flush();
-                await waitFor(
-                    () => terminal.getScreenText().includes("verified-old-checkout"),
-                    "stale checkout suggestion",
-                );
+                terminal.typeText("/verified-");
+                await waitFor(() => terminal.getScreenText().includes("verified-old"), "original suggestion");
                 assert(composition.tui instanceof TuiAltScreen);
                 const editor = composition.tui.getFocusedComponent();
                 assert(editor instanceof Editor && editor.isShowingAutocomplete());
                 const draft = editor.getText();
                 const cursor = editor.getCursor();
-                const seenCatalogs: string[][] = [];
-                const unsubscribe = composition.runtime.subscribeSessionEvents(sessionId, (event) => {
-                    if (event.type === RuntimeEventTypes.COMMAND_CATALOG_CHANGED)
-                        seenCatalogs.push(event.promptTemplates.map(({ name }) => name));
-                });
-                try {
-                    const side = writer.adoptManagedSession({ session: saved, generation: committed.generation });
-                    const writerEntered = Promise.withResolvers<void>();
-                    const changeCheckout = Promise.withResolvers<boolean>();
-                    const releaseWriter = Promise.withResolvers<void>();
-                    const held = writer.promptUserTurn(side.sessionId, {
-                        initialRequest: "Hold the other writer while this TUI reads its commands.",
-                        agentName: "engineer",
-                        customTools: [
-                            {
-                                name: "hold_tui_catalog_writer",
-                                label: "Hold catalog writer",
-                                description: "Change the writer checkout while keeping the current operation open.",
-                                parameters: Type.Object({}),
-                                async execute() {
-                                    const change = (executionCwd: string) =>
-                                        writer.setActiveExecutionWorkflow(side.sessionId, {
-                                            planName: "tui-command-checkout",
-                                            executionCwd,
-                                            executionAgent: "engineer",
-                                            triageMeta: { classification: "QUICK_FIX" },
-                                        });
-                                    assertEquals((await change(linked)).ok, true);
-                                    writerEntered.resolve();
-                                    if (await changeCheckout.promise)
-                                        assertEquals((await change(alternateRoot)).ok, true);
-                                    await releaseWriter.promise;
-                                    return { content: [{ type: "text", text: "Released" }], details: {} };
-                                },
-                            },
-                        ],
-                    });
-                    const assertDraftIntact = () => {
-                        assertEquals(editor.getText(), draft);
-                        assertEquals(editor.getCursor(), cursor);
-                        assertEquals(editor.isShowingAutocomplete(), true);
-                    };
-                    try {
-                        await Promise.race([
-                            writerEntered.promise,
-                            held.then((result) => {
-                                throw new Error(`The writer did not hold its lease: ${JSON.stringify(result)}`);
-                            }),
-                        ]);
-                        const active = store.inspectSessionActivation(managed.runwieldSessionId);
-                        assert(active.activation?.operationId);
-                        assertEquals(active.activation.state, "active");
-                        assertEquals(active.generation, committed);
-                        await waitFor(
-                            () => terminal.getScreenText().includes("verified-checkout-command"),
-                            "active writer checkout suggestion before checkpoint",
-                        );
-                        assertEquals(terminal.getScreenText().includes("verified-old-checkout"), false);
-                        assertDraftIntact();
-                        changeCheckout.resolve(true);
-                        await waitFor(
-                            () => terminal.getScreenText().includes("verified-old-checkout"),
-                            "changed scope under the same writer lease",
-                        );
-                        assertEquals(terminal.getScreenText().includes("verified-checkout-command"), false);
-                        assertDraftIntact();
-                        const moved = store.inspectSessionActivation(managed.runwieldSessionId);
-                        assertEquals(moved.activation?.operationId, active.activation.operationId);
-                        assertEquals(moved.generation, committed);
-                    } finally {
-                        changeCheckout.resolve(false);
-                        releaseWriter.resolve();
-                        assertEquals((await held).ok, true);
-                    }
-                    const changed = await writer.setActiveExecutionWorkflow(side.sessionId, {
-                        planName: "tui-command-checkout",
-                        executionCwd: linked,
-                        executionAgent: "engineer",
-                        triageMeta: { classification: "QUICK_FIX" },
-                    });
-                    assertEquals(changed.ok, true);
-                    assertEquals(
-                        store.getCurrentSessionSegment(managed.runwieldSessionId)?.segmentId,
-                        committed.currentSegmentId,
-                    );
 
-                    await composition.runtime.synchronizeManagedSession(sessionId);
-                    assert(seenCatalogs.some((names) => names.includes("verified-checkout-command")));
-                    await waitFor(
-                        () => terminal.getScreenText().includes("verified-checkout-command"),
-                        "new checkout suggestion",
-                    );
-                    assertEquals(terminal.getScreenText().includes("verified-old-checkout"), false);
-                    assertEquals(editor.getText(), draft);
-                    assertEquals(editor.getCursor(), cursor);
-                    assertEquals(editor.isShowingAutocomplete(), true);
+                await rm(join(prompts, "verified-old.md"));
+                await fsWriteFile(join(prompts, "verified-new.md"), "---\nagent: operator\n---\nLocal command body\n");
+                assertEquals((await composition.runtime.reloadSession(composition.sessionId)).ok, true);
+                await waitFor(() => terminal.getScreenText().includes("verified-new"), "updated suggestion");
+                assertEquals(terminal.getScreenText().includes("verified-old"), false);
+                assertEquals(editor.getText(), draft);
+                assertEquals(editor.getCursor(), cursor);
 
-                    editor.setText(draft);
-                    assertEquals(editor.isShowingAutocomplete(), false);
-                    for (const executionCwd of [alternateRoot, linked]) {
-                        const changed = await writer.setActiveExecutionWorkflow(side.sessionId, {
-                            planName: "tui-command-checkout",
-                            executionCwd,
-                            executionAgent: "engineer",
-                            triageMeta: { classification: "QUICK_FIX" },
-                        });
-                        assertEquals(changed.ok, true);
-                        await composition.runtime.synchronizeManagedSession(sessionId);
-                        await terminal.flush();
-                        assertEquals(editor.isShowingAutocomplete(), false);
-                        assertEquals(editor.getText(), draft);
-                        assertEquals(editor.getCursor(), cursor);
-                    }
-                    for (const _ of "/verified") terminal.input("\x7f");
-                    await terminal.flush();
-                    await fsWriteFile(
-                        join(prompts, "introduced-after-refresh.md"),
-                        "---\nagent: engineer\n---\nCurrent checkout command body\n",
-                    );
-                    assertEquals(seenCatalogs.at(-1)?.includes("introduced-after-refresh"), false);
-                    await submitText(terminal, "/introduced-after-refresh use the current checkout");
-                    await waitFor(
-                        () => modelInput.includes("Current checkout command body"),
-                        "expanded command sent to the model",
-                    );
-                    await composition.waitForIdle();
-                    assertStringIncludes(modelInput, "use the current checkout");
-                    assertEquals(terminal.getScrollbackText().includes("Unknown command"), false);
-                } finally {
-                    unsubscribe();
-                }
+                editor.setText("/verified-new use my draft");
+                terminal.pressEnter();
+                await waitFor(
+                    () => modelInputs.some((input) => input.includes("Local command body")),
+                    "expanded command",
+                );
+                await composition.waitForIdle();
+                assertStringIncludes(modelInputs[0], "use my draft");
             } finally {
-                await writer.closeAllSessions();
-                store.close();
                 await composition.dispose();
             }
         },
@@ -342,8 +176,8 @@ test("composed TUI completes /load-plan names from the current Session checkout 
     await withRuntimeCommandFixture("chat-input-plan-completion-", async ({ alternateRoot, projectRoot }) => {
         const { composition, terminal } = await startComposition();
         try {
-            await seedPlan(alternateRoot, "ship-first-checkout", "# First\n", { status: "draft" });
-            await seedPlan(projectRoot, "ship-second-checkout", "# Second\n", { status: "draft" });
+            await writeSavedTuiPlan(alternateRoot, "ship-first-checkout", "# First\n");
+            await writeSavedTuiPlan(projectRoot, "ship-second-checkout", "# Second\n");
 
             terminal.typeText("/load-plan ship-");
             await waitFor(() => terminal.getScreenText().includes("ship-first-checkout"), "first checkout completion");
@@ -391,20 +225,11 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
             });
             try {
                 await composition.waitForIdle();
-                await seedPlan(projectRoot, "target", "# Target\n\nReview this saved Plan.\n", {
-                    classification: "PLANNED_CHANGE",
-                    status: "draft",
-                    executionAgent: "engineer",
-                    collaborationRecommendation: "autonomous",
-                    affectedPaths: [],
-                });
+                await writeSavedTuiPlan(projectRoot, "target", "# Target\n\nReview this saved Plan.\n");
 
                 await submitText(terminal, "/load-plan target");
-                await waitFor(
-                    () => terminal.getScreenText().includes("What would you like to do?"),
-                    "loaded Plan actions",
-                );
-                terminal.input("\x1b[B");
+                await waitFor(() => terminal.getScreenText().includes("Work on target"), "loaded Plan actions");
+                terminal.typeText("Review Plan");
                 terminal.pressEnter();
                 await terminal.flush();
                 await waitFor(() => urls.length === 1, "original browser review");
@@ -448,7 +273,7 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
                         headers: { "content-type": "application/json", "x-runwield-review-token": token },
                         body: JSON.stringify({
                             approved: true,
-                            approvalAction: "later",
+                            approvalAction: "save",
                             reviewRevision,
                             documentRevision,
                         }),
@@ -464,43 +289,6 @@ test("composed TUI keeps /plan-review reachable during the original browser revi
         },
     );
 });
-
-async function seedActiveElsewhereManagedSession(
-    projectRoot: string,
-): Promise<ReturnType<typeof openOwnerCoordinationStore>> {
-    const store = openOwnerCoordinationStore();
-    try {
-        assertEquals((await projects.checkout.admit(projectRoot)).kind, "existing");
-        store.projects.register({ root: projectRoot, now: () => "2026-01-01T00:00:01.000Z" });
-        const runtime = createSessionRuntime({
-            sessionStore: store,
-            ownerProcessKind: "test",
-            ownerInstanceId: "chat-input-managed-seed",
-        });
-        try {
-            const created = await runtime.createSession({
-                cwd: projectRoot,
-            });
-            await runtime.switchAgent(created.sessionId, { agentName: "operator" });
-            const managed = runtime.getSessionSnapshot(created.sessionId)?.managed;
-            if (!managed) throw new Error("Managed Session seed did not create managed metadata.");
-            store.acquireSessionActivation({
-                runwieldSessionId: managed.runwieldSessionId,
-                projectId: managed.projectId,
-                ownerInstanceId: "chat-input-workspace-owner",
-                ownerProcessKind: "workspace",
-                expectedGeneration: managed.generation,
-                phase: "turning",
-            });
-        } finally {
-            await runtime.closeAllSessionsWhenIdle?.();
-        }
-        return store;
-    } catch (error) {
-        store.close();
-        throw error;
-    }
-}
 
 test("chat input controller sends accepted editor input through the real composed Runtime", async () => {
     await withRuntimeCommandFixture("chat-input-real-submit-", async ({ setModelResponseFactory }) => {
@@ -601,49 +389,17 @@ test("slash new replaces the TUI with an unpersisted shell until its first messa
     });
 });
 
-test("slash resume restores conversation after an interrupted checkpoint", async () => {
-    await withRuntimeCommandFixture("chat-input-slash-resume-recovery-", async ({ setModelResponse }) => {
+test("slash resume restores saved conversation and model settings", async () => {
+    await withRuntimeCommandFixture("chat-input-slash-resume-", async ({ setModelResponse }) => {
         setModelResponse("Persisted answer restored in the TUI.");
         const seeded = await startComposition();
-        let managed: ResumeManagedFixture;
-        let expectedModel = "";
         try {
             await submitText(seeded.terminal, "restore this conversation");
             await seeded.composition.waitForIdle(10_000);
             const snapshot = seeded.composition.runtime.getSessionSnapshot(seeded.composition.sessionId);
             if (!snapshot?.managed) throw new Error("Seeded Session was not persisted");
-            managed = snapshot.managed;
-            expectedModel = snapshot.activeModel.model || "";
         } finally {
             await seeded.composition.dispose();
-        }
-
-        const store = openOwnerCoordinationStore();
-        try {
-            const state = store.inspectSessionActivation(managed.runwieldSessionId);
-            const segment = store.getCurrentSessionSegment(managed.runwieldSessionId);
-            if (!segment) throw new Error("Seeded Session segment is unavailable");
-            const proof = store.acquireSessionActivation({
-                runwieldSessionId: managed.runwieldSessionId,
-                projectId: managed.projectId,
-                ownerInstanceId: "slash-resume-interrupted-fixture",
-                ownerProcessKind: "test",
-                expectedGeneration: state.generation?.generation ?? null,
-                expectedCurrentSegmentId: segment.segmentId,
-            });
-            await fsWriteFile(
-                segment.transcriptPath,
-                `${JSON.stringify({
-                    type: "custom",
-                    id: crypto.randomUUID(),
-                    customType: "runwield.request_attempt",
-                    data: { status: "failed" },
-                })}\n`,
-                { flag: "a" },
-            );
-            store.markSessionUncertain(proof, { reason: "interrupted after a failed request" });
-        } finally {
-            store.close();
         }
 
         const resumed = await startComposition();
@@ -664,7 +420,10 @@ test("slash resume restores conversation after an interrupted checkpoint", async
             assertStringIncludes(resumed.terminal.getScreenText(), "Persisted answer restored in the TUI.");
             const resumedSnapshot = resumed.composition.runtime.getSessionSnapshot(resumed.composition.sessionId);
             assertEquals(resumedSnapshot?.activeAgent, "operator");
-            assertEquals(resumedSnapshot?.activeModel.model, expectedModel);
+            assertEquals(resumedSnapshot?.activeModel, {
+                model: "fixture-model",
+                provider: "runtime-command-fixture",
+            });
         } finally {
             await resumed.composition.dispose();
         }
@@ -737,6 +496,42 @@ test("chat input controller queues deferred slash input for the next turn during
             await composition.waitForIdle();
         } finally {
             releaseModel.resolve();
+            await composition.dispose();
+        }
+    });
+});
+
+test("TUI drains deferred commands after a turn started by its own Runtime", async () => {
+    await withRuntimeCommandFixture("chat-input-runtime-follow-up-", async ({ setModelResponseFactory }) => {
+        const entered = deferredSignal();
+        const release = deferredSignal();
+        setModelResponseFactory(async () => {
+            entered.resolve();
+            await release.promise;
+            return fauxAssistantMessage(fauxText("Runtime turn finished."));
+        });
+        const { composition, terminal } = await startComposition();
+        const turn = composition.runtime.promptUserTurn(composition.sessionId, {
+            initialRequest: "Hold this Runtime turn",
+        });
+        try {
+            await entered.promise;
+            await submitText(terminal, "/theme");
+            await waitFor(
+                () =>
+                    composition.runtime.getQueuedMessages(composition.sessionId).some(({ text }) => text === "/theme"),
+                "queued theme command",
+            );
+            assertEquals(terminal.getScreenText().includes("Select Theme"), false);
+            release.resolve();
+            assertEquals((await turn).ok, true);
+            await waitFor(() => terminal.getScreenText().includes("Select Theme"), "theme selection after turn");
+            terminal.pressEscape();
+            await composition.waitForIdle();
+        } finally {
+            release.resolve();
+            await turn;
+            terminal.pressEscape();
             await composition.dispose();
         }
     });
@@ -879,9 +674,12 @@ test("editing after Enter during image paste keeps the updated draft unsent", as
                 return screen.includes("first draft with edits") && screen.includes("[image/png]");
             }, "edited draft and pasted image");
             assertEquals(requests, []);
+            // A late submission from the first Enter must not satisfy the check for the second Enter.
+            terminal.typeText(" before sending");
             terminal.pressEnter();
+            await waitFor(() => requests.length > 0, "message from the second Enter after image preflight");
             await composition.waitForIdle();
-            assertEquals(requests, ["first draft with edits"]);
+            assertEquals(requests, ["first draft with edits before sending"]);
         } finally {
             await clipboard.releaseImageRead();
             clipboard.restore();
@@ -917,29 +715,82 @@ test("chat input controller preserves input while model setup blocks through the
     );
 });
 
-test("chat input controller queues input while another surface is active", async () => {
-    await withRuntimeCommandFixture("chat-input-real-managed-block-", async ({ alternateRoot }) => {
-        const activeStore = await seedActiveElsewhereManagedSession(alternateRoot);
-        const { composition, terminal } = await startComposition("continue");
-        try {
-            await composition.runtime.synchronizeManagedSession(composition.sessionId);
-            assertEquals(
-                composition.runtime.getUserTurnSubmissionBlockMessage(composition.sessionId),
-                "This conversation is still running in RunWield Workspace. Continue there, or wait for its current turn to finish before sending here.",
-            );
-            await submitText(terminal, "keep managed draft");
-            await waitFor(() => terminal.getScreenText().includes("keep managed draft"), "typed managed draft");
-            assertStringIncludes(terminal.getScreenText(), "This conversation is running in RunWield Workspace.");
-            assertStringIncludes(terminal.getScreenText(), "keep managed draft");
-            assertEquals(
-                composition.runtime.getQueuedMessages(composition.sessionId).map((message) => message.text),
-                ["keep managed draft"],
-            );
-        } finally {
-            await composition.dispose();
-            activeStore.close();
-        }
-    });
+test("TUI starts input independently and warns once while a known writer is active", async () => {
+    await withRuntimeCommandFixture(
+        "chat-input-parallel-writers-",
+        async ({ alternateRoot, setModelResponseFactories }) => {
+            const writerStarted = deferredSignal();
+            const releaseWriter = deferredSignal();
+            const tuiModelInputs: string[] = [];
+            const replyInTui: FauxResponseFactory = (context) => {
+                tuiModelInputs.push(JSON.stringify(context.messages));
+                return fauxAssistantMessage(fauxText("TUI turn finished."));
+            };
+            setModelResponseFactories([
+                replyInTui,
+                async () => {
+                    writerStarted.resolve();
+                    await releaseWriter.promise;
+                    return fauxAssistantMessage(fauxText("Workspace turn finished."));
+                },
+                replyInTui,
+                replyInTui,
+            ]);
+            const { composition, terminal } = await startComposition();
+            const store = openLocalFileSessionStore();
+            const writer = createSessionRuntime({ sessionStore: store, ownerProcessKind: "workspace" });
+            const warnings: string[] = [];
+            const unsubscribe = composition.runtime.subscribeSessionEvents(composition.sessionId, (event) => {
+                if (event.type === RuntimeEventTypes.SYSTEM_STATUS && event.level === "warning") {
+                    if (event.message.includes("also running elsewhere")) warnings.push(event.message);
+                }
+            });
+            try {
+                await submitText(terminal, "Remember this TUI context");
+                await composition.waitForIdle();
+                const managed = composition.runtime.getSessionSnapshot(composition.sessionId)?.managed;
+                assert(managed);
+                const sibling = await writer.resumeSession({
+                    cwd: alternateRoot,
+                    sessionId: managed.runwieldSessionId,
+                });
+                const held = writer.promptUserTurn(sibling.sessionId, {
+                    initialRequest: "Hold the Workspace turn",
+                    agentName: "operator",
+                });
+                try {
+                    await Promise.race([
+                        writerStarted.promise,
+                        held.then((result) => {
+                            throw new Error(`The Workspace turn did not stay active: ${JSON.stringify(result)}`);
+                        }),
+                    ]);
+                    await submitText(terminal, "Start in the TUI before Workspace finishes");
+                    await composition.waitForIdle();
+                    assertEquals(writer.getSessionSnapshot(sibling.sessionId)?.busy, true);
+                    assertEquals(composition.runtime.getQueuedMessages(composition.sessionId), []);
+                    assertEquals(warnings.length, 1);
+                    assertStringIncludes(terminal.getScrollbackText(), "This Session is also running elsewhere");
+                    assertStringIncludes(tuiModelInputs[1], "Start in the TUI before Workspace finishes");
+                    assertStringIncludes(tuiModelInputs[1], "Remember this TUI context");
+                    assertEquals(tuiModelInputs[1].includes("Hold the Workspace turn"), false);
+                } finally {
+                    releaseWriter.resolve();
+                    assertEquals((await held).ok, true);
+                }
+                await submitText(terminal, "Keep using the TUI after Workspace finishes");
+                await composition.waitForIdle();
+                assertEquals(warnings.length, 1);
+                assertStringIncludes(tuiModelInputs[2], "Start in the TUI before Workspace finishes");
+                assertEquals(tuiModelInputs[2].includes("Workspace turn finished"), false);
+            } finally {
+                unsubscribe();
+                await writer.closeAllSessionsWhenIdle();
+                store.close();
+                await composition.dispose();
+            }
+        },
+    );
 });
 
 test("chat input controller connects Ctrl+C pending-exit state through real keybindings", async () => {

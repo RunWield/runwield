@@ -1,10 +1,7 @@
-import type { ProjectPlanReadAvailability as PlanReadAvailability } from "@runwield/plans/store";
+import type { PlanReadAvailability, WorkspacePlanMetadata, countChildPlanProgress } from "../server/plan-adapter.ts";
 import type { PlanCardActions, PlanCardDragActions } from "./PlanCard.tsx";
 import { detailHref } from "./PlanCard.tsx";
 import { RunWieldCard } from "@runwield/design-system/components/react/RunWieldPrimitives";
-
-import type { PlanFrontMatter } from "@runwield/plans";
-import type { countChildPlanProgress } from "@runwield/plans/format";
 
 export interface ProjectCardChild {
     planId: string;
@@ -29,7 +26,7 @@ export interface ProjectCardData {
     planId: string;
     planName: string;
     status: string;
-    attrs?: Partial<Pick<PlanFrontMatter, "type" | "classification">>;
+    attrs?: Partial<Pick<WorkspacePlanMetadata, "type" | "classification">>;
     readAvailability?: PlanReadAvailability;
     summary?: string;
     heldFromStatus?: string;

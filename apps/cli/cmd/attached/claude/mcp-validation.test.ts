@@ -1,5 +1,5 @@
 import { openAttachedReviewRound, saveAttachedReviewChat } from "@runwield/connect";
-import { runtimeSourceArgs } from "../../../../../test-support/runtime-source-args.ts";
+import { bunRunArgs } from "../../../../../test-support/runtime-source-args.ts";
 import { test } from "node:test";
 import { mkdir as fsMkdir, writeFile as fsWriteFile, readFile as fsReadFile, rm as fsRm } from "node:fs/promises";
 import { ok as assert } from "node:assert/strict";
@@ -10,17 +10,10 @@ import { Client } from "@modelcontextprotocol/sdk/client";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio";
 import { attachedValidationFixture } from "../validation-test-fixture.ts";
 import { inspectSemantic } from "../delivery-test-fixture.ts";
-import { getWorktreeReviewDiff } from "@runwield/project-runtime/git-snapshot";
+import { getWorktreeReviewDiff } from "@runwield/projects";
 import { parseDiffFiles, readReviewDiff } from "@runwield/workflow/review";
 import { loadAttachedWorkflowRecord, locateAttachedWorkflows } from "@runwield/workflow/attached-record-store";
-import {
-    CLI_PATH,
-    DENO_CONFIG_PATH,
-    EVIDENCE,
-    projectFixture,
-    spawnAttachedCli,
-    submitReview,
-} from "../attached-test-fixture.ts";
+import { CLI_PATH, EVIDENCE, projectFixture, spawnAttachedCli, submitReview } from "../attached-test-fixture.ts";
 import { type AttachedJsonObject, type AttachedOperationResult } from "@runwield/workflow/attached-operations";
 
 import process from "node:process";
@@ -33,7 +26,7 @@ for (const host of [
         const fixture = await attachedValidationFixture();
         const transport = new StdioClientTransport({
             command: process.execPath,
-            args: runtimeSourceArgs(["run", CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])]),
+            args: bunRunArgs(CLI_PATH, "attached", "mcp", ...(host.id === "codex" ? ["codex"] : [])),
             cwd: fixture.root,
             env: Object.fromEntries(
                 Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -56,7 +49,7 @@ for (const host of [
             assert(rejected.ok && rejected.workflow.nextAction.kind === "validation");
             const action = rejected.workflow.nextAction;
             assert(action.request.kind === "repair");
-            assertStringIncludes(action.request.prompt, "review_diff");
+            assertStringIncludes(action.request.prompt, "Wrong value");
 
             // A separate host process restores the already-pending repair; no new request fields are required.
             await worker.connect(transport);
@@ -138,9 +131,9 @@ for (const host of [
                 actionId: next.actionId,
                 approved: true,
             });
-            assert(unread.ok && unread.workflow.nextAction.kind === "validation");
-            assert(unread.workflow.nextAction.request.kind === "reviewer");
-            assertEquals(unread.workflow.nextAction.request.identity.correctionCount, 1);
+            assert(!unread.ok);
+            assertEquals(unread.rejection.code, "action_superseded");
+            assertStringIncludes(unread.rejection.message, "Review is incomplete");
         } finally {
             await worker.close().catch(() => {});
             await transport.close().catch(() => {});
@@ -153,17 +146,7 @@ test("MCP status is compact by default and workers fetch complete current instru
     const fixture = await attachedValidationFixture();
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: fixture.root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -313,32 +296,32 @@ test("MCP status is compact by default and workers fetch complete current instru
         assert(artifact.ok && artifact.truncated);
         assertEquals(artifact.content, requestPrompt.slice(0, 64));
         assertEquals(artifact.nextOffsetBytes, 64);
-        for (const [operation, arguments_, response] of [
-            [
-                "get_instructions",
-                { workflowId: fixture.workflowId, actionId: started.workflow.nextAction.actionId },
-                instructionsResponse,
-            ],
-            [
-                "get_artifact",
-                {
-                    workflowId: fixture.workflowId,
-                    actionId: started.workflow.nextAction.actionId,
-                    artifact: "prompt",
-                    maxBytes: 64,
-                },
-                artifactResponse,
-            ],
+        const [instructionsCli, artifactCli, cli] = await Promise.all([
+            spawnAttachedCli("get_instructions", fixture.root, {
+                workflowId: fixture.workflowId,
+                actionId: started.workflow.nextAction.actionId,
+                evidence: EVIDENCE,
+            }),
+            spawnAttachedCli("get_artifact", fixture.root, {
+                workflowId: fixture.workflowId,
+                actionId: started.workflow.nextAction.actionId,
+                artifact: "prompt",
+                maxBytes: 64,
+                evidence: EVIDENCE,
+            }),
+            spawnAttachedCli("status", fixture.root, {
+                workflowId: fixture.workflowId,
+                evidence: EVIDENCE,
+            }),
+        ]);
+        for (const [operation, read, response] of [
+            ["get_instructions", instructionsCli, instructionsResponse],
+            ["get_artifact", artifactCli, artifactResponse],
         ] as const) {
-            const read = await spawnAttachedCli(operation, fixture.root, { ...arguments_, evidence: EVIDENCE });
             assertEquals(read.code, 0, read.stderr);
             assertEquals(read.result, response.structuredContent);
             assertEquals(read.result.operation, operation);
         }
-        const cli = await spawnAttachedCli("status", fixture.root, {
-            workflowId: fixture.workflowId,
-            evidence: EVIDENCE,
-        });
         assert(cli.result.ok);
         assertEquals(cli.result, compactResponse.structuredContent);
         assertEquals("instructions" in cli.result, false);
@@ -356,17 +339,7 @@ test("MCP returns reviewer artifact references and pages the canonical diff", as
     const fixture = await attachedValidationFixture();
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: fixture.root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -431,17 +404,7 @@ test("MCP actions and status do not inline oversized review artifacts", async ()
     const fixture = await attachedValidationFixture({ planMarkdown: `# Approved Plan\n\n${oversizedPlanMarker}` });
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: fixture.root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -533,17 +496,7 @@ test("MCP status waits for a browser decision without polling full workflow cont
     const workflow = await submitReview(root);
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
+        args: bunRunArgs(CLI_PATH, "attached", "mcp"),
         cwd: root,
         env: Object.fromEntries(
             Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
@@ -655,176 +608,4 @@ test("the plugin backs up validation keep-alive with a long server timeout", asy
         config.mcpServers.runwield.timeout >= 600_000,
         "The server must allow the documented ten-minute tool timeout.",
     );
-});
-
-for (const carrier of ["CLI", "MCP"] as const) {
-    for (const operation of ["review_complete", "task_completed", "validation_decision"] as const) {
-        test(`${carrier} executes ${operation} through Core instead of replaying a cached receipt`, async () => {
-            const fixture = await attachedValidationFixture(
-                operation === "validation_decision" ? { command: null } : {},
-            );
-            const transport = new StdioClientTransport({
-                command: process.execPath,
-                args: runtimeSourceArgs([
-                    "run",
-                    "-A",
-                    "--quiet",
-                    "--no-check",
-                    "--config",
-                    DENO_CONFIG_PATH,
-                    CLI_PATH,
-                    "attached",
-                    "mcp",
-                ]),
-                cwd: fixture.root,
-                env: Object.fromEntries(
-                    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-                ),
-                stderr: "pipe",
-            });
-            const client = new Client({ name: EVIDENCE.host, version: EVIDENCE.hostVersion });
-            try {
-                if (operation !== "task_completed") await fsWriteFile(join(fixture.cwd, "marker"), "pass");
-                const started = await fixture.call("start_validation", await fixture.status());
-                assert(started.ok && started.workflow.nextAction.kind === "validation");
-                const action = started.workflow.nextAction;
-                const payload: AttachedJsonObject =
-                    operation === "review_complete"
-                        ? { actionId: action.actionId, approved: true }
-                        : operation === "task_completed"
-                          ? { actionId: action.actionId, message: "- Added the marker to fix CI." }
-                          : { actionId: action.actionId, answer: { outcome: "text", value: "sh verify.sh" } };
-                if (operation === "task_completed") await fsWriteFile(join(fixture.cwd, "marker"), "fixed");
-                const args = {
-                    operationId: `execute-${carrier}-${operation}`,
-                    workflowId: fixture.workflowId,
-                    expectedRevision: started.workflow.revision,
-                    payload,
-                };
-                let result: AttachedOperationResult;
-                if (carrier === "CLI") {
-                    result = (await spawnAttachedCli(operation, fixture.root, { ...args, evidence: EVIDENCE })).result;
-                } else {
-                    await client.connect(transport);
-                    const response = await client.callTool({ name: operation, arguments: args });
-                    result = JSON.parse(JSON.stringify(response.structuredContent));
-                }
-                assert(result.ok && result.workflow.nextAction.kind === "validation", JSON.stringify(result));
-                assertEquals(result.operation, operation);
-                assertEquals(result.workflow.nextAction.request.kind, "reviewer");
-                const handoff = JSON.stringify(result);
-                assertEquals(handoff.includes("fullDiff"), false);
-                assertEquals(handoff.includes("repairDiff"), false);
-                assertStringIncludes(handoff, "review_diff");
-                assert(result.workflow.revision > started.workflow.revision);
-                if (operation === "review_complete") {
-                    const request = result.workflow.nextAction.request;
-                    assert(request.kind === "reviewer");
-                    assertEquals(request.identity.correctionCount, 1);
-                }
-                assertEquals(await fixture.ciCount(), operation === "task_completed" ? 2 : 1);
-            } finally {
-                await client.close().catch(() => {});
-                await transport.close().catch(() => {});
-                await fixture.close();
-            }
-        });
-    }
-}
-
-test("compact recovery status preserves Core guidance and the next recovery action", async () => {
-    const fixture = await attachedValidationFixture({ command: null });
-    const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
-        cwd: fixture.root,
-        env: Object.fromEntries(
-            Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-        ),
-        stderr: "pipe",
-    });
-    const client = new Client({ name: EVIDENCE.host, version: EVIDENCE.hostVersion });
-    try {
-        const started = await fixture.call("start_validation", await fixture.status());
-        assert(started.ok && started.workflow.nextAction.kind === "validation");
-        const canceled = await fixture.call("validation_decision", started.workflow, {
-            actionId: started.workflow.nextAction.actionId,
-            answer: { outcome: "canceled" },
-        });
-        assert(!canceled.ok && canceled.workflow?.nextAction.kind === "validation_recovery");
-        const expected = canceled.workflow.nextAction;
-        await client.connect(transport);
-        const response = await client.callTool({ name: "status", arguments: { workflowId: fixture.workflowId } });
-        const status: AttachedOperationResult = JSON.parse(JSON.stringify(response.structuredContent));
-        assert(status.ok && status.workflow.nextAction.kind === "validation_recovery");
-        assertEquals(status.workflow.nextAction.guidance, expected.guidance);
-        assertEquals(status.workflow.nextAction.resultKind, expected.resultKind);
-        assertEquals(status.workflow.nextAction.recovery, expected.recovery);
-        assertEquals(await fixture.ciCount(), 0);
-    } finally {
-        await client.close().catch(() => {});
-        await transport.close().catch(() => {});
-        await fixture.close();
-    }
-});
-
-test("MCP read tools return invalid_input for malformed or extra arguments", async () => {
-    const fixture = await attachedValidationFixture();
-    const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: runtimeSourceArgs([
-            "run",
-            "-A",
-            "--quiet",
-            "--no-check",
-            "--config",
-            DENO_CONFIG_PATH,
-            CLI_PATH,
-            "attached",
-            "mcp",
-        ]),
-        cwd: fixture.root,
-        env: Object.fromEntries(
-            Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-        ),
-        stderr: "pipe",
-    });
-    const client = new Client({ name: EVIDENCE.host, version: EVIDENCE.hostVersion });
-    try {
-        await client.connect(transport);
-        for (const [name, arguments_] of [
-            ["get_instructions", { workflowId: fixture.workflowId }],
-            ["get_artifact", { workflowId: fixture.workflowId, actionId: "current-action", artifact: "invalid" }],
-            [
-                "get_artifact",
-                {
-                    workflowId: fixture.workflowId,
-                    actionId: "current-action",
-                    artifact: "prompt",
-                    maxBytes: "64",
-                },
-            ],
-            ["get_pending_chat", { workflowId: fixture.workflowId, actionId: "current-action", unexpected: true }],
-        ] as const) {
-            const response = await client.callTool({ name, arguments: arguments_ });
-            const rejected = JSON.parse(JSON.stringify(response.structuredContent));
-            assertEquals(response.isError, true);
-            assertEquals(rejected.rejection.code, "invalid_input");
-            assertEquals(rejected.operation, name);
-        }
-    } finally {
-        await client.close().catch(() => {});
-        await transport.close().catch(() => {});
-        await fixture.close();
-    }
 });

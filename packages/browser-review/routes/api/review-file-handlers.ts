@@ -5,7 +5,7 @@ import { realpath } from "node:fs/promises";
 import { isPathInside, readContainedTextFile } from "@runwield/resources/fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { captureForegroundProcess } from "@runwield/resources/process";
-import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "@runwield/project-runtime/git-snapshot";
+import { readWorktreeReviewBaseFile, WorktreeReviewComparisonError } from "@runwield/projects";
 import { getCwd } from "@runwield/resources/home";
 
 export interface WorkspaceFile {

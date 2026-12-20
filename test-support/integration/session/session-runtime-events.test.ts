@@ -398,32 +398,6 @@ test("Runtime attention reasons use shared notification vocabulary without TUI-o
     );
 });
 
-test("Runtime sync state event is sanitized and validated", () => {
-    const event = createSessionRuntimeEvent("session-1", {
-        type: RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED,
-        status: "active_elsewhere",
-        localGeneration: 1,
-        latestGeneration: 2,
-        owningSurfaceKind: "workspace",
-    });
-    assertEquals(event.type, RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED);
-    if (event.type !== RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED) throw new Error("unexpected event type");
-    assertEquals(event.owningSurfaceKind, "workspace");
-    assertThrows(
-        () =>
-            createSessionRuntimeEvent("session-1", {
-                type: RuntimeEventTypes.MANAGED_SYNC_STATE_CHANGED,
-                status: "current",
-                localGeneration: 1,
-                latestGeneration: 1,
-                // @ts-expect-error Intentionally add a private field to exercise runtime validation.
-                ownerInstanceId: "secret",
-            }),
-        TypeError,
-        "ownerInstanceId",
-    );
-});
-
 test("terminal delivery events accept legacy artifact kinds and reject unsupported kinds", () => {
     const kinds = ["plan", "prd", "adr", "work-record", "epic-artifact", "report"] as const;
     const draft = {

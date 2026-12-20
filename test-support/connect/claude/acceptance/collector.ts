@@ -1,3 +1,4 @@
+import { readAttachedRecord } from "@runwield/workflow/attached-record-encoding";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -58,7 +59,15 @@ export async function captureSnapshot(
     hostRun: string | null = null,
     host: "claude-code" | "codex" = "claude-code",
 ): Promise<Snapshot> {
-    const snapshot: Snapshot = { hostRun, files: [], git: null, ciRuns: null, ciFinished: null, errors: [] };
+    const snapshot: Snapshot = {
+        captureRoot: root,
+        hostRun,
+        files: [],
+        git: null,
+        ciRuns: null,
+        ciFinished: null,
+        errors: [],
+    };
     for (const scope of SCOPES) {
         await walk(
             join(root, scope),
@@ -72,34 +81,13 @@ export async function captureSnapshot(
             snapshot.errors,
         );
     }
-    // A Plan Branch can be published without changing the invoking checkout.
-    const records = snapshot.files.filter((file) => file.path.includes("/workflows/") && file.path.endsWith(".json"));
-    for (const file of records) {
+    // Decode content-addressed request references before comparing the observed operation receipts.
+    for (const file of snapshot.files) {
+        if (!/^runwield-home\/\.wld\/projects\/[^/]+\/attached\/workflows\/[^/]+\.json$/.test(file.path)) continue;
         try {
-            const record: Json = JSON.parse(file.text ?? "");
-            const planId = field(record, "plan", "planId"),
-                planName = field(record, "plan", "planName");
-            const controller = snapshot.files.find((item) =>
-                item.path.endsWith(`/internal/controller/plans/${encodeURIComponent(String(planId))}.json`),
-            );
-            if (!controller) continue;
-            const document: Json = JSON.parse(controller.text ?? "");
-            if (field(document, "planId") !== planId || field(document, "planName") !== planName) continue;
-            const commit = field(document, "state", "publicationReceipt", "publishedCommit");
-            if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit) || typeof planName !== "string") continue;
-            const paths = [`docs/plans/${planName}.md`];
-            const workRecord = field(record, "closure", "workRecord", "path");
-            if (typeof workRecord === "string") paths.push(workRecord);
-            for (const path of paths) {
-                const bytes = git(root, ["cat-file", "blob", `${commit}:${path}`]);
-                snapshot.files.push({
-                    path: `published/${commit}/${path}`,
-                    sha256: createHash("sha256").update(bytes).digest("hex"),
-                    text: bytes.toString("utf8"),
-                });
-            }
+            file.text = JSON.stringify(readAttachedRecord(join(root, file.path)));
         } catch {
-            snapshot.errors.push("fixture/git: cannot read published documents");
+            snapshot.errors.push(`${file.path}: cannot read workflow evidence`);
         }
     }
     snapshot.files.sort((a, b) => a.path.localeCompare(b.path));

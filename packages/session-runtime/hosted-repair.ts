@@ -1,6 +1,7 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { agentRegistry } from "@runwield/agents";
-import { checkoutPlanDocuments } from "@runwield/plans/checkout-plan-documents";
+import { openPlanStore } from "@runwield/plan-store";
+import { projects } from "@runwield/projects";
 import type { AgentTurnOutcome } from "@runwield/workflow/host-contract";
 import { renderOpenItems } from "@runwield/workflow/state";
 import type { HostedSession } from "./hosted-session.ts";
@@ -87,14 +88,18 @@ async function continueLast(
     let prompt = userRequest;
     if (!repair) {
         const cwd = workflow?.executionCwd || hostedSession.cwd;
-        const plan = workflow?.planName ? await checkoutPlanDocuments.open(cwd).load(workflow.planName) : null;
-        const review = plan?.attrs.validationCheckpoint?.reviewState;
+        const project = projects.inspect(cwd);
+        const plan =
+            project && workflow?.planName
+                ? await openPlanStore(project).plans.get(workflow.triageMeta.planId ?? workflow.planName)
+                : null;
+        const review = workflow?.triageMeta.validationCheckpoint?.reviewState;
         prompt = [
             "Continue the interrupted validation repair in this checkout. Inspect the current files before editing.",
-            plan?.markdown || "",
+            plan?.body || "",
             review ? renderOpenItems(review.reviewLedger) : "",
             review?.lastRepairReport || workflow?.lastRepairReport || "",
-            String(plan?.attrs.failureReason || ""),
+            plan?.state.validation.status === "failed" ? plan.state.validation.reason : "",
             "User follow-up:",
             userRequest,
             "After completing the repair, call task_completed. RunWield will rerun CI.",

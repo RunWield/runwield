@@ -2,7 +2,6 @@
 
 bin/
 dist/
-.deno_compile*
 .*.bun-build
 node_modules/
 docs-site/src/content/docs/
