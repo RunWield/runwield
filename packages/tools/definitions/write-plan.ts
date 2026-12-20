@@ -7,7 +7,8 @@ export const writePlanDefinition = {
     exposure: "model-only",
     description:
         "Save the whole Plan as Markdown, including verification instructions. Give a name and optional initial branch, Agent and collaboration settings for a new Plan. " +
-        "For an existing Plan, supply its ID alone to read it, then its ID, body and exact expectedHash to update it. " +
+        "For an existing Plan, supply its ID alone to read its body, status, parent ID, dependency statuses and hash. " +
+        "To update it, supply its ID, body and exact expectedHash. " +
         "Use stable IDs for parents and dependencies. Saving does not approve the Plan or start execution.",
     parameters: Type.Object(
         {

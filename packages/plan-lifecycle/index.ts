@@ -120,6 +120,13 @@ export function blockingDependencies(dependencies: readonly PlanDependency[]): P
     return dependencies.filter(({ status }) => status === null || !isComplete(status));
 }
 
+export function incompleteDependenciesMessage(dependencies: readonly PlanDependency[]): string | undefined {
+    const blockers = blockingDependencies(dependencies);
+    if (!blockers.length) return;
+    const details = blockers.map(({ id, name, status }) => (name ? name + " " : "") + `${id} (${status ?? "missing"})`);
+    return `Plan dependencies are incomplete: ${details.join(", ")}.`;
+}
+
 const nextStatuses: Readonly<Record<PlanStatus, readonly PlanStatus[]>> = {
     draft: [],
     approved: ["ready_for_work", "ready_for_decomposition"],
@@ -179,13 +186,8 @@ function startPlan(state: PlanState, event: Extract<PlanEvent, { type: "start" }
     if (approvalHash(event.body) !== state.approvedHash) {
         throw new Error("The Plan changed after approval. Confirm the deviation before starting execution.");
     }
-    const blockers = blockingDependencies(event.dependencies);
-    if (blockers.length > 0) {
-        const details = blockers.map(
-            ({ id, name, status }) => (name ? name + " " : "") + `${id} (${status ?? "missing"})`,
-        );
-        throw new Error(`Plan dependencies are incomplete: ${details.join(", ")}.`);
-    }
+    const dependencyBlocker = incompleteDependenciesMessage(event.dependencies);
+    if (dependencyBlocker) throw new Error(dependencyBlocker);
     return {
         ...state,
         status: "in_progress",

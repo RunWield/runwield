@@ -67,8 +67,12 @@ export function createWritePlanTool(cwd: string, session: PlanningSession, triag
                       );
             const details = { id: plan.id, name: plan.name, hash: digest(plan.body) };
             let text = `${plan.name} (${plan.id})\nHash ${details.hash}`;
-            if (body === undefined) text += "\n\n" + plan.body;
-            else {
+            if (body === undefined) {
+                const dependencies = (await plans.dependencyStates(plan)).map(
+                    ({ id, name, status }) => `${name ? `${name} ` : ""}${id} (${status ?? "missing"})`,
+                );
+                text += `\nStatus: ${plan.state.status}\nParent Plan ID: ${plan.parentId ?? "none"}\nDependencies: ${dependencies.join(", ") || "none"}\n\n${plan.body}`;
+            } else {
                 text = "Saved " + text;
                 try {
                     session.recordPlanAssociation({ planId: plan.id, planName: plan.name, purpose: "planning" });

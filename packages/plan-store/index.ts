@@ -226,6 +226,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         }
     }
     async function dependencyStates(plan: Plan): Promise<PlanDependency[]> {
+        if (!plan.dependencies.length) return [];
         const entries = await allPlans();
         return Promise.all(
             plan.dependencies.map(async (id) => {
@@ -463,6 +464,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         decideDeviation,
         checkWriter: (writer: PlanWriter) => mutate(writer.id, writer, (plan) => Promise.resolve(plan)),
         saveValidationCheckpoint,
+        dependencyStates,
         checkStart,
         start,
         resetExecution,
