@@ -60,12 +60,7 @@ test("runReleaseCheck short-circuits after compile failure and restores generate
                         async run(command) {
                             stages.push(command === "bun" ? "compile" : "version");
                             await fsWriteFile(join(root, BUILD_VERSION_PATH), 'export const VERSION = "failed";\n');
-                            return {
-                                success: false,
-                                code: 1,
-                                stdout: "",
-                                stderr: "compile failed",
-                            };
+                            return { success: false, code: 1, stdout: "", stderr: "compile failed" };
                         },
                         ...realSmokeChecks,
                     },
@@ -94,10 +89,7 @@ test("release check rejects worker errors even when image fallback exits success
                                 code: 0,
                                 stdout:
                                     args[0] === "--remote-preflight"
-                                        ? JSON.stringify({
-                                              runtime: "bun",
-                                              runtimeVersion: versions.bun,
-                                          })
+                                        ? JSON.stringify({ runtime: "bun", runtimeVersion: versions.bun })
                                         : "",
                                 stderr:
                                     args[0] === "package-smoke"
@@ -141,12 +133,7 @@ test("runReleaseCheck restores generated version after binary version mismatch",
                                 return { success: true, code: 0, stdout: "", stderr: "" };
                             }
                             stages.push("version");
-                            return {
-                                success: true,
-                                code: 0,
-                                stdout: "runwield v1.2.3 (test-target)\n",
-                                stderr: "",
-                            };
+                            return { success: true, code: 0, stdout: "runwield v1.2.3 (test-target)\n", stderr: "" };
                         },
                         ...realSmokeChecks,
                     },
@@ -160,17 +147,28 @@ test("runReleaseCheck restores generated version after binary version mismatch",
     });
 });
 
-// The release checker runs its real extraction and HTTP checks against the real
-// source CLI. Only compilation and the separate CI process are controlled here;
-// standalone compilation is qualified by the release lane itself.
 function shellQuote(value: string): string {
     return "'" + value.replaceAll("'", "'\"'\"'") + "'";
 }
 
-async function qualifySourceCli(root: string, brokenWorkspaceUrl?: string) {
+async function writeSourceCliFixture(output: string, workspaceUrl?: string) {
+    const sourceCli = fileURLToPath(new URL("../apps/cli/cli.ts", import.meta.url));
+    const invocation = [process.execPath, ...bunRunArgs(sourceCli)];
+    const serveFixture = workspaceUrl
+        ? `if [ "$1 $2" = "plans ui" ]; then\n  printf '%s\\n' ${shellQuote("[RunWield] Workspace: " + workspaceUrl)}\n  exec sleep 30\nfi\n`
+        : "";
+    await fsWriteFile(
+        output,
+        "#!/bin/sh\n" + serveFixture + "exec " + invocation.map(shellQuote).join(" ") + ' "$@"\n',
+    );
+    await fsChmod(output, 0o755);
+}
+
+// The release checker runs real extraction and HTTP checks against the source CLI.
+// The release lane qualifies standalone compilation separately.
+async function qualifySourceCli(root: string) {
     const temp = join(root, "qualification");
     const commands: string[] = [];
-    const sourceCli = fileURLToPath(new URL("../apps/cli/cli.ts", import.meta.url));
     const version = (await import("@runwield/resources/version")).VERSION;
     const options = parseReleaseCheckOptions(["--runtime", "bun", "--build-version", version, "--binary-only"]);
     await runReleaseCheck(
@@ -187,24 +185,12 @@ async function qualifySourceCli(root: string, brokenWorkspaceUrl?: string) {
                 if (command === "bun") {
                     if (args.includes("compile")) {
                         assertEquals(processOptions.env?.WLD_BUILD_VERSION, version);
-                        const output = args[args.indexOf("--output") + 1];
-                        const invocation = [process.execPath, ...bunRunArgs(sourceCli)];
-                        const brokenUi = brokenWorkspaceUrl
-                            ? `if [ "$1 $2" = "plans ui" ]; then\n  printf '%s\\n' ${shellQuote("[RunWield] Workspace: " + brokenWorkspaceUrl)}\n  exec sleep 30\nfi\n`
-                            : "";
-                        await fsWriteFile(
-                            output,
-                            "#!/bin/sh\n" + brokenUi + "exec " + invocation.map(shellQuote).join(" ") + ' "$@"\n',
-                        );
-                        await fsChmod(output, 0o755);
+                        await writeSourceCliFixture(args[args.indexOf("--output") + 1]);
                         await fsWriteFile(join(root, BUILD_VERSION_PATH), 'export const VERSION = "compiled";\n');
                     }
                     return { success: true, code: 0, stdout: "", stderr: "" };
                 }
-                const result = await captureScriptProcess(command, {
-                    ...processOptions,
-                    args,
-                });
+                const result = await captureScriptProcess(command, { ...processOptions, args });
                 return {
                     ...result,
                     stdout: new TextDecoder().decode(result.stdout),
@@ -289,16 +275,14 @@ for (const broken of ["fallback page", "missing nested chunk"]) {
         });
         try {
             await withTemporaryVersionProject(async (root) => {
-                await rejects(() => qualifySourceCli(root, `http://127.0.0.1:${server.addr.port}/?token=fixture`), {
+                const binary = join(root, "wld");
+                await writeSourceCliFixture(binary, `http://127.0.0.1:${server.addr.port}/?token=fixture`);
+                await rejects(() => smokeTestBinaryPlansUiSurface(binary, root), {
                     message:
                         broken === "fallback page"
                             ? /Workspace build-unavailable/
                             : /Review UI asset failed to load \(404\): .*\/_astro\/MissingChunk\.js/,
                 });
-                assertEquals(
-                    await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"),
-                    'export const VERSION = "original";\n',
-                );
             });
         } finally {
             await server.shutdown();

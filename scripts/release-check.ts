@@ -211,9 +211,7 @@ export async function assertReviewAssetsLoad(pageUrl: string, html: string) {
 async function collectMarkdownFiles(rootDir: string, relativeDir = ""): Promise<string[]> {
     const files: string[] = [];
     const currentDir = relativeDir ? join(rootDir, ...relativeDir.split("/")) : rootDir;
-    for await (const entry of await fsReaddir(currentDir, {
-        withFileTypes: true,
-    })) {
+    for await (const entry of await fsReaddir(currentDir, { withFileTypes: true })) {
         const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
         if (entry.isDirectory()) files.push(...(await collectMarkdownFiles(rootDir, relativePath)));
         else if (entry.isFile() && entry.name.endsWith(".md")) files.push(relativePath);
@@ -459,10 +457,7 @@ export async function smokeTestBinaryReviewSurface(binaryPath: string, root: str
         const origin = new URL(url).origin;
         const exitResponse = await fetch(`${origin}/api/review/exit?token=${encodeURIComponent(token)}`, {
             method: "POST",
-            headers: {
-                "content-type": "application/json",
-                "x-runwield-review-token": token,
-            },
+            headers: { "content-type": "application/json", "x-runwield-review-token": token },
             body: JSON.stringify({ reviewType: "plan" }),
         });
         const exitBody = await exitResponse.text();
@@ -640,11 +635,7 @@ export async function runReleaseCheck(options: ReleaseCheckOptions, port: Releas
             ["package-smoke", "image-resize"],
             {
                 cwd: tempDir,
-                env: {
-                    WLD_INTERNAL_PACKAGE_CHECK: "1",
-                    HOME: tempDir,
-                    USERPROFILE: tempDir,
-                },
+                env: { WLD_INTERNAL_PACKAGE_CHECK: "1", HOME: tempDir, USERPROFILE: tempDir },
                 stdout: "piped",
                 stderr: "piped",
             },
