@@ -82,6 +82,7 @@ behavior.
 - [Session continuity](#session-continuity)
 - [Capability-organized product requirements](#capability-organized-product-requirements)
 - [Usage measurement and export](#usage-measurement-and-export)
+  - [Recording and history](#recording-and-history)
   - [Usage reports](#usage-reports)
 
 ### TUI conversation
@@ -2698,10 +2699,36 @@ Installed exporter discovery and [saved host approval](#metrics-exporter-approva
 consent. Workspace usage settings manage Export grants and write-only credentials through Core functions. Executable
 code approval remains host-only through `wld install`; there is no command-line destination setup flow.
 
-**Requirement: Record usage only with consent.** Recording is off by default. Users can enable it globally
-or for individual Projects. A Project’s explicit choice takes precedence. Measurements stay on the device
-unless the user separately [authorizes export](#export-consent). Turning recording off leaves prior history
-readable. Turning it back on records new activity without reconstructing what happened while it was off.
+#### Recording and history
+
+**Requirement: Record usage only with consent.** Recording is off by default. Users can turn it on or off
+globally or for individual Projects. A Project’s choice overrides the global setting. Measurements stay
+on the device unless the user separately [authorizes export](#export-consent). When recording resumes,
+only newly started work counts.
+
+**Requirement: Keep history until the user clears it.** Measurements never expire. Users can still read
+them after turning recording off or deleting a Session.
+
+**Requirement: Clear selected Projects’ history.** After confirmation, RunWield removes the selected
+Projects’ measurements and pending exports. Other Projects, Sessions, Plans, worktrees, and settings
+stay unchanged. Clearing cannot recall requests already sent or delete data at a destination. RunWield
+reports each Project’s result and flags any export already in progress.
+
+While clearing is incomplete, old measurements stay hidden. RunWield explains any failure and lets
+the user retry even with recording off. New work follows the existing recording and export choices.
+
+**Acceptance scenarios:**
+
+- A user enables recording globally. A Project with recording explicitly turned off stays off.
+- A user turns recording off and back on. Work started before or during the pause adds no new measurements.
+- A user clears history during Guided Review. When the review finishes, its usage stays out of the
+  new history.
+- A user clears one Project while an export is in progress. That request may finish, but cleared
+  measurements stay deleted and no pending exports from that history are sent.
+- A Project’s history is unavailable. Users can still inspect settings. RunWield waits until the history
+  is available before allowing a clear or a new export grant.
+
+#### Usage measurements
 
 **Requirement: Measure resource use and outcomes.** RunWield records token and cache usage, costs, response
 times, retries, context usage, compaction, and workflow outcomes. Measurements show which tools were available,
@@ -2727,7 +2754,6 @@ activity. Usage figures describe observed activity and do not establish a billin
 
 **Acceptance scenarios:**
 
-- A user disables recording, runs a command, then enables recording again. The command stays out of the history.
 - A reviewer requests changes after AI approval. Measurements capture both decisions and exclude the feedback.
 - A user reopens a Session after reaching the model request limit. With recording enabled, the stop counts once.
 
@@ -2749,8 +2775,6 @@ calls keep known usage and show gaps.
   zero and a missing cache count stays unavailable.
 - A user runs `/compact` and later reopens the Session. They can see compaction usage even when usage for
   assistant replies is unavailable.
-- A user clears history while an external Guided Review command runs. Its result and usage stay out of the
-  new history.
 - An Agent has access to tools but uses none. RunWield records zero calls. If the count is unknown, RunWield
   marks it unavailable.
 - A user starts work from a template or Skill. The command and resulting work appear together. Closing the
@@ -2801,31 +2825,6 @@ stay unassigned. Measurements never replace the Session history or the Plan’s 
   stage. Reopening the Plan or retrying cleanup leaves the publication count unchanged.
 - A Session switches from one Plan to another. A delayed measurement from the first Plan stays with it.
   Work done before either Plan remains unassigned.
-
-#### Measurement history
-
-**Requirement: Keep and clear measurement history without changing development artifacts.** Records have no age-based
-expiry and remain readable when collection is off or a Session is removed. Clear removes only selected Projects'
-measurement rows, including legacy rows. It preserves Sessions, Plans, worktrees, configuration, and collection state.
-Clear shares the writer lock, commits a fresh History epoch, and resets journal offsets and deduplication state. A
-durable clear intent prevents crash recovery from exposing old rows. Delayed observations captured in an older epoch are
-rejected across processes. Restart, cache rebuild, and legacy readers cannot restore deleted history. New activity
-records normally after clear. Export reads pending payloads only from the journal. Clear preserves content-free delivery
-fences and reports an already authorized delivery that cannot be recalled. Reporting marks a pending clear explicitly
-in Project coverage while hiding old rows, so Workspace can offer a readable retry rather than treat it as settled data.
-
-**Acceptance scenarios:**
-
-- Two Projects have similar paths. Each keeps its own reports, clear actions, and export permissions. Moving
-  older history does not authorize new exports or resend earlier activity. While history is unavailable, users
-  can still inspect settings.
-- Given selected Project history and a paused second writer, clear changes only that history. On resume the old writer
-  is rejected. Restart shows no old or legacy rows; new observations persist and report. Other Projects and development
-  artifacts remain unchanged.
-- A user turns recording off and on while work is running. The new recording period excludes work started
-  before the change and work started while recording was off. Explicit Project overrides still apply.
-- Some saved measurements are unreadable. Reports keep the available history and show the gap even after
-  recording resumes. Export authorization and clearing wait until history is available. Cleared data stays cleared.
 
 #### Langfuse export
 
@@ -2880,9 +2879,9 @@ When Core cannot verify the legacy boundary, the owner can approve the Project a
 Each Project starts at its journal byte position when added. An execution that started before that position is never
 exported, even if it finishes later. An execution-scoped row is eligible only with retained start evidence at or after
 the grant boundary in the same history; missing start evidence fails closed. Rows without an `executionId`, such as
-workflow outcomes, start at their own position. A new history after clear
-starts at zero. Endpoint or external-project changes and re-enablement create new consent and start positions. HTTPS is
-required except explicit permission for loopback HTTP. Credentials rotation preserves consent and fences.
+workflow outcomes, start at their own position. Endpoint or external-project changes and re-enablement
+create new consent and start positions. HTTPS is required except explicit permission for loopback HTTP.
+Credentials rotation preserves consent and fences.
 
 **Acceptance scenarios:**
 
@@ -2894,7 +2893,8 @@ required except explicit permission for loopback HTTP. Credentials rotation pres
 - Given a new endpoint, external project, or re-enablement, old pending history is not swept into the new grant.
 - Given a non-loopback HTTP endpoint, Core refuses consent. Loopback HTTP also requires explicit permission.
 - Given a changed installed identity, the old grant authorizes nothing, even if the new package has been approved.
-- Given a different Project at a granted path, that Project sends no observations until the owner adds it explicitly.
+- Moving a Project’s history does not grant new export permissions or resend past activity. A different
+  Project at the old location needs its own consent.
 
 <a id="export-delivery-lifecycle"></a>
 
@@ -2915,10 +2915,9 @@ process does not remain in flight.
 
 - Given an unregistered granted Project B while cwd is Project A, a cycle sends B's eligible rows.
 - Given two simultaneous hosts, each observation reaches the destination once. Every request has a durable prior intent.
-- Given clear or revoke committed before the lock-scoped dispatch, the prepared worker receives no request. An
-  authorized request is handed to the worker before the locks release; its network result is awaited afterward.
-- Given a dead send holder, clear reports no live delivery. The next cycle marks unsettled sending intents unconfirmed
-  with `process_lost` and ends abandoned confirmations, including revoked destinations, without replay.
+- If the user clears history or revokes consent before a request is sent, the request never leaves the device.
+- If the export process stops unexpectedly, RunWield marks uncertain deliveries as unconfirmed
+  (`process_lost`). They no longer appear in progress and RunWield does not resend them.
 
 <a id="export-delivery-states"></a>
 
@@ -2955,16 +2954,12 @@ most about two seconds. This is failure isolation, not a security sandbox.
 
 <a id="export-clear-and-revoke"></a>
 
-**Requirement: Clear and revoke stop future authorization without recalling prior sends.** Clear serializes with export
-authorization under the journal guard. It removes pending payloads and changes the history epoch, but keeps ledger
-fences. A previously authorized delivery can settle afterward without restoring measurements. Revoke removes consent;
-both operations report whether a delivery was already in flight. Re-enabling starts at new Project positions.
+**Requirement: Revoke export consent.** Revoking consent stops new sends. RunWield tells the user if
+a request is already in progress and cannot be recalled. Re-enabling export covers only future activity.
+Users can [clear local history](#recording-and-history) separately.
 
-**Acceptance scenarios:**
-
-- Given clear before authorization, no cleared row is sent. Given an already authorized request during clear, the result
-  reports in-flight delivery and its later settlement restores no local rows.
-- Given revoke during a request, the result reports in-flight delivery, and no later row is authorized.
+**Acceptance scenario:** A user revokes consent during an export. The current request may finish, but
+RunWield sends nothing further until the user grants consent again.
 
 <a id="export-credentials"></a>
 

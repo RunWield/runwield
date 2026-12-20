@@ -421,10 +421,9 @@ see why a day is incomplete, and compare breakdowns on a phone or with a keyboar
 If the owner deletes a Plan or Session, its measurements remain readable. Workspace offers no raw event
 list or download.
 
-**Requirement: Show effective recording state and change only the global choice.** Settings lists each registered,
-enabled Project's effective recording state and whether it comes from global settings, Project settings, or the off
-default. The global toggle preserves other global setting fields and never writes Project settings. Project overrides
-remain effective. Turning recording off does not hide history.
+**Requirement: Manage local recording.** Settings shows whether each available Project records usage
+and whether the choice comes from the Project, the global setting, or the default.
+**Record usage globally** changes only the [global choice](runwield-core-prd.md#recording-and-history).
 
 **Requirement: Manage destination consent without granting executable-code trust.** Settings shows missing, unapproved,
 and approved exporters. Only host `wld install` can install or approve code. Approved exporters enable destination
@@ -445,14 +444,15 @@ unconfirmed, and rejected counts, sanitized codes, and the last attempt time. Re
 unconfirmed means remote presence is uncertain; it is not a workflow failure and cannot be resent. Credential correction
 can resume items Core rejected for correction. Workspace does not calculate delivery eligibility or counts.
 
-**Requirement: Confirm irreversible history and consent changes.** Shared accessible dialogs explain clear, revoke,
-and endpoint or external-project changes before the write. Clear removes selected Project measurements and pending
-payloads, not Sessions, Plans, worktrees, settings, or remote data. Revoke stops new sends. A new destination boundary
-does not send old pending items. All dialogs state that a sent request cannot be recalled where applicable. Results show
-per-Project clear failures and in-flight delivery. The Report remains readable after a clear, including a concurrent
-clear from another process. While a clear is pending, the affected Project has no old rows and shows **Clear did not
-finish** with **Retry clear**. Retry uses the existing confirmed clear action and works with recording off; viewing a
-report never changes history.
+**Requirement: Confirm history and consent changes.** Users select Projects and confirm **Clear history**
+after seeing [what clearing removes and preserves](runwield-core-prd.md#recording-and-history).
+Workspace shows each Project’s result and flags any export already in progress. If clearing stops
+partway through, the Report shows **Clear did not finish** and **Retry clear** beside the affected
+Project. Totals for other Projects remain readable.
+
+Before users revoke consent or change an endpoint or external project, Workspace explains which
+exports will stop and asks for confirmation. It warns that a sent request cannot be recalled and
+identifies any export in progress.
 
 **Acceptance scenarios:**
 
@@ -474,14 +474,9 @@ report never changes history.
   There is no retry-all or resend control.
 - Given an endpoint or external-project change, confirmation starts a new Core grant boundary and old pending rows do
   not send. Non-loopback HTTP is refused; loopback HTTP needs explicit consent and a visible badge.
-- Given clear or revoke while delivery is in flight, confirmation explains the limit and the result reports it.
-  Clearing leaves Sessions, Plans, settings, and worktrees unchanged; the Report loads immediately afterward.
-- Given a pending clear, the Report returns a readable response, hides that Project's old measurements, and shows a
-  Project-specific notice. Concurrent clears do not expose internal error codes or hide stable Project totals.
-- Given a stranded clear with recording off and no export running, **Retry clear** asks for confirmation and finishes
-  the existing clear. The Report refreshes without manual file changes; recording stays off.
-- Given global recording enabled and a Project override off, the global choice changes while that Project stays off.
-  Project settings are unchanged, and new work in a Project without an override records through Core.
+- With recording off, a user confirms **Retry clear**. The Report refreshes and recording stays off.
+- An owner turns on **Record usage globally**. Settings shows which Projects follow the global choice,
+  which have their own setting, and whether each Project records usage.
 - Given an unpaired request, an invalid POST origin or CSRF token, or an unknown or disabled Project ID, the operation
   is refused without a write. Remote-backed personal resources return a readable configuration-unavailable state.
 
