@@ -27,7 +27,7 @@ export interface CatalogedSessionCheckout {
 }
 
 function isExecutionSegment(segment: SessionTranscriptSegment): boolean {
-    return segment.kind === "execution" || segment.kind === "semantic_repair";
+    return segment.kind === "execution" || segment.kind === "semantic_repair" || segment.kind === "validation_repair";
 }
 
 function belongsToManifest(manifest: FileSessionManifest, segment: SessionTranscriptSegment): boolean {

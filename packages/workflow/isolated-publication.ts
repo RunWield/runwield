@@ -207,7 +207,12 @@ async function mergeSource(stage: string) {
     }
 }
 
-async function repairCheckout(project: Project, planId: string, repair: PublicationRepairEvidence) {
+/** Verify the local staging checkout and merge parents without contacting the landing remote. */
+export async function readPublicationRepairCheckout(
+    project: Project,
+    planId: string,
+    repair: PublicationRepairEvidence,
+) {
     const cwd = stagingPath(project, planId);
     if (
         !(await stagingExists(project, planId)) ||
@@ -229,7 +234,7 @@ export async function inspectPublicationRepair(destination: PublicationTarget, r
     await assertRepairConfiguration(destination, repair);
     return await withLanding(destination, async (landing) => {
         assertOriginalLanding(landing, repair);
-        return await repairCheckout(destination.project, destination.planId, repair);
+        return await readPublicationRepairCheckout(destination.project, destination.planId, repair);
     });
 }
 
@@ -240,7 +245,7 @@ export async function sealPublicationRepair(input: StagedPublicationInput, repai
         assertOriginalLanding(landing, repair);
         await input.assertCurrent();
         const { project, planId, signal } = input;
-        const stage = await repairCheckout(project, planId, repair);
+        const stage = await readPublicationRepairCheckout(project, planId, repair);
         const incomplete = new PublicationRepairIncomplete(
             `Finish and stage the conflict resolutions at ${stage.cwd} before reporting completion.`,
         );
@@ -253,7 +258,7 @@ export async function sealPublicationRepair(input: StagedPublicationInput, repai
         }
         await input.assertCurrent();
         await executionGitWithSignal(stage.cwd, signal, "commit", "--no-edit");
-        const sealed = await repairCheckout(project, planId, repair);
+        const sealed = await readPublicationRepairCheckout(project, planId, repair);
         if (
             sealed.merging ||
             (await executionGit(sealed.cwd, "rev-parse", "HEAD^{tree}")) !== tree ||
@@ -304,7 +309,7 @@ export async function publishExecutionWorktreeIsolated(input: StagedPublicationI
             // A push may have succeeded before its receipt was saved. Never send it again in that case.
             if (!createRemote && (await gitContains(project.root, repair.commit, targetHead))) return repair.commit;
             assertOriginalLanding(landing, repair.evidence);
-            const checkout = await repairCheckout(project, planId, repair.evidence);
+            const checkout = await readPublicationRepairCheckout(project, planId, repair.evidence);
             if (
                 checkout.merging ||
                 checkout.head !== repair.commit ||

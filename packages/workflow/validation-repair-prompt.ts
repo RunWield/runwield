@@ -10,8 +10,11 @@ export type ValidationRepairPromptInput = {
     ciStateSummary?: string;
 };
 
+export const savedRepairReplyInstruction =
+    "This Session keeps the repair conversation. If you need a decision or missing information, ask in plain text and stop the turn. The user's next reply continues this repair. Call task_completed only after the repair is complete.";
+
 /**
- * Build the bounded packet for an independent validation-repair session.
+ * Build the bounded packet for a focused validation repair.
  *
  * The repair Agent gets only repair-scoped checkout facts and the current
  * failure. It never receives the Plan or the general Engineer prompt.

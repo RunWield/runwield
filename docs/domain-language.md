@@ -661,12 +661,16 @@ by loading the relevant Skills, including browser UI Skills, but does not execut
 Engineer, Coder, implementer, developer
 
 **Plan Engineer**: The workflow-only execution Agent for approved PLANNED_CHANGE Plans whose dominant concern is not
-browser-rendered UI. Plan Engineer is activated by Plan execution and stays through implementation, validation repairs,
-and recovery. _Avoid_: Engineer, hidden subagent, Quick Fix Engineer
+browser-rendered UI. Plan Engineer owns Plan execution through implementation, validation repairs, and recovery.
+_Avoid_: Engineer, hidden subagent, Quick Fix Engineer
 
 **Frontend Engineer**: The workflow-only execution Agent for approved Plans whose dominant concern is browser-rendered
 UI and client-side behavior, with browser-first and design-system-aware work policy. It is not a QUICK_FIX Agent.
 _Avoid_: Frontend mode, UI Engineer, Engineer with frontend Skill
+
+**Validation Repair Engineer**: The focused Agent that fixes a validation failure. During an interactive Plan repair,
+this Agent is in the foreground and receives ordinary replies in the same saved repair conversation. The Plan execution
+owner stays the same. RunWield checks the repair report against the current Validation Checkpoint before continuing.
 
 **Tester**: The fresh-context verification Agent for behavioral QA, UI QA, PRD conformance testing, and adversarial
 bug-finding. _Avoid_: Unit test writer, test framework specialist
@@ -1082,8 +1086,9 @@ _Avoid_: Durable prompt, recoverable continuation, database interaction record
   execution Session Transcript Segment; **Approve for Later** creates no execution segment.
 - The execution segment receives the approved Plan, approval annotations, and execution state without inheriting
   planning messages.
-- The Plan execution Agent remains the runtime owner through Workflow Validation, repairs, recovery, and successful
-  validation. The durable Plan owner remains `engineer` or `frontend-engineer`.
+- The Plan execution Agent remains the owner through Workflow Validation and recovery. During a pending interactive
+  repair, **Validation Repair Engineer** receives the user's replies in the current Session Transcript Segment. The
+  durable Plan owner remains `engineer` or `frontend-engineer`.
 - **Project Knowledge Search** retrieves durable artifacts within one Project.
 - The **RunWield Design System** governs **Workspace**, **Plan Board**, and **Plannotator** browser surfaces.
 - Every **Agent Session** loads exactly one merged **Agent Definition**.

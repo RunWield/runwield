@@ -704,8 +704,11 @@ A missing worktree can pause the affected execution while the Plan and other sav
 See [Projects, Plans, and Work Records](#projects-plans-and-work-records).
 
 **Resume the work that was approved.** RunWield resumes an interrupted execution or repair in the Session and
-checkout where it was left. If the checkout or branch changed unexpectedly, RunWield preserves the work and
-explains what I can do next. A saved implementation or repair report can finish that same work after restart.
+checkout where it was left. When Validation Repair Engineer stops for input during interactive Plan validation, my
+next message goes to the same Engineer with the repair conversation and tool results. I can reply again after I reopen
+the same Session. Reopening alone does not rerun the check or send the repair instructions again. If the checkout or
+branch changed unexpectedly, RunWield preserves the work and explains what I can do next. A saved implementation or
+repair report can finish that same work after restart.
 If RunWield cannot tell which work a report belongs to, the report and changes remain available and execution
 pauses for my decision. This also applies to named Quick Fix Plans. When Engineer stops a Quick Fix repair
 with a blocker, I can continue the repair and Mechanical Validation runs before RunWield generates the Manual
@@ -745,6 +748,9 @@ See [Connect review and verification](runwield-connect-prd.md#shared-plan-and-ve
 - If a Project moves and the worktree is unavailable, I can open saved work and start other Plans.
 - If validation stops and the checked files still match, retry resumes at the saved step. A material change to the
   code reruns the checks and Semantic Review before a new Code Review decision.
+- If a failed check leaves Validation Repair Engineer waiting for a decision, I can ask an ordinary question and
+  reopen the same Session to answer it. The Engineer sees the earlier exchange. One accepted report resumes validation
+  for that repair. A message or a report from a different repair does not advance validation.
 - If the network drops after delivery may have finished, reconnect reports what RunWield can confirm before I retry.
   A report from earlier work cannot finish a newer execution.
 - If all automatic retries fail, the Session shows the cause, the work it preserved, and the next available action.
@@ -858,8 +864,9 @@ worktree is removed. Add `--json` to print the saved JSON. A report failure does
 
 - With no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
   which remains in Project settings after worktree removal.
-- If an Agent finishes focused repair checks, RunWield runs the full Verification Command. If it fails, the
-  workflow stays in repair.
+- When Validation Repair Engineer reports a completed code repair, RunWield runs the full Verification Command. If the
+  command fails, the workflow stays in repair. For a publication conflict, RunWield checks the staged merge before
+  publishing. A repair report does not make a check pass or grant permission to publish.
 - If a long validation run fails, I can find the complete log from progress and Delivery Evidence. The repair
   Agent can read the same log, including early errors that are outside the preview.
 - If two CI runs fail with different errors, Engineer follow-up uses the latest failure and includes my instructions.

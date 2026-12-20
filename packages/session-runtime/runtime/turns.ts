@@ -67,7 +67,7 @@ type RuntimeAgentSettingsDependency = Pick<
 >;
 type RuntimeWorkflowsDependency = Pick<
     RuntimeWorkflows,
-    "continueEpicAfterValidation" | "runSemanticRepairSegmentHandoff" | "executeApprovedPlan"
+    "continueEpicAfterValidation" | "runValidationRepairSegmentHandoff" | "executeApprovedPlan"
 >;
 
 export class RuntimeTurns {
@@ -631,11 +631,11 @@ export class RuntimeTurns {
         const validationResult = result._validationResult;
         if (
             result.ok &&
-            validationResult?.kind === "semantic_repair_handoff" &&
-            validationResult.semanticRepairHandoff
+            validationResult?.kind === "validation_repair_handoff" &&
+            validationResult.validationRepairHandoff
         ) {
             const workflow = hostedSession.getActiveExecutionWorkflow?.() || null;
-            result._validationResult = await this.workflows.runSemanticRepairSegmentHandoff(
+            result._validationResult = await this.workflows.runValidationRepairSegmentHandoff(
                 hostedSession.id,
                 {
                     planName: validationResult.planName || workflow?.planName || options.planName || "",
@@ -643,11 +643,7 @@ export class RuntimeTurns {
                     planContent: options.planContent,
                     triageMeta: workflow?.triageMeta || options.triageMeta || {},
                 },
-                {
-                    ...validationResult,
-                    kind: "semantic_repair_handoff",
-                    semanticRepairHandoff: validationResult.semanticRepairHandoff,
-                },
+                validationResult.validationRepairHandoff,
             );
         }
         const settledValidationResult = result._validationResult;

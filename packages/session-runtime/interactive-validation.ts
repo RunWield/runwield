@@ -1,5 +1,5 @@
-import { projects, type projectGit } from "@runwield/projects";
-import { openPlanStore } from "@runwield/plan-store";
+import { projects, type Project, type projectGit } from "@runwield/projects";
+import { openPlanStore, type Plan, type PlanWriter } from "@runwield/plan-store";
 import { acceptedTakeover, planTakeoverRequest, planTriage } from "./plan-review.ts";
 import { requestHostedSessionInteraction } from "@runwield/session-runtime/host";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -51,12 +51,12 @@ export interface ValidationLoopArgs extends Pick<
     git: typeof projectGit;
     semanticReviewPort?: SemanticReviewPort;
     localCI: LocalCIPort;
-    supportsSemanticRepairHandoff?: boolean;
+    supportsValidationRepairHandoff?: boolean;
 }
 
 /** Identify the durable trigger and optional Task Completion that advances validation. */
 export type ContinueWorkflowValidationArgs = ValidationLoopArgs &
-    Pick<RuntimeValidationOptions, "trigger" | "taskCompletionId">;
+    Pick<RuntimeValidationOptions, "trigger" | "taskCompletionId"> & { taskCompletionReport?: string };
 
 /**
  * One phase for the Plan's current status.
@@ -89,6 +89,7 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
     const session = createValidationSessionPort(args.hostedSession, {
         semanticReviewPort: args.semanticReviewPort,
         reviewerInput: args.reviewerInput,
+        supportsValidationRepairHandoff: args.supportsValidationRepairHandoff,
     });
     return {
         planName: args.planName,
@@ -108,7 +109,6 @@ export function createEngineValidationArgs(args: ValidationLoopArgs): EngineVali
                 });
             },
         },
-        supportsSemanticRepairHandoff: args.supportsSemanticRepairHandoff,
         writer: args.hostedSession.getActiveExecutionWorkflow()?.writer,
         expectedExecutionId: args.hostedSession.getActiveExecutionWorkflow()?.executionId,
         continuationPhase: args.continuationPhase,
@@ -131,6 +131,43 @@ async function validationPlan(args: ContinueWorkflowValidationArgs) {
 function presentPausedProgress(args: ContinueWorkflowValidationArgs, result: WorkflowValidationResult): void {
     if (result.kind !== "paused" || result.continueValidation) return;
     emitPausedProgress(createEngineValidationArgs(args), result.reason);
+}
+
+/** Use the live Plan writer, or acquire one through the normal Session takeover prompt. */
+export async function withValidationWriter<T>(
+    session: HostedSession,
+    project: Project,
+    plan: Plan,
+    current: PlanWriter | undefined,
+    run: (writer: PlanWriter) => Promise<T>,
+): Promise<T> {
+    const { plans } = openPlanStore(project);
+    if (
+        current?.id === plan.id &&
+        (await plans.checkWriter(current).then(
+            () => true,
+            () => false,
+        ))
+    )
+        return run(current);
+    const writer = await plans.lock(plan.id, "RunWield Session", async (owner) => {
+        const request = planTakeoverRequest(plan.name, owner);
+        const response = await requestHostedSessionInteraction(
+            session,
+            request,
+            undefined,
+            session.getManagedOperationCapability(),
+        );
+        return acceptedTakeover(request, response);
+    });
+    try {
+        return await run(writer);
+    } finally {
+        if (session.getActiveExecutionWorkflow()?.writer?.token !== writer.token)
+            await plans.unlock(writer).catch((error: Error) => {
+                if (error.message !== "Plan lock lost") throw error;
+            });
+    }
 }
 
 /** Compose the Core Session port over the shared validation attempt owner. */
@@ -162,52 +199,24 @@ export async function continueWorkflowValidation(
             expectedExecutionId: active?.executionId ?? plan.state.executionId,
             writer,
             taskCompletionId: args.taskCompletionId,
+            taskCompletionReport: args.taskCompletionReport,
             runtime: {
                 kind: "core",
                 session: { assertLive: () => args.hostedSession.getManagedOperationCapability?.()?.assertLive() },
                 bindPorts: () => createEngineValidationArgs(args),
             },
         });
-    const confirm = async (planName: string, owner: string) => {
-        const request = planTakeoverRequest(planName, owner);
-        const response = await requestHostedSessionInteraction(
-            args.hostedSession,
-            request,
-            undefined,
-            args.hostedSession.getManagedOperationCapability(),
-        );
-        return acceptedTakeover(request, response);
-    };
-    const existing =
-        active?.writer?.id === plan.id &&
-        (await plans.checkWriter(active.writer).then(
-            () => true,
-            () => false,
-        ))
-            ? active.writer
-            : undefined;
     let result: WorkflowValidationResult;
-    if (existing) result = await run(existing);
-    else {
-        let writer;
-        try {
-            writer = await plans.lock(plan.id, "RunWield Session", (owner) => confirm(plan.name, owner));
-            result = await run(writer);
-        } catch (error) {
-            return {
-                kind: "paused",
-                planName: plan.name,
-                projectRoot,
-                reason: error instanceof Error ? error.message : String(error),
-                retainTaskCompletionClaim: true,
-            };
-        } finally {
-            // The supervisor adopts the lock when it installs the active workflow.
-            if (writer && args.hostedSession.getActiveExecutionWorkflow()?.writer?.token !== writer.token)
-                await plans.unlock(writer).catch((error: Error) => {
-                    if (error.message !== "Plan lock lost") throw error;
-                });
-        }
+    try {
+        result = await withValidationWriter(args.hostedSession, project, plan, active?.writer, run);
+    } catch (error) {
+        return {
+            kind: "paused",
+            planName: plan.name,
+            projectRoot,
+            reason: error instanceof Error ? error.message : String(error),
+            retainTaskCompletionClaim: true,
+        };
     }
     if (
         result.recovery?.code !== "validation_owner_active" &&

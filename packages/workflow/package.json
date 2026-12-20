@@ -47,6 +47,7 @@
         "./validation-human-review": "./validation-human-review.ts",
         "./validation-publication": "./validation-publication.ts",
         "./validation-recovery": "./validation-recovery.ts",
+        "./validation-repair-prompt": "./validation-repair-prompt.ts",
         "./validation-semantic": "./validation-semantic.ts",
         "./validation-state-errors": "./validation-state-errors.ts",
         "./validation-supervisor": "./validation-supervisor.ts",

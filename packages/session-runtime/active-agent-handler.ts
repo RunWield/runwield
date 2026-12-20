@@ -7,7 +7,7 @@ import { SavedExecutionOriginError, WorkflowAttemptChangedError } from "@runwiel
 import { readRetainedExecutionAssociation } from "@runwield/session-runtime/transcript";
 import { readValidationCheckpoint } from "@runwield/workflow/validation-attempt";
 import { workflowSegmentHandoffs } from "@runwield/workflow/segment-handoff";
-import { readPersistedPendingSegmentContinuationEntry } from "./workflow-context-session.ts";
+import { readSavedRepairSegment } from "./execution-workflow-recovery.ts";
 import { compareWorkflowAttempts } from "@runwield/workflow/events";
 import { openCheckoutWorkflow } from "@runwield/workflow/checkout";
 import { parseProjectId } from "@runwield/projects";
@@ -275,7 +275,10 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
         }
         let rootWorkflowEvent: WorkflowToolEvent | null = null;
         const pausedReviewer = hostedValidationAgents.reviewer.isPaused(hostedSession);
-        if (!taskCompletion && (resumeCommand || pausedReviewer)) {
+        if (
+            !taskCompletion &&
+            (resumeCommand || pausedReviewer || agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER)
+        ) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
             if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
                 const plan = await readPlan(projectRoot, workflow.triageMeta.planId ?? workflow.planName);
@@ -284,21 +287,15 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     pausedReviewer &&
                     checkpoint?.step === "review" &&
                     checkpoint.generation === workflow.validationGeneration;
-                const pendingRepair = checkpoint?.repair;
-                const marker =
-                    pendingRepair?.trigger === "review"
-                        ? readPersistedPendingSegmentContinuationEntry(hostedSession.getRootSessionManager())
-                        : null;
-                const continuation = marker && workflowSegmentHandoffs.readRecorded(marker.payload);
+                const savedRepair = readSavedRepairSegment(hostedSession);
+                const matchingRepair =
+                    savedRepair && workflowSegmentHandoffs.matchesPendingRepair(checkpoint, savedRepair.repair);
                 const repairAlreadyDispatched =
-                    marker &&
-                    continuation?.kind === "semantic_repair" &&
-                    continuation.repair.repairGeneration === pendingRepair?.generation &&
-                    workflowSegmentHandoffs.wasDispatched(marker);
+                    matchingRepair && workflowSegmentHandoffs.wasDispatched(savedRepair.marker);
                 if (
                     checkpoint &&
                     checkpoint.attemptId === workflow.executionId &&
-                    (resumeReviewer || (resumeCommand && (checkpoint.step !== "repair" || !repairAlreadyDispatched)))
+                    (resumeReviewer || ((resumeCommand || matchingRepair) && !repairAlreadyDispatched))
                 ) {
                     const validationResult = await runWorkflowValidationToStableBoundary({
                         hostedSession,
@@ -310,7 +307,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         git: projectGit,
                         localCI: sessionMechanicalValidation,
                         semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                        supportsSemanticRepairHandoff: true,
+                        supportsValidationRepairHandoff: true,
                         ...(resumeReviewer
                             ? { reviewerInput: { text: resumeCommand ? "" : userRequest, images } }
                             : {}),
@@ -583,7 +580,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     git: projectGit,
                     localCI: sessionMechanicalValidation,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                    supportsSemanticRepairHandoff: true,
+                    supportsValidationRepairHandoff: true,
                 });
                 completeWorkflowTransition();
                 requestAgentStoppedAttention();
@@ -673,8 +670,7 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                         (!savedWorkflow ||
                             !sameSavedPlan(savedWorkflow, workflow) ||
                             compareWorkflowAttempts(savedWorkflow, workflow) !== "match")) ||
-                    (workflow.validationRepairGeneration &&
-                        savedWorkflow?.validationRepairGeneration !== workflow.validationRepairGeneration))
+                    savedWorkflow?.validationRepairGeneration !== workflow.validationRepairGeneration)
             ) {
                 emitSystemStatus(hostedSession, SAVED_EXECUTION_ORIGIN_REQUIRED, {
                     level: "error",
@@ -794,8 +790,11 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                     git: projectGit,
                     localCI: sessionMechanicalValidation,
                     semanticReviewPort: SYSTEM_SEMANTIC_REVIEW_PORT,
-                    supportsSemanticRepairHandoff: true,
-                    ...(acceptedCompletion.completionId ? { taskCompletionId: acceptedCompletion.completionId } : {}),
+                    supportsValidationRepairHandoff: true,
+                    ...(acceptedCompletion.completionId && {
+                        taskCompletionId: acceptedCompletion.completionId,
+                        taskCompletionReport: acceptedCompletion.report,
+                    }),
                 }).catch((error) => {
                     releaseTaskCompletion(hostedSession, acceptedCompletion);
                     throw error;

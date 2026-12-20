@@ -1,10 +1,18 @@
 import type { JsonValue } from "@runwield/parsing/jsonc";
+import type { PlanWriter } from "@runwield/plan-store";
 import { realpath } from "node:fs/promises";
 import { projects } from "@runwield/projects";
 import { planActionEvidenceMismatch, loadPlanActionEvidence, type PlanActionEvidence } from "./plan-actions.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
 import type { PlanRuntimeAgent } from "./execution-roles.ts";
 import { recordedExecutionAttemptId, type ActiveExecutionWorkflow } from "./state.ts";
+import {
+    readValidationCheckpoint,
+    readValidationPlan,
+    type ValidationAttemptCheckpoint,
+} from "./validation-attempt.ts";
+import { executionLocation } from "./workflow-source.ts";
+import { readPublicationRepairCheckout } from "./isolated-publication.ts";
 
 export type HandoffImage = { base64: string; mimeType: string };
 
@@ -30,16 +38,20 @@ export type ExecutionSegmentContinuation = {
     collaboration: { style: "autonomous" | "pair"; recommendation: "autonomous" | "pair" };
 };
 
-export type SemanticRepairSegmentContinuation = {
+type RepairSegmentIdentity = {
     version: 1;
-    kind: "semantic_repair";
     session: { runwieldSessionId: string; stableSessionId?: string };
     plan: { planId: string; planName: string; approvedRevision: string; approvedStatus: string; markdown: string };
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: ActiveExecutionWorkflow;
     /** Runtime Agent that resumes the segment. `engineer` only appears in markers written before the Plan Engineer split. */
     executionOwner: HandoffExecutionOwner;
+};
+
+export type SemanticRepairSegmentContinuation = RepairSegmentIdentity & {
+    kind: "semantic_repair";
     repair: {
+        cwd?: string;
         semanticRound: number;
         repairGeneration: string;
         reviewLedger: JsonValue | ReviewLedger;
@@ -53,7 +65,14 @@ export type SemanticRepairSegmentContinuation = {
     };
 };
 
-export type SegmentHandoffContinuation = ExecutionSegmentContinuation | SemanticRepairSegmentContinuation;
+export type ValidationRepairSegmentContinuation = RepairSegmentIdentity & {
+    kind: "validation_repair";
+    repair: { repairGeneration: string; cwd: string; step: "repair" | "publication_repair" };
+};
+
+export type RepairSegmentContinuation = SemanticRepairSegmentContinuation | ValidationRepairSegmentContinuation;
+
+export type SegmentHandoffContinuation = ExecutionSegmentContinuation | RepairSegmentContinuation;
 
 export type SegmentHandoffPayload = JsonValue | SegmentHandoffContinuation;
 
@@ -81,7 +100,7 @@ export interface PendingSegmentMarker {
 
 export type ResolvedPendingSegmentHandoff =
     | { kind: "pending"; continuation: SegmentHandoffContinuation }
-    | { kind: "consumed"; repair?: SemanticRepairSegmentContinuation }
+    | { kind: "consumed"; repair?: RepairSegmentContinuation }
     | { kind: "absent" }
     | { kind: "refresh_required"; message: string }
     | { kind: "recovery_required"; message: string };
@@ -105,7 +124,7 @@ export type BuildExecutionContinuationArgs = {
     collaborationRecommendation: "autonomous" | "pair";
 };
 
-export type BuildSemanticRepairContinuationArgs = {
+type BuildRepairIdentityArgs = {
     runwieldSessionId: string;
     stableSessionId?: string;
     planId: string;
@@ -116,8 +135,12 @@ export type BuildSemanticRepairContinuationArgs = {
     preparedEvidence: PlanActionEvidence;
     activeWorkflow: ActiveExecutionWorkflow;
     executionOwner: PlanRuntimeAgent;
-    semanticRound: number;
     repairGeneration: string;
+};
+
+type BuildSemanticRepairContinuationArgs = BuildRepairIdentityArgs & {
+    cwd?: string;
+    semanticRound: number;
     reviewLedger: JsonValue | ReviewLedger;
     repairBaselineTree?: string;
     lastRepairReport?: string;
@@ -149,24 +172,44 @@ function buildExecutionSegmentContinuation(args: BuildExecutionContinuationArgs)
     };
 }
 
+function repairIdentity(args: BuildRepairIdentityArgs): RepairSegmentIdentity {
+    if (!args.repairGeneration.trim()) throw new Error("Repair handoff requires a repair generation.");
+    return {
+        version: 1,
+        session: sessionIdentity(args),
+        plan: planIdentity(args),
+        preparedEvidence: args.preparedEvidence,
+        activeWorkflow: args.activeWorkflow,
+        executionOwner: args.executionOwner,
+    };
+}
+
+type BuildValidationRepairContinuationArgs = BuildRepairIdentityArgs & {
+    cwd: string;
+    step: "repair" | "publication_repair";
+};
+
+function buildValidationRepairSegmentContinuation(
+    args: BuildValidationRepairContinuationArgs,
+): ValidationRepairSegmentContinuation {
+    return {
+        ...repairIdentity(args),
+        kind: "validation_repair",
+        repair: { repairGeneration: args.repairGeneration, cwd: args.cwd, step: args.step },
+    };
+}
+
 function buildSemanticRepairSegmentContinuation(
     args: BuildSemanticRepairContinuationArgs,
 ): SemanticRepairSegmentContinuation {
     if (!Number.isInteger(args.semanticRound) || args.semanticRound < 1) {
         throw new Error("semantic repair handoff requires a positive semantic round");
     }
-    if (!args.repairGeneration.trim()) {
-        throw new Error("semantic repair handoff requires a repair generation");
-    }
     return {
-        version: 1,
+        ...repairIdentity(args),
         kind: "semantic_repair",
-        session: sessionIdentity(args),
-        plan: planIdentity(args),
-        preparedEvidence: args.preparedEvidence,
-        activeWorkflow: args.activeWorkflow,
-        executionOwner: args.executionOwner,
         repair: {
+            cwd: args.cwd,
             semanticRound: args.semanticRound,
             repairGeneration: args.repairGeneration,
             reviewLedger: args.reviewLedger,
@@ -195,6 +238,12 @@ export interface WorkflowSegmentHandoffs {
     prepareExecution(args: BuildExecutionContinuationArgs): ExecutionSegmentContinuation;
     /** Capture one semantic repair generation before rolling to its repair segment. */
     prepareRepair(args: BuildSemanticRepairContinuationArgs): SemanticRepairSegmentContinuation;
+    prepareValidationRepair(args: BuildValidationRepairContinuationArgs): ValidationRepairSegmentContinuation;
+    matchesPendingRepair(
+        checkpoint: ValidationAttemptCheckpoint | undefined,
+        continuation: RepairSegmentContinuation,
+    ): boolean;
+    repairCheckout(projectRoot: string, continuation: RepairSegmentContinuation, writer: PlanWriter): Promise<string>;
     /** Classify a saved marker and verify a pending launch against the current Plan and checkout. */
     resolvePending(args: ResolveSegmentHandoff): Promise<ResolvedPendingSegmentHandoff>;
     /** Decode the recorded handoff without authorizing a pending launch. */
@@ -223,7 +272,7 @@ async function resolvePendingSegmentHandoff({
         return { kind: "recovery_required", message: "Segment handoff belongs to a different Session." };
     if (segmentHandoffWasDispatched(marker)) {
         const repair =
-            parsed.kind === "ok" && parsed.continuation.kind === "semantic_repair" ? parsed.continuation : undefined;
+            parsed.kind === "ok" && parsed.continuation.kind !== "execution" ? parsed.continuation : undefined;
         return repair ? { kind: "consumed", repair } : { kind: "consumed" };
     }
     if (parsed.kind !== "ok") return parsed;
@@ -319,12 +368,16 @@ function parseContinuation(
         executionOwner?: string;
         reviewOperationId?: string;
         approval?: { imageSegmentId?: string; images?: HandoffImage[] };
-        repair?: Partial<SemanticRepairSegmentContinuation["repair"]>;
+        repair?: Partial<SemanticRepairSegmentContinuation["repair"] & ValidationRepairSegmentContinuation["repair"]>;
     };
     if (candidate.version !== 1) {
         return { kind: "recovery_required", message: "Segment handoff marker version is unsupported." };
     }
-    if (candidate.kind !== "execution" && candidate.kind !== "semantic_repair") {
+    if (
+        candidate.kind !== "execution" &&
+        candidate.kind !== "semantic_repair" &&
+        candidate.kind !== "validation_repair"
+    ) {
         return { kind: "recovery_required", message: "Segment handoff marker kind is unsupported." };
     }
     if (
@@ -349,12 +402,16 @@ function parseContinuation(
         return { kind: "recovery_required", message: "Segment handoff marker spans different Plans." };
     }
     if (
-        candidate.kind === "semantic_repair" &&
+        candidate.kind !== "execution" &&
         (typeof candidate.repair?.repairGeneration !== "string" ||
             !candidate.repair.repairGeneration.trim() ||
-            typeof candidate.repair.semanticRound !== "number" ||
-            !Number.isInteger(candidate.repair.semanticRound) ||
-            candidate.repair.semanticRound < 1)
+            (candidate.kind === "semantic_repair"
+                ? typeof candidate.repair.semanticRound !== "number" ||
+                  !Number.isInteger(candidate.repair.semanticRound) ||
+                  candidate.repair.semanticRound < 1
+                : typeof candidate.repair.cwd !== "string" ||
+                  !candidate.repair.cwd ||
+                  (candidate.repair.step !== "repair" && candidate.repair.step !== "publication_repair")))
     ) {
         return { kind: "recovery_required", message: "Segment handoff marker lacks its repair generation." };
     }
@@ -422,6 +479,61 @@ function matchesExecutionAttempt(left: ActiveExecutionWorkflow, right: ActiveExe
     );
 }
 
+function matchesPendingRepair(
+    checkpoint: ValidationAttemptCheckpoint | undefined,
+    continuation: RepairSegmentContinuation,
+): boolean {
+    const step = continuation.kind === "semantic_repair" ? "repair" : continuation.repair.step;
+    const validationGeneration = continuation.activeWorkflow.validationGeneration;
+    if (
+        !checkpoint ||
+        checkpoint.step !== step ||
+        checkpoint.attemptId !== continuation.preparedEvidence.executionId ||
+        (validationGeneration && checkpoint.generation !== validationGeneration)
+    )
+        return false;
+    const pending = step === "repair" ? checkpoint.repair : checkpoint.publicationRepair;
+    return (
+        pending?.generation === continuation.repair.repairGeneration &&
+        (!pending.sessionId || pending.sessionId === continuation.session.runwieldSessionId)
+    );
+}
+
+async function repairCheckout(
+    projectRoot: string,
+    continuation: RepairSegmentContinuation,
+    writer: PlanWriter,
+): Promise<string> {
+    const { project, plan } = await readValidationPlan({
+        projectRoot,
+        planName: continuation.plan.planName,
+        expectedPlanId: continuation.plan.planId,
+        expectedExecutionId: continuation.preparedEvidence.executionId,
+        writer,
+    });
+    const saved = readValidationCheckpoint(plan);
+    if (!saved || !matchesPendingRepair(saved, continuation))
+        throw new Error("The saved repair no longer matches the Plan checkpoint. Load the Plan to continue.");
+    const execution = await executionLocation(project, plan);
+    const expected = continuation.activeWorkflow;
+    if (
+        ("worktreeId" in execution ? execution.worktreeId : undefined) !== expected.worktreeId ||
+        !expected.executionCwd ||
+        !(await sameDirectory(expected.executionCwd, execution.executionCwd))
+    )
+        throw new Error("The repair execution checkout changed. Load the Plan to continue.");
+    let cwd = execution.executionCwd;
+    if (saved.step === "publication_repair") {
+        if (!saved.publicationRepair || !saved.tree)
+            throw new Error("The saved publication repair evidence is missing.");
+        const stage = await readPublicationRepairCheckout(project, plan.id, saved.publicationRepair.evidence);
+        cwd = stage.cwd;
+    }
+    if (!(await sameDirectory(continuation.repair.cwd ?? expected.executionCwd, cwd)))
+        throw new Error("The saved repair checkout changed. Load the Plan to continue.");
+    return cwd;
+}
+
 function executionReviewOperation(
     payload: SegmentHandoffPayload,
     runwieldSessionId: string,
@@ -447,6 +559,9 @@ function executionReviewOperation(
 export const workflowSegmentHandoffs: WorkflowSegmentHandoffs = {
     prepareExecution: buildExecutionSegmentContinuation,
     prepareRepair: buildSemanticRepairSegmentContinuation,
+    prepareValidationRepair: buildValidationRepairSegmentContinuation,
+    matchesPendingRepair,
+    repairCheckout,
     resolvePending: resolvePendingSegmentHandoff,
     readRecorded(payload) {
         const parsed = parseContinuation(payload);
