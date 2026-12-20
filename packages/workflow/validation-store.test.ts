@@ -162,7 +162,7 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
     assert.equal((await store.workRecords.list()).length, 0);
 });
 
-test("Git validation checks the execution worktree and rejects incomplete or stale reviews", async (t) => {
+async function gitValidationFixture(t: TestContext) {
     const root = await mkdtemp(join(tmpdir(), "runwield-validation-worktree-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (cwd: string, ...args: string[]) =>
@@ -191,7 +191,6 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
         type: "implement",
         commit: git(workspace.path, "rev-parse", "HEAD"),
     });
-    await workflowValidationCommand.save(root, "grep -qxE 'after|edited after review' source.txt");
     setExactProjectCustomSetting("codereview", "none", root);
     const args = {
         projectRoot: root,
@@ -200,6 +199,12 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
         expectedExecutionId: implemented.state.executionId,
         runtime: { kind: "host" as const },
     };
+    return { root, git, project, plans, plan, workspace, args };
+}
+
+test("Git validation checks the execution worktree and rejects incomplete or stale reviews", async (t) => {
+    const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowValidationCommand.save(root, "grep -qxE 'after|edited after review' source.txt");
     const reviewer = request(await runValidationAttempt(args), "reviewer");
     const approval = { kind: "reviewer" as const, identity: reviewer.identity, outcome: { approved: true } };
     const rejected = await runValidationAttempt({ ...args, hostResume: { ...approval, coverage: [] } });
@@ -260,6 +265,54 @@ test("Git validation checks the execution worktree and rejects incomplete or sta
     assert.match(recorder.prompt, /Published commit/);
     assert.equal(git(root, "show", "main:source.txt"), "edited after review");
     assert.equal((await plans.get(plan.id)).state.status, "verified");
+});
+
+test("validation checks and reviews the files again when a publication commit hook changes them", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    setExactProjectCustomSetting("codereview", "always", root);
+    const gitDir = git(workspace.path, "rev-parse", "--absolute-git-dir");
+    await workflowValidationCommand.save(root, 'cat source.txt >> "$(git rev-parse --absolute-git-dir)/checked"');
+    const hooks = join(root, ".git", "hooks");
+    git(root, "config", "core.hooksPath", hooks);
+    await writeFile(
+        join(hooks, "pre-commit"),
+        "#!/bin/sh\nset -e\nprintf 'formatted\\n' > source.txt\ngit add source.txt\n",
+        {
+            mode: 0o755,
+        },
+    );
+    await writeFile(join(workspace.path, "source.txt"), "unformatted\n");
+    const first = request(await runValidationAttempt(args), "reviewer");
+    const approve = (review: typeof first) =>
+        runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: review.identity,
+                outcome: { approved: true },
+                coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(review.fullDiff) }],
+            },
+        });
+    const approveCodeReview = async (review: typeof first) => {
+        const decision = request(await approve(review), "decision");
+        assert.equal(decision.interaction.type, "code_review");
+        return runValidationAttempt({
+            ...args,
+            hostResume: { kind: "decision", identity: decision.identity, answer: { outcome: "approved" } },
+        });
+    };
+    assert.match(first.fullDiff, /\+unformatted/);
+    const second = request(await approveCodeReview(first), "reviewer");
+    assert.match(second.fullDiff, /\+formatted/);
+    assert.equal(readFileSync(join(gitDir, "checked"), "utf8"), "unformatted\nformatted\n");
+    assert.equal((await plans.get(plan.id)).state.publication.status, "pending");
+    assert.equal(git(root, "show", "main:source.txt"), "before");
+    const published = await approveCodeReview(second);
+    assert.equal(published.kind, "verified", published.reason ?? "Expected verified delivery.");
+    const delivery = (await plans.get(plan.id)).state.publication;
+    assert.ok(delivery.status === "published");
+    assert.equal(git(root, "show", `${delivery.commit}:source.txt`), "formatted");
 });
 
 test("ordinary validation cannot publish a reviewed Epic", async (t) => {
