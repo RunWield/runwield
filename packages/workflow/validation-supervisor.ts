@@ -50,6 +50,7 @@ import {
     completePlanPublicationRepair,
     finishPlanPublication,
     inspectPlanPublicationRepair,
+    PublicationCommitChanged,
     publishValidatedPlan,
 } from "./publication.ts";
 import { PublicationConflict, PublicationRepairIncomplete } from "./isolated-publication.ts";
@@ -1294,6 +1295,25 @@ async function runSteps(
                         repair: repair?.commit ? { evidence: repair.evidence, commit: repair.commit } : undefined,
                     });
                 } catch (error) {
+                    if (error instanceof PublicationCommitChanged) {
+                        if (session)
+                            emitProgress(
+                                { session, triageMeta: planTriage(attempt.plan) },
+                                "The publication commit changed the reviewed files. Running validation again.",
+                                "info",
+                                {
+                                    stage: "cycle",
+                                    checks: {
+                                        ci: "pending",
+                                        semanticReview: "pending",
+                                        humanReview: "pending",
+                                        merge: "pending",
+                                    },
+                                },
+                            );
+                        // The candidate check restarts validation for the new commit.
+                        break;
+                    }
                     if (!(error instanceof PublicationConflict)) throw error;
                     await attempt.advance({
                         type: "publication",
