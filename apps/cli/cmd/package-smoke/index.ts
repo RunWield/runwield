@@ -111,14 +111,14 @@ async function checkCoreHelperFlows(env: Record<string, string>): Promise<void> 
             "Bundled helper path smoke.",
         ].join("\n"),
     );
-    const indexResult = await run(process.execPath, ["wr", "index", "rebuild"], { cwd: project, env });
-    if (!indexResult.stdout.includes("canonical records: 1") || !indexResult.stdout.includes("indexed: 1")) {
-        throw new Error(`Packaged Work Record indexing did not index the fixture:\n${indexResult.stdout}`);
+    const imported = await run(process.execPath, ["import", "--yes", "--skip-memories"], { cwd: project, env });
+    if (!imported.stdout.includes("Work Records: 1 imported")) {
+        throw new Error(`Packaged import did not copy the Work Record:\n${imported.stdout}`);
     }
     const wrSearch = await run(process.execPath, ["wr", "search", "Bundled helper path smoke"], { cwd: project, env });
     if (
         !wrSearch.stdout.includes("11111111-1111-4111-8111-111111111111") ||
-        !wrSearch.stdout.includes("Windows package smoke")
+        !wrSearch.stdout.includes("package-smoke")
     ) {
         throw new Error(`Packaged Work Record search did not retrieve the fixture:\n${wrSearch.stdout}`);
     }

@@ -7,7 +7,7 @@ Editor features, terminal shortcuts, image paste, and message queueing work as i
 [Pi Usage](https://pi.dev/docs/latest/usage) and [Pi Keybindings](https://pi.dev/docs/latest/keybindings).
 
 Upgrading from 0.15.0? Finish pending Plans before you upgrade, then
-[import your committed Plans](workflows.md#upgrading-from-0150).
+[run `wld import` once per Project](workflows.md#upgrading-from-0150) to copy Plans, Work Records and memories.
 
 ## Starting RunWield
 

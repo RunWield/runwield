@@ -60,7 +60,8 @@ async function reviewModule() {
 export async function withReview(verify, reviewedPlan, options = {}) {
     const overrides = options.payload || options;
     const browser = new Window({ url: "http://localhost/review" });
-    browser.document.fonts = new browser.EventTarget();
+    // happy-dom has no FontFaceSet; components wait on fonts.ready before measuring.
+    browser.document.fonts = Object.assign(new browser.EventTarget(), { ready: Promise.resolve() });
     const names = [
         "window",
         "document",

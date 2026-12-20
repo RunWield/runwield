@@ -8,6 +8,7 @@ import {
     type ProgressEvent,
 } from "@runwield/plan-store";
 import { projects, type Project } from "@runwield/projects";
+import type { DeliveryEvidenceEntry } from "./delivery-report.ts";
 import type { PublicationRepairEvidence } from "./isolated-publication.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
 import type { ValidationHostRequest, WorkflowValidationResult } from "./host-contract.ts";
@@ -69,6 +70,11 @@ export interface ValidationAttemptCheckpoint extends ValidationCheckpoint {
     afterHumanRepair?: boolean;
     repairs: number;
     ledger: ReviewLedger;
+    deliveryEvidence: DeliveryEvidenceEntry[];
+    codeReview?: {
+        decision: "approved" | "skipped" | "not_required";
+        recordedAt: string;
+    };
     recordSections?: string;
     response?: {
         digest: string;
@@ -95,7 +101,7 @@ export function readValidationCheckpoint(plan: Plan): ValidationAttemptCheckpoin
     const saved: ValidationAttemptCheckpoint = JSON.parse(plan.validationCheckpoint);
     if (saved.version !== 1 || saved.attemptId !== plan.state.executionId || saved.approval !== plan.state.approvedHash)
         return undefined;
-    return saved;
+    return { ...saved, deliveryEvidence: saved.deliveryEvidence ?? [] };
 }
 
 function freshCheckpoint(plan: Plan, executionId: string, approval: string): ValidationAttemptCheckpoint {
@@ -112,6 +118,7 @@ function freshCheckpoint(plan: Plan, executionId: string, approval: string): Val
         rounds: 0,
         repairs: 0,
         ledger: { items: [], sequence: 0 },
+        deliveryEvidence: [],
     };
 }
 
@@ -146,8 +153,10 @@ export class ValidationAttempt {
             throw new Error("The approved Plan or execution attempt changed during validation.");
         }
         if (planRevision(current) !== planRevision(this.plan)) {
-            // Body formatting is outside approval. Preserve the new source text.
-            if (planRevision({ ...current, body: this.plan.body }) !== planRevision(this.plan))
+            // Preserve formatting edits and the checklist saved by the verified Plan's QA handoff.
+            const comparable = { ...current, body: this.plan.body };
+            if (this.plan.state.status === "verified") comparable.manualQaAttachment = this.plan.manualQaAttachment;
+            if (planRevision(comparable) !== planRevision(this.plan))
                 throw new Error("The Plan changed during validation. Load it again to continue.");
             this.plan = current;
         }

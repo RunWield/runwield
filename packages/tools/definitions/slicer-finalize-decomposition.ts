@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { WORK_KINDS } from "../routing.ts";
 import { stringLiteralUnion } from "./literal-union.ts";
-import { PLAN_COLLABORATION_MODES, PLAN_EXECUTION_AGENTS } from "./plan-written.ts";
+import { PLAN_COLLABORATION_MODES, PLAN_EXECUTION_AGENTS } from "./write-plan.ts";
 
 const [autonomous, pair] = PLAN_COLLABORATION_MODES;
 

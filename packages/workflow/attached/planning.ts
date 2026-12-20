@@ -19,7 +19,7 @@ export async function resolvePlanningSelection(
     if (location.id !== planId || location.name !== planName || location.archived) {
         throw new Error(`The selected Plan ${planName} is missing or has a different Plan ID. Nothing was changed.`);
     }
-    const settings = location.initialSettings;
+    const settings = location.settings;
     if (targetBranch && (settings.deliveryBranch || settings.targetBranch) !== targetBranch) {
         throw new Error(`The selected Plan ${planName} has a different target branch. Nothing was changed.`);
     }

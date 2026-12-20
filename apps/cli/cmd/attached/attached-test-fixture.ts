@@ -147,30 +147,30 @@ export async function preparePlanning(
     return { ...planning, expectedRevision: result.workflow.revision };
 }
 
-export interface PlanWrittenInputOptions extends PendingPlanning {
-    planName?: string;
-    contextMarkdown?: string;
+export interface WritePlanInputOptions extends PendingPlanning {
+    name?: string;
+    body?: string;
+    mode?: "review";
+    expectedHash?: string;
     operationId?: string;
-    executionAgent?: string;
-    collaborationRecommendation?: string;
+    settings?: AttachedJsonObject;
 }
 
-export function planWrittenInput(options: PlanWrittenInputOptions): AttachedJsonObject {
-    const payload: AttachedJsonObject = {
-        actionId: options.actionId,
-        planName: options.planName ?? "dark-mode-toggle",
-    };
-    if (options.contextMarkdown !== undefined) payload.contextMarkdown = options.contextMarkdown;
-    if (options.executionAgent !== undefined) payload.executionAgent = options.executionAgent;
-    if (options.collaborationRecommendation !== undefined) {
-        payload.collaborationRecommendation = options.collaborationRecommendation;
-    }
+export function writePlanInput(options: WritePlanInputOptions): AttachedJsonObject {
+    const { name, body, mode, expectedHash, settings } = options;
     return {
-        operationId: options.operationId ?? "op-plan-written",
+        operationId: options.operationId ?? "op-write-plan",
         workflowId: options.workflowId,
         expectedRevision: options.expectedRevision,
         evidence: EVIDENCE,
-        payload,
+        payload: {
+            actionId: options.actionId,
+            ...(mode && { mode }),
+            ...(name !== undefined && { name }),
+            ...(body !== undefined && { body }),
+            ...(expectedHash && { expectedHash }),
+            ...(settings && { settings }),
+        },
     };
 }
 
@@ -244,19 +244,18 @@ export async function submitReview(projectRoot: string, executionAgent: "enginee
         payload: { actionId: planning.actionId },
     });
     if (!started.ok) throw new Error(JSON.stringify(started));
-    const submitted = await runOperation("plan_written", projectRoot, {
-        operationId: "op-plan-written",
-        workflowId: planning.workflowId,
-        expectedRevision: started.workflow.revision,
-        evidence: EVIDENCE,
-        payload: {
-            actionId: planning.actionId,
-            planName: "dark-mode-toggle",
-            contextMarkdown: "# Toggle\n\nAdd a toggle.",
-            executionAgent,
-            collaborationRecommendation: "pair",
-        },
-    });
+    const submitted = await runOperation(
+        "write_plan",
+        projectRoot,
+        writePlanInput({
+            ...planning,
+            expectedRevision: started.workflow.revision,
+            mode: "review",
+            name: "dark-mode-toggle",
+            body: "# Toggle\n\nAdd a toggle.",
+            settings: { executionAgent, collaborationRecommendation: "pair" },
+        }),
+    );
     if (!submitted.ok) throw new Error(JSON.stringify(submitted));
     return submitted.workflow;
 }

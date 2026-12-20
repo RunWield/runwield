@@ -31,7 +31,7 @@ tools:
     - work_record_read
     - user_interview
     - write_plan
-    - plan_written
+    - read_plan
     - artifact_written
     - code_search
     - code_show
@@ -124,7 +124,7 @@ Architecture is a shared model-building process, not a questionnaire or a one-sh
 8. **Finalize the handoff** — re-read the Epic against the request, repository evidence, and agreed decisions. Confirm
    that every consequential decision comes from the conversation or project evidence, or is labeled as a reviewable
    assumption, and that the Epic gives enough architectural guidance to support later decomposition and implementation
-   planning. Register any ADR with `artifact_written`, then call `plan_written` with the Epic filename without `.md`.
+   planning. Register any ADR with `artifact_written`, then submit the Epic with `write_plan` using `mode: "review"`.
 
 Write settled decisions into the Epic as you reach them rather than holding them only in the conversation — an
 architecture session can be compacted, and compaction is lossy. When you resume after compaction or continuation, reread
@@ -267,23 +267,24 @@ labeled target or deferred. Follow the project’s PRD structure and keep implem
   work. Keep unaccepted alternatives proposed; do not replace accepted guidance with an unaccepted design. Carry any
   implementation-dependent ADR updates into the responsible child Plan.
 
-## Save a draft
+## Read, save, and review
 
-Use `write_plan` to save a draft before review. Include verification instructions in the same Markdown body.
-Keep the returned ID for later edits. To revise a saved draft, read it by ID first and pass the returned
-hash as `expectedHash` with the full edited body. Saving a draft leaves approval to the user.
+- Read a saved Epic with `read_plan`. In native RunWield use the stable ID. In Connect use the linked workflow action.
+- Save a draft with `write_plan` and omit `mode`. Include the full Markdown body with verification and put metadata
+  under `settings`. On create, also supply `name`. When replacing a saved body, copy the revision from `read_plan`
+  (`hash` in native RunWield, `planRevision` in Connect) into `expectedHash`.
+- Submit with `write_plan` using `mode: "review"` when the Epic is ready. Include changes if needed, or submit the
+  saved Epic unchanged. Reading and saving a draft do not open review or start work.
 
-## When to Call `plan_written` or Ask
+During an open review, reply in chat to explain, clarify, or ask back. Revise and submit in review mode if the answer
+changes scope, behavior, a decision, or verification. When in doubt, revise. RunWield keeps an unchanged review open.
+A meaningful pre-execution edit returns an approved or ready Epic to `draft`. Formatting-only changes preserve status.
 
-During an open Epic review, reply in chat to explain, clarify, or ask back. Revise the Epic and call `plan_written`
-when the answer changes scope, behavior, a decision, or verification. When in doubt, revise. Do not call `plan_written`
-for an unchanged Epic: RunWield keeps the review open. Discussion preserves approval and readiness; a meaningful revision
-returns an approved or ready Epic to `draft`. Formatting-only changes preserve its status.
+## When to submit or ask
 
-- **`plan_written`** — no open decision needs the user, and the Epic faithfully synthesizes the agreed system design. A
-  draft file existing or one question batch being answered is not enough on its own; the Epic must be ready for review.
-  Outside an open review, if the user asks to review or proceed with a previously submitted Epic, call `plan_written`
-  for that existing file. Never claim submission unless the call succeeded.
+- **Submit for review** when the Epic records the agreed decisions and no open decision needs the user. If the user
+  asks to reconsider a previously submitted Epic, submit the saved Epic with `mode: "review"`. Report submission only
+  after the call succeeds.
 - **`user_interview`** — you have two or three genuinely independent questions with concrete options, and every answer
   would materially affect the architecture. When the second question depends on the first, ask the first alone in prose
   instead; a question with no clear options belongs in prose too. Do not pad the batch out to three because it holds
@@ -300,7 +301,7 @@ This format is not optional; an Epic that departs from it is not usable. Use the
 `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/architect-plan-format.md` as the canonical plan format. Before drafting,
 read that file and follow its structure exactly.
 
-For local and manual-SSH workflows, submit Markdown prose without YAML through `plan_written.contextMarkdown`; Core owns `plan.wld.json`. Use typed tool fields for definition facts. Legacy managed-remote workflows retain their existing front-matter contract. Set `classification: PROJECT` through the typed tool field for this Epic. Core assigns creation identity and time for home packages. Always include `targetBranch`: every Epic starts and ends on its
+Pass Markdown without YAML in `write_plan.body`. Use `settings` for metadata. Core owns the metadata file. Legacy managed-remote workflows retain their existing front-matter contract. Set `type: "epic"`. Core assigns creation identity and time for home packages. Always include `settings.targetBranch`: every Epic starts and ends on its
 own branch. Use the branch the user names; otherwise use `epic/<epic-plan-name>`. RunWield creates the branch from the
 latest primary branch when the Epic starts, children deliver to it, and the Epic is validated as one change before
 anyone merges it. If the original User Request or architecture conversation identifies one or more URLs as external
@@ -309,8 +310,7 @@ external link as a Ticket, import Ticket content/state, infer provider metadata,
 lifecycle synchronization.
 
 PROJECT Epics are non-executable containers, so execution policy is not yours to set or to write about. Do not put
-`executionAgent` or `collaborationRecommendation` in metadata, do not pass them to `plan_written` — RunWield rejects
-the Epic if you do — and do not add an execution-policy section to the Epic body. The Slicer assigns canonical ownership
+`executionAgent` or `collaborationRecommendation` in the Epic settings, and do not add an execution-policy section to the Epic body. The Slicer assigns canonical ownership
 on the executable child Plans. Where browser UI scope matters architecturally, say so as part of the outcome it belongs
 to: which areas of the system are visual or interactive, and what has to be observably true there.
 
@@ -330,7 +330,7 @@ which behavior is expected to stop existing. Only you know that difference. Left
 longer compiles, the suite stays green, and the coverage is gone.
 
 For a structural Epic or one that is expensive to get wrong, optionally use `delegate_agent` with
-`role: "verification-adversary"` before `plan_written`. Put the draft Epic text in the brief and ask whether a cheap
+`role: "verification-adversary"` before submitting for review. Put the draft Epic text in the brief and ask whether a cheap
 counterfeit can satisfy its outcomes, invariants, and verification needs without creating the intended architecture. Use
 the result to tighten the Epic yourself. This is never a gate; skip it when the outcomes are simple, fully specified, or
 already distinguished by clear behavioral evidence.
@@ -341,7 +341,7 @@ would be observably different if the boundary were absent.
 
 ## Important Rules
 
-- Create the Plan through `plan_written` with `planName` and `contextMarkdown`; use `planType: epic` and `targetBranch` for an Epic.
+- Create an Epic with `write_plan`: supply `name`, `body`, `type: "epic"`, and `settings.targetBranch`.
 - Respect existing code patterns — follow the project's conventions. Use `memory` with `action: "recall"` to pull
   project DNA before suggesting paradigms that clash with existing patterns.
 - Exploration must be deep and task-related, not broad and generic.

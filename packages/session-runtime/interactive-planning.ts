@@ -7,7 +7,7 @@ import type { HostedSession } from "@runwield/session-runtime/host";
 import type { TriageMeta } from "@runwield/workflow/state";
 import type { RuntimePlanningOptions } from "@runwield/session-runtime/services";
 
-type PlanOutcomeResult = import("@runwield/workflow/events").PlanWrittenEventPayload;
+type PlanOutcomeResult = import("@runwield/workflow/events").PlanReviewEventPayload;
 
 /** The Agent, request, and known Plan context for a native planning turn. */
 export interface RunPlanningAgentOptions extends Omit<RuntimePlanningOptions, "triageMeta"> {
@@ -78,14 +78,14 @@ export async function runPlanningAgent({
         signal,
     });
     const event =
-        terminalEvent?.kind === "plan_written"
+        terminalEvent?.kind === "plan_review"
             ? terminalEvent
             : workflowEvents(hostedSession).claim({
-                  kinds: ["plan_written"],
+                  kinds: ["plan_review"],
                   owningSession: null,
                   ...(turnId ? { turnId } : {}),
               });
-    if (event?.kind !== "plan_written") return { outcome: "no_call" as const };
+    if (event?.kind !== "plan_review") return { outcome: "no_call" as const };
     workflowEvents(hostedSession).settle(event);
     return event.payload as PlanOutcomeResult;
 }

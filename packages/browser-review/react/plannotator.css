@@ -1120,7 +1120,7 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     user-select: none;
 }
 
-.rw-code-file-tabs {
+.rw-code-file-header {
     display: flex;
     box-sizing: border-box;
     height: var(--rw-review-toolbar-h, 4rem);
@@ -1133,10 +1133,15 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     background: color-mix(in oklab, var(--plannotator-surface) 92%, transparent);
 }
 
-.rw-code-file-tabs > .rw-review-sidebar-tabs {
+.rw-code-file-title {
+    display: inline-flex;
     min-width: 0;
-    flex: 1;
-    height: 100%;
+    align-items: center;
+    gap: 0.3rem;
+    margin: 0;
+    color: var(--rw-text-strong);
+    font-size: var(--rw-tab-font-size, 0.8rem);
+    font-weight: 600;
 }
 
 .rw-code-file-sidebar-close {
@@ -1154,13 +1159,6 @@ body:has(.rw-code-review) button.review-toolbar-btn.primary:disabled,
     width: 100% !important;
     height: 100%;
     border-right: 0;
-}
-
-/* Changes / Files is the RunWield-level switch. Plannotator's internal
-   Git status / Tree header describes a broader app state that this focused
-   review surface does not expose, so keep only the file list below it. */
-.rw-code-file-panel > aside > div:first-child {
-    display: none;
 }
 
 .rw-plannotator-code-layout > aside:last-child {

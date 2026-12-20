@@ -74,7 +74,15 @@ async function withReviewSurface(standaloneReview, verify, options = {}) {
         "HTMLButtonElement",
         "HTMLInputElement",
         "HTMLTextAreaElement",
+        "HTMLTemplateElement",
+        "HTMLStyleElement",
+        "HTMLDivElement",
+        "HTMLPreElement",
         "SVGElement",
+        "SVGSVGElement",
+        "Document",
+        "DocumentFragment",
+        "ShadowRoot",
         "CSSStyleSheet",
         "NodeFilter",
         "customElements",
@@ -89,18 +97,20 @@ async function withReviewSurface(standaloneReview, verify, options = {}) {
         "IS_REACT_ACT_ENVIRONMENT",
         "fetch",
     ];
-    browser.document.fonts = new browser.EventTarget();
+    // happy-dom has no FontFaceSet; components wait on fonts.ready before measuring.
+    browser.document.fonts = Object.assign(new browser.EventTarget(), { ready: Promise.resolve() });
     const previous = new Map(names.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     let root;
     const submitted = [];
     let revision = 0;
     const patch = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
     try {
+        // Bind window methods without changing the DOM constructors used by custom elements.
         for (const name of names) {
             const value =
                 name === "IS_REACT_ACT_ENVIRONMENT"
                     ? true
-                    : typeof browser[name] === "function"
+                    : typeof browser[name] === "function" && /^[a-z]/.test(name)
                       ? browser[name].bind(browser)
                       : browser[name];
             Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });

@@ -271,7 +271,7 @@ export function evaluateEvidence(evidence: AcceptanceEvidence): AcceptanceSummar
         field(record("plan-review"), "state") === "awaiting_review" &&
             !!state("plan-review") &&
             field(record("plan-review"), "review", "status") === "pending" &&
-            hasOperation("plan-review", "plan_written"),
+            (hasOperation("plan-review", "write_plan") || hasOperation("plan-review", "plan_written")),
         ...phasePointers("plan-review"),
     );
     const chatAnswered = (phase: Phase, section: string) =>

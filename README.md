@@ -2,6 +2,10 @@
 
 # RunWield
 
+> **Upgrading to 0.16 requires a one-time import.** RunWield 0.16 reworks the Plan Store.
+> Finish pending work with your old `wld` before upgrading. Then run [`wld import`](docs/user-documentation/workflows.md#upgrading-from-0150)
+> once per existing Project to copy Plans, Work Records and memories. New Projects can skip this step.
+
 > **v0.14.0: RunWield is open source under MIT.** The CLI, TUI, personal Workspace, and ACP server remain free forever.
 > [Read the announcement](https://runwield.dev/blog/runwield-is-open-source) · [MIT license](LICENSE)
 

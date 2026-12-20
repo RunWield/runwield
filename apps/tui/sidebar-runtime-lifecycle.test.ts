@@ -214,6 +214,7 @@ test("runtime resumes saved Code Review from its name without stale Plan content
                 rounds: 1,
                 repairs: 0,
                 ledger: { items: [], sequence: 0 },
+                deliveryEvidence: [],
             };
             await plans.saveValidationCheckpoint(writer, JSON.stringify(checkpoint), planRevision(plan));
         } finally {

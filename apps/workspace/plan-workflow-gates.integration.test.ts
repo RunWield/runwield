@@ -59,7 +59,7 @@ for (const status of ["reviewed", "ready_for_decomposition"]) {
                     name,
                     type: epic ? "epic" : "change",
                     body,
-                    initialSettings: { executionAgent: "engineer", targetBranch: "main", humanReviewMode: "ask" },
+                    settings: { executionAgent: "engineer", targetBranch: "main", humanReviewMode: "ask" },
                 });
                 const planId = plan.id;
                 await plans.approve(planId, approvalHash(plan.body));

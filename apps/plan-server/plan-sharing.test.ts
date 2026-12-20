@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import {
     createCollaborationClient,
     decryptJsonPayload,
@@ -69,9 +69,10 @@ test("Plans keep their IDs and local edits as reviewers use the real Plan Server
         await plans.rename(original.id, "renamed-plan");
         await plans.approve(original.id, approvalHash(original.body));
         assert.equal((await sharing.push(original.id)).existing, true);
-        await plans.write({ id: original.id, body: "   " });
+        const bodyPath = join(owner.path, "plans", "renamed-plan", "body.md");
+        await writeFile(bodyPath, "   ");
         await assert.rejects(() => sharing.push(original.id), /body must be a non-empty string/);
-        await plans.write({ id: original.id, body: original.body });
+        await writeFile(bodyPath, original.body);
         assert.equal(app.adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
         assert.ok(shared.reviewerUrl);
         const link = parseCollaborationUrl(shared.reviewerUrl);
@@ -130,7 +131,11 @@ test("Plans keep their IDs and local edits as reviewers use the real Plan Server
         assert.equal(app.adapter.getSharedSpace(shared.spaceId).latestRevision, 1);
 
         const secondBody = "# owner updated draft";
-        await plans.write({ id: original.id, body: secondBody });
+        await plans.write({
+            id: original.id,
+            expectedHash: planBodyHash((await plans.get(original.id)).body),
+            body: secondBody,
+        });
         assert.equal((await sharing.pull(original.id)).plan.body, secondBody);
         dropPushReply = true;
         await assert.rejects(() => sharing.push(original.id), /502/);
@@ -138,17 +143,29 @@ test("Plans keep their IDs and local edits as reviewers use the real Plan Server
         assert.equal(pushed.revision, 2);
         assert.equal(app.adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
 
-        await collaboratorPlans.write({ id: imported.planId, body: "# unpushed changes" });
+        await collaboratorPlans.write({
+            id: imported.planId,
+            body: "# unpushed changes",
+            expectedHash: planBodyHash(original.body),
+        });
         await assert.rejects(() => collaboratorSharing.push(imported.planId), /newer revision/);
         await assert.rejects(() => collaboratorSharing.pull(imported.planId), /both changed/);
         assert.equal((await collaboratorPlans.get(imported.planId)).body, "# unpushed changes");
         assert.equal(app.adapter.getSharedSpace(shared.spaceId).latestRevision, 2);
-        await collaboratorPlans.write({ id: imported.planId, body: original.body });
+        await collaboratorPlans.write({
+            id: imported.planId,
+            body: original.body,
+            expectedHash: planBodyHash("# unpushed changes"),
+        });
         const refreshed = await collaboratorSharing.pull(imported.planId);
         assert.equal(refreshed.plan.id, imported.planId);
         assert.equal(refreshed.plan.body, secondBody);
 
-        await plans.write({ id: original.id, body: "# latest draft" });
+        await plans.write({
+            id: original.id,
+            expectedHash: planBodyHash((await plans.get(original.id)).body),
+            body: "# latest draft",
+        });
         await assert.rejects(
             () =>
                 sharing.unshare(original.id, {

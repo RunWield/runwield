@@ -33,8 +33,10 @@ times. Quick fixes have no Plan, no AI review, and no separate worktree.
 
 1. **Planner writes a Plan.** Plans have editable Markdown documents in your personal home Project store. Core keeps identity and workflow metadata separately.
 2. **You review it** in the browser. Chat with Planner: it can reply without editing, or revise when the Plan must
-   change. The same review stays open. Approve & Run starts work; Approve for Later saves it without starting. You can
-   choose who builds it (Engineer, or Frontend Engineer for browser UI work) and whether to work in **Pair** mode.
+   change. The same review stays open. Approve & Run starts work when its dependencies are complete. If a dependency
+   blocks execution, RunWield saves the approval and names the blocker. Approve for Later saves the approval without
+   starting work. You can choose who builds the Plan (Engineer, or Frontend Engineer for browser UI work) and whether
+   to work in **Pair** mode.
 3. **Engineer builds it** in a separate Git worktree, so your checkout stays untouched. In Pair mode (terminal only),
    Engineer stops at checkpoints so you can approve each step, ask for changes, switch to autonomous, or stop.
 4. **RunWield validates it:**
@@ -114,6 +116,7 @@ checked it. User Verified Plans count as done for dependencies and Epic progress
 wld plans                          # list active Plans
 wld load-plan <name-or-id>         # review, run, continue, or recover a Plan
 wld plans read <name-or-id>        # open a read-only view in the browser
+wld plans report <name-or-id>      # print the saved Delivery Report
 wld plans ui                       # open the Plan Board
 wld plans archive <name-or-id>     # move a Plan and its children to the archive
 wld plans archive                  # list archived Plans
@@ -121,6 +124,10 @@ wld plans restore <name-or-id>     # return an archived Plan to the active list
 wld plans delete <name-or-id>      # permanently delete a Plan
 wld plans doctor                   # check Plans, dependencies, and worktrees
 ```
+
+After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
+to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you
+rename or archive the Plan. Older Plans can have no saved report.
 
 Edit `body.md` directly in your editor. Find the file under `~/.wld/projects/<projectId>/plans/<name>/`.
 RunWield manages the accompanying `<plan-id>.json`. Children live in the parent's `children/` folder. Use the
@@ -186,19 +193,31 @@ Project stays archived. For archived Plans, the CLI prints a `wld plans read` co
 commit the Plan files you want to keep. If a Plan only exists on another branch, bring its Markdown into
 the checkout you intend to import. The new version reads files on disk and does not search Git history.
 
-After upgrading, run these commands at the root of each repository that has Plans in `docs/plans/`.
+RunWield 0.16 keeps Plans and Work Records in your personal Project folder and looks up memories by
+Project ID. After upgrading, run `wld import` once in each existing Project on the machine that holds
+your data. New Projects can skip this step. If the Project has no active or archived Plans, RunWield
+shows a reminder once at startup.
 
 ```sh
-wld plans import --include-archived
+wld import --dry-run
+wld import
 wld plans list
 wld plans list --archived
+wld wr list --all
 ```
 
-Omit `--include-archived` to skip `docs/plans/archived/`. For a custom folder or a single file, supply its
-path, for example `wld plans import proposals` or `wld plans import docs/plans/example.md`.
+Check the primary checkout and Mnemoteca collection in the preview before confirming. The old collection
+usually has the same name as the checkout folder. If you renamed the folder, use
+`wld import --memory-source old-folder-name`. If unrelated projects shared a folder name, check which
+memories belong here first or use `wld import --skip-memories`. For unattended use, `--yes` confirms the import.
 
-- RunWield copies Markdown into `~/.wld/projects/<projectId>/` and leaves the source files untouched.
-  Repeating the import from the same paths keeps the saved IDs and local edits.
+- RunWield copies regular and core memories, including tags, into the Project ID collection. It skips
+  matching entries and leaves the old collection and global memories alone.
+- RunWield copies Markdown files directly inside `docs/work-records/`. Approved records stay searchable.
+  Draft, pending and superseded records go into the archive. Use `wld wr search <query>` to check the
+  saved records. No index rebuild is needed.
+- RunWield reads `docs/plans/` including `archived/`, copies the Markdown into `~/.wld/projects/<projectId>/`
+  and leaves the source files untouched. Repeating the import from the same paths keeps saved Plan IDs and edits.
 - Each imported Plan starts as a **draft** with a new ID. Archived files stay archived. Old front matter
   remains readable as text. It does not restore approval, dependencies, validation or publication.
 - A folder import keeps a `classification: PROJECT` Plan such as `release.md` with the child Plans in
@@ -207,9 +226,8 @@ path, for example `wld plans import proposals` or `wld plans import docs/plans/e
 - The import does not read the old internal store or resume Sessions, worktrees or unfinished operations.
   Leave those files in place if you still need to finish work with 0.15.0.
 
-Use `wld plans read <id> --stdout` to check a saved Plan. To import Work Records from the repository, run
-`wld wr import docs/work-records`. This copies the Markdown files directly inside the folder and leaves the
-source files in place. To import one file, use `wld wr import <path-to-record.md>`.
+Use `wld plans read <id> --stdout` to check a saved Plan. To copy only active Plans, use `wld plans import`.
+For custom locations use `wld plans import proposals --include-archived` or `wld wr import <file-or-folder>`.
 
 Local `wld` and manual SSH use the account that runs the command. Managed `wld remote` keeps Plans and
 Work Records on the laptop and runs Git operations on the remote host.

@@ -681,8 +681,8 @@ Tab rules:
 - use the shared `.rw-underline-tabs` rail for Plan Board views, Session context, and both review sidebars;
 - in every standalone and Workspace Plan/Code Review, put the Annotations/chat tabs in the right sidebar header beside
   its collapse control. Do not add a separate Annotations heading above them. Without chat, retain the simple heading;
-- use the same tabs for Plan Contents/Versions and Code Files/Changes in the left sidebar header; keep both labels
-  visible and the collapse control beside the rail;
+- keep Contents and Versions visible in the Plan Review left sidebar header with the collapse control beside
+  the tabs. Code Review uses a single Files panel with **List options** for grouping files.
 - keep the rail and its links/buttons square, with no enclosing box; a thin baseline runs under the tabs;
 - active tabs use strong text and a thicker 3px accent underline; links use `aria-current`, buttons use `aria-selected`;
 - hover states use `--rw-surface-muted`; keyboard focus has a visible inset outline;

@@ -53,7 +53,7 @@ import {
     releaseTaskCompletion,
     type PendingTaskCompletionClaim,
 } from "@runwield/workflow/completion-outbox";
-import { type PlanWrittenEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
+import { type PlanReviewEventPayload, workflowEvents, type WorkflowToolEvent } from "@runwield/workflow/events";
 
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
@@ -373,10 +373,10 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             }
         }
 
-        // If plan_written publishes an accepted event, dispatch from that event.
+        // If review publishes an accepted event, dispatch from that event.
         // Tool-result transcript messages are display and audit data only.
-        const planEvent = rootWorkflowEvent?.kind === "plan_written" ? rootWorkflowEvent : null;
-        const outcome = planEvent?.kind === "plan_written" ? (planEvent.payload as PlanWrittenEventPayload) : null;
+        const planEvent = rootWorkflowEvent?.kind === "plan_review" ? rootWorkflowEvent : null;
+        const outcome = planEvent?.kind === "plan_review" ? (planEvent.payload as PlanReviewEventPayload) : null;
         const planningDecision = decidePostPlanning(outcome, {
             planningAgentName: agentName,
             fallbackTriageMeta: {},

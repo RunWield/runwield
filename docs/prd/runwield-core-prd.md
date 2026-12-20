@@ -390,13 +390,19 @@ Plan. They discuss Plans with Planner and Epics with Architect. Asking a questio
 unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
+**Requirement: Read, save, and review separately.** Agents use `read_plan` to inspect a saved Plan without claiming a
+writer or changing the Session. They use `write_plan` to save a draft quietly. Only `write_plan` with `mode: "review"`
+opens review. It saves supplied changes first, or reviews the existing Plan as saved.
+
 **Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
 
 - **Approve & Run** starts the approved work once it is ready.
 - **Approve for Later** leaves the work waiting for the user to start it.
 - **Approve & Slice** starts planning the Epic’s children with Slicer. Each child runs separately.
 
-For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child.
+For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child. If a dependency
+of the execution candidate is incomplete or missing, RunWield saves approval, reports the dependency and its state,
+and does not dispatch.
 Review feedback still waiting at approval goes to the next Agent. See
 [Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
 
@@ -481,9 +487,12 @@ Users can also import a folder, optionally including archived Plans. Importing a
 together keeps them together. A previously imported Plan keeps its location. Selecting an archived file
 within the Project keeps it archived. After a single-file import, users can open the saved Plan directly.
 
-**Upgrading from 0.15.0.** Finish pending work before upgrading. Users can
-[import Plans from the repository](../user-documentation/workflows.md#upgrading-from-0150) as new drafts.
-Approval, execution progress and publication status do not transfer.
+**Upgrading from 0.15.0.** Finish pending work before upgrading. Users
+[run `wld import` once per Project](../user-documentation/workflows.md#upgrading-from-0150) to copy repository
+Plans and Work Records and bring folder-based memories into the Project ID collection. Users can preview
+the import and retry without duplicating unchanged data. The originals stay in place. Plans start as drafts.
+Approval, execution progress and publication status do not transfer. On interactive startup, a Project with
+no active or archived Plans shows the import reminder once. New Projects can skip the import.
 
 **Requirement: Browse Plans without changing them.** Users can list Plans, read a Plan, or check its progress
 without changing the Plan or Project, importing files, or starting work. A new Project shows an empty list.
@@ -547,7 +556,8 @@ All interfaces offer the same actions for the same circumstances.
   Project without Git. A child can land on its Epic’s branch before the whole Epic ships.
 
 **Requirement: Preserve decisions across interruptions.** A user who returns after approval can continue
-without approving the same work again. Approve & Run starts the selected work at most once. Approve for
+without approving the same work again. Approve & Run starts the selected work at most once. If a dependency
+is incomplete, RunWield saves the approval, names the dependency and its state, and does not start execution. Approve for
 Later leaves the work waiting, even if the user previously chose to run it. A new request in another
 Session cannot start waiting work. See [Plan review](#plan-review).
 
@@ -831,6 +841,11 @@ reports failure. Explicitly skipped tests remain skipped. If a run produces no t
 report those tests as passing based on an earlier run. Interrupted validation shows as paused. After restart,
 completed checks remain available and validation continues at the next step if the files are unchanged. Code
 repairs rerun the checks. Progress and the final report reflect the current work.
+
+**Keep the Delivery Report with the Plan.** After RunWield confirms publication, the Session shows the Delivery Report.
+The report records the checked candidate, the delivered commit, the review decisions, the Verification Command runs
+and log paths, and the Work Record outcome. Use `wld plans report <plan>` to read the saved report after the execution
+worktree is removed. Add `--json` to print the saved JSON. A report failure does not stop confirmed delivery.
 
 **Acceptance scenarios**
 
@@ -2715,22 +2730,26 @@ activity. Usage figures describe observed activity and do not establish a billin
 - A reviewer requests changes after AI approval. Measurements capture both decisions and exclude the feedback.
 - A user reopens a Session after reaching the model request limit. With recording enabled, the stop counts once.
 
-**Requirement: Supported backends preserve their measurement detail and upstream limits.** Pi retains native per-request
-measurements linked to assistant turns. Claude CLI retains each result's turn usage once with a distinct source identity;
-turn cost is the change in the process running total. Request measurements and per-model detail remain alternatives
-where they overlap. Core retains these alternatives locally but excludes redundant alternative rows from
-all metrics exports. New Claude CLI usage rows identify input as excluding cache tokens. Historical rows keep their
-recorded token counts, cost, measurement coverage, and input basis even after their provider is retired.
-Upstream-reported cost stays distinct from calculated cost. Reasoning counts are a subset of output, not added to it.
-Missing reasoning or cache-write counts stay unavailable.
+**Requirement: Count model usage once.** RunWield keeps Pi usage by request and Claude CLI usage by turn.
+RunWield keeps available request and model breakdowns without adding them to turn totals in reports or
+exports. Totals count cached input and reasoning tokens only once. Reports distinguish provider-reported
+costs from estimates and whole-turn duration from model latency. Historical usage keeps its recorded
+counts, costs, and gaps even after RunWield stops supporting a provider.
 
-Usage rows record start and end times only when observed for that row. CLI aggregate timing measures the subprocess
-turn, not model-server latency. Pi assistant timing is captured during its turn, not at settlement. Claude alternative
-request rows and other unobserved rows retain null timing. Old rows are not rewritten.
+**Requirement: Include other model work.** The same recording consent covers Guided Review, compaction,
+and local or remote vision fallback. RunWield records the outcome of each guide generation, including
+external guide commands, and counts its usage once. Compaction usage stays separate from assistant replies.
+When testing a remote model, RunWield counts only the vision fallback calls. Failed or interrupted
+calls keep known usage and show gaps.
 
-Runtime events, saved entries, replay totals, the terminal footer, and Guided Review distinguish supplied zero from
-absent measurements. Replay reports compaction usage separately from assistant-message totals and marks partial category
-coverage. Historical zero-filled CLI entries cannot be reconstructed as measured or unavailable.
+**Acceptance scenarios:**
+
+- Claude CLI reports a turn total and a breakdown by model. The total counts once. A reported zero stays
+  zero and a missing cache count stays unavailable.
+- A user runs `/compact` and later reopens the Session. They can see compaction usage even when usage for
+  assistant replies is unavailable.
+- A user clears history while an external Guided Review command runs. Its result and usage stay out of the
+  new history.
 
 **Requirement: Langfuse export preserves Core evidence without content or duplicate totals.** The first-party package
 uses Langfuse Cloud v4 OTLP HTTP ingestion, not legacy ingestion. Each attempt sends one immutable observation. Model
@@ -2760,20 +2779,6 @@ Identical unmerged readback versions can confirm one immutable fact only when ev
 versions cannot. Vendor-added buckets, costs, or complete totals that contradict missing measurements remain mismatch
 evidence. Protocol fixtures do not replace owner-authorized checks of native metrics in a disposable project.
 
-**Requirement: Auxiliary calls use the same opt-in measurement history without duplicate accounting.** Each
-RunWield-started auxiliary model call captures consent and collection and history epochs before invocation. External
-Guided Review and manual compaction persist an `execution_started` before model work and settle with
-`execution_finished`. Vision captures its active execution at call start or starts and settles an auxiliary execution
-when none exists, locally or remotely. Auxiliary starts have `dispatchKind: "auxiliary"` and `userInitiated: false`;
-they add no Active day. A start without a finish appears as incomplete.
-
-Each `see_image` fallback records one request-basis observation. Error or aborted responses retain supplied usage with
-partial or unavailable coverage; a thrown error without a response records unavailable usage with a content-free reason.
-Guided Review uses existing runtime observations for `wld guided-review`, without a second job total. External guide
-commands record one turn-basis aggregate per settled job, with unavailable categories when the command provides no usage.
-Every guide job keeps its generation outcome with the start-time epochs. The explicit remote model proof turn is not a
-Usage source; its vision fallback calls are.
-
 **Requirement: Count workflow outcomes accurately.** RunWield counts each validation attempt, repair round,
 and confirmed publication once. A publication still counts when cleanup leaves files in place. Recording
 failures leave delivery unchanged and reports show gaps. A review finding alone cannot establish that a defect
@@ -2795,12 +2800,10 @@ included record, not the current clock. Worktree aliases count once. Queries do 
 Transcripts, construct writable Session managers, or contact models. A disposable cache reads new journal suffixes;
 rebuilding it changes no source records.
 
-**Requirement: Active days require human input evidence.** An Active day has an execution start marked by the Runtime as
-user-initiated, or an explicit user command start. Automatic Plan dispatch, validation repair, generated background
-results, isolated calls, and open windows do not count. Older execution starts without input provenance do not prove an
-Active day. Usage belongs to the observation's completion day, whether or not that day is active. Completion time uses
-`completedAt`, then `endedAt`, then the observation timestamp, not delayed storage or cleanup time. Incomplete operations
-appear separately and receive no invented spend or latency totals.
+**Requirement: Count Active days from user activity.** A day counts as active only when a user starts work
+or runs a command. Automatic Plan starts, repairs, background results, model calls, and open windows alone
+do not count. Usage belongs to the local day the work finishes, even if that day is inactive. Reports
+list incomplete work separately and leave missing costs and durations unknown.
 
 **Requirement: Preserve delivery meaning in reports.** Published changes count distinct confirmed delivery attempts with
 executable Plan identity. Epic containers and observations without known executable classification are excluded; the
@@ -2835,8 +2838,6 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
 - Given model completion before midnight and cleanup afterward, usage belongs to the earlier completion day and period.
 - Given a failed model-usage append followed by a saved execution finish, the report discloses usage exclusions, not a
   complete zero. A later successful retry cannot erase the degraded coverage.
-- Given two Claude results in one stream, both turn measurements count once and cost equals the final running total;
-  overlapping per-model alternatives add no totals.
 - Given a disabled day, a legacy-only day, and a complete enabled day with no usage, only the covered day draws zero.
   Missing token categories or USD cost disclose exclusions beside their subtotals.
 - Given the repeated hour at a daylight saving transition, each completed observation belongs to one local day. An
@@ -2856,12 +2857,6 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
   Work done before either Plan remains unassigned.
 - An Agent has access to tools but uses none. RunWield records zero calls. If the count is unknown, RunWield
   marks it unavailable.
-- Given Pi request usage or Claude request, turn, and per-model usage, RunWield retains available detail without
-  adding alternatives to a reported turn total. Absent cache categories stay unavailable and supplied zeros stay measured.
-- Given a new Claude CLI usage row, input and cache counts remain non-overlapping. Existing rows with unknown basis
-  are not rewritten. Reasoning tokens remain part of the unchanged output total.
-- Given a Pi assistant message that completes before settlement, its observed start and end stay inside its turn.
-  Settlement time does not replace them. Unobserved rows keep null timing.
 - Given a complete priced request, reported-zero request, unavailable-cost request, historical partial turn, and complete CLI
   aggregate, Langfuse receives one content-free observation per attempt with the corresponding native fields and flags.
   Partial buckets stay absent; the aggregate creates no child generations or second parent total.
@@ -2872,19 +2867,8 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
   presence, including equivalent empty native representations and fully identical unmerged versions. This does not
   authorize a retry or claim exactly-once ingestion. Vendor-invented buckets, costs, complete values, or conflicting
   versions that contradict Core evidence do not confirm it.
-- Given assistant entries without usage and a compaction entry with usage, when a Session is replayed, assistant totals
-  show unavailable while the compaction component shows its own measured values.
-- Given a completed local or remote vision fallback, when usage is present, RunWield records it once. Error or aborted
-  responses retain known usage with incomplete coverage; a thrown error records unavailable usage. Each call captures
-  its measurement start first; without an active execution its auxiliary start adds no Active day.
-- Given a clear during an external guide command, its delayed usage and generation outcome cannot enter the new history.
-- Given a default `wld` guide job, when it settles, its existing runtime measurements and one generation outcome remain
-  without a duplicate job total. An external guide job records one aggregate and one outcome. Null categories yield
-  partial or unavailable coverage, not zero. Version-1 frames are not accepted as new measurements.
 - A user starts work from a template or Skill. The command and resulting work appear together. Closing the
   picker without choosing anything counts as cancellation.
-- Given manual `/compact` outside an Agent turn, RunWield awaits an auxiliary measurement start before model work and
-  records compaction and context under its Session and command. Its auxiliary execution adds no Active day.
 - A user turns recording off and on while work is running. The new recording period excludes work started
   before the change and work started while recording was off. Explicit Project overrides still apply.
 - Some saved measurements are unreadable. Reports keep the available history and show the gap even after

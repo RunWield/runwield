@@ -2,7 +2,7 @@
  * @module session-runtime/review-complete-tool
  * Custom tool for the semantic code reviewer to signal completion with a
  * structured outcome (approved + optional feedback). Analogous to
- * plan_written for planners.
+ * Plan review for planners.
  */
 
 import { toolRegistry, type ReviewOutcomeDetails } from "@runwield/tools";

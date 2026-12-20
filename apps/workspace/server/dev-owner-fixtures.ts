@@ -261,7 +261,7 @@ const WORKFLOW_SHOWCASE_CASES: WorkflowShowcaseCase[] = [
         output: "**Sequence ready.**\n\nThe implementation and verification steps are ordered. Each step preserves the existing Terraform state and deployment behavior.",
     },
     {
-        toolName: "plan_written",
+        toolName: "write_plan",
         agentName: "Planner",
         output: "### Standardize the Terraform folder\n\n- Rename the directory.\n- Update relative paths in scripts and CI.\n- Refresh setup documentation.\n\n**Acceptance:** `terraform validate` passes and no references to the old path remain.",
     },

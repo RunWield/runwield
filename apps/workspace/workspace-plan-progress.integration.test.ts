@@ -41,7 +41,7 @@ async function implementPlan(projectRoot: string) {
     const plan = await plans.write({
         name: "wording",
         body: "# Word the README more clearly",
-        initialSettings: { targetBranch: "main", executionAgent: "frontend-engineer" },
+        settings: { targetBranch: "main", executionAgent: "frontend-engineer" },
     });
     await plans.approve(plan.id, approvalHash(plan.body));
     const active = await startActiveExecutionWorkflow({ project, planId: plan.id });

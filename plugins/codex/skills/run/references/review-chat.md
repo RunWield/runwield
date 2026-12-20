@@ -9,7 +9,7 @@ In a saved Sequence review, discuss requested changes in chat. The reviewer can 
 feedback in the browser. A chat reply keeps the round open.
 
 When the user requests an individual Plan change, add `change: { summary }` to the reply, fetch current Planner instructions and
-context with `get_instructions`, revise the Plan, and submit `plan_written`. For a code change, add the same concise
+context with `get_instructions`, revise the Plan, and submit with `write_plan` using `mode: "review"`. For a code change, add the same concise
 change summary, then dispatch the fresh repair worker requested by Core. Core re-verifies the repair and opens the
 new diff. Write the summary in your own words; do not copy the raw chat into the Plan, worker report, or recording
 evidence. Browser edits are already saved and must not be applied again.

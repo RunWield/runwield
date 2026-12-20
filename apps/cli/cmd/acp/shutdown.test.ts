@@ -907,15 +907,17 @@ async function browserLink(acp: AcpProcess, sessionId: string, kind: "review" | 
 test("an attached ACP CLI keeps its pending Plan review link after the owner client sends EOF", async () => {
     const planName = "acp-reattach-review";
     const history = "Saved planning reply that must not replay.";
+    const argumentsForReview = { id: "", mode: "review" };
     await withAcpProcess(
-        [{ text: history }, { tool: { name: "plan_written", arguments: { planName } } }],
+        [{ text: history }, { tool: { name: "write_plan", arguments: argumentsForReview } }],
         async (origin) => {
             const { plans } = openPlanStore(await projects.open(origin.projectRoot));
-            await plans.write({
+            const plan = await plans.write({
                 name: planName,
                 body: "# ACP reattachment review\n\nReview this Plan.\n",
-                initialSettings: { summary: "Review the ACP reattachment Plan" },
+                settings: { summary: "Review the ACP reattachment Plan" },
             });
+            argumentsForReview.id = plan.id;
             await origin.beforeExit(origin.prompt("/agent planner"));
             equal((await origin.beforeExit(origin.prompt("Start planning"))).stopReason, "end_turn");
             ok(textUpdates(origin, origin.sessionId).includes(history));

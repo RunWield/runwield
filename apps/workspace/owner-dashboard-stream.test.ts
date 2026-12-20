@@ -34,7 +34,7 @@ async function dashboardPlan(
         type,
         parentId,
         body: "# " + name,
-        initialSettings: order === undefined ? {} : { order },
+        settings: order === undefined ? {} : { order },
     });
     if (status === "draft") return plan.id;
     const writer = await plans.lock(plan.id, "dashboard test");

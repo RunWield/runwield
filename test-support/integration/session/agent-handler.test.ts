@@ -3,7 +3,7 @@ import { workflowEvents } from "@runwield/workflow/events";
 import { projects } from "@runwield/projects";
 import { openPlanStore, planRevision } from "@runwield/plan-store";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
-import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
+import { createWritePlanTool } from "@runwield/session-runtime/host/native-tools/write-plan";
 import { test } from "node:test";
 import { join } from "node:path";
 import { assertEquals, assertExists, assertRejects } from "../../assertions.ts";
@@ -413,16 +413,17 @@ test("real Plan review feedback resumes the handler and saved approval settles w
         let reviews = 0;
         let providers = 0;
         const fixture = await activateHandler(projectRoot, "guide", events, (hostedSession) => [
-            createPlanWrittenTool({
+            createWritePlanTool(
+                projectRoot,
                 hostedSession,
-                agentName: "planner",
-                triageMeta: {
+                {
                     classification: "PLANNED_CHANGE",
                     complexity: "MEDIUM",
                     summary: "Reviewed change",
                     affectedPaths: [],
                 },
-            }),
+                "planner",
+            ),
         ]);
         fixture.hostedSession.setInteractionAdapter({
             supportsInteraction: () => true,
@@ -446,16 +447,17 @@ test("real Plan review feedback resumes the handler and saved approval settles w
         setModelResponseFactories([
             () => {
                 providers++;
-                return fauxAssistantMessage(fauxToolCall("plan_written", { planName: "event-plan" }));
+                return fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }));
             },
             (context) => {
                 providers++;
                 assertEquals(JSON.stringify(context.messages).includes("Clarify the revised user journey."), true);
                 return fauxAssistantMessage(
-                    fauxToolCall("plan_written", {
-                        planName: plan.id,
-                        contextMarkdown: "# Event Plan\n\nRevised user journey is explicit.",
-                        expectedRevision: createHash("sha256").update(plan.body).digest("hex"),
+                    fauxToolCall("write_plan", {
+                        id: plan.id,
+                        mode: "review",
+                        body: "# Event Plan\n\nRevised user journey is explicit.",
+                        expectedHash: createHash("sha256").update(plan.body).digest("hex"),
                     }),
                 );
             },

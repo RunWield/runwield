@@ -21,9 +21,12 @@ import { ReviewCompletion } from "./ReviewCompletion.tsx";
 import { CommentPopover } from "@plannotator/ui/components/CommentPopover.tsx";
 import { configStore, setReviewPanelView, useConfigValue } from "@plannotator/ui/config/index.ts";
 import { AllFilesCodeView } from "../../../third_party/plannotator/packages/review-editor/components/AllFilesCodeView.tsx";
-import { FileTree } from "../../../third_party/plannotator/packages/review-editor/components/FileTree.tsx";
+import {
+    FileTree,
+    type FileGroupBy,
+} from "../../../third_party/plannotator/packages/review-editor/components/FileTree.tsx";
 import { ReviewSidebar } from "../../../third_party/plannotator/packages/review-editor/components/ReviewSidebar.tsx";
-import { SectionsPanel } from "../../../third_party/plannotator/packages/review-editor/components/SectionsPanel.tsx";
+import { getFileStatusOrder } from "../../../third_party/plannotator/packages/review-editor/utils/fileStatusTree.ts";
 import { parseDiffToFiles } from "../../../third_party/plannotator/packages/review-editor/utils/diffParser.ts";
 import { exportReviewFeedback } from "../../../third_party/plannotator/packages/review-editor/utils/exportFeedback.ts";
 import { PlanReviewSettings } from "./PlanReviewSettings.tsx";
@@ -54,7 +57,7 @@ const FILE_PANEL_DEFAULT_WIDTH = 288;
 const FILE_PANEL_MIN_WIDTH = 208;
 const FILE_PANEL_MAX_WIDTH = 520;
 const DIFF_STYLE_STORAGE_KEY = "runwield-code-review-diff-style";
-const FILE_PANEL_MODE_STORAGE_KEY = "runwield-code-review-file-panel-mode";
+const FILE_GROUP_BY_STORAGE_KEY = "runwield-code-review-file-group-by";
 
 function readLocalPreference(key) {
     try {
@@ -77,17 +80,15 @@ function readStoredDiffStyle() {
     return value === "split" || value === "unified" ? value : null;
 }
 
-function readStoredFilePanelMode() {
-    const value = readLocalPreference(FILE_PANEL_MODE_STORAGE_KEY);
-    return value === "tree" || value === "changes" ? value : null;
+function getInitialFileGroupBy(): FileGroupBy {
+    const value = readLocalPreference(FILE_GROUP_BY_STORAGE_KEY);
+    return value === "kind" || value === "status" ? value : "none";
 }
 
-function toReviewPanelView(filePanelMode) {
-    return filePanelMode === "tree" ? "tree" : "sections";
-}
-
-function getInitialFilePanelMode() {
-    return readStoredFilePanelMode() || "tree";
+// The order the main view draws files in, matching the file tree's rows.
+function toAllFilesOrder(fileGroupBy) {
+    if (fileGroupBy === "status") return "list";
+    return fileGroupBy === "kind" ? "kind" : "tree";
 }
 
 function getInitialDiffStyle() {
@@ -171,7 +172,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         media.addEventListener("change", syncLayout);
         return () => media.removeEventListener("change", syncLayout);
     }, []);
-    const [filePanelMode, setFilePanelMode] = useState(getInitialFilePanelMode);
+    const [storedFileGroupBy, setStoredFileGroupBy] = useState(getInitialFileGroupBy);
     const [filePanelWidth, setFilePanelWidth] = useState(FILE_PANEL_DEFAULT_WIDTH);
     const [resizingFilePanel, setResizingFilePanel] = useState(false);
     const [annotationsOpen, setAnnotationsOpen] = useReviewAnnotations(annotations.length);
@@ -257,11 +258,13 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         writeLocalPreference(DIFF_STYLE_STORAGE_KEY, style);
         configStore.setLocal("diffStyle", style);
     }, []);
-    const setRememberedFilePanelMode = useCallback((mode) => {
-        setFilePanelMode(mode);
-        writeLocalPreference(FILE_PANEL_MODE_STORAGE_KEY, mode);
-        setReviewPanelView(toReviewPanelView(mode));
+    const selectFileGroupBy = useCallback((groupBy: FileGroupBy) => {
+        setStoredFileGroupBy(groupBy);
+        writeLocalPreference(FILE_GROUP_BY_STORAGE_KEY, groupBy);
+        setReviewPanelView(groupBy === "status" ? "sections" : "tree");
     }, []);
+    const statusGroupingAvailable = Boolean(activeReviewStatus);
+    const fileGroupBy = storedFileGroupBy === "status" && !statusGroupingAvailable ? "none" : storedFileGroupBy;
     const currentFile = files[activeFileIndex] || files[0] || null;
     const sections = useMemo(() => buildReviewSections(files, activeReviewStatus), [files, activeReviewStatus]);
     const stagedFiles = useMemo(
@@ -274,8 +277,8 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         [sections],
     );
     const accordionFiles = useMemo(
-        () => (filePanelMode === "changes" ? orderFilesForChanges(files, sections, stagedFiles) : files),
-        [filePanelMode, files, sections, stagedFiles],
+        () => (fileGroupBy === "status" ? orderFilesByGitStatus(files, sections, stagedFiles) : files),
+        [fileGroupBy, files, sections, stagedFiles],
     );
     const feedbackMarkdown = useMemo(
         () => (annotations.length > 0 ? exportReviewFeedbackWithImages(annotations) : ""),
@@ -694,7 +697,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
         };
     }, [
         files,
-        filePanelMode,
+        fileGroupBy,
         diffStyle,
         diffOverflow,
         diffIndicators,
@@ -1260,35 +1263,11 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                     >
                         {fileTreeOpen && (
                             <aside className="rw-review-file-tree">
-                                <div className="rw-code-file-tabs">
-                                    <div
-                                        className="rw-underline-tabs rw-review-sidebar-tabs"
-                                        role="tablist"
-                                        aria-label="Code review files"
-                                    >
-                                        <button
-                                            aria-selected={filePanelMode === "tree"}
-                                            className={filePanelMode === "tree" ? "active" : ""}
-                                            onClick={() => setRememberedFilePanelMode("tree")}
-                                            role="tab"
-                                            title="Files"
-                                            type="button"
-                                        >
-                                            <FileTreeIcon />
-                                            <span>Files</span>
-                                        </button>
-                                        <button
-                                            aria-selected={filePanelMode === "changes"}
-                                            className={filePanelMode === "changes" ? "active" : ""}
-                                            onClick={() => setRememberedFilePanelMode("changes")}
-                                            role="tab"
-                                            title="Changes"
-                                            type="button"
-                                        >
-                                            <CodeToggleIcon name="changes" />
-                                            <span>Changes</span>
-                                        </button>
-                                    </div>
+                                <div className="rw-code-file-header">
+                                    <h2 className="rw-code-file-title">
+                                        <FileTreeIcon />
+                                        <span>Files</span>
+                                    </h2>
                                     <RunWieldIconButton
                                         className="rw-code-file-sidebar-close"
                                         type="button"
@@ -1315,34 +1294,21 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                     tabIndex={0}
                                 />
                                 <div className="rw-code-file-panel">
-                                    {filePanelMode === "tree" ? (
-                                        <FileTree
-                                            files={files}
-                                            activeFileIndex={activeFileIndex}
-                                            scrollHighlightIndex={activeFileIndex}
-                                            onSelectFile={navigateToFile}
-                                            annotations={annotations}
-                                            viewedFiles={viewedFiles}
-                                            stagedFiles={stagedFiles}
-                                            onToggleViewed={toggleViewedFile}
-                                            onSelectDiff={() => {}}
-                                            activeDiffType="working"
-                                            onSelectPanelView={() => {}}
-                                        />
-                                    ) : (
-                                        <SectionsPanel
-                                            files={files}
-                                            sections={sections}
-                                            activeFileIndex={activeFileIndex}
-                                            scrollHighlightIndex={activeFileIndex}
-                                            onSelectFile={navigateToFile}
-                                            annotations={annotations}
-                                            viewedFiles={viewedFiles}
-                                            stagedFiles={stagedFiles}
-                                            onToggleViewed={toggleViewedFile}
-                                            onSelectPanelView={() => {}}
-                                        />
-                                    )}
+                                    <FileTree
+                                        files={files}
+                                        activeFileIndex={activeFileIndex}
+                                        scrollHighlightIndex={activeFileIndex}
+                                        onSelectFile={navigateToFile}
+                                        annotations={annotations}
+                                        viewedFiles={viewedFiles}
+                                        stagedFiles={stagedFiles}
+                                        activeDiffType="working"
+                                        width={filePanelWidth}
+                                        groupBy={fileGroupBy}
+                                        onSelectGroupBy={selectFileGroupBy}
+                                        statusGroupingAvailable={statusGroupingAvailable}
+                                        sinceBaseSections={sections}
+                                    />
                                 </div>
                             </aside>
                         )}
@@ -1414,7 +1380,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                                 }))
                                             }
                                             diffProps={{
-                                                fileNavigationTarget,
+                                                fileNavigationTarget: guideOpen ? fileNavigationTarget : null,
                                                 diffStyle,
                                                 diffOverflow,
                                                 diffIndicators,
@@ -1495,7 +1461,7 @@ export function CodeReviewSurface({ payload, presentation = "standalone" }) {
                                             activeSearchMatchId={fileNavigationTarget?.id ?? null}
                                             activeSearchMatch={fileNavigationTarget}
                                             onVisibleFileChange={handleVisibleFileChange}
-                                            fileOrder={filePanelMode === "tree" ? "tree" : "list"}
+                                            fileOrder={toAllFilesOrder(fileGroupBy)}
                                             isActive={!guideOpen}
                                         />
                                     ) : (
@@ -2103,30 +2069,13 @@ function buildReviewSections(files, reviewStatus) {
     };
 }
 
-function orderFilesForChanges(files, sections, stagedFiles) {
-    const grouped = {
-        committed: [],
-        changes: [],
-        untracked: [],
-    };
-
-    files.forEach((file, index) => {
-        const entry = sections.files[file.path];
-        const staged = stagedFiles.has(file.path);
-        let group = entry?.group ?? "committed";
-
-        if (group === "untracked" && staged) {
-            group = "changes";
-        } else if (group === "changes" && entry?.staged && !staged && file.status === "added") {
-            group = "untracked";
-        }
-
-        grouped[group].push({ file, index, staged });
-    });
-
-    grouped.changes.sort((left, right) => Number(right.staged) - Number(left.staged) || left.index - right.index);
-
-    return [...grouped.committed, ...grouped.changes, ...grouped.untracked].map(({ file }) => file);
+// The file tree's "By git status" row order. A file the tree has no row for
+// (the same path is also a folder) goes last, as the tree draws it.
+function orderFilesByGitStatus(files, sections, stagedFiles) {
+    const order = getFileStatusOrder(files, sections, stagedFiles);
+    const placed = new Set(order);
+    const unplaced = files.flatMap((_, index) => (placed.has(index) ? [] : [index]));
+    return [...order, ...unplaced].map((index) => files[index]);
 }
 
 function isEditSuggestion(annotation) {
@@ -2217,7 +2166,6 @@ function CodeReviewOptionsMenu({
 
 function CodeToggleIcon({ name }) {
     const paths = {
-        changes: "M7 7h10M7 12h6M7 17h10",
         "side-by-side": "M4 5h7v14H4z M13 5h7v14h-7z",
         unified: "M5 5h14v14H5z M8 9h8M8 13h8M8 17h5",
     };

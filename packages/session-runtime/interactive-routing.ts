@@ -24,7 +24,7 @@ import { workflowExecutionPreferences } from "@runwield/workflow/execution-prefe
  * fresh routed thread with /new, or explicitly return to routing with
  * /agent router.
  *
- * Plan-feedback loops stay inside the planning session because plan_written
+ * Plan-feedback loops stay inside the planning session because Plan review
  * returns `feedback` non-terminating — the planner sees the tool result and
  * iterates without rebuilding LLM context.
  */
@@ -490,10 +490,8 @@ export async function dispatchPostTriage({
         }
 
         const planName = String(decision.payload.planName);
-        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta = {
-            ...normalizedTriage,
-            ...decision.payload.triageMeta,
-        };
+        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta =
+            decision.payload.triageMeta ?? normalizedTriage;
         const approval = decision.payload.approval;
         const { reviewFeedback, reviewImages } = decision.payload;
         const observed = approval && (await loadPlanActionEvidence(projectRoot, approval.planId));

@@ -185,7 +185,7 @@ test("session subscriber emits thinking, message, status, error, usage, and life
     deepStrictEqual(events.filter((event) => event.type === "assistant_thinking_end").length, 1);
 });
 
-test("plan_written tool start ends active thinking before waiting for review", () => {
+test("write_plan tool start ends active thinking before waiting for review", () => {
     const { session, emit } = makeSubscribableSession();
     const { hostedSession, events } = makeRuntimeHarness("subscriber-plan-written-thinking");
     nativePiSessionEvents.attach({ session, agent, hostedSession });
@@ -193,7 +193,12 @@ test("plan_written tool start ends active thinking before waiting for review", (
     emit({ type: "turn_start", turnId: "plan-turn" });
     emit({ type: "message_start", message: { id: "assistant-plan", role: "assistant" } });
     emit({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "reviewing" } });
-    emit({ type: "tool_execution_start", toolCallId: "tool-plan", toolName: "plan_written", args: { planName: "p" } });
+    emit({
+        type: "tool_execution_start",
+        toolCallId: "tool-plan",
+        toolName: "write_plan",
+        args: { id: "p", mode: "review" },
+    });
 
     deepStrictEqual(
         events.map((event) => event.type),
@@ -230,13 +235,25 @@ test("session subscriber maps one Pi tool lifecycle to one runtime tool lifecycl
         isError: false,
         result: { content: [{ text: "hi\n" }] },
     });
-    emit({ type: "tool_execution_start", toolCallId: "tool-2", toolName: "plan_written", args: { planName: "p" } });
+    emit({ type: "tool_execution_start", toolCallId: "tool-read", toolName: "read_plan", args: { id: "p" } });
+    emit({
+        type: "tool_execution_start",
+        toolCallId: "tool-draft",
+        toolName: "write_plan",
+        args: { id: "p", name: "draft" },
+    });
+    emit({
+        type: "tool_execution_start",
+        toolCallId: "tool-2",
+        toolName: "write_plan",
+        args: { id: "p", mode: "review" },
+    });
     emit({ type: "tool_execution_start", toolCallId: "tool-3", toolName: "user_interview", args: {} });
 
     const toolEvents = events.filter((event) => event.type.startsWith("tool_"));
     deepStrictEqual(
         toolEvents.map((event) => event.type),
-        ["tool_start", "tool_update", "tool_end", "tool_start", "tool_start"],
+        ["tool_start", "tool_update", "tool_end", "tool_start", "tool_start", "tool_start", "tool_start"],
     );
     deepStrictEqual(
         toolEvents
@@ -266,7 +283,11 @@ test("session subscriber maps one Pi tool lifecycle to one runtime tool lifecycl
         events.filter((event) => event.type === "attention_requested").map((event) => event.reason),
         ["planWritten", "userInterview"],
     );
-    deepStrictEqual(state.drainInvokedToolNames(), ["bash", "plan_written", "user_interview"]);
+    deepStrictEqual(
+        toolEvents.slice(3, 6).map(({ title }) => title),
+        ["Read Plan: p", "Save Plan draft: draft", "Review Plan: p"],
+    );
+    deepStrictEqual(state.drainInvokedToolNames(), ["bash", "read_plan", "write_plan", "write_plan", "user_interview"]);
     state.unsubscribe();
     deepStrictEqual(unsubscribed(), true);
 });

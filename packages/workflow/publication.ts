@@ -39,19 +39,26 @@ async function checkedPlan(project: Project, writer: PlanWriter, executionId: st
     return { plans, plan };
 }
 
+export class PublicationCommitChanged extends Error {
+    constructor() {
+        super("The publication commit differs from the reviewed work. Validate the current work before publishing.");
+    }
+}
+
 async function sealSource(cwd: string, name: string, expectedTree: string) {
     if ((await captureWorktreeTree(cwd)) !== expectedTree)
         throw new Error("The implementation changed after review. Validate the current work before publishing.");
-    if ((await executionGit(cwd, "rev-parse", "HEAD^{tree}")) !== expectedTree) {
+    const needsCommit = (await executionGit(cwd, "rev-parse", "HEAD^{tree}")) !== expectedTree;
+    if (needsCommit) {
         await executionGit(cwd, "add", "-A", "--", ".");
         if ((await executionGit(cwd, "write-tree")) !== expectedTree)
             throw new Error("The staged changes differ from the reviewed work.");
         await executionGit(cwd, "commit", "-m", `Complete ${name}`);
     }
-    if (
-        (await executionGit(cwd, "rev-parse", "HEAD^{tree}")) !== expectedTree ||
-        (await executionGit(cwd, "status", "--porcelain", "--untracked-files=all"))
-    )
+    const committedTree = await executionGit(cwd, "rev-parse", "HEAD^{tree}");
+    const dirty = await executionGit(cwd, "status", "--porcelain", "--untracked-files=all");
+    if (needsCommit && !dirty && committedTree !== expectedTree) throw new PublicationCommitChanged();
+    if (dirty || committedTree !== expectedTree)
         throw new Error("The implementation changed while sealing it. Validate the current work before publishing.");
     return executionGit(cwd, "rev-parse", "HEAD^{commit}");
 }
@@ -64,7 +71,7 @@ async function publicationDestination(
     location: WorktreeLocation,
     explicitRemote?: PublicationRemote,
 ) {
-    const { deliveryBranch, targetBranch } = plan.initialSettings;
+    const { deliveryBranch, targetBranch } = plan.settings;
     const landingBranch =
         location.landingBranch ??
         effectiveDeliveryBranch({
@@ -188,7 +195,7 @@ export async function publishValidatedPlan(
         });
         return await savePublished(destination.landingBranch, commit, destination.remote);
     } catch (error) {
-        if (!signal?.aborted && !(error instanceof PublicationConflict)) {
+        if (!signal?.aborted && !(error instanceof PublicationConflict || error instanceof PublicationCommitChanged)) {
             const reason = error instanceof Error ? error.message : String(error);
             await plans
                 .advance(writer, { type: "publication", outcome: { status: "failed", reason } }, revision)

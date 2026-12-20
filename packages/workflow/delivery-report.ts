@@ -1,6 +1,10 @@
 /** Saved delivery evidence shared by the terminal and Workspace session surfaces. */
-import type { ArtifactKind } from "@runwield/resources/artifact-kind";
+import type { Plan, WorkRecord } from "@runwield/plan-store";
+import { isArtifactKind, type ArtifactKind } from "@runwield/resources/artifact-kind";
 import type { GuidedReviewMode } from "./guided-review.ts";
+import type { getCodeReviewMode } from "./review-settings.ts";
+import type { TriageMeta } from "./state.ts";
+import type { ValidationAttemptCheckpoint } from "./validation-attempt.ts";
 
 export type DeliveryEvidenceKind = "ci" | "ai" | "ai-skip" | "human" | "ci-repair" | "ai-repair" | "human-revision";
 
@@ -54,7 +58,7 @@ interface DeliveryReportAttributes {
     humanReviewedAt?: string;
     userVerifiedAt?: string;
     userVerificationNote?: string;
-    workRecord?: { status: string; path?: string };
+    workRecord?: { status: DeliveryReportRecording["status"]; path?: string; detail?: string };
 }
 
 interface DeliveryReportPublication {
@@ -75,6 +79,101 @@ export interface DeliveryReportInput {
     semanticRequired: boolean;
     evidence?: DeliveryEvidenceSummary;
 }
+export type DeliveryReportRecording =
+    | { status: "generated" | "linked"; recordId: string }
+    | { status: "skipped"; reason: string }
+    | { status: "disabled" | "failed" };
+
+interface DeliveryReportFacts extends Pick<TriageMeta, "targetBranch" | "deliveryBranch"> {
+    codeReview: ReturnType<typeof getCodeReviewMode>;
+    guidedReview: GuidedReviewMode;
+    workRecords: WorkRecord[];
+    recording?: DeliveryReportRecording;
+}
+
+export function deliveryReportInput(
+    plan: Plan,
+    checkpoint: ValidationAttemptCheckpoint,
+    facts: DeliveryReportFacts,
+): DeliveryReportInput {
+    const { targetBranch, deliveryBranch, codeReview, guidedReview, workRecords, recording } = facts;
+    const { publication, completion, execution } = plan.state;
+    const existing = workRecords.find(({ sourceKey }) => sourceKey === `plan:${plan.id}`);
+    const outcome = recording ?? (existing && { status: "generated" as const, recordId: existing.id });
+    const workRecord = outcome && {
+        status: outcome.status,
+        path: "recordId" in outcome ? `work-records/${outcome.recordId}` : undefined,
+        detail: outcome.status === "skipped" ? outcome.reason : undefined,
+    };
+    return {
+        planName: plan.name,
+        planPath: `plans/${plan.id}`,
+        attrs: {
+            planId: plan.id,
+            parentPlan: plan.parentId,
+            targetBranch,
+            deliveryBranch,
+            executionMode: execution?.mode,
+            validatedCommit:
+                checkpoint.head ?? (execution?.mode === "worktree" ? execution.implementationCommit : undefined),
+            humanReviewMode: codeReview,
+            humanReviewDecision: checkpoint.codeReview?.decision,
+            humanReviewedAt: checkpoint.codeReview?.recordedAt,
+            userVerifiedAt: completion?.kind === "user" ? completion.at : undefined,
+            userVerificationNote: completion?.kind === "user" ? completion.note : undefined,
+            workRecord,
+        },
+        publication:
+            publication.status === "published" && completion?.kind === "runwield"
+                ? {
+                      landingBranch: publication.landingBranch,
+                      publishedCommit: publication.commit,
+                      verifiedAt: completion.at,
+                  }
+                : undefined,
+        codeReview,
+        guidedReview,
+        workRecordFailed: outcome?.status === "failed",
+        semanticRequired: true,
+        evidence: {
+            entries: checkpoint.deliveryEvidence,
+            artifacts: [{ title: "Delivery Report", kind: "report", path: `delivery/${plan.id}` }],
+        },
+    };
+}
+
+export function parseDeliveryReport(json: string): DeliveryReport {
+    const report: DeliveryReport = JSON.parse(json);
+    if (
+        report?.version !== 1 ||
+        typeof report.planName !== "string" ||
+        typeof report.heading !== "string" ||
+        typeof report.settings !== "string" ||
+        typeof report.workRecordFailed !== "boolean" ||
+        [report.planId, report.checkedCommit, report.deliveredCommit, report.targetBranch].some(
+            (value) => value !== undefined && typeof value !== "string",
+        ) ||
+        !Array.isArray(report.rows) ||
+        report.rows.some(
+            (row) =>
+                typeof row?.label !== "string" ||
+                typeof row.outcome !== "string" ||
+                typeof row.detail !== "string" ||
+                !["success", "warning", "neutral"].includes(row.tone),
+        ) ||
+        !Array.isArray(report.artifacts) ||
+        report.artifacts.some(
+            (artifact) =>
+                typeof artifact?.title !== "string" ||
+                typeof artifact.path !== "string" ||
+                !isArtifactKind(artifact.kind) ||
+                (artifact.artifactId !== undefined && typeof artifact.artifactId !== "string"),
+        )
+    )
+        throw new Error("The saved Delivery Report is invalid.");
+    return report;
+}
+
 /** Called only after publication gates succeed. Retry-budget counters are not historical totals. */
 export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport {
     const { attrs, publication } = input;
@@ -91,7 +190,31 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
     const mode = attrs.humanReviewMode || input.codeReview;
     const skipped = attrs.humanReviewDecision === "skipped" || attrs.humanReviewDecision === "not_required";
     const humanVerified = Boolean(attrs.userVerifiedAt && attrs.userVerificationNote);
-    const workRecordCreated = attrs.workRecord?.status === "generated" && Boolean(attrs.workRecord.path);
+    const { workRecord } = attrs;
+    const workRecordPath =
+        workRecord?.status === "generated" || workRecord?.status === "linked" ? workRecord.path : undefined;
+    const workRecordOutcome = input.workRecordFailed ? "failed" : (workRecord?.status ?? "unavailable");
+    const workRecordDetails: Record<typeof workRecordOutcome, Omit<DeliveryReportRow, "label">> = {
+        generated: { outcome: "Created", detail: "Generated Work Record attached.", tone: "success" },
+        linked: { outcome: "Linked", detail: "Existing Work Record attached.", tone: "success" },
+        disabled: { outcome: "Disabled", detail: "Automatic Work Record generation is disabled.", tone: "neutral" },
+        skipped: {
+            outcome: "Skipped",
+            detail: workRecord?.detail ?? "Work Record generation was skipped.",
+            tone: "neutral",
+        },
+        failed: {
+            outcome: "Failed",
+            detail: "Retry regenerates this record. wld wr backfill regenerates missing or failed records across completed Plans.",
+            tone: "warning",
+        },
+        unavailable: {
+            outcome: "Unavailable",
+            detail: "No generated Work Record backlink is available.",
+            tone: "neutral",
+        },
+    };
+    const missingRecordPath = (workRecordOutcome === "generated" || workRecordOutcome === "linked") && !workRecordPath;
     const counts = (
         kind: DeliveryEvidenceKind,
         repair: DeliveryEvidenceKind,
@@ -103,7 +226,9 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         return runs || repairs ? `${runs} / ${repairs} recorded ${nouns}.` : "Run and repair totals unavailable.";
     };
     const entries = input.evidence?.entries || [];
-    const ci = entries.filter((entry) => entry.kind === "ci").at(-1);
+    const ciRuns = entries.filter((entry) => entry.kind === "ci");
+    const ci = ciRuns.at(-1);
+    const ciLogs = ciRuns.filter(({ detail }) => detail).map(({ outcome, detail }) => `${outcome}: ${detail}`);
     const ciPassed = ci?.outcome === "Exit 0";
     const semantic = entries.filter((entry) => entry.kind === "ai" || entry.kind === "ai-skip").at(-1);
     const rows: DeliveryReportRow[] = [
@@ -114,7 +239,9 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
             detail: `${counts("ci", "ci-repair")} ${
                 input.evidence?.artifacts.some((a) => a.title === "Test results")
                     ? "Test results attached."
-                    : "Detailed test results unavailable."
+                    : ciLogs.length
+                      ? `Validation logs: ${ciLogs.join("; ")}`
+                      : "Detailed test results unavailable."
             }`,
         },
         {
@@ -179,16 +306,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                       : "")
                 : "A completed status alone is not proof of a merge.",
         },
-        {
-            label: "Work Record",
-            outcome: input.workRecordFailed ? "Failed" : workRecordCreated ? "Created" : "Unavailable",
-            tone: input.workRecordFailed ? "warning" : workRecordCreated ? "success" : "neutral",
-            detail: input.workRecordFailed
-                ? "Retry regenerates this record. wld wr backfill regenerates missing or failed records across completed Plans."
-                : workRecordCreated
-                  ? "Generated Work Record attached."
-                  : "No generated Work Record backlink is available.",
-        },
+        { label: "Work Record", ...workRecordDetails[missingRecordPath ? "unavailable" : workRecordOutcome] },
     ];
     return {
         version: 1,
@@ -202,10 +320,8 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         artifacts: [
             ...(input.evidence?.artifacts || []),
             ...(input.planPath ? [{ title: "Plan", kind: "plan" as const, path: input.planPath }] : []),
-            ...(workRecordCreated &&
-            attrs.workRecord?.path &&
-            !input.evidence?.artifacts.some((artifact) => artifact.kind === "work-record")
-                ? [{ title: "Work Record", kind: "work-record" as const, path: attrs.workRecord.path }]
+            ...(workRecordPath && !input.evidence?.artifacts.some((artifact) => artifact.kind === "work-record")
+                ? [{ title: "Work Record", kind: "work-record" as const, path: workRecordPath }]
                 : []),
         ],
         settings: `codereview = ${
@@ -222,8 +338,36 @@ export function deliveryRowArtifacts(report: DeliveryReport, label: string): Del
         // Saved delivery reports retain their original row labels.
         "Human code review": ["Review decisions", "Human decisions"],
         "Semantic AI review": ["Reviewer findings"],
-        Merge: ["Merge confirmation"],
+        Merge: ["Merge confirmation", "Delivery Report"],
         "Work Record": ["Work Record"],
     };
     return report.artifacts.filter((artifact) => titles[label]?.includes(artifact.title));
+}
+
+/** Render the same report rows for the CLI, Session reader, and terminal. */
+export function formatDeliveryReportText(
+    report: DeliveryReport,
+    link?: (artifact: DeliveryReportArtifact, label?: string) => string,
+): string {
+    const plan = report.artifacts.find((artifact) => artifact.kind === "plan");
+    const confirmation = report.artifacts.find((artifact) => artifact.title === "Merge confirmation");
+    const commit = (hash?: string) => (hash && confirmation && link ? link(confirmation, hash) : hash || "Unavailable");
+    return [
+        report.heading,
+        `Plan: ${report.planName}${plan && link ? ` · ${link(plan)}` : ""}`,
+        `Checked candidate: ${commit(report.checkedCommit)}`,
+        `Delivered commit: ${commit(report.deliveredCommit)}`,
+        `Landing branch: ${report.targetBranch || "Not applicable / unavailable"}`,
+        ...report.rows.map(
+            (row) =>
+                `${row.label}: ${row.outcome}\n  ${row.detail}${
+                    link
+                        ? deliveryRowArtifacts(report, row.label)
+                              .map((artifact) => ` · ${link(artifact)}`)
+                              .join("")
+                        : ""
+                }`,
+        ),
+        `Settings: ${report.settings}`,
+    ].join("\n");
 }

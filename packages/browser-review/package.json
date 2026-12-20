@@ -44,7 +44,7 @@
         "./workspace-styles": "./workspace-styles.ts"
     },
     "dependencies": {
-        "@pierre/diffs": "1.4.2",
+        "@pierre/diffs": "1.7.2",
         "@runwield/agents": "workspace:*",
         "@runwield/design-system": "workspace:*",
         "@runwield/parsing": "workspace:*",

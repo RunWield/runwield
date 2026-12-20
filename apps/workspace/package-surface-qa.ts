@@ -42,14 +42,14 @@ const plan = entry
               "",
               "Check keyboard and phone navigation.",
           ].join("\n"),
-          initialSettings: { workKind: "FEATURE", complexity: "MEDIUM" },
+          settings: { workKind: "FEATURE", complexity: "MEDIUM" },
       });
 if (!existing.some(({ name }) => name === "qa-child")) {
     await plans.write({
         name: "qa-child",
         parentId: sequence ? plan.id : undefined,
         body: "# Child home Plan\n\n## Validation\n\nOpen the parent Plan and check the child list.",
-        initialSettings: { order: 1, executionAgent: "engineer", collaborationRecommendation: "autonomous" },
+        settings: { order: 1, executionAgent: "engineer", collaborationRecommendation: "autonomous" },
     });
 }
 if (process.argv.includes("--malformed") && !existing.some(({ name }) => name === "broken-qa")) {

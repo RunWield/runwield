@@ -4,7 +4,7 @@
  */
 
 import type { TriageMeta } from "./state.ts";
-import type { PlanWrittenEventPayload } from "./events.ts";
+import type { PlanReviewEventPayload } from "./events.ts";
 import type { ValidationLocalCIResult } from "./host-contract.ts";
 
 /** Number of automated Engineer repair turns in one Quick Fix validation run. */
@@ -62,10 +62,10 @@ export type WorkflowDecisionReason =
 export interface WorkflowDecisionPayload {
     planName?: string;
     triageMeta?: Partial<TriageMeta>;
-    approval?: PlanWrittenEventPayload["approval"];
-    decompositionApproval?: PlanWrittenEventPayload["decompositionApproval"];
+    approval?: PlanReviewEventPayload["approval"];
+    decompositionApproval?: PlanReviewEventPayload["decompositionApproval"];
     reviewFeedback?: string;
-    reviewImages?: PlanWrittenEventPayload["images"];
+    reviewImages?: PlanReviewEventPayload["images"];
     agentName?: string;
     reason?: string;
     message?: string;
@@ -111,7 +111,7 @@ export function summarizeWorkflowDecision(workflowDecision: WorkflowDecision) {
 
 /** Normalize the planning phase outcome into a semantic decision for callers. */
 export function decidePostPlanning(
-    planOutcome: PlanWrittenEventPayload | null | undefined,
+    planOutcome: PlanReviewEventPayload | null | undefined,
     { planningAgentName, fallbackTriageMeta }: PostPlanningOptions,
 ): WorkflowDecision {
     const outcome = planOutcome?.outcome || "no_call";

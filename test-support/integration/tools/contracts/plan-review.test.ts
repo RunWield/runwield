@@ -1,19 +1,20 @@
 import { test } from "node:test";
-import { equal, ok, deepEqual, match } from "node:assert/strict";
+import { equal, ok, deepEqual, match, rejects } from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { getHomeDir } from "@runwield/resources/home";
 import { HostedSession } from "@runwield/session-runtime/host";
-import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
+import { createReadPlanTool } from "@runwield/session-runtime/host/native-tools/read-plan";
+import { createWritePlanTool } from "@runwield/session-runtime/host/native-tools/write-plan";
 import type {
     RuntimeInteractionRequest,
     RuntimeInteractionResponse,
     PlanApprovalAction,
 } from "@runwield/session-runtime/interactions";
-import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
+import { workflowEvents, type PlanReviewEventPayload } from "@runwield/workflow/events";
 
 function approve(approvalAction: PlanApprovalAction): RuntimeInteractionResponse {
     return { outcome: "accepted", _meta: { approved: true, approvalAction } };
@@ -36,45 +37,63 @@ async function harness(...answers: RuntimeInteractionResponse[]) {
             },
         },
     });
-    const tool = createPlanWrittenTool({
-        hostedSession: session,
-        agentName: "planner",
-        triageMeta: { classification: "PLANNED_CHANGE", workKind: "DOCUMENTATION" },
-    });
+    const tool = createWritePlanTool(
+        cwd,
+        session,
+        { classification: "PLANNED_CHANGE", workKind: "DOCUMENTATION" },
+        "planner",
+    );
+    const reader = createReadPlanTool(cwd);
+    const read = (id: string) => reader.execute("read", { id }, undefined, undefined, {} as ExtensionToolContext);
     const execute = (params: Parameters<typeof tool.execute>[1]) =>
         tool.execute(crypto.randomUUID(), params, undefined, undefined, {} as ExtensionToolContext);
     const events = () =>
         workflowEvents(session)
             .pending()
-            .map((entry) => entry.payload as PlanWrittenEventPayload);
-    return { cwd, project, plans, requests, steps, execute, events, dispose: () => session.dispose() };
+            .map((entry) => entry.payload as PlanReviewEventPayload);
+    return {
+        cwd,
+        project,
+        plans,
+        requests,
+        steps,
+        read,
+        execute,
+        events,
+        queueAnswer: (answer: RuntimeInteractionResponse) => answers.push(answer),
+        dispose: () => session.dispose(),
+    };
 }
 
-test("plan_written ignores checkout documents until explicit import or submission", async (t) => {
+test("Plan review ignores checkout documents until explicit import or submission", async (t) => {
     const f = await harness();
     t.after(f.dispose);
     for (const directory of ["plans", "docs/plans"]) {
         await mkdir(join(f.cwd, directory), { recursive: true });
         await writeFile(join(f.cwd, directory, "draft.md"), "Legacy draft");
     }
-    const result = await f.execute({ planName: "draft" });
-    match(JSON.stringify(result.content), /not found|write_plan|saved Plan/i);
+    const result = await f.execute({ id: "draft", mode: "review" }).catch((error: Error) => error);
+    ok(result instanceof Error);
+    match(result.message, /not found|write_plan|saved Plan/i);
     deepEqual(await f.plans.list(), []);
     equal(f.requests.length, 0);
     deepEqual(f.events(), []);
 });
 
 for (const action of ["save", "run", "decompose"] as const)
-    test("plan_written " + action + " uses the stable ID and the approved text", async (t) => {
+    test("Plan review " + action + " uses the stable ID and the approved text", async (t) => {
         const f = await harness(approve(action));
         t.after(f.dispose);
-        const plan = await f.plans.write({
+        const draft = await f.execute({
             name: "demo",
             body: "Original",
             type: action === "decompose" ? "epic" : "change",
         });
+        const id = draft.details?.id;
+        ok(id);
+        const plan = await f.plans.get(id);
         await f.plans.rename(plan.id, "renamed");
-        const result = await f.execute({ planName: plan.id });
+        const result = await f.execute({ id: plan.id, mode: "review" });
         const expected = action === "save" ? "saved" : action === "run" ? "approved_execute" : "approved_decompose";
         equal(result.details?.outcome, expected);
         equal(result.terminate, true);
@@ -99,15 +118,46 @@ test("a stale submission cannot replace a draft or present a review for the wron
     const f = await harness();
     t.after(f.dispose);
     const plan = await f.plans.write({ name: "draft", body: "First" });
-    const read = await f.execute({ planName: plan.id, readForRevision: true });
-    const expectedRevision = read.details?.revision;
-    ok(expectedRevision);
-    await f.plans.write({ id: plan.id, body: "User edit" });
-    const stale = await f.execute({ planName: plan.id, contextMarkdown: "Overwrite", expectedRevision });
-    match(JSON.stringify(stale.content), /changed/);
+    const read = await f.read(plan.id);
+    const expectedHash = read.details?.hash;
+    ok(expectedHash);
+    await f.plans.write({
+        id: plan.id,
+        expectedHash: planBodyHash((await f.plans.get(plan.id)).body),
+        body: "User edit",
+    });
+    await rejects(
+        f.execute({ id: plan.id, name: "stale-name", body: "Overwrite", mode: "review", expectedHash }),
+        /changed/,
+    );
     equal((await f.plans.get(plan.id)).body, "User edit");
+    equal((await f.plans.get(plan.id)).name, plan.name);
     equal(f.requests.length, 0);
     equal(f.events().length, 0);
+});
+
+test("a Sequence review conversation cannot revise an executing child", async (t) => {
+    const f = await harness();
+    t.after(f.dispose);
+    const parent = await f.plans.write({ name: "group", body: "Overview", type: "sequence" });
+    const child = await f.plans.write({ name: "child", body: "Approved scope", parentId: parent.id });
+    await f.plans.approve(child.id, approvalHash(child.body));
+    const writer = await f.plans.lock(child.id, "Execution");
+    await f.plans.start(writer);
+    await f.plans.unlock(writer);
+    const running = await f.plans.getById(child.id);
+    f.queueAnswer({
+        outcome: "accepted",
+        _meta: {
+            approved: false,
+            feedback: "Can we change the scope?",
+            conversationTurn: true,
+            sequenceDecision: { approved: false, documents: [{ planId: child.id, plan: "Unapproved replacement" }] },
+        },
+    });
+    await rejects(f.execute({ id: parent.id, mode: "review" }), /Use a Plan Deviation or pair checkpoint/);
+    deepEqual(await f.plans.getById(child.id), running);
+    deepEqual(f.events(), []);
 });
 
 test("feedback preserves the previous draft for the next review until approval", async (t) => {
@@ -117,13 +167,13 @@ test("feedback preserves the previous draft for the next review until approval",
     );
     t.after(f.dispose);
     const plan = await f.plans.write({ name: "examples", body: "First" });
-    const answer = await f.execute({ planName: plan.name });
+    const answer = await f.execute({ id: plan.id, mode: "review" });
     equal(answer.details?.outcome, "feedback");
     match(answer.details?.feedback ?? "", /add examples/);
-    const read = await f.execute({ planName: plan.name, readForRevision: true });
-    const expectedRevision = read.details?.revision;
-    ok(expectedRevision);
-    const next = await f.execute({ planName: plan.name, contextMarkdown: "New examples", expectedRevision });
+    const read = await f.read(plan.id);
+    const expectedHash = read.details?.hash;
+    ok(expectedHash);
+    const next = await f.execute({ id: plan.id, body: "New examples", mode: "review", expectedHash });
     equal(next.details?.outcome, "saved");
     equal(f.requests.at(-1)?._meta?.previousPlan, "First");
     const current = await f.plans.review(plan.id);
@@ -143,7 +193,7 @@ for (const retry of [false, true])
             );
             t.after(f.dispose);
             const plan = await f.plans.write({ name: "draft", body: "Draft" });
-            const result = await f.execute({ planName: plan.name });
+            const result = await f.execute({ id: plan.id, mode: "review" });
             equal(f.requests.filter((request) => request.type === "plan_review").length, retry ? 2 : 1);
             equal(result.details?.outcome, retry ? "saved" : "canceled");
             equal((await f.plans.get(plan.id)).state.approvedHash, retry ? approvalHash(plan.body) : null);
@@ -158,7 +208,7 @@ test("a second external edit while approval is pending requires a new review", a
         if (request.type === "plan_review" && f.requests.length === 1)
             await writeFile(join(f.project.path, "plans", draft.name, "body.md"), "Edited elsewhere");
     };
-    await f.execute({ planName: draft.id });
+    await f.execute({ id: draft.id, mode: "review" });
     const reviews = f.requests.filter((r) => r.type === "plan_review");
     deepEqual(
         reviews.map((r) => r._meta?.planContent),

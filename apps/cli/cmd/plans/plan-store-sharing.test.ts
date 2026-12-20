@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setCustomSetting, PLAN_SERVER_URL_SETTING_KEY } from "@runwield/pi-ai/settings";
-import { openPlanStore } from "@runwield/plan-store";
+import { planBodyHash, openPlanStore } from "@runwield/plan-store";
 import {
     createCollaborationClient,
     encryptJsonPayload,
@@ -81,7 +81,11 @@ test("Plans CLI shares, pushes, pulls and unshares through the public Plan Store
             );
             assert.ok(logs.some((line) => line.includes("Inactivity retention")));
 
-            await plans.write({ id: plan.id, body: "# Latest revision" });
+            await plans.write({
+                id: plan.id,
+                expectedHash: planBodyHash((await plans.get(plan.id)).body),
+                body: "# Latest revision",
+            });
             await runPlansCommand(["push", plan.id]);
             await runPlansCommand(["push", plan.id]);
             assert.equal(app.adapter.getSharedSpace(originalSpaceId).latestRevision, 2);

@@ -32,7 +32,7 @@ const ENVELOPE_ADDENDUM = [
     "  - `expectedRevision`: `workflow.revision` from the last RunWield result.",
     "  - `payload.actionId`: `workflow.nextAction.actionId` from the last RunWield result.",
     "- After each call, follow `workflow.nextAction`, even when the result has no `instructions`. Follow role " +
-        "instructions when present. For `plan_ready`, immediately call `start_execution` and dispatch a fresh host worker, unless consent was declined; then stop. For `plan_saved`, report that the Plan is Ready For Work, saved for later, and stop, unless the user invoked `{{IMPLEMENT_ENTRYPOINT}}`. That user command calls `start_execution` for either `plan_ready` or `plan_saved`. For `return_to_host`, tell the user the outcome and continue as ordinary {{HOST_NAME}}.",
+        "instructions when present. For `plan_ready`, immediately call `start_execution` and dispatch a fresh host worker, unless consent was declined; then stop. For `plan_saved`, report the saved approval and any execution blocker in `workflow.nextAction.guidance`, then stop, unless the user invoked `{{IMPLEMENT_ENTRYPOINT}}`. That user command calls `start_execution` for either `plan_ready` or `plan_saved`. For `return_to_host`, tell the user the outcome and continue as ordinary {{HOST_NAME}}.",
     "- Stay in {{HOST_NAME}} and the browser; use no RunWield CLI or TUI commands.",
 ].join("\n");
 
@@ -49,7 +49,7 @@ const PLANNING_WORKER_ADDENDUM = [
     "## Attached planning worker — overrides lifecycle instructions above when dispatched as a subagent",
     "- Fetch your own current get_instructions and context using the handed-off workflowId and actionId. Follow the issued role contract and canonical request, triage outcome, feedback, image paths and note.",
     "- Work only in the handed-off project directory. If user input is needed, return the question to the coordinator and wait.",
-    "- Router: return the structured triage_report outcome (routingIntent, complexity, summary, workKind and sessionName when applicable). Planner: return Plan prose without YAML in contextMarkdown (and optional validationMarkdown), planName, and any executionAgent or collaborationRecommendation fields for plan_written. For revisions include the current expectedRevision. Browser edits are already saved; do not apply them twice.",
+    "- Router: return the structured triage_report outcome (routingIntent, complexity, summary, workKind and sessionName when applicable). Planner: return the full Markdown body, including verification, the name for a new Plan, and any settings changes for write_plan. Read a linked Plan with read_plan and pass planRevision as expectedHash when replacing its body. Browser edits are already saved; do not apply them twice.",
     "- Make no lifecycle calls, commits, merges, pushes or publication actions. The coordinator submits your result and handles the next action. If blocked, return the blocker instead of claiming completion.",
 ].join("\n");
 
@@ -61,7 +61,7 @@ const CONVERSATION_ADDENDUM = [
     "- Native file tools replace write_docs/edit_docs only for the Guide\'s explicitly requested ordinary Markdown preservation. All Guide write boundaries still apply; read-mostly does not mean universally read-only. These instructions are not a host permission sandbox.",
     "- Ideator keeps the interview, research, questioning, and requested PRD synthesis rules. Load the current PRD format when asked to synthesize. Report a saved PRD with its path. Do not call artifact_written or claim Core artifact registration, including when a loaded document format requires it. Saving a document does not start planning.",
     "- Replace Core /agent handoffs with actual Connect entrypoints: {{IDEATOR_ENTRYPOINT}} for Ideator, {{GUIDE_ENTRYPOINT}} for Guide, and {{REQUEST_ENTRYPOINT}} for a new routed planning or implementation request. Other Agent switches have no direct Connect command; explain the limit instead of inventing one.",
-    "- Start planning only after an explicit user request. Submit a new normal Connect request with the agreed task and relevant artifact references, not the host transcript. Retain Router, start_planning, Plan review, and execution gates. Never submit INQUIRY or IDEATION to plan_written, write a Plan as these roles, or start implementation automatically. Do not commit, push, or publish.",
+    "- Start planning only after an explicit user request. Submit a new normal Connect request with the agreed task and relevant artifact references, not the host transcript. Retain Router, start_planning, Plan review, and execution gates. Do not write a Plan as these roles or start implementation automatically. Do not commit, push, or publish.",
 ].join("\n");
 
 const ROLE_ADDENDUM: Record<AttachedHostRole, string> = {
@@ -96,13 +96,15 @@ const ROLE_ADDENDUM: Record<AttachedHostRole, string> = {
         "`complexity`, `summary`, `workKind`, `sessionName`) in `payload.outcome`.",
     planner: [
         "- Before Planner dispatch or edits, the coordinator calls start_planning with the current action ID. For an existing Plan, activation or start_planning supplies existingPlan with its planName and planId (and targetBranch when specified). Never infer authority from request prose alone.",
-        "- Fetch your own get_instructions. Require context.planningRequired to be false and use context.planningCwd for source inspection and edits. Read the canonical Plan with read_plan and submit its Markdown with plan_written. An existing Plan also requires matching context.planId, context.planName, and context.planPath. If missing, stop and return the preparation blocker. Do not create worktrees, edit the invoking checkout, or use proxy instructions or temporary Core scripts.",
-        "- Submit with `plan_written`. Put `planName`, and optionally `executionAgent` and " +
-            "`collaborationRecommendation`, in `payload` next to `actionId`. Create prose through `contextMarkdown` and optional `validationMarkdown`, without YAML. When replacing existing prose, read the Plan through `read_plan` and send the returned `planRevision` as `expectedRevision`.",
+        "- Fetch your own get_instructions. Require context.planningRequired to be false and use context.planningCwd for source inspection and edits. Read the linked Plan with read_plan. An existing Plan also requires matching context.planId, context.planName, and context.planPath. If missing, stop and return the preparation blocker. Do not create worktrees, edit the invoking checkout, or use proxy instructions or temporary Core scripts.",
+        "- Call `write_plan` with `payload.actionId` and the full `body` in Markdown, including verification. A new Plan also needs `name`. " +
+            "Put execution policy and other metadata under `settings`. When replacing the body, pass `read_plan`'s `planRevision` as `expectedHash`. " +
+            "Omit `mode` to save a draft without opening review. Submit with `mode: review`, with or without edits to the linked Plan.",
+        "- If no project verification command is configured, report the checks you find in the Plan. This host does not expose `init_save_verification_command`; do not edit project settings directly.",
         "- When `workflow.nextAction.kind` is `review`, show `review.url` and wait with MCP `status` using " +
             "`{ workflowId, waitForRevision: <current revision>, timeoutMs: 30000 }`. Repeat with the returned revision while review is pending. Do not use shell sleep or fetch full status.",
         "- When feedback returns a Planner action, fetch its current instructions and `context`; read its feedback, image paths, and note, revise the Plan, then " +
-            "call `plan_written` with the new action ID and current revision. Browser edits are already saved; do not " +
+            "call `write_plan` with `mode: review`, the new action ID and current workflow revision. Browser edits are already saved; do not " +
             "apply them twice. The live browser page is reused for the next round.",
         "- After cancellation, tell the user that review was canceled and ask what to do next. The workflow remains " +
             "open. `{{REVIEW_ENTRYPOINT}}` restores the last open workflow in a fresh conversation.",

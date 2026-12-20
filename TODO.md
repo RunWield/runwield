@@ -118,3 +118,11 @@ changes.
       with real Pi. Use the backend's available queue evidence and preserve input when ownership is uncertain.
       [Core Session continuity](docs/prd/runwield-core-prd.md#background-tasks) ·
       [Turn-control design record](https://github.com/RunWield/runwield/blob/bef53fc5e680c6659c19fca6e98b5b7493d6a05b/docs/plans/runwield-package-architecture/session-turn-control.md)
+
+## Plannotator follow-ups
+
+- [ ] Consider Plannotator's pull request features for Code Review: Forgejo, Gitea and Bitbucket Cloud pull
+      requests, bulk approve and merge, and risk ranking. These live in Plannotator's own app and Inbox, so RunWield
+      must build them. Upstream added them in v0.28.63 to v0.29.34. The shared types are in
+      `third_party/plannotator/packages/shared/pr-types.ts` and `pr-provider.ts`.
+      [Plannotator releases](https://github.com/backnotprop/plannotator/releases)

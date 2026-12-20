@@ -54,7 +54,7 @@ test("Workspace follows Plan IDs across renames and recognizes completed archive
     ]);
 });
 
-test("Workspace body edits preserve identity and reject stale saves and competing writers", async () => {
+test("Workspace body edits keep the Plan ID, clear approval, and reject stale saves and competing writers", async () => {
     const project = await projects.open(await mkdtemp(join(tmpdir(), "workspace-plan-edit-")));
     const { plans } = openPlanStore(project);
     const plan = await plans.write({ name: "draft", body: "# Draft" });
@@ -66,15 +66,20 @@ test("Workspace body edits preserve identity and reject stale saves and competin
     ).rejects.toBeInstanceOf(PlanInUse);
     await plans.unlock(writer);
 
-    await plans.approve(plan.id, approvalHash(plan.body));
+    const approvedHash = approvalHash(plan.body);
+    await plans.approve(plan.id, approvedHash);
+    expect((await plans.get(plan.id)).state).toMatchObject({ status: "approved", approvedHash });
     await expect(
         saveWorkspacePlanBody(project.root, plan.id, "# Browser edit", initial.bodyHash, initial.revision),
     ).rejects.toBeInstanceOf(StaleWorkspacePlanBodyError);
 
     const approved = await loadWorkspaceDetail(project.root, plan.id);
     await saveWorkspacePlanBody(project.root, plan.id, "# Browser edit", approved.bodyHash, approved.revision);
-    expect((await plans.get(plan.id)).body).toBe("# Browser edit");
-    expect((await plans.review(plan.id)).changed).toBe(true);
+    expect(await plans.get(plan.id)).toMatchObject({
+        id: plan.id,
+        body: "# Browser edit",
+        state: { status: "draft", approvedHash: null },
+    });
 });
 
 test("Workspace lifecycle checks the displayed revision and saves hold evidence through the Plan Store", async () => {

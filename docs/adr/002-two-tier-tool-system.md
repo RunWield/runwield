@@ -12,7 +12,7 @@ markdown files. The `tools:` frontmatter list determines which tools an agent
 can use.
 
 As RunWield adds infrastructure tools (`codebase_search`, `memory_recall`,
-`return_to_router`, `triage_report`, `plan_written`), a tension emerges: these
+`return_to_router`, `triage_report`, `read_plan`, `write_plan`), a tension emerges: these
 tools are foundational to how the SDLC works — removing them breaks the system's
 ability to route, plan, and recall context. But the override system allows users
 to replace the entire tool list, potentially crippling agents unintentionally.
@@ -36,7 +36,8 @@ user overrides:
 - `return_to_router` — hand-off back to Router for fresh triage
 - `triage_report` — Triage Report output that drives post-triage workflow
   dispatch
-- `plan_written` — planner/architect plan declaration
+- `read_plan` — inspect the saved Plan without writer access
+- `write_plan` — save a draft or request review
 
 ### Agent Tools
 

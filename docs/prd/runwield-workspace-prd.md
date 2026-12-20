@@ -609,9 +609,10 @@ to **Send** for a new message or **Steer** to guide the running Agent. **Queue**
 for sending a follow-up later.
 
 **Requirement: See the current Session context.** Users can see the active Agent, provider, model, and
-Thinking setting, and tell which changes are pending. When the Session gains a Plan, Workspace shows it
-automatically and tracks progress through execution and review. Users can navigate with a keyboard and use
-the composer and Session controls on a phone without losing their draft or place in the conversation.
+Thinking setting, and tell which changes are pending. When saving a draft or submitting it for review links
+a Plan to the Session, Workspace shows the Plan automatically and tracks progress through execution and review.
+Users can navigate with a keyboard and use the composer and Session controls on a phone without losing their
+draft or place in the conversation.
 
 **Requirement: Commands match the TUI.** Browser command controls use the shared command catalog with the same Agent
 defaults and override rules. Workspace offers navigation commands and leaves out TUI process controls (`/theme`,
@@ -743,6 +744,10 @@ desktop. Users can show or hide Plan details and edit the full Markdown body. St
 the user’s preferred width. Code Review remembers the choice of split or unified view in that browser.
 See [Plan Review document defaults](../design-system.md#plan-review-document-defaults).
 
+**Requirement: Navigate a review.** Plan Review offers Contents and Versions. In Code Review, users can
+open **List options** in the Files panel to group files by kind, group by Git status when available, or
+browse the ungrouped tree. Code Review remembers the choice after a reload.
+
 **Requirement: Open the right files.** Links in a Plan or Sequence open the documents for the selected Plan
 and revision. If a document has changed, the user can refresh the review. Plan and Code Review only open
 files within the reviewed Project. Opening a file leaves its contents and permissions unchanged.
@@ -768,6 +773,8 @@ back to answer them or confirm approval under [Core’s Plan Question rules](run
 
 **Acceptance scenarios:**
 
+- A reviewer groups files by Git status, sees committed, staged, unstaged, and untracked changes, and
+  selects a file to open its diff.
 - A user discusses a scope change and chooses to approve the unchanged Plan. Workspace still asks them to
   confirm any unanswered questions before approval.
 - Two children in a Sequence have validation documents with the same name. Each link opens the correct child’s
@@ -787,8 +794,9 @@ Available actions follow [Core’s Plan lifecycle](runwield-core-prd.md#plan-lif
 **Requirement: Show what was delivered.** After delivery, users can reopen the Session to see which checks
 and reviews ran, what they verified themselves, and whether RunWield created a
 [Work Record](runwield-core-prd.md#work-records). For published work, the Session identifies both the code
-RunWield checked and the commit it published. Workspace and the TUI report the same results and identify
-missing evidence.
+RunWield checked and the commit it published. Users can open the Delivery Report in the shared reader,
+see the saved check log paths, or read the same report with `wld plans report <plan>`. Workspace and the
+TUI count only recorded runs and repairs and identify missing evidence.
 
 **Acceptance scenarios:**
 
