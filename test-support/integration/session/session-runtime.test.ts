@@ -646,9 +646,12 @@ test("a native draft save links the managed Session by stable Plan ID across a r
                 initialRequest: "Save as a draft only",
             });
             assert(result.ok, result.error ?? "Draft save failed");
-            const managed = runtime.getSessionSnapshot(sessionId)?.managed;
+            const snapshot = runtime.getSessionSnapshot(sessionId);
+            const managed = snapshot?.managed;
             assert(managed);
             const draft = await plans.get("before-rename");
+            equal(snapshot.workflowContext?.planId, draft.id);
+            equal(snapshot.workflowContext?.planName, draft.name);
             const [link] = store.listSessionPlanAssociations(managed.runwieldSessionId);
             assert(link);
             equal(link.planId, draft.id);
@@ -891,7 +894,15 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                         },
                     });
                     setModelResponseFactories([
-                        async () => {
+                        async (context) => {
+                            if (!conversationTurn) {
+                                const request = context.messages.findLast(({ role }) => role === "user");
+                                assert(request?.role === "user");
+                                const prompt = JSON.stringify(request.content);
+                                assertStringIncludes(prompt, "Clarify this draft.");
+                                assertStringIncludes(prompt, "read_plan");
+                                assertStringIncludes(prompt, plan.id);
+                            }
                             await rejects(plans.lock(plan.id, "Another Session during Planner turn"), PlanInUse);
                             return fauxAssistantMessage(
                                 fauxToolCall("write_plan", {

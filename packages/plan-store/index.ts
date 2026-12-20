@@ -188,10 +188,15 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                     const parentId = input.parentId === undefined ? plan.parentId : (input.parentId ?? undefined);
                     const reshape = type !== plan.type || parentId !== plan.parentId;
                     if (reshape) {
-                        if (type !== "change" && plan.parentId && type !== plan.type)
-                            throw new Error("Detach the child Plan before changing its type.");
-                        if (type === "change" && children.length)
-                            throw new Error("Remove or move the children before changing the Plan to a change.");
+                        if (type !== plan.type) {
+                            if (plan.parentId) throw new Error("Detach the child Plan before changing its type.");
+                            if (children.length)
+                                throw new Error("Remove or move the children before changing the Plan type.");
+                            if (type !== "change" && plan.type !== "change")
+                                throw new Error(
+                                    "Convert the Plan to a change before choosing a different container type.",
+                                );
+                        }
                         if (plan.type !== "change" && parentId !== plan.parentId)
                             throw new Error("Only a change can move to another parent.");
                         if (parentId === id) throw new Error("A Plan cannot be its own parent.");
@@ -349,6 +354,18 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
             ),
         );
     }
+    function saveConfirmedDeviation(writer: PlanWriter, expectedRevision: string, body: string, reason: string) {
+        return mutate(writer.id, writer, async (plan) => {
+            if (planRevision(plan) !== expectedRevision) throw new PlanReviewConflict();
+            const next = transitionPlan(
+                { ...plan, body },
+                { type: "accept_deviation", body, reviewedHash: approvalHash(body), reason },
+            );
+            await storage.save(next, plan);
+            await storage.setPreviousBody(plan.id);
+            return next;
+        });
+    }
     function saveReview({ documents, approved, deviationReason }: PlanReviewDecision) {
         const ids = documents.map(({ writer }) => writer.id);
         const primaryId = ids[0];
@@ -373,6 +390,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
                 const updates = current.map((plan, index) => {
                     const body = documents[index].body ?? plan.body;
                     const edited = body !== plan.body;
+                    if (edited) assertPlanningWrite(plan.state);
                     const reviewedHash = approvalHash(body);
                     const changed = plan.state.approvedHash !== null && plan.state.approvedHash !== reviewedHash;
                     let next = edited ? { ...plan, body } : plan;
@@ -546,6 +564,7 @@ export function openPlanStore(project: Project, adapter: OpenStorage = filesyste
         approve,
         review,
         saveReview,
+        saveConfirmedDeviation,
         decideDeviation,
         checkWriter: (writer: PlanWriter, expectedHash?: string) =>
             mutate(writer.id, writer, (plan) => {

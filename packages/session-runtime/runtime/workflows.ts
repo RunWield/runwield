@@ -388,7 +388,7 @@ export class RuntimeWorkflows {
                 intent: "review",
                 initialRequest: conversationTurn
                     ? buildPlanConversationRequest({ planName: plan.name, feedback: outcome.feedback })
-                    : buildReReviewRevisionRequest(plan.name, outcome.feedback),
+                    : buildReReviewRevisionRequest(plan, outcome.feedback),
                 images: outcome.images,
             }).catch((error: Error) => {
                 if (!conversationTurn) throw error;

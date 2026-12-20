@@ -1,5 +1,6 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import { hasPlanEdits, openPlanStore, PlanInUse, type PlanWriter, type WritePlan } from "@runwield/plan-store";
+import { assertPlanningWrite } from "@runwield/plan-lifecycle";
 import { projects } from "@runwield/projects";
 import type { PlanReviewEventPayload } from "@runwield/workflow/events";
 import type { TriageMeta } from "@runwield/workflow/state";
@@ -119,6 +120,7 @@ export async function submitPlanForReview({
                 edits.id && hasPlanEdits(edits)
                     ? await plans.write(edits, writer)
                     : await plans.checkWriter(writer, edits.expectedHash);
+            assertPlanningWrite(plan.state);
             const children = await sequenceChildren(plans, plan);
             if (plan.type === "sequence" && !children.length)
                 return textResult(`Write the child Plans before reviewing "${plan.name}".`);
@@ -280,7 +282,7 @@ export async function submitPlanForReview({
                                 images: answer.images,
                             };
                             text = feedback
-                                ? buildReReviewRevisionRequest(plan.name, feedback)
+                                ? buildReReviewRevisionRequest(accepted, feedback)
                                 : `Plan "${plan.name}" was not approved.`;
                         }
                         break;

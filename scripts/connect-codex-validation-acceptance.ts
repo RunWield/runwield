@@ -122,12 +122,15 @@ child.on("close", code => process.exit(code ?? 1));
         "write_plan",
         envelope(state, {
             actionId: action(state),
-            planName: "validation-fixture",
-            contextMarkdown:
-                "# Validation fixture\n\n## Objective\n\nImplement a value module.\n\n## Implementation\n\nAdd value.ts exporting a numeric value.\n\n## Verification\n\nRun sh ./check.sh through Core after each repair. The controlled command exercises distinct failures and interruption. Do not publish during this qualification.\n",
+            mode: "review",
+            name: "validation-fixture",
+            body: "# Validation fixture\n\n## Objective\n\nImplement a value module.\n\n## Implementation\n\nAdd value.ts exporting a numeric value.\n\n## Verification\n\nRun sh ./check.sh through Core after each repair. The controlled command exercises distinct failures and interruption. Do not publish during this qualification.\n",
         }),
     );
     check("native-plan-review", state.ok === true && kind(state) === "review");
+    const { id: projectId } = JSON.parse(await readFile(join(world.fixture, ".wld/project.json"), "utf8"));
+    assert(typeof projectId === "string" && projectId);
+    const attachedDir = join(root, "runwield-home/.wld/projects", projectId, "attached");
     await new ReviewPage(root, state).approve("plan-approved");
     state = await call("status", { workflowId: field(state, "workflow", "workflowId") });
     state = await call("start_execution", envelope(state));
@@ -174,14 +177,14 @@ exit 1
         );
         const running = call(operation, args);
         await waitCount("ci-runs", run);
-        const before = await digest(join(root, "runwield-home/.wld/attached"));
+        const before = await digest(attachedDir);
         const inspected = await inspect();
         check(
             `run-${run}-active`,
             kind(inspected) === "validation_running" &&
                 field(inspected, "workflow", "nextAction", "operationId") === args.operationId,
         );
-        check(`run-${run}-read-only`, before === (await digest(join(root, "runwield-home/.wld/attached"))));
+        check(`run-${run}-read-only`, before === (await digest(attachedDir)));
         const busy = await observer.call("start_validation", envelope(inspected));
         check(`run-${run}-duplicate-blocked`, field(busy, "rejection", "code") === "workflow_busy");
         await writeFile(join(root, "markers", `release-${run}`), "release");
@@ -268,16 +271,13 @@ exit 1
         state.ok === true && field(state, "workflow", "nextAction", "request", "kind") === "reviewer",
     );
     check("native-one-replacement-CI", (await count("ci-runs")) === 6 && (await count("ci-finished")) === 5);
-    const beforeReplay = await digest(join(root, "runwield-home/.wld/attached"));
+    const beforeReplay = await digest(attachedDir);
     const replay = await call("task_completed", interruptedArgs);
     check(
         "native-original-receipt-replay",
         replay.ok === true && field(replay, "workflow", "revision") === field(state, "workflow", "revision"),
     );
-    check(
-        "native-replay-no-effects",
-        (await count("ci-runs")) === 6 && beforeReplay === (await digest(join(root, "runwield-home/.wld/attached"))),
-    );
+    check("native-replay-no-effects", (await count("ci-runs")) === 6 && beforeReplay === (await digest(attachedDir)));
     await writeFile(
         join(root, "summary.json"),
         JSON.stringify(

@@ -255,6 +255,7 @@ export interface AttachedReviewOutcome {
     feedback?: string;
     imagePaths?: string[];
     approvalAction?: string;
+    executionBlocker?: string;
 }
 
 export interface AttachedChatTurn {

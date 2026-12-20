@@ -296,6 +296,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         classification,
         executionAgent,
         collaborationRecommendation,
+        complexity,
         summary,
         targetBranch,
         deliveryBranch,
@@ -327,31 +328,30 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         validationPhase: checkpoint?.nextPhase,
         validationCiAttempts: checkpoint?.repairs,
         validationSemanticRounds: checkpoint?.rounds,
-        ...(typeof order === "number" && { order }),
-        ...(tickets && {
-            tickets:
-                typeof tickets === "string"
-                    ? tickets
-                          .split("\n")
-                          .filter(Boolean)
-                          .map((url) => ({ url }))
-                    : tickets,
-        }),
-        ...(kind && { workKind: kind }),
-        ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
-        ...(collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
-            ? { collaborationRecommendation }
-            : {}),
-        ...(typeof summary === "string" && { summary }),
-        ...(typeof targetBranch === "string" && { targetBranch }),
-        ...(typeof deliveryBranch === "string" && { deliveryBranch }),
+        order: typeof order === "number" ? order : undefined,
+        tickets:
+            typeof tickets === "string"
+                ? tickets
+                      .split("\n")
+                      .filter(Boolean)
+                      .map((url) => ({ url }))
+                : tickets,
+        workKind: kind,
+        complexity: complexity === "LOW" || complexity === "MEDIUM" || complexity === "HIGH" ? complexity : undefined,
+        executionAgent:
+            executionAgent === "engineer" || executionAgent === "frontend-engineer" ? executionAgent : undefined,
+        collaborationRecommendation:
+            collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
+                ? collaborationRecommendation
+                : undefined,
+        summary: typeof summary === "string" ? summary : undefined,
+        targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,
+        deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
         ...(plan.state.execution?.mode === "worktree" && {
             targetBranch: plan.state.execution.baseBranch,
             deliveryBranch:
                 plan.state.execution.landingBranch ?? (typeof deliveryBranch === "string" ? deliveryBranch : undefined),
         }),
-        ...(affectedPaths && {
-            affectedPaths: typeof affectedPaths === "string" ? affectedPaths.split("\n") : affectedPaths,
-        }),
+        affectedPaths: typeof affectedPaths === "string" ? affectedPaths.split("\n") : affectedPaths,
     };
 }

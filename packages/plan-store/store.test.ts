@@ -160,6 +160,32 @@ test("a Sequence reply checks all revisions and writers and holds every lock thr
     }
 });
 
+for (const approved of [undefined, false, true]) {
+    test(`a grouped review cannot replace an executing child body (approved: ${approved})`, async () => {
+        const { plans } = openPlanStore(await fixture());
+        const parent = await plans.write({ name: "sequence", body: "Original parent", type: "sequence" });
+        const child = await plans.write({ name: "child", body: "Original child", parentId: parent.id });
+        await plans.approve(child.id, approvalHash(child.body));
+        const parentWriter = await plans.lock(parent.id, "Review");
+        const childWriter = await plans.lock(child.id, "Review");
+        await plans.start(childWriter);
+        const running = await plans.getById(child.id);
+        const documents = [
+            { writer: parentWriter, expectedRevision: planRevision(parent), body: "Edited parent" },
+            { writer: childWriter, expectedRevision: planRevision(running), body: "Edited child" },
+        ];
+
+        await expect(plans.saveReview({ documents, approved, deviationReason: "Review edit" })).rejects.toThrow(
+            "Use a Plan Deviation or pair checkpoint",
+        );
+        expect(await plans.getById(parent.id)).toEqual(parent);
+        expect(await plans.getById(child.id)).toEqual(running);
+        await plans.saveReview({ documents: [documents[0], { ...documents[1], body: child.body }], approved });
+        expect((await plans.getById(parent.id)).body).toBe("Edited parent");
+        expect(await plans.getById(child.id)).toEqual(running);
+    });
+}
+
 for (const backend of ["filesystem", "memory"]) {
     const open = async () => {
         const project = await fixture();
@@ -493,6 +519,23 @@ for (const backend of ["filesystem", "memory"]) {
         expect((await plans.write({ id: draft.id, type: "change" }, writer)).type).toBe("change");
         await plans.unlock(writer);
     });
+
+    for (const type of ["epic", "sequence"] as const) {
+        test(`${backend} rejects a direct container type change from ${type} when children exist`, async () => {
+            const { plans } = await open();
+            const parent = await plans.write({ name: "parent", body: "Parent", type });
+            const child = await plans.write({ name: "child", body: "Child", parentId: parent.id });
+            const other = type === "epic" ? "sequence" : "epic";
+            await expect(plans.write({ id: parent.id, type: other })).rejects.toThrow("children");
+            expect(await plans.getById(parent.id)).toEqual(parent);
+            expect(await plans.getById(child.id)).toEqual(child);
+
+            await plans.write({ id: child.id, parentId: null });
+            await expect(plans.write({ id: parent.id, type: other })).rejects.toThrow("Convert the Plan to a change");
+            expect((await plans.write({ id: parent.id, type: "change" })).type).toBe("change");
+            expect((await plans.write({ id: parent.id, type: other })).type).toBe(other);
+        });
+    }
 
     test(backend + " guards bulk archive status and retains a conflicting archived name", async () => {
         const { plans } = await open();

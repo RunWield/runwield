@@ -2,6 +2,7 @@ import { mkdir as fsMkdir, writeFile as fsWriteFile } from "node:fs/promises";
 import { test } from "node:test";
 import { ok as assert } from "node:assert/strict";
 import { assertEquals, assertStringIncludes } from "../../../../test-support/assertions.ts";
+import { locateAttachedWorkflows, type AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
 import { join } from "node:path";
 import { resolveAttachedRoleInstructions } from "@runwield/connect/role-instructions";
 import { readAttachedAction, applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
@@ -247,5 +248,33 @@ test("Attached roles resolve the current project Skill override without adding S
             }
         }
         assertEquals((await resolveAttachedRoleInstructions(projectRoot, "reviewer")).includes("## Skills"), false);
+    });
+});
+
+test("live Planner actions use the current contract without rewriting pending records or receipts", async () => {
+    await withProject(async (root) => {
+        const { planning } = await reachPlanning(root);
+        const record: AttachedWorkflowRecord = JSON.parse(await readRecordBytes(root, planning.workflowId));
+        assert(record.pendingAction);
+        record.pendingAction.contractVersion = "runwield.attached.planner/1";
+        const historical = record.acceptedOperations["op-triage-report"].result;
+        assert(historical.ok && historical.workflow.nextAction.kind === "plan");
+        historical.workflow.nextAction.contractVersion = "runwield.attached.planner/1";
+        const original = JSON.stringify(record);
+        await fsWriteFile(join(locateAttachedWorkflows(root).workflowsDir, `${planning.workflowId}.json`), original);
+
+        const status = await runOperation("status", root, { workflowId: planning.workflowId, inspectOnly: true });
+        assert(status.ok && status.workflow.nextAction.kind === "plan");
+        assertEquals(status.workflow.nextAction.contractVersion, "runwield.attached.planner/2");
+        const instructions = await readAttachedAction({
+            evidence: EVIDENCE,
+            projectRoot: root,
+            workflowId: planning.workflowId,
+            actionId: planning.actionId,
+            content: "instructions",
+        });
+        assert(instructions.ok && "instructions" in instructions);
+        assertEquals(instructions.instructions.contractVersion, "runwield.attached.planner/2");
+        assertEquals(await readRecordBytes(root, planning.workflowId), original);
     });
 });

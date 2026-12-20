@@ -4,7 +4,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { applyAttachedReviewDecision, openAttachedReviewRound } from "@runwield/connect";
 import { locateAttachedWorkflows, type AttachedWorkflowRecord } from "@runwield/workflow/attached-record-store";
-import { openPlanStore } from "@runwield/plan-store";
+import { approvalHash, openPlanStore } from "@runwield/plan-store";
 import { openRegistry, projects } from "@runwield/projects";
 import { compactStatus } from "./presentation.ts";
 import { git } from "../../../../test-support/git-test-fixture.ts";
@@ -242,5 +242,24 @@ test("a historical plan_written acceptance replays without changing the review o
         await writeFile(file, original);
         assert.deepEqual(await runOperation("write_plan", root, input), receipt);
         assert.equal(await readFile(file, "utf8"), original);
+    });
+});
+
+test("Connect refuses review-only submission after the linked Plan starts execution", async () => {
+    await withProject(async (root) => {
+        const { planning } = await reachPlanning(root);
+        const { plans } = openPlanStore(await projects.open(root));
+        const draft = await plans.write({ name: "running", body });
+        const prepared = await preparePlanning(root, planning, EVIDENCE, { planId: draft.id, planName: draft.name });
+        const writer = await plans.lock(draft.id, "Execution");
+        await plans.approve(draft.id, approvalHash(body), writer);
+        await plans.start(writer);
+        await plans.unlock(writer);
+        const before = await readRecordBytes(root, planning.workflowId);
+
+        const result = await runOperation("write_plan", root, writePlanInput({ ...prepared, mode: "review" }));
+        assert(!result.ok);
+        assert.match(result.rejection.message, /Plan Deviation or pair checkpoint/);
+        assert.equal(await readRecordBytes(root, planning.workflowId), before);
     });
 });

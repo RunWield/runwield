@@ -233,7 +233,7 @@ export async function reviewLoadedPlanDirectly({
                     planName: latest.name,
                     initialRequest: answer.conversationTurn
                         ? buildPlanConversationRequest({ planName: latest.name, feedback })
-                        : buildReReviewRevisionRequest(latest.name, feedback),
+                        : buildReReviewRevisionRequest(latest, feedback),
                     triageMeta: planTriage(latest),
                     images: answer.images,
                     intent: "review",

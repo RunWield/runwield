@@ -2,7 +2,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { hasPlanEdits, openPlanStore, planBodyHash, type WritePlan } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
-import { planSettingsFromTriage, type TriageMeta } from "@runwield/workflow/state";
+import { planSettingsFromTriage, planTriage, type TriageMeta } from "@runwield/workflow/state";
 import { submitPlanForReview, type PlanReviewToolResult } from "../plan-review-submission.ts";
 import type { NativePlanSubmissionSession } from "../plan-review-submission/session.ts";
 
@@ -64,6 +64,10 @@ export function createWritePlanTool(
                     "\nThe draft was saved, but its Session link failed. " +
                     (error instanceof Error ? error.message : String(error));
             }
+            hostedSession.setWorkflowExecutionContext({
+                planName: plan.name,
+                triageMeta: planTriage(plan, triageMeta),
+            });
             return { content: [{ type: "text", text }], details };
         },
     });

@@ -27,7 +27,6 @@ test("read_plan returns a child and its dependency states without writing or cla
     const metadata = JSON.parse(await readFile(path, "utf8"));
     const missing = crypto.randomUUID();
     await writeFile(path, JSON.stringify({ ...metadata, title: "Old title", dependencies: [draft.id, missing] }));
-    const writer = await plans.lock(plan.id, "Other Session");
     const before = await readFile(path, "utf8");
     const { mtimeMs } = await stat(path);
     const result = await read(cwd, plan.id);
@@ -46,7 +45,14 @@ test("read_plan returns a child and its dependency states without writing or cla
     assert.match(JSON.stringify(result.content), /missing/);
     assert.equal(await readFile(path, "utf8"), before);
     assert.equal((await stat(path)).mtimeMs, mtimeMs);
-    await plans.unlock(writer);
+    const writer = await plans.lock(plan.id, "Other Session");
+    try {
+        assert.deepEqual((await read(cwd, plan.id)).details, result.details);
+        assert.equal(await readFile(path, "utf8"), before);
+        assert.equal((await stat(path)).mtimeMs, mtimeMs);
+    } finally {
+        await plans.unlock(writer);
+    }
     await assert.rejects(read(cwd, plan.name), /not found/);
 });
 

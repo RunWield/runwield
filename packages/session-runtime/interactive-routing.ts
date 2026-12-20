@@ -490,10 +490,8 @@ export async function dispatchPostTriage({
         }
 
         const planName = String(decision.payload.planName);
-        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta = {
-            ...normalizedTriage,
-            ...decision.payload.triageMeta,
-        };
+        const decisionTriageMeta: import("@runwield/workflow/state").TriageMeta =
+            decision.payload.triageMeta ?? normalizedTriage;
         const approval = decision.payload.approval;
         const { reviewFeedback, reviewImages } = decision.payload;
         const observed = approval && (await loadPlanActionEvidence(projectRoot, approval.planId));

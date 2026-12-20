@@ -32,7 +32,10 @@ async function fixture(t: import("node:test").TestContext) {
     });
     t.after(() => session.dispose());
     const writer = createWritePlanTool(cwd, session, {
+        executionAgent: "frontend-engineer",
         targetBranch: "main",
+        complexity: "LOW",
+        collaborationRecommendation: "pair",
         affectedPaths: ["a", "b"],
         tickets: [{ url: "https://example.org/1" }],
     });
@@ -53,8 +56,11 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     });
     const id = first.details?.id;
     assert(id);
+    assert.equal(session.getWorkflowContext()?.planId, id);
     assert.deepEqual((await plans.get(id)).settings, {
         targetBranch: "main",
+        complexity: "LOW",
+        collaborationRecommendation: "pair",
         affectedPaths: ["a", "b"],
         tickets: [{ url: "https://example.org/1" }],
         executionAgent: "frontend-engineer",
@@ -70,6 +76,10 @@ test("write_plan saves drafts quietly and refuses a selector-only write", async 
     assert.equal((await plans.get(id)).settings.targetBranch, "other");
     assert.equal((await plans.review(id)).previousBody, "scope");
     assert.equal((await plans.get(id)).state.approvedHash, null);
+    const second = await run({ name: "profile", body: "Other scope" });
+    assert(second.details?.id);
+    assert.equal(session.getWorkflowContext()?.planId, second.details.id);
+    assert.equal(session.getWorkflowContext()?.planName, "profile");
     assert.equal(requests.length, 0);
     assert.deepEqual(workflowEvents(session).pending(), []);
 });
@@ -127,4 +137,34 @@ test("review mode can create one Plan and open one review", async (t) => {
         (await plans.list()).map(({ id }) => id),
         [result.details?.planId],
     );
+});
+
+test("review-only submission refuses a Plan that has started execution", async (t) => {
+    const { plans, requests, run } = await fixture(t);
+    const saved = await plans.write({ name: "running", body: "Approved scope" });
+    const writer = await plans.lock(saved.id, "Execution");
+    await plans.approve(saved.id, approvalHash(saved.body), writer);
+    await plans.start(writer);
+    await plans.unlock(writer);
+
+    await assert.rejects(run({ id: saved.id, mode: "review" }), /Plan Deviation or pair checkpoint/);
+    assert.equal(requests.length, 0);
+    assert.equal((await plans.getById(saved.id)).body, saved.body);
+});
+
+test("review and approval use edited Plan settings and do not restore cleared triage choices", async (t) => {
+    const { requests, run } = await fixture(t);
+    const saved = await run({ name: "edited", body: "Scope" });
+    const id = saved.details?.id;
+    assert(id);
+    await run({ id, settings: { executionAgent: "", collaborationRecommendation: "", complexity: "HIGH" } });
+    const accepted = await run({ id, mode: "review" });
+    const displayed = requests[0]._meta?.triageMeta;
+    assert.equal(displayed?.complexity, "HIGH");
+    assert.equal(displayed?.executionAgent, undefined);
+    assert.equal(displayed?.collaborationRecommendation, undefined);
+    assert.equal(accepted.details?.outcome, "approved_execute");
+    assert.equal(accepted.details?.triageMeta?.complexity, "HIGH");
+    assert.equal(accepted.details?.triageMeta?.executionAgent, undefined);
+    assert.equal(accepted.details?.triageMeta?.collaborationRecommendation, undefined);
 });

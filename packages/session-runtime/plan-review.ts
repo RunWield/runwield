@@ -33,13 +33,13 @@ export function buildPlanConversationRequest({ planName, feedback }: PlanConvers
     ].join("\n");
 }
 
-export function buildReReviewRevisionRequest(planName: string, feedback: string | undefined): string {
+export function buildReReviewRevisionRequest({ id, name }: Pick<Plan, "id" | "name">, feedback?: string): string {
     return [
-        `## Review feedback for ${planName}`,
+        `## Review feedback for ${name}`,
         "",
         feedback || "(no specific feedback provided)",
         "",
-        'Read with read_plan, revise with write_plan, and submit with write_plan using mode: "review".',
+        `Read this Plan with read_plan using id: "${id}". Revise with write_plan and submit with write_plan using mode: "review".`,
     ].join("\n");
 }
 

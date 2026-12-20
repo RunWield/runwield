@@ -195,11 +195,12 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                 }
                 capability?.assertLive();
                 signal?.throwIfAborted();
-                const accepted = await plans.saveReview({
-                    documents: [{ writer, expectedRevision: planRevision(latest), body: proposed }],
-                    approved: true,
-                    deviationReason: confirmationReason,
-                });
+                const accepted = await plans.saveConfirmedDeviation(
+                    writer,
+                    planRevision(latest),
+                    proposed,
+                    confirmationReason,
+                );
                 const entry = accepted.state.deviations.at(-1);
                 if (!entry) throw new Error("The accepted Plan Deviation is missing.");
                 return deviationResult("Plan Deviation recorded. Continue with the confirmed replacement.", {

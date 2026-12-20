@@ -1,3 +1,4 @@
+import { assertPlanningWrite, incompleteDependenciesMessage } from "@runwield/plan-lifecycle";
 import { approvalHash, hasPlanEdits, openPlanStore, planBodyHash, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
@@ -289,6 +290,7 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
         return {
             kind: "plan",
             ...pending,
+            contractVersion: ATTACHED_PLANNER_CONTRACT_VERSION,
             projectSetup: await projectSetupFor(root),
             planningRequired: !ready,
             ...(record.plan && (plan ? planReference(plan) : record.plan)),
@@ -310,9 +312,11 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
             return {
                 kind: "plan_saved",
                 planName: record.plan.planName,
-                guidance: record.sequence
-                    ? "The Sequence is saved. Open its grouped review again to decide whether to start its first child."
-                    : "The Plan is Ready For Work, saved for later. Use the host's RunWield implementation entrypoint to start it.",
+                guidance:
+                    record.review?.outcome?.executionBlocker ??
+                    (record.sequence
+                        ? "The Sequence is saved. Open its grouped review again to decide whether to start its first child."
+                        : "The Plan is Ready For Work, saved for later. Use the host's RunWield implementation entrypoint to start it."),
             };
         }
         return {
@@ -999,10 +1003,12 @@ async function submitPlanDocument(
                 saved,
                 `Attached workflow ${workflowId}`,
                 () => Promise.resolve(false),
-                (writer) =>
-                    hasPlanEdits(edits)
-                        ? plans.write({ ...edits, id: saved.id }, writer)
-                        : plans.checkWriter(writer, edits.expectedHash),
+                async (writer) => {
+                    if (hasPlanEdits(edits)) return plans.write({ ...edits, id: saved.id }, writer);
+                    const plan = await plans.checkWriter(writer, edits.expectedHash);
+                    assertPlanningWrite(plan.state);
+                    return plan;
+                },
             );
         } else {
             const settings = { ...planSettingsFromTriage(triage), ...edits.settings };
@@ -1663,6 +1669,7 @@ async function applySavedReview(
                                 plan.state.approvedHash !== document.afterHash)
                         )
                             throw new Error("The reviewed Plan changed. Reload the review.");
+                        if (document.body !== undefined && document.body !== plan.body) assertPlanningWrite(plan.state);
                     }
                     await checkpoint?.({ ...current, review: { ...current.review!, submission } });
                     await plans.saveReview({
@@ -1696,6 +1703,19 @@ async function applySavedReview(
                         selected && ["approved", "ready_for_work"].includes(selected.state.status)
                             ? selected
                             : undefined;
+                    if (ready) {
+                        const blocker = incompleteDependenciesMessage(await plans.dependencyStates(ready));
+                        if (blocker) {
+                            const savedOutcome: AttachedReviewOutcome = {
+                                ...outcome,
+                                approvalAction: "save",
+                                executionBlocker: `Approval saved. Execution did not start for "${ready.name}". ${blocker}`,
+                            };
+                            return current.sequence
+                                ? settleAttachedSequenceReview(current, savedOutcome)
+                                : settleAttachedReview(current, savedOutcome);
+                        }
+                    }
                     if (current.sequence) {
                         const next = settleAttachedSequenceReview(current, outcome);
                         return ready
@@ -1832,18 +1852,12 @@ export async function applyAttachedReviewDecision(
                 : { kind: "feedback", feedback: reviewFeedback(answer) ?? "", imagePaths };
             const nextChild =
                 current.sequence && nextSequenceChild(prepared.snapshot.documents.slice(1).map(({ plan }) => plan));
-            if (current.sequence && outcome.approvalAction === "run") {
-                if (!nextChild || !["draft", "approved", "ready_for_work"].includes(nextChild.state.status))
-                    throw new Error("The Sequence has no eligible child to run.");
-                const { plans } = attachedPlanStore(projectRoot);
-                const dependencies = await Promise.all(nextChild.dependencies.map((id) => plans.get(id)));
-                const blocked = dependencies.filter(
-                    ({ state }) => !["verified", "user_verified"].includes(state.status),
-                );
-                if (blocked.length)
-                    throw new Error(
-                        `Complete these dependencies before starting ${nextChild.name}: ${blocked.map(({ name }) => name).join(", ")}.`,
-                    );
+            if (
+                current.sequence &&
+                outcome.approvalAction === "run" &&
+                (!nextChild || !["draft", "approved", "ready_for_work"].includes(nextChild.state.status))
+            ) {
+                throw new Error("The Sequence has no eligible child to run.");
             }
             const documents = prepared.snapshot.documents.map(({ plan, hash }) => {
                 const submitted =
@@ -2414,12 +2428,20 @@ async function presentAttachedHost(
     let nextAction = result.workflow.nextAction;
     // Dispatch preferences are current caller presentation, never persisted activation evidence.
     const { dispatch: _previousDispatch, ...currentAction } = nextAction;
-    nextAction = currentAction;
+    nextAction =
+        currentAction.kind === "plan"
+            ? { ...currentAction, contractVersion: ATTACHED_PLANNER_CONTRACT_VERSION }
+            : currentAction;
     if (host?.id === "codex") {
         const role = roleForAction(nextAction);
         if (role) nextAction = { ...nextAction, dispatch: resolveCodexRoleSettings(projectRoot, role) };
     }
-    if (host && nextAction.kind === "plan_saved" && !result.workflow.sequence) {
+    if (
+        host &&
+        nextAction.kind === "plan_saved" &&
+        !result.workflow.sequence &&
+        !result.workflow.review?.outcome?.executionBlocker
+    ) {
         nextAction = {
             ...nextAction,
             guidance: `The Plan is Ready For Work, saved for later. ${host.implementEntrypoint} starts it.`,

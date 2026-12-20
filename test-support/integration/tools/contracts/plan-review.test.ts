@@ -51,7 +51,18 @@ async function harness(...answers: RuntimeInteractionResponse[]) {
         workflowEvents(session)
             .pending()
             .map((entry) => entry.payload as PlanReviewEventPayload);
-    return { cwd, project, plans, requests, steps, read, execute, events, dispose: () => session.dispose() };
+    return {
+        cwd,
+        project,
+        plans,
+        requests,
+        steps,
+        read,
+        execute,
+        events,
+        queueAnswer: (answer: RuntimeInteractionResponse) => answers.push(answer),
+        dispose: () => session.dispose(),
+    };
 }
 
 test("Plan review ignores checkout documents until explicit import or submission", async (t) => {
@@ -73,11 +84,14 @@ for (const action of ["save", "run", "decompose"] as const)
     test("Plan review " + action + " uses the stable ID and the approved text", async (t) => {
         const f = await harness(approve(action));
         t.after(f.dispose);
-        const plan = await f.plans.write({
+        const draft = await f.execute({
             name: "demo",
             body: "Original",
             type: action === "decompose" ? "epic" : "change",
         });
+        const id = draft.details?.id;
+        ok(id);
+        const plan = await f.plans.get(id);
         await f.plans.rename(plan.id, "renamed");
         const result = await f.execute({ id: plan.id, mode: "review" });
         const expected = action === "save" ? "saved" : action === "run" ? "approved_execute" : "approved_decompose";
@@ -120,6 +134,30 @@ test("a stale submission cannot replace a draft or present a review for the wron
     equal((await f.plans.get(plan.id)).name, plan.name);
     equal(f.requests.length, 0);
     equal(f.events().length, 0);
+});
+
+test("a Sequence review conversation cannot revise an executing child", async (t) => {
+    const f = await harness();
+    t.after(f.dispose);
+    const parent = await f.plans.write({ name: "group", body: "Overview", type: "sequence" });
+    const child = await f.plans.write({ name: "child", body: "Approved scope", parentId: parent.id });
+    await f.plans.approve(child.id, approvalHash(child.body));
+    const writer = await f.plans.lock(child.id, "Execution");
+    await f.plans.start(writer);
+    await f.plans.unlock(writer);
+    const running = await f.plans.getById(child.id);
+    f.queueAnswer({
+        outcome: "accepted",
+        _meta: {
+            approved: false,
+            feedback: "Can we change the scope?",
+            conversationTurn: true,
+            sequenceDecision: { approved: false, documents: [{ planId: child.id, plan: "Unapproved replacement" }] },
+        },
+    });
+    await rejects(f.execute({ id: parent.id, mode: "review" }), /Use a Plan Deviation or pair checkpoint/);
+    deepEqual(await f.plans.getById(child.id), running);
+    deepEqual(f.events(), []);
 });
 
 test("feedback preserves the previous draft for the next review until approval", async (t) => {
