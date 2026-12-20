@@ -88,19 +88,20 @@ function usePlanDocumentLinks(payload) {
                           };
                 return `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(body))}`;
             }
-            const contextPath = payload.planName
-                ? `docs/plans/${payload.planName}.md`
-                : payload.planPath || "docs/plans/plan.md";
-            const normalizedContextPath = contextPath.replaceAll("\\", "/");
-            const projectPath = normalizedContextPath.includes("/docs/plans/")
-                ? `docs/plans/${normalizedContextPath.split("/docs/plans/").pop()}`
-                : normalizedContextPath;
-            const base = payload.planId
-                ? "."
-                : projectPath.startsWith("docs/plans/")
-                  ? projectPath.slice(0, projectPath.lastIndexOf("/"))
-                  : "docs/plans";
-            const params = new URLSearchParams({ path: requestedPath, base });
+            const contextPath = (payload.planPath || "").replaceAll("\\", "/");
+            const planDirectory = "docs/plans";
+            const projectPath = contextPath.includes(`/${planDirectory}/`)
+                ? `${planDirectory}/${contextPath.split(`/${planDirectory}/`).pop()}`
+                : contextPath;
+            const hasCheckoutPath = projectPath.startsWith(`${planDirectory}/`);
+            const params = new URLSearchParams({ path: requestedPath });
+            if (hasCheckoutPath) {
+                params.set("base", projectPath.slice(0, projectPath.lastIndexOf("/")));
+            } else if (!payload.planId || filePath.startsWith("../")) {
+                params.set("base", planDirectory);
+                // Parent-relative links in saved Plans can refer to either of the old Plan directory depths.
+                if (payload.planId) params.append("base", `${planDirectory}/children`);
+            }
             if (payload.planId && (payload.documentRevision || payload.sequenceDocumentRevision))
                 params.set("planId", payload.planId);
             if (payload.sequenceDocumentRevision) params.set("planRevision", payload.sequenceDocumentRevision);
@@ -116,7 +117,6 @@ function usePlanDocumentLinks(payload) {
             payload.projectId,
             payload.token,
             payload.planPath,
-            payload.planName,
             payload.planId,
             payload.documentRevision,
             payload.sequenceDocumentRevision,
