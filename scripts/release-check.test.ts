@@ -3,6 +3,7 @@ import { serveHttp } from "@runwield/resources/http-server";
 import { tmpdir } from "node:os";
 import { versions } from "node:process";
 import { test } from "node:test";
+import { rejects } from "node:assert/strict";
 import {
     chmod as fsChmod,
     mkdir as fsMkdir,
@@ -59,7 +60,12 @@ test("runReleaseCheck short-circuits after compile failure and restores generate
                         async run(command) {
                             stages.push(command === "bun" ? "compile" : "version");
                             await fsWriteFile(join(root, BUILD_VERSION_PATH), 'export const VERSION = "failed";\n');
-                            return { success: false, code: 1, stdout: "", stderr: "compile failed" };
+                            return {
+                                success: false,
+                                code: 1,
+                                stdout: "",
+                                stderr: "compile failed",
+                            };
                         },
                         ...realSmokeChecks,
                     },
@@ -88,7 +94,10 @@ test("release check rejects worker errors even when image fallback exits success
                                 code: 0,
                                 stdout:
                                     args[0] === "--remote-preflight"
-                                        ? JSON.stringify({ runtime: "bun", runtimeVersion: versions.bun })
+                                        ? JSON.stringify({
+                                              runtime: "bun",
+                                              runtimeVersion: versions.bun,
+                                          })
                                         : "",
                                 stderr:
                                     args[0] === "package-smoke"
@@ -132,7 +141,12 @@ test("runReleaseCheck restores generated version after binary version mismatch",
                                 return { success: true, code: 0, stdout: "", stderr: "" };
                             }
                             stages.push("version");
-                            return { success: true, code: 0, stdout: "runwield v1.2.3 (test-target)\n", stderr: "" };
+                            return {
+                                success: true,
+                                code: 0,
+                                stdout: "runwield v1.2.3 (test-target)\n",
+                                stderr: "",
+                            };
                         },
                         ...realSmokeChecks,
                     },
@@ -187,7 +201,10 @@ async function qualifySourceCli(root: string, brokenWorkspaceUrl?: string) {
                     }
                     return { success: true, code: 0, stdout: "", stderr: "" };
                 }
-                const result = await captureScriptProcess(command, { ...processOptions, args });
+                const result = await captureScriptProcess(command, {
+                    ...processOptions,
+                    args,
+                });
                 return {
                     ...result,
                     stdout: new TextDecoder().decode(result.stdout),
@@ -272,11 +289,12 @@ for (const broken of ["fallback page", "missing nested chunk"]) {
         });
         try {
             await withTemporaryVersionProject(async (root) => {
-                await assertRejects(
-                    () => qualifySourceCli(root, `http://127.0.0.1:${server.addr.port}/?token=fixture`),
-                    Error,
-                    broken === "fallback page" ? "Workspace build-unavailable" : "Review UI asset failed to load (404)",
-                );
+                await rejects(() => qualifySourceCli(root, `http://127.0.0.1:${server.addr.port}/?token=fixture`), {
+                    message:
+                        broken === "fallback page"
+                            ? /Workspace build-unavailable/
+                            : /Review UI asset failed to load \(404\): .*\/_astro\/MissingChunk\.js/,
+                });
                 assertEquals(
                     await fsReadFile(join(root, BUILD_VERSION_PATH), "utf8"),
                     'export const VERSION = "original";\n',
