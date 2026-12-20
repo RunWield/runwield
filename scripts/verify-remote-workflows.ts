@@ -626,13 +626,15 @@ async function main(): Promise<void> {
                     equal((await client.read()).kind, "ready");
                     local.setModelMessages([
                         fauxAssistantMessage(
-                            fauxToolCall("plan_written", {
-                                planName: "remote-delivery",
-                                contextMarkdown: deliveryContextMarkdown,
-                                validationMarkdown: deliveryValidationMarkdown,
-                                targetBranch: "main",
-                                executionAgent: "engineer",
-                                collaborationRecommendation: "autonomous",
+                            fauxToolCall("write_plan", {
+                                name: "remote-delivery",
+                                mode: "review",
+                                body: `${deliveryContextMarkdown.trim()}\n\n${deliveryValidationMarkdown}`,
+                                settings: {
+                                    targetBranch: "main",
+                                    executionAgent: "engineer",
+                                    collaborationRecommendation: "autonomous",
+                                },
                             }),
                         ),
                         fauxAssistantMessage(fauxText("Plan approved for remote execution.")),

@@ -1906,7 +1906,7 @@ function PlanReviewDocument({ payload, pendingAnswer, presentation = "standalone
                                 setPendingApproval(null);
                                 sendPlannerMessage({
                                     fixedMessage:
-                                        "Please update the Plan to reflect our review conversation. Revise the Plan and call plan_written.",
+                                        "Please update the Plan to reflect our review conversation. Read the Plan with read_plan, revise with write_plan, and submit with mode: review.",
                                 });
                             }}
                             onApprove={() => {

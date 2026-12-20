@@ -71,7 +71,7 @@ async function publicationDestination(
     location: WorktreeLocation,
     explicitRemote?: PublicationRemote,
 ) {
-    const { deliveryBranch, targetBranch } = plan.initialSettings;
+    const { deliveryBranch, targetBranch } = plan.settings;
     const landingBranch =
         location.landingBranch ??
         effectiveDeliveryBranch({

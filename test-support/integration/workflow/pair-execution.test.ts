@@ -20,7 +20,7 @@ test("saved Plan metadata retains explicit Pair execution ownership", async (t) 
     const plan = await plans.write({
         name: "ui",
         body: "# UI",
-        initialSettings: { executionAgent: "frontend-engineer", collaborationRecommendation: "pair" },
+        settings: { executionAgent: "frontend-engineer", collaborationRecommendation: "pair" },
     });
     await plans.approve(plan.id, approvalHash(plan.body));
     const triage = planTriage(await openPlanStore(project).plans.get(plan.id));

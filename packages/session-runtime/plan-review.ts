@@ -29,12 +29,18 @@ export function buildPlanConversationRequest({ planName, feedback }: PlanConvers
         "",
         feedback || "(no message provided)",
         "",
-        "Reply in chat to explain, clarify, or ask a question. If the answer changes the Plan, revise the saved Plan and call plan_written again.",
+        "Reply in chat to explain, clarify, or ask a question. If the answer changes the Plan, read it with read_plan, revise with write_plan, and submit with write_plan in review mode.",
     ].join("\n");
 }
 
-export function buildReReviewRevisionRequest(planName: string, feedback: string | undefined): string {
-    return [`## Review feedback for ${planName}`, "", feedback || "(no specific feedback provided)"].join("\n");
+export function buildReReviewRevisionRequest({ id, name }: Pick<Plan, "id" | "name">, feedback?: string): string {
+    return [
+        `## Review feedback for ${name}`,
+        "",
+        feedback || "(no specific feedback provided)",
+        "",
+        `Read this Plan with read_plan using id: "${id}". Revise with write_plan and submit with write_plan using mode: "review".`,
+    ].join("\n");
 }
 
 export interface ReviewImage {
@@ -142,8 +148,8 @@ export async function sequenceChildren(plans: Plans, plan: Plan): Promise<Plan[]
         const available = [...remaining.values()]
             .filter((child) => child.dependencies.every((dependency) => !remaining.has(dependency)))
             .sort((left, right) => {
-                const a = left.initialSettings.order;
-                const b = right.initialSettings.order;
+                const a = left.settings.order;
+                const b = right.settings.order;
                 return (
                     (typeof a === "number" ? a : Infinity) - (typeof b === "number" ? b : Infinity) ||
                     left.name.localeCompare(right.name)

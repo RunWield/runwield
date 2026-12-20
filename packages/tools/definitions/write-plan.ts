@@ -1,27 +1,58 @@
 import { Type } from "typebox";
+import { WORK_KINDS } from "../routing.ts";
+import { TRIAGE_COMPLEXITIES } from "../triage-report.ts";
 import { stringLiteralUnion } from "./literal-union.ts";
+
+export const PLAN_EXECUTION_AGENTS = ["engineer", "frontend-engineer"] as const;
+export const PLAN_COLLABORATION_MODES = ["autonomous", "pair"] as const;
+
+const settings = Type.Object(
+    {
+        summary: Type.Optional(Type.String()),
+        workKind: Type.Optional(stringLiteralUnion([...WORK_KINDS, ""] as const)),
+        complexity: Type.Optional(stringLiteralUnion([...TRIAGE_COMPLEXITIES, ""] as const)),
+        affectedPaths: Type.Optional(Type.Array(Type.String())),
+        tickets: Type.Optional(
+            Type.Array(Type.Object({ url: Type.String({ minLength: 1 }) }, { additionalProperties: false })),
+        ),
+        targetBranch: Type.Optional(Type.String()),
+        executionAgent: Type.Optional(
+            stringLiteralUnion([...PLAN_EXECUTION_AGENTS, ""] as const, {
+                description:
+                    "Use frontend-engineer only when the main outcome is visual or interactive browser UI. Otherwise use engineer.",
+            }),
+        ),
+        collaborationRecommendation: Type.Optional(
+            stringLiteralUnion([...PLAN_COLLABORATION_MODES, ""] as const, {
+                description: "Use pair when user feedback between increments is useful. Otherwise use autonomous.",
+            }),
+        ),
+        order: Type.Optional(Type.Union([Type.Number({ minimum: 0 }), Type.Literal("")])),
+    },
+    { additionalProperties: false },
+);
 
 export const writePlanDefinition = {
     name: "write_plan",
-    label: "Save Plan draft",
+    label: "Save or review Plan",
     exposure: "model-only",
     description:
-        "Save the whole Plan as Markdown, including verification instructions. Give a name and optional initial branch, Agent and collaboration settings for a new Plan. " +
-        "For an existing Plan, supply its ID alone to read its body, status, parent ID, dependency statuses and hash. " +
-        "To update it, supply its ID, body and exact expectedHash. " +
-        "Use stable IDs for parents and dependencies. Saving does not approve the Plan or start execution.",
+        "Save a Plan draft or submit it for review. Give a name and the whole Markdown body, including verification instructions, to create a Plan. " +
+        "Use the stable ID to update a Plan, and copy the hash from read_plan into expectedHash when replacing the body. " +
+        "Omit mode to save quietly. Set mode to review to save supplied changes and open review, or pass only ID and mode to review the saved Plan unchanged. " +
+        "Settings merge with saved values. An empty string or array clears a setting. Set parentId to null to detach a child. " +
+        "A Sequence review opens its children in dependency and order sequence.",
     parameters: Type.Object(
         {
-            name: Type.Optional(Type.String({ minLength: 1 })),
             id: Type.Optional(Type.String({ minLength: 1 })),
+            name: Type.Optional(Type.String({ minLength: 1 })),
             body: Type.Optional(Type.String({ minLength: 1 })),
-            targetBranch: Type.Optional(Type.String({ minLength: 1 })),
-            executionAgent: Type.Optional(stringLiteralUnion(["engineer", "frontend-engineer"] as const)),
-            collaborationRecommendation: Type.Optional(stringLiteralUnion(["autonomous", "pair"] as const)),
             expectedHash: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
+            mode: Type.Optional(Type.Literal("review")),
             type: Type.Optional(stringLiteralUnion(["change", "epic", "sequence"] as const)),
-            parentId: Type.Optional(Type.String({ minLength: 1 })),
+            parentId: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
             dependencies: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+            settings: Type.Optional(settings),
         },
         { additionalProperties: false },
     ),

@@ -22,7 +22,7 @@ import { configureRemoteSettingsConnection } from "@runwield/pi-ai/settings/remo
 import { configureRemoteMcpConnection } from "@runwield/session-runtime/mcp/host";
 import { RemoteSessionControl, type RemoteSessionControlConnection } from "@runwield/session-runtime/remote";
 import { SessionHost, HostedSession } from "@runwield/session-runtime/host";
-import { createPlanWrittenTool } from "@runwield/session-runtime/host/plan-submission";
+import { createWritePlanTool } from "@runwield/session-runtime/host/native-tools/write-plan";
 import { InteractiveSessionRuntime as SessionRuntime } from "@runwield/session-runtime/services";
 import { RuntimeEventTypes, type TutorialContext, type TutorialContextUpdate } from "@runwield/session-runtime/events";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -70,7 +70,7 @@ export interface RuntimeClientCommand {
         | "local-recovery"
         | "local-validation-recovery"
         | "turn-tutorial"
-        | "plan-written"
+        | "write-plan"
         | "plan-sessions"
         | "verify-plan-session"
         | "tutorial"
@@ -348,10 +348,12 @@ async function runCommands() {
                             },
                         }),
                 });
-                const tool = createPlanWrittenTool({
-                    hostedSession: host.requireSession(sessionId),
-                    agentName: command.agentName || "remote-runtime",
-                });
+                const tool = createWritePlanTool(
+                    input.cwd,
+                    host.requireSession(sessionId),
+                    undefined,
+                    command.agentName || "remote-runtime",
+                );
                 workflowSystemStatuses = [];
                 workflowTurnEndResults = [];
                 const unsubscribe = runtime.subscribeSessionEvents(sessionId, (event) => {
@@ -438,12 +440,14 @@ async function runCommands() {
                     initialTutorialContext: command.initialTutorial,
                 });
                 report(command.kind, result.ok, result.error);
-            } else if (command.kind === "plan-written") {
+            } else if (command.kind === "write-plan") {
                 attachReviewInput();
-                const tool = createPlanWrittenTool({
-                    hostedSession: host.requireSession(sessionId),
-                    agentName: "remote-runtime",
-                });
+                const tool = createWritePlanTool(
+                    input.cwd,
+                    host.requireSession(sessionId),
+                    undefined,
+                    "remote-runtime",
+                );
                 const result = await runtime.promptUserTurn(sessionId, {
                     initialRequest: command.text || "Review the saved Plan.",
                     agentName: "remote-runtime",

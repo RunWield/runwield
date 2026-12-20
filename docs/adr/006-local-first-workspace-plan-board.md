@@ -105,7 +105,7 @@ Component reuse follows these boundaries:
 The first proof should render a Plan detail body through an imported Plannotator
 component in read-only mode while preserving existing Workspace lifecycle
 actions, metadata, and body-edit conflict behavior. Replacing the Plannotator
-compiled bridge for `plan_written` and code review is a follow-up slice after
+compiled bridge for Plan and code review is a follow-up slice after
 direct component reuse is proven.
 
 ## 2026-07 Amendment: Astro, React, Radix, and Plannotator Workspace migration

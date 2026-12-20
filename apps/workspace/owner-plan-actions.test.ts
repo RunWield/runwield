@@ -1,4 +1,4 @@
-import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { planBodyHash, approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 
@@ -103,7 +103,7 @@ test("revalidates canonical evidence for a new request id", async () => {
         ).write({
             id: before.id,
             body: "# Changed Demo\n",
-            expectedBody: before.body,
+            expectedHash: planBodyHash(before.body),
         });
         const result = await runOwnerPlanAction(fixture.store, makeRequest(fixture, action));
         assertEquals(result.status, 409);

@@ -153,6 +153,11 @@ function formatToolEventTitle(toolName: string, args: RuntimeToolTitleArgs | nul
         headerArgs = args?.url || "";
     } else if (toolName === "code_structure" || toolName === "code_codebase_info") {
         headerArgs = "";
+    } else if (toolName === "read_plan" || toolName === "write_plan") {
+        const action =
+            toolName === "read_plan" ? "Read Plan" : args?.mode === "review" ? "Review Plan" : "Save Plan draft";
+        const target = args?.name || args?.id;
+        return target ? `${action}: ${target}` : action;
     } else if (toolName === "plan_written") {
         const planName = String(args?.planName || "")
             .replace(/\.md$/i, "")
@@ -214,7 +219,7 @@ export function describeRuntimeTool<Args extends RuntimeToolTitleArgs>(
     args: Args | null | undefined,
 ): RuntimeToolDescriptor {
     let kind: RuntimeToolKind = "other";
-    if (toolName === "read" || toolName === "ls" || toolName === "view_file") kind = "read";
+    if (toolName === "read" || toolName === "read_plan" || toolName === "ls" || toolName === "view_file") kind = "read";
     else if (
         toolName === "edit" ||
         toolName === "write" ||

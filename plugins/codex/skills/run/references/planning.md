@@ -16,7 +16,7 @@ Apply the skill's **Fresh Codex workers** dispatch rules before handling Router 
 or thinking level, dispatch a fresh worker with the native overrides, workflow ID, revision, action ID, and project
 directory. It fetches its own `get_instructions` and context. Before a Planner writes, have it return
 `context.projectSetup` paths, disclose them to the user, then continue that worker. It returns Router's structured
-`triage_report` outcome or Planner's `planName` and requested execution policy fields; this conversation submits the
+`triage_report` outcome or Planner's full Markdown `body`, `name` on create, current `expectedHash` on body replacement, and `settings` changes; this conversation submits the
 result through the matching lifecycle tool. Workers make no lifecycle calls. Relay any question or blocker to the user;
 a question is not a completed role result. With both fields inherited, the initial roles can run in this conversation:
 
@@ -28,11 +28,14 @@ action for the selected Routing Intent. For `role_handoff`, follow
 its Codex dispatch preferences, and answer the original user request. Router's handoff is not the answer; no Planner or
 workflow completion call follows it.
 
-For `plan`, fetch current instructions and context; require `runwield.attached.planner/1`. Use `context.planningCwd` for
+For `plan`, fetch current instructions and context; require `runwield.attached.planner/2`. On a mismatch, ask the user
+to update Core and the Codex RunWield plugin, then stop. Use `context.planningCwd` for
 every command and edit, and `context.planPath` for the bound existing Plan. Follow the Planner role and
 returned request, triage outcome, feedback, image paths, and note. Before writing a Plan, show the returned
-`context.projectSetup` paths that Core will create; an empty list means no setup files are added. Write the canonical
-Plan and call `plan_written` with `payload.actionId`, `payload.planName`, and any requested execution policy fields.
+`context.projectSetup` paths that Core will create; an empty list means no setup files are added. Read a linked Plan
+with `read_plan`. Call `write_plan` with `payload.actionId`, the full Markdown `body` including verification, `name`
+on create, and any `settings` changes. For a replacement body, pass `planRevision` from `read_plan` as `expectedHash`.
+Omit `mode` to save a draft. Use `mode: "review"` to submit with or without edits.
 For a rejected submission that still has a pending action, correct the problem and retry with a new operation ID.
 
 For `review`, show `review.url`. Core hosts and opens a new review page. When the user asks to reopen an existing
@@ -42,7 +45,7 @@ the link. Wait with bounded MCP `status` calls as described in the skill. When `
 
 When browser feedback returns a Planner action, apply its current dispatch preferences and dispatch a fresh Planner worker with the workflow and action IDs. It
 fetches its own complete `get_instructions` and context, reads the feedback and image paths, and revises the Plan.
-The coordinating conversation submits the changed Plan with `plan_written` using the current revision. Browser edits
+The coordinating conversation submits the changed Plan with `write_plan` in review mode using the current workflow revision. Browser edits
 are already saved; do not apply them twice. Core reuses the live page for a new review round.
 
 After review cancellation, show Core's note and ask what the user wants to do next. Keep the workflow open; do not

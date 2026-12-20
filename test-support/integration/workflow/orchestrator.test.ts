@@ -85,7 +85,7 @@ function publishPlanOutcome(
 ): void {
     workflowEvents(hostedSession).publish({
         toolCallId: `plan-${crypto.randomUUID()}`,
-        kind: "plan_written",
+        kind: "plan_review",
         payload: { outcome, planName },
     });
 }

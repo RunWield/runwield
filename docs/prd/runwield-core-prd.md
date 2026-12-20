@@ -392,13 +392,19 @@ Plan. They discuss Plans with Planner and Epics with Architect. Asking a questio
 unchanged. Revisions appear in the same review, where users can continue the discussion, approve, or cancel.
 Stopping an Agent’s reply leaves the review open. Canceling the review ends it.
 
+**Requirement: Read, save, and review separately.** Agents use `read_plan` to inspect a saved Plan without claiming a
+writer or changing the Session. They use `write_plan` to save a draft quietly. Only `write_plan` with `mode: "review"`
+opens review. It saves supplied changes first, or reviews the existing Plan as saved.
+
 **Requirement: Choose what approval starts.** RunWield checks readiness and explains any blockers.
 
 - **Approve & Run** starts the approved work once it is ready.
 - **Approve for Later** leaves the work waiting for the user to start it.
 - **Approve & Slice** starts planning the Epic’s children with Slicer. Each child runs separately.
 
-For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child.
+For a Sequence, approval covers the whole group. **Approve & Run** starts only the selected child. If a dependency
+of the execution candidate is incomplete or missing, RunWield saves approval, reports the dependency and its state,
+and does not dispatch.
 Review feedback still waiting at approval goes to the next Agent. See
 [Workspace browser review](runwield-workspace-prd.md#browser-plan-review-and-workflow) for feedback options.
 

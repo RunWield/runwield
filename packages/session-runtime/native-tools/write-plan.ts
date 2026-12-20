@@ -1,87 +1,73 @@
-import { initialPlanSettings, type TriageMeta } from "@runwield/workflow/state";
-import { createHash } from "node:crypto";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { toolRegistry } from "@runwield/tools";
-import { openPlanStore, type PlanWriter } from "@runwield/plan-store";
+import { hasPlanEdits, openPlanStore, planBodyHash, type WritePlan } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import { toolRegistry } from "@runwield/tools";
+import { planSettingsFromTriage, planTriage, type TriageMeta } from "@runwield/workflow/state";
+import { submitPlanForReview, type PlanReviewToolResult } from "../plan-review-submission.ts";
+import type { NativePlanSubmissionSession } from "../plan-review-submission/session.ts";
 
 const { definition } = toolRegistry.get("write_plan");
 
 interface DraftReceipt {
-    id: string;
-    name: string;
-    hash: string;
+    id?: string;
+    name?: string;
+    hash?: string;
 }
 
-interface PlanningSession {
-    recordPlanAssociation(association: { planId: string; planName: string; purpose: "planning" }): void;
-    getPlanningWriter?(projectId: string, planId: string): PlanWriter | undefined;
-}
+type WritePlanDetails = (NonNullable<PlanReviewToolResult["details"]> & DraftReceipt) | null;
 
-const digest = (body: string) => createHash("sha256").update(body).digest("hex");
-
-export function createWritePlanTool(cwd: string, session: PlanningSession, triage?: TriageMeta) {
-    return defineTool<typeof definition.parameters, DraftReceipt>({
+export function createWritePlanTool(
+    cwd: string,
+    hostedSession: NativePlanSubmissionSession,
+    triageMeta?: TriageMeta,
+    agentName?: string,
+) {
+    return defineTool<typeof definition.parameters, WritePlanDetails>({
         ...definition,
-        async execute(_callId, params) {
-            const { id, name, body, expectedHash, type, parentId, dependencies } = params;
-            if (!id && (!name?.trim() || !body?.trim())) throw new Error("Give a new Plan a name and Markdown body.");
-            if (!id && expectedHash) throw new Error("An expected hash needs a saved Plan ID.");
-            if (id && body === undefined && Object.keys(params).some((key) => key !== "id"))
-                throw new Error("To read a draft, pass only its ID.");
-            if (body !== undefined && !body.trim()) throw new Error("Write a nonempty Markdown body.");
-            const { targetBranch, executionAgent, collaborationRecommendation } = params;
-            if (id && (targetBranch || executionAgent || collaborationRecommendation))
-                throw new Error("Supply initial settings only when writing a new Plan.");
-            const project = id ? projects.inspect(cwd) : await projects.open(cwd);
-            if (!project) throw new Error("No saved Project for this folder.");
-            const { plans } = openPlanStore(project);
-            const saved = id ? await plans.get(id) : undefined;
-            if (id && id !== saved?.id) throw new Error("Use the stable Plan ID to read or update a draft.");
-            if (body !== undefined && saved && digest(saved.body) !== expectedHash)
-                throw new Error("Read the current Plan by ID before editing. Use the returned hash.");
-            const plan =
-                body === undefined && saved
-                    ? saved
-                    : await plans.write(
-                          {
-                              id,
-                              name,
-                              body: body!,
-                              type,
-                              parentId,
-                              dependencies,
-                              initialSettings: id
-                                  ? undefined
-                                  : initialPlanSettings({
-                                        ...triage,
-                                        targetBranch: targetBranch ?? triage?.targetBranch,
-                                        executionAgent: executionAgent ?? triage?.executionAgent,
-                                        collaborationRecommendation:
-                                            collaborationRecommendation ?? triage?.collaborationRecommendation,
-                                    }),
-                              expectedBody: saved?.body,
-                              review: true,
-                          },
-                          id ? session.getPlanningWriter?.(project.id, id) : undefined,
-                      );
-            const details = { id: plan.id, name: plan.name, hash: digest(plan.body) };
-            let text = `${plan.name} (${plan.id})\nHash ${details.hash}`;
-            if (body === undefined) {
-                const dependencies = (await plans.dependencyStates(plan)).map(
-                    ({ id, name, status }) => `${name ? `${name} ` : ""}${id} (${status ?? "missing"})`,
-                );
-                text += `\nStatus: ${plan.state.status}\nParent Plan ID: ${plan.parentId ?? "none"}\nDependencies: ${dependencies.join(", ") || "none"}\n\n${plan.body}`;
-            } else {
-                text = "Saved " + text;
-                try {
-                    session.recordPlanAssociation({ planId: plan.id, planName: plan.name, purpose: "planning" });
-                } catch (error) {
-                    text +=
-                        "\nThe draft was saved, but its Session link failed. " +
-                        (error instanceof Error ? error.message : String(error));
-                }
+        async execute(toolCallId, { mode, ...params }, signal, onUpdate) {
+            const edits: WritePlan = params;
+            if (!edits.id) {
+                if (!edits.name?.trim() || !edits.body?.trim())
+                    throw new Error("Give a new Plan a name and Markdown body.");
+                if (edits.expectedHash !== undefined) throw new Error("An expected hash needs a saved Plan ID.");
+                edits.settings = { ...planSettingsFromTriage(triageMeta ?? {}), ...edits.settings };
             }
+            if (mode === "review")
+                return submitPlanForReview({
+                    toolCallId,
+                    edits,
+                    hostedSession,
+                    cwd,
+                    triageMeta,
+                    agentName,
+                    signal,
+                    onUpdate,
+                });
+            if (!hasPlanEdits(edits))
+                throw new Error('No Plan changes supplied. Use read_plan to read, or mode: "review" to submit.');
+            hostedSession.getManagedOperationCapability()?.assertLive();
+            signal?.throwIfAborted();
+            const project = edits.id ? projects.inspect(cwd) : await projects.open(cwd);
+            if (!project) throw new Error("No saved Project for this folder.");
+            const identity = hostedSession.getManagedMetadata();
+            if (identity && identity.projectId !== project.id)
+                throw new Error("The Session belongs to a different Project.");
+            const { plans } = openPlanStore(project);
+            const writer = edits.id ? hostedSession.getPlanningWriter?.(project.id, edits.id) : undefined;
+            const plan = await plans.write(edits, writer);
+            const details = { id: plan.id, name: plan.name, hash: planBodyHash(plan.body) };
+            let text = `Saved ${details.name} (${details.id})\nHash ${details.hash}`;
+            try {
+                hostedSession.recordPlanAssociation({ planId: plan.id, planName: plan.name, purpose: "planning" });
+            } catch (error) {
+                text +=
+                    "\nThe draft was saved, but its Session link failed. " +
+                    (error instanceof Error ? error.message : String(error));
+            }
+            hostedSession.setWorkflowExecutionContext({
+                planName: plan.name,
+                triageMeta: planTriage(plan, triageMeta),
+            });
             return { content: [{ type: "text", text }], details };
         },
     });

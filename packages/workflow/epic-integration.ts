@@ -612,7 +612,7 @@ export async function runEpicIntegrationGate(
                     name: "integration-repair-" + round,
                     body: report,
                     sourceKey: "epic-repair:" + epic.id + ":" + head + ":" + approvalHash(report),
-                    initialSettings: { targetBranch: branch },
+                    settings: { targetBranch: branch },
                 });
                 return {
                     kind: "findings",

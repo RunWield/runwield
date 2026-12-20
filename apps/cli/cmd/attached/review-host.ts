@@ -258,8 +258,8 @@ async function ensureReviewHostedInScope(
             url: surface.url,
             round: basis.review.round,
             guidance: basis.sequenceDocuments
-                ? `The browser Sequence review is open. Poll status for the decision. Approve for Later saves the group. Approve & Run authorizes only the first eligible child; call start_execution for plan_ready. After publication, report Core's next-child guidance and wait for separate authorization. To review a saved group again, use ${host.sequenceReviewEntrypoint} with its parent Plan ID.`
-                : `The browser review is open. Poll status for the durable outcome. Follow Planner instructions after feedback or cancellation; on plan_ready call start_execution immediately and dispatch the host worker. On plan_saved, report Ready For Work, saved for later, and stop. When the user invokes ${host.implementEntrypoint}, start_execution accepts either plan_ready or plan_saved.`,
+                ? `The browser Sequence review is open. Poll status for the decision. Approve for Later saves the group. Approve & Run authorizes only the first eligible child; call start_execution for plan_ready. On plan_saved, report the saved approval and any blocker in nextAction.guidance. After publication, report Core's next-child guidance and wait for separate authorization. To review a saved group again, use ${host.sequenceReviewEntrypoint} with its parent Plan ID.`
+                : `The browser review is open. Poll status for the durable outcome. Follow Planner instructions after feedback or cancellation; on plan_ready call start_execution immediately and dispatch the host worker. On plan_saved, report the saved approval and any blocker in nextAction.guidance, then stop. When the user invokes ${host.implementEntrypoint}, start_execution accepts either plan_ready or plan_saved.`,
         };
         hosted.set(workflow.workflowId, {
             ...existing,

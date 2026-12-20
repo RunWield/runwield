@@ -623,6 +623,52 @@ test("SessionRuntime replays saved backend failure after an interrupted turn", a
     });
 });
 
+test("a native draft save links the managed Session by stable Plan ID across a rename", async () => {
+    await withRuntimeCommandFixture("runtime-draft-link-", async ({ homeDir, projectRoot, setModelMessages }) => {
+        const store = openOwnerCoordinationStore({ dbPath: join(homeDir, "draft-link.sqlite3") });
+        const runtime = createSessionRuntime({ sessionStore: store });
+        const { plans } = openPlanStore(await projects.open(projectRoot));
+        let reviews = 0;
+        try {
+            const { sessionId } = await runtime.createSession({ cwd: projectRoot, agentName: "planner" });
+            runtime.setInteractionAdapter(sessionId, {
+                requestInteraction(request) {
+                    if (request.type === "plan_review") reviews++;
+                    throw new Error("Draft save should not request interaction.");
+                },
+            });
+            setModelMessages([
+                fauxAssistantMessage(fauxToolCall("write_plan", { name: "before-rename", body: "# Saved draft" })),
+                fauxAssistantMessage(fauxText("Draft saved.")),
+            ]);
+            const result = await runtime.promptUserTurn(sessionId, {
+                agentName: "planner",
+                initialRequest: "Save as a draft only",
+            });
+            assert(result.ok, result.error ?? "Draft save failed");
+            const snapshot = runtime.getSessionSnapshot(sessionId);
+            const managed = snapshot?.managed;
+            assert(managed);
+            const draft = await plans.get("before-rename");
+            equal(snapshot.workflowContext?.planId, draft.id);
+            equal(snapshot.workflowContext?.planName, draft.name);
+            const [link] = store.listSessionPlanAssociations(managed.runwieldSessionId);
+            assert(link);
+            equal(link.planId, draft.id);
+            equal(link.purpose, "planning");
+            equal(reviews, 0);
+            equal(store.getLastPlanReview(managed.runwieldSessionId), null);
+            await plans.write({ id: draft.id, name: "after-rename" });
+            const associated = await runtime.listPlanAssociatedSessions(projectRoot, draft.id);
+            assert(associated.some((candidate) => candidate.runwieldSessionId === managed.runwieldSessionId));
+            equal((await plans.getById(link.planId)).name, "after-rename");
+        } finally {
+            await runtime.closeAllSessionsWhenIdle();
+            store.close();
+        }
+    });
+});
+
 test("SessionRuntime hydrates dormant managed Sessions for direct Plan workflow operations", async () => {
     await withRuntimeCommandFixture(
         "runtime-managed-plan-workflow-",
@@ -726,7 +772,7 @@ test("resuming a draft owns its writer before the Agent runs and reuses it for A
                 },
                 () => {
                     providerCalls++;
-                    return fauxAssistantMessage(fauxToolCall("plan_written", { planName: plan.name }));
+                    return fauxAssistantMessage(fauxToolCall("write_plan", { id: plan.id, mode: "review" }));
                 },
             ]);
             const resume = (selected = plan) =>
@@ -848,7 +894,15 @@ for (const entry of ["CLI feedback", "saved chat", "Workspace feedback", "Worksp
                         },
                     });
                     setModelResponseFactories([
-                        async () => {
+                        async (context) => {
+                            if (!conversationTurn) {
+                                const request = context.messages.findLast(({ role }) => role === "user");
+                                assert(request?.role === "user");
+                                const prompt = JSON.stringify(request.content);
+                                assertStringIncludes(prompt, "Clarify this draft.");
+                                assertStringIncludes(prompt, "read_plan");
+                                assertStringIncludes(prompt, plan.id);
+                            }
                             await rejects(plans.lock(plan.id, "Another Session during Planner turn"), PlanInUse);
                             return fauxAssistantMessage(
                                 fauxToolCall("write_plan", {

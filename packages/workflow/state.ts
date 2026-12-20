@@ -281,13 +281,13 @@ export {
 } from "./review-ledger.ts";
 export { makeValidationCheckpoint, readValidationReviewState } from "./validation-checkpoint.ts";
 
-export function initialPlanSettings(input: TriageMeta): Plan["initialSettings"] {
-    const settings: Plan["initialSettings"] = {};
+export function planSettingsFromTriage(input: TriageMeta): Plan["settings"] {
+    const settings: Plan["settings"] = {};
     for (const [key, value] of Object.entries(input)) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") settings[key] = value;
     }
-    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths.join("\n");
-    if (input.tickets?.length) settings.tickets = input.tickets.map(({ url }) => url).join("\n");
+    if (input.affectedPaths?.length) settings.affectedPaths = input.affectedPaths;
+    if (input.tickets?.length) settings.tickets = input.tickets;
     return settings;
 }
 
@@ -296,6 +296,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         classification,
         executionAgent,
         collaborationRecommendation,
+        complexity,
         summary,
         targetBranch,
         deliveryBranch,
@@ -303,7 +304,7 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         order,
         tickets,
         workKind,
-    } = plan.initialSettings;
+    } = plan.settings;
     let checkpoint;
     try {
         checkpoint = readValidationCheckpoint(plan);
@@ -327,26 +328,30 @@ export function planTriage(plan: Plan, fallback?: TriageMeta): TriageMeta {
         validationPhase: checkpoint?.nextPhase,
         validationCiAttempts: checkpoint?.repairs,
         validationSemanticRounds: checkpoint?.rounds,
-        ...(typeof order === "number" && { order }),
-        ...(typeof tickets === "string" && {
-            tickets: tickets
-                .split("\n")
-                .filter(Boolean)
-                .map((url) => ({ url })),
-        }),
-        ...(kind && { workKind: kind }),
-        ...(executionAgent === "engineer" || executionAgent === "frontend-engineer" ? { executionAgent } : {}),
-        ...(collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
-            ? { collaborationRecommendation }
-            : {}),
-        ...(typeof summary === "string" && { summary }),
-        ...(typeof targetBranch === "string" && { targetBranch }),
-        ...(typeof deliveryBranch === "string" && { deliveryBranch }),
+        order: typeof order === "number" ? order : undefined,
+        tickets:
+            typeof tickets === "string"
+                ? tickets
+                      .split("\n")
+                      .filter(Boolean)
+                      .map((url) => ({ url }))
+                : tickets,
+        workKind: kind,
+        complexity: complexity === "LOW" || complexity === "MEDIUM" || complexity === "HIGH" ? complexity : undefined,
+        executionAgent:
+            executionAgent === "engineer" || executionAgent === "frontend-engineer" ? executionAgent : undefined,
+        collaborationRecommendation:
+            collaborationRecommendation === "autonomous" || collaborationRecommendation === "pair"
+                ? collaborationRecommendation
+                : undefined,
+        summary: typeof summary === "string" ? summary : undefined,
+        targetBranch: typeof targetBranch === "string" ? targetBranch : undefined,
+        deliveryBranch: typeof deliveryBranch === "string" ? deliveryBranch : undefined,
         ...(plan.state.execution?.mode === "worktree" && {
             targetBranch: plan.state.execution.baseBranch,
             deliveryBranch:
                 plan.state.execution.landingBranch ?? (typeof deliveryBranch === "string" ? deliveryBranch : undefined),
         }),
-        ...(typeof affectedPaths === "string" && { affectedPaths: affectedPaths.split("\n") }),
+        affectedPaths: typeof affectedPaths === "string" ? affectedPaths.split("\n") : affectedPaths,
     };
 }

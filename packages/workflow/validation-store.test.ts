@@ -145,7 +145,7 @@ test("failed CI requires a matching repair completion and a passing rerun before
 });
 
 test("a replaced writer and an answer to changed Plan text leave publication pending", async (t) => {
-    const { store, plan, advance } = await fixture(t, "true");
+    const { project, store, plan, advance } = await fixture(t, "true");
     const reviewer = request(await advance(), "reviewer");
     const newer = await store.plans.lock(plan.id, "replacement", () => Promise.resolve(true));
     const approval = {
@@ -155,7 +155,7 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
         outcome: { approved: true },
     };
     assert.equal((await advance(approval)).kind, "paused");
-    await store.plans.write({ id: plan.id, body: "# Plan\n\nChanged requirements." }, newer);
+    await writeFile(join(project.path, "plans", plan.name, "body.md"), "# Plan\n\nChanged requirements.");
     assert.equal((await advance(approval, newer)).kind, "paused");
     const saved = await store.plans.get(plan.id);
     assert.equal(saved.state.validation.status, "pending");

@@ -1,7 +1,7 @@
-For local and manual-SSH authoring, submit the Markdown body below as `plan_written.contextMarkdown`, without YAML.
-Use `definition` for summary, workKind, complexity, affectedPaths, Tickets, supersedes and browser dev-server facts. Use `parentPlan`, `order`, `dependencies` and `targetBranch` for applicable relationships.
-Core assigns identity and creation time. Never write `plan.wld.json`. Managed-remote workflows retain their existing
-admitted metadata contract until their separate storage migration.
+Pass the entire Markdown below as `write_plan.body`, including verification, without YAML. Put summary, work kind,
+complexity, affected paths, Ticket references, and the target branch under `settings` where applicable. Use `parentId` and `dependencies` for relationships, and `settings.order` to order Sequence children.
+Read a saved Plan with `read_plan`. Copy its body revision to `expectedHash` when replacing the body. Omit `mode` to save
+quietly. Set `mode: "review"` to submit. Core assigns the ID and owns the Plan metadata file.
 
 # <Plan Title>
 

@@ -32,7 +32,7 @@ test("Slicer starts a clean context phase and receives persisted Epic and child 
             name: "01-child",
             body: "# Child",
             parentId: epic.id,
-            initialSettings: {
+            settings: {
                 order: 1,
                 summary: "Child slice",
                 affectedPaths: "src/child.ts",

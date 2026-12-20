@@ -883,7 +883,7 @@ test("SessionRuntime delivers steering submitted from the Triage report to Plann
         );
         const agentName = tools.includes("triage_report")
             ? "router"
-            : tools.includes("plan_written")
+            : tools.includes("write_plan")
               ? "planner"
               : "other";
         providerRequests.push({ agentName, messages, imageCount });

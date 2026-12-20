@@ -59,4 +59,4 @@ rejections, show Core's explanation and update guidance; continue quietly on non
 Only an explicit user request to plan starts a fresh normal `$runwield:run` request with the agreed task and relevant
 artifact references, not the host transcript. Keep Router, `start_planning`, Plan review, and execution gates. A saved
 PRD, Markdown explanation, or conversational answer does not start planning, implementation, or a commit. Do not submit
-an Ideator or Guide outcome to `plan_written`.
+an Ideator or Guide outcome as a Plan.

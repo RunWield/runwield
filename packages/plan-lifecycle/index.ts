@@ -80,6 +80,7 @@ export type PlanEvent =
     | { type: "begin_execution_reset"; executionId: string }
     | { type: "finish_execution_reset" }
     | { type: "return_to_planning" }
+    | { type: "revise_plan" }
     | { type: "progress"; description: string }
     | { type: "approve"; body: string; reviewedHash: string }
     | { type: "accept_deviation"; body: string; reviewedHash: string; reason: string }
@@ -215,6 +216,14 @@ export function canResetExecution(state: PlanState): boolean {
     );
 }
 
+export function assertPlanningWrite(state: PlanState) {
+    if (["draft", "approved", "ready_for_work", "ready_for_decomposition"].includes(state.status)) return;
+    const next = ["in_progress", "implemented", "reviewed"].includes(state.status)
+        ? "Use a Plan Deviation or pair checkpoint to change active work."
+        : "Use Reset status to draft before editing.";
+    throw new Error(`Cannot edit a Plan in ${state.status}. ${next}`);
+}
+
 export function transition(state: PlanState, event: PlanEvent): PlanState {
     switch (event.type) {
         case "approve":
@@ -286,6 +295,9 @@ export function transition(state: PlanState, event: PlanEvent): PlanState {
             const { executionResetPending: _pending, holdReason: _reason, ...next } = state;
             return { ...next, status: "in_progress", heldFromStatus: null };
         }
+        case "revise_plan":
+            assertPlanningWrite(state);
+            return { ...initialState(), deviations: state.deviations };
         case "return_to_planning": {
             if (state.status !== "ready_for_work" && state.status !== "ready_for_decomposition")
                 throw new Error("Only a ready Plan can return to planning.");

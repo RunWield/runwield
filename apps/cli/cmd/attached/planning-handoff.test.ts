@@ -4,7 +4,7 @@ import { openPlanStore } from "@runwield/plan-store";
 import { openRegistry, projects } from "@runwield/projects";
 import {
     EVIDENCE,
-    planWrittenInput,
+    writePlanInput,
     preparePlanning,
     reachPlanning,
     runOperation,
@@ -27,11 +27,7 @@ test("a selected Epic child is handed to the Planner by stable ID without creati
         assert.equal(status.result.workflow.nextAction.kind, "plan");
         assert.equal(status.result.workflow.nextAction.planningRequired, false);
         assert.equal(await openRegistry(project).get(child.id), undefined);
-        const submitted = await runOperation(
-            "plan_written",
-            root,
-            planWrittenInput({ ...prepared, planName: child.id }),
-        );
+        const submitted = await runOperation("write_plan", root, writePlanInput({ ...prepared, mode: "review" }));
         assert(submitted.ok);
         assert.deepEqual(submitted.workflow.plan, selected);
     });
@@ -58,9 +54,9 @@ test("stale or mismatched selection cannot authorize a different Plan", async ()
         assert(!start.ok);
         assert.equal(start.rejection.code, "action_superseded");
         const denied = await runOperation(
-            "plan_written",
+            "write_plan",
             root,
-            planWrittenInput({ ...planning, contextMarkdown: "Wrong" }),
+            writePlanInput({ ...planning, mode: "review", name: "wrong", body: "Wrong" }),
         );
         assert(!denied.ok);
         assert.equal((await plans.get(plan.id)).body, plan.body);

@@ -383,8 +383,9 @@ one level of child Plans. The filesystem adapter stores the body in `body.md`.
 **Plan Store** — The shared interface for reading and changing a Project’s Plans and Work Records.
 All clients use the same saved documents across branches and worktrees.
 
-**Plan Metadata** — RunWield's record of identity, initial settings, relationships, approval, progress, validation
-and publication. The filesystem adapter stores these fields in `<plan-id>.json`.
+**Plan Metadata** — RunWield's record of identity, settings, relationships, approval, progress, validation
+and publication. Only the Plan ID is permanent. Planning can edit settings before execution starts. The filesystem
+adapter stores metadata in `<plan-id>.json`.
 
 **External Plan Adoption** — Importing Markdown through `wld plans import`. Import leaves the source intact.
 Browsing by name only searches saved Plans.
@@ -884,10 +885,10 @@ the original server and tool names in the tool metadata. _Avoid_: RunWield built
 
 **Bridged Tool**: A RunWield Tool exposed to an eligible external CLI Execution Backend turn over an authenticated MCP
 bridge. Claude CLI and Antigravity CLI are the current examples. Lifecycle Bridged Tools can advance workflow state.
-`pair_checkpoint` keeps its internal name and a terminating report ends the external backend turn. Other lifecycle tools
-keep the shared external `runwield_` aliases for `plan_written`, `task_completed`, and `review_complete`; Claude CLI
+`pair_checkpoint` and `write_plan` keep their internal names. A terminating report or Plan review outcome ends the
+external backend turn. `task_completed` and `review_complete` use the shared external `runwield_` aliases; Claude CLI
 also keeps its existing `runwield_triage_report` alias. Capability Bridged Tools do memory, Cymbal code intelligence,
-web access, Work Record, interview, edit, MCP, or caller-supplied work and use their internal names, avoiding new
+web access, Plan reads, Work Record, interview, edit, MCP, or caller-supplied work and use their internal names, avoiding new
 aliases such as `runwield_memory` or `runwield_code_search`. A Session Transcript can display and audit the tool
 exchange, but a Workflow Tool Event remains the workflow authority. _Avoid_: CLI native tool, MCP plugin
 
@@ -900,8 +901,12 @@ recall, store, or delete tools
 **Triage-Report Tool**: The `triage_report` Custom Tool that emits a Triage Report and ends the current Agent turn.
 _Avoid_: Classification tool, triage result tool
 
-**Plan-Written Tool**: The `plan_written` Custom Tool that starts the Review Loop and returns the Plan outcome. _Avoid_:
-Review tool, approval tool
+**Read-Plan Tool**: The `read_plan` Custom Tool that reads the saved Plan body, exact body revision, and Plan context.
+It does not edit, claim a writer, or open review.
+
+**Write-Plan Tool**: The `write_plan` Custom Tool that saves a draft quietly, or opens the Review Loop with
+`mode: "review"`. After the decision, review publishes a `plan_review` Workflow Tool Event. Reads and draft saves
+publish no review outcome.
 
 **Plan Question**: The Plan-surface form of the **User-Interview Tool**: an embedded interview question written as a
 `wld-question` block in a Plan, answered by the owner in browser review, and resolved into question-and-answer text on

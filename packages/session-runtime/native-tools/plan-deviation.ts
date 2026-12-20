@@ -1,5 +1,5 @@
 import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { approvalHash, openPlanStore, PlanInUse, type PlanWriter } from "@runwield/plan-store";
+import { approvalHash, openPlanStore, planRevision, PlanInUse, type PlanWriter } from "@runwield/plan-store";
 import type { PlanDeviation } from "@runwield/plan-lifecycle";
 import { projects } from "@runwield/projects";
 import { toolRegistry } from "@runwield/tools";
@@ -195,8 +195,12 @@ export function createPlanDeviationTool({ hostedSession }: PlanDeviationToolOpti
                 }
                 capability?.assertLive();
                 signal?.throwIfAborted();
-                await plans.write({ id: planId, body: proposed, expectedBody: body }, writer);
-                const accepted = await plans.decideDeviation(planId, proposedHash, confirmationReason, writer);
+                const accepted = await plans.saveConfirmedDeviation(
+                    writer,
+                    planRevision(latest),
+                    proposed,
+                    confirmationReason,
+                );
                 const entry = accepted.state.deviations.at(-1);
                 if (!entry) throw new Error("The accepted Plan Deviation is missing.");
                 return deviationResult("Plan Deviation recorded. Continue with the confirmed replacement.", {

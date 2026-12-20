@@ -349,13 +349,13 @@ test("Board and Epic detail show the saved hierarchy, child order, progress and 
     const epic = await plans.write({ name: "epic", type: "epic", body: "# Epic" });
     const single = await plans.write({ name: "standalone", body: "# Standalone" });
     const parentId = epic.id;
-    const held = await plans.write({ name: "a-last", body: "# Held", parentId, initialSettings: { order: 3 } });
-    const done = await plans.write({ name: "z-first", body: "# Delivered", parentId, initialSettings: { order: 1 } });
+    const held = await plans.write({ name: "a-last", body: "# Held", parentId, settings: { order: 3 } });
+    const done = await plans.write({ name: "z-first", body: "# Delivered", parentId, settings: { order: 1 } });
     const child = await plans.write({
         name: "middle",
         body: "# Work",
         parentId,
-        initialSettings: { order: 2 },
+        settings: { order: 2 },
         dependencies: [done.id, held.id],
     });
     const writer = await plans.lock(done.id, "attest");

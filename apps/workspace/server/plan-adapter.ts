@@ -11,6 +11,7 @@ import {
 import {
     openPlanStore,
     PlanInUse,
+    planBodyHash,
     planRevision,
     type Entry,
     type Plan,
@@ -631,12 +632,12 @@ export function openRegisteredWorkspaceProject(projectId: string, registry: Pick
 }
 
 function projectPlanResource(plan: Plan, parent?: Entry): PlanDetailResource {
-    const { state, initialSettings: settings } = plan;
+    const { state, settings } = plan;
     const completion = state.completion;
     const publication = state.publication;
     const planStatus =
         state.status === "implemented" && state.validation.status === "passed" ? "validated_ci" : state.status;
-    const bodyHash = sha256Hex(plan.body);
+    const bodyHash = planBodyHash(plan.body);
     const revision = planRevision(plan);
     return {
         planId: plan.id,
@@ -835,12 +836,12 @@ export async function saveWorkspacePlanBody(
         if (current.type !== "change" && !allowProjectPlan)
             throw new Error("Project Plan bodies cannot be edited here.");
         if (
-            (expectedBodyHash !== undefined && sha256Hex(current.body) !== expectedBodyHash) ||
+            (expectedBodyHash !== undefined && planBodyHash(current.body) !== expectedBodyHash) ||
             planRevision(current) !== expectedRevision
         ) {
-            throw new StaleWorkspacePlanBodyError(sha256Hex(current.body));
+            throw new StaleWorkspacePlanBodyError(planBodyHash(current.body));
         }
-        await store.plans.write({ id: current.id, body, expectedBody: current.body }, writer);
+        await store.plans.write({ id: current.id, body, expectedHash: planBodyHash(current.body) }, writer);
     } finally {
         await store.plans.unlock(writer);
     }

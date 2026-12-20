@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { approvalHash } from "@runwield/plan-store";
+import { planBodyHash, approvalHash } from "@runwield/plan-store";
 import { planCommandFixture } from "./plans-command-test-fixture.ts";
 
 test("a single Markdown file becomes an independent draft in the current Project", async () => {
@@ -25,7 +25,11 @@ test("a single Markdown file becomes an independent draft in the current Project
     expect(output).toContain(`wld load-plan ${saved.id}`);
     expect(saved.parentId).toBeUndefined();
     expect(await readFile(path, "utf8")).toBe(body);
-    await plans.write({ id: saved.id, body: "Saved revision" });
+    await plans.write({
+        id: saved.id,
+        expectedHash: planBodyHash((await plans.get(saved.id)).body),
+        body: "Saved revision",
+    });
     expect(await run("import", path)).toContain(`wld load-plan ${saved.id}`);
     await unlink(path);
     expect(await run("read", saved.id, "--stdout")).toBe("Saved revision");
@@ -67,7 +71,11 @@ test("folder import assigns IDs once and includes archived Markdown only on requ
     const first = await plans.get("first");
     expect(first.body).toBe(body);
     expect(await plans.list(true)).toHaveLength(0);
-    await plans.write({ id: first.id, body: "Saved revision" });
+    await plans.write({
+        id: first.id,
+        expectedHash: planBodyHash((await plans.get(first.id)).body),
+        body: "Saved revision",
+    });
     await run("import", docs, "--include-archived");
     expect(await readFile(source, "utf8")).toBe(body);
     expect((await plans.get(first.id)).body).toBe("Saved revision");
@@ -111,7 +119,11 @@ test("default import preserves active and archived Epic families from docs/plans
     expect(await plans.list()).toHaveLength(2);
     expect(await plans.list(true)).toHaveLength(0);
 
-    await plans.write({ id: child.id, body: "Saved revision" });
+    await plans.write({
+        id: child.id,
+        expectedHash: planBodyHash((await plans.get(child.id)).body),
+        body: "Saved revision",
+    });
     const approved = await plans.approve(child.id, approvalHash("Saved revision"));
     await run("import", "--include-archived");
     expect(await plans.get(child.id)).toEqual(approved);

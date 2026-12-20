@@ -15,7 +15,7 @@ export const WORKFLOW_TOOL_EVENT_CUSTOM_TYPE = "runwield.workflow_tool_event" as
 
 export type WorkflowToolEventKind =
     | "triage_report"
-    | "plan_written"
+    | "plan_review"
     | "task_completed"
     | "review_diff"
     | "review_complete"
@@ -35,7 +35,7 @@ export interface PlanDecompositionApproval {
 }
 
 /** Reports the planning outcome and any review feedback needed to continue. */
-export interface PlanWrittenEventPayload {
+export interface PlanReviewEventPayload {
     outcome:
         | "approved_execute"
         | "approved_decompose"
@@ -88,7 +88,7 @@ export interface QaChecklistGeneratedEventPayload {
 
 export type WorkflowToolEventPayloadByKind = {
     triage_report: TriageOutcome;
-    plan_written: PlanWrittenEventPayload;
+    plan_review: PlanReviewEventPayload;
     task_completed: TaskCompletedEventPayload;
     review_diff: ReviewDiffEventPayload;
     review_complete: ReviewCompleteEventPayload;
@@ -172,7 +172,7 @@ type DurableAcceptedEvent = {
     state: "accepted";
     eventId: string;
     toolCallId: string;
-    kind: WorkflowToolEventKind;
+    kind: WorkflowToolEventKind | "plan_written";
     owner: "root";
     turnId: string | null;
     acceptedAtMs: number;
@@ -363,6 +363,7 @@ function readDurableWorkflowEvents(hostedSession: WorkflowEventHost): WorkflowTo
     const rootSession = hostedSession.getRootAgentSession();
     return accepted.map((event) => ({
         ...event,
+        kind: event.kind === "plan_written" ? "plan_review" : event.kind,
         owningSession: rootSession,
         claimed: false,
         settled: settled.has(event.eventId),
@@ -541,9 +542,7 @@ function claimWorkflowToolEvent(
         } else if (!activeWorkflow && workflowPlanName) {
             const candidatePlanName =
                 candidate.workflow?.planName ||
-                (candidate.kind === "plan_written"
-                    ? (candidate.payload as PlanWrittenEventPayload).planName
-                    : undefined);
+                (candidate.kind === "plan_review" ? (candidate.payload as PlanReviewEventPayload).planName : undefined);
             if (candidatePlanName && candidatePlanName !== workflowPlanName) return false;
         }
         return true;

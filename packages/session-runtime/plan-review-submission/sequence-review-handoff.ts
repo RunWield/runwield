@@ -2,7 +2,7 @@ import { openPlanStore, planRevision, type Plan, type PlanStore } from "@runwiel
 import { projects } from "@runwield/projects";
 import { incompleteDependenciesMessage } from "@runwield/plan-lifecycle";
 import type { TriageMeta } from "@runwield/workflow/state";
-import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
+import { workflowEvents, type PlanReviewEventPayload } from "@runwield/workflow/events";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
 import {
     nextSequenceChild,
@@ -20,7 +20,7 @@ export async function approvedPlanOutcome(
     answer: PlanReviewOutcome,
     operationId: string,
     fallback?: TriageMeta,
-): Promise<PlanWrittenEventPayload> {
+): Promise<PlanReviewEventPayload> {
     const common = {
         planName: plan.name,
         triageMeta: planTriage(plan, fallback),
@@ -63,11 +63,11 @@ export async function approvedPlanOutcome(
 export function publishSequenceReviewHandoff(
     session: NativePlanSubmissionSession,
     toolCallId: string,
-    outcome: PlanWrittenEventPayload,
+    outcome: PlanReviewEventPayload,
 ): string | undefined {
     try {
         if (outcome.outcome === "approved_execute" && outcome.planName) session.setWorkflowPlanName(outcome.planName);
-        workflowEvents(session).publish({ toolCallId, kind: "plan_written", payload: outcome });
+        workflowEvents(session).publish({ toolCallId, kind: "plan_review", payload: outcome });
     } catch (error) {
         return `The Plan was saved, but the Session could not record the next step. ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -79,7 +79,7 @@ export async function recoverSequencePlanningOutcome(
     planName: string,
     cwd: string,
     _agentName: string,
-): Promise<PlanWrittenEventPayload | undefined> {
+): Promise<PlanReviewEventPayload | undefined> {
     const project = projects.inspect(cwd);
     if (!project) return;
     const { plans } = openPlanStore(project);
@@ -89,8 +89,8 @@ export async function recoverSequencePlanningOutcome(
     const ids = new Set([selected.id, ...children.map(({ id }) => id)]);
     const queue = workflowEvents(session);
     for (const event of queue.pending().reverse()) {
-        if (event.kind !== "plan_written") continue;
-        const payload = event.payload as PlanWrittenEventPayload;
+        if (event.kind !== "plan_review") continue;
+        const payload = event.payload as PlanReviewEventPayload;
         if (payload.outcome !== "approved_execute" || !payload.approval || !ids.has(payload.approval.planId)) continue;
         const current = await plans.review(payload.approval.planId);
         if (
