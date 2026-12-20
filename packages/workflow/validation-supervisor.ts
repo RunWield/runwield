@@ -16,8 +16,15 @@ import {
     type WorkflowValidationResult,
 } from "./host-contract.ts";
 import { applyRoundFindings, claimReviewFixes, openItems, renderOpenItems } from "./review-ledger.ts";
-import { getCodeReviewMode } from "./review-settings.ts";
-import { planTriage, completeValidationProgress, type ActiveExecutionWorkflow } from "./state.ts";
+import { buildDeliveryReport, deliveryReportInput, type DeliveryEvidenceKind } from "./delivery-report.ts";
+import { logValidationFailure } from "./validation-state-errors.ts";
+import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
+import {
+    planTriage,
+    completeValidationProgress,
+    createValidationProgress,
+    type ActiveExecutionWorkflow,
+} from "./state.ts";
 import {
     readValidationCheckpoint,
     readValidationPlan,
@@ -364,9 +371,22 @@ async function runSteps(
     };
 
     const checkpoint = () => attempt.checkpoint;
-    const afterSemanticReview = () => {
+    const evidence = (kind: DeliveryEvidenceKind, outcome: string, detail = "") => ({
+        version: 1 as const,
+        kind,
+        outcome,
+        detail,
+        recordedAt: new Date().toISOString(),
+    });
+    const afterSemanticReview = (): Partial<ValidationAttemptCheckpoint> => {
         const mode = getCodeReviewMode(project.root);
-        return mode === "none" ? "publish" : mode === "ask" ? "offer" : "human";
+        if (mode === "none") {
+            return {
+                step: "publish",
+                codeReview: { decision: "not_required", recordedAt: new Date().toISOString() },
+            };
+        }
+        return { step: mode === "ask" ? "offer" : "human" };
     };
     const isQuickFix = () => attempt.plan.initialSettings.classification === "QUICK_FIX";
     const settled = (outcome?: Pick<WorkflowValidationResult, "kind" | "reason" | "recovery">) => {
@@ -413,7 +433,9 @@ async function runSteps(
     async function repair(
         reason: string,
         trigger: ValidationRepairTrigger,
-        review?: Partial<Pick<ValidationAttemptCheckpoint, "rounds" | "ledger" | "humanReviewRounds">>,
+        review?: Partial<
+            Pick<ValidationAttemptCheckpoint, "rounds" | "ledger" | "humanReviewRounds" | "deliveryEvidence">
+        >,
     ) {
         const cwd = (await getExecution()).executionCwd;
         if (trigger === "ci" && checkpoint().repairs >= CI_REPAIR_CYCLES) {
@@ -442,13 +464,41 @@ async function runSteps(
             repairGeneration: generation,
             repairCompletedOperationId: undefined,
             repairs: checkpoint().repairs + (trigger === "ci" ? 1 : 0),
+            deliveryEvidence: [
+                ...(review?.deliveryEvidence ?? checkpoint().deliveryEvidence),
+                evidence(
+                    trigger === "ci" ? "ci-repair" : trigger === "review" ? "ai-repair" : "human-revision",
+                    "Started",
+                ),
+            ],
             ...settled(),
         });
         await markRepairFailed(reason);
     }
 
+    async function saveReport(workRecordFailed = false) {
+        await attempt.assertCurrent();
+        try {
+            const { plans, workRecords } = openPlanStore(project);
+            const deliveryReport = buildDeliveryReport(
+                deliveryReportInput(attempt.plan, checkpoint(), {
+                    ...planTriage(attempt.plan),
+                    codeReview: getCodeReviewMode(project.root),
+                    guidedReview: getGuidedReviewMode(project.root),
+                    workRecords: await workRecords.list(true),
+                    workRecordFailed,
+                }),
+            );
+            attempt.plan = await plans.saveDeliveryReport(writer, JSON.stringify(deliveryReport));
+            return deliveryReport;
+        } catch (error) {
+            await logValidationFailure(error instanceof Error ? error : new Error(String(error)), "delivery_report");
+            return undefined;
+        }
+    }
+
     await attempt.assertCurrent();
-    if (attempt.plan.state.status === "verified" && checkpoint().pending?.kind !== "recorder") {
+    if (attempt.plan.state.status === "verified" && checkpoint().step !== "record") {
         return {
             ...result,
             kind: "verified",
@@ -542,6 +592,7 @@ async function runSteps(
                 tree: undefined,
                 afterHumanRepair: undefined,
                 reviewRepairTree: undefined,
+                codeReview: undefined,
                 rounds: 0,
             });
             continue;
@@ -625,6 +676,12 @@ async function runSteps(
                     });
                     return stop(getCiFailureReason(ci));
                 }
+                await attempt.save({
+                    deliveryEvidence: [
+                        ...saved.deliveryEvidence,
+                        evidence("ci", ci.timedOut ? "Timed out" : `Exit ${ci.exitCode}`, ci.logPath),
+                    ],
+                });
                 if (ci.exitCode !== 0 || ci.timedOut) {
                     const reason = getCiFailureReason(ci);
                     report(reason, "ci", "ci", "failed");
@@ -655,7 +712,15 @@ async function runSteps(
                     (session && saved.rounds === 0 && execution.executionMode === "non_git_in_place") ||
                     (isQuickFix() && !current?.diff.trim())
                 ) {
-                    await attempt.save({ step: afterSemanticReview(), pending: undefined, ...settled() });
+                    await attempt.save({
+                        ...afterSemanticReview(),
+                        pending: undefined,
+                        deliveryEvidence: [
+                            ...saved.deliveryEvidence,
+                            evidence("ai-skip", "Skipped", "No Git patch to review."),
+                        ],
+                        ...settled(),
+                    });
                     report(
                         "AI review skipped because there is no Git patch to review.",
                         "semantic_review",
@@ -725,18 +790,24 @@ async function runSteps(
                         advisoryCount: outcome.advisories.length,
                     });
                 }
+                const deliveryEvidence = [
+                    ...saved.deliveryEvidence,
+                    evidence("ai", outcome.approved ? "Approved" : "Findings"),
+                ];
                 if (!outcome.approved) {
                     const reason = renderOpenItems(ledger) || outcome.feedback || "Semantic review requested changes.";
                     const failure = await repair(reason, "review", {
                         rounds: round,
                         ledger,
+                        deliveryEvidence,
                     });
                     if (failure) return failure;
                     break;
                 }
                 await attempt.save({
-                    step: afterSemanticReview(),
+                    ...afterSemanticReview(),
                     pending: undefined,
+                    deliveryEvidence,
                     ledger,
                     rounds: round,
                     ...settled(),
@@ -799,6 +870,12 @@ async function runSteps(
                               ? "human"
                               : "semantic_follow_up",
                     pending: undefined,
+                    ...(answer.value === "code_review" && {
+                        deliveryEvidence: [
+                            ...saved.deliveryEvidence,
+                            evidence("ai-skip", "Human takeover", "The user chose to continue with Code Review."),
+                        ],
+                    }),
                     ...settled(),
                 });
                 phase = 0;
@@ -920,6 +997,9 @@ async function runSteps(
                     await attempt.save({
                         step: answer.value === "open" ? "human" : "publish",
                         pending: undefined,
+                        ...(answer.value === "skip" && {
+                            codeReview: { decision: "skipped", recordedAt: new Date().toISOString() },
+                        }),
                         ...settled(),
                     });
                     break;
@@ -966,10 +1046,13 @@ async function runSteps(
                         )
                         .catch(() => {});
                 if (decision.approved) {
+                    const entry = evidence("human", "Approved");
                     await attempt.save({
                         step: "publish",
                         pending: undefined,
                         humanReviewRounds,
+                        deliveryEvidence: [...saved.deliveryEvidence, entry],
+                        codeReview: { decision: "approved", recordedAt: entry.recordedAt },
                         ...settled(),
                     });
                     await recordDecision();
@@ -1024,6 +1107,7 @@ async function runSteps(
                             pending: undefined,
                             humanReviewRounds,
                             lastRepairReport: outcome.taskReport.report,
+                            deliveryEvidence: [...saved.deliveryEvidence, evidence("human-revision", "Started")],
                             afterHumanRepair: true,
                         });
                         await recordDecision();
@@ -1370,7 +1454,10 @@ async function runSteps(
                             prompt: "",
                             cwd: project.root,
                         });
-                        if (!digest || response?.kind !== "recorder") return requestResult(request);
+                        if (!digest || response?.kind !== "recorder") {
+                            if (!inPlace) await saveReport();
+                            return requestResult(request);
+                        }
                         const sections = parseRecorderSections(response.sections);
                         await attempt.save({
                             recordSections: JSON.stringify(sections),
@@ -1396,6 +1483,7 @@ async function runSteps(
                     attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, { signal });
                     attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                 }
+                let deliveryReport = await saveReport();
                 await attempt.clearCheckpoint();
                 const { publication, execution } = attempt.plan.state;
                 const message =
@@ -1406,21 +1494,40 @@ async function runSteps(
                         : "Verified delivery in place.";
                 report(message, "merge", "merge", "passed");
                 session?.clearPosition(attempt.plan.name);
+                let workRecordFailed = false;
                 if (session) {
-                    const progress = session.getCurrentProgress();
-                    if (progress)
-                        session.emitStatus(message, "success", completeValidationProgress(progress, true, message));
                     await session.handoffVerifiedPublication(project.root);
-                    await session.runPostVerificationHandoffs({
+                    const recording = await session.runPostVerificationHandoffs({
                         planName: attempt.plan.name,
                         planId: attempt.plan.id,
                         planContent: attempt.plan.body,
                         projectRoot: project.root,
                     });
+                    workRecordFailed = recording?.status === "failed";
+                    deliveryReport = await saveReport(workRecordFailed);
+                }
+                const reportWarning = deliveryReport ? undefined : "Delivery Report unavailable.";
+                if (session) {
+                    const completionMessage = reportWarning ? `${message} ${reportWarning}` : message;
+                    const progress =
+                        session.getCurrentProgress() ??
+                        createValidationProgress({
+                            kind: "workflow",
+                            cycle: 1,
+                            maxCycles: SEMANTIC_REVIEW_CYCLES,
+                            checks: { merge: "passed" },
+                        });
+                    session.emitStatus(completionMessage, "success", {
+                        ...completeValidationProgress(progress, true, completionMessage),
+                        deliveryReport,
+                        workRecordFailed,
+                        workRecordPlanName: workRecordFailed ? attempt.plan.name : undefined,
+                    });
                 }
                 return {
                     ...result,
                     kind: "verified",
+                    reason: reportWarning,
                     workRecord: record,
                     ...(attempt.plan.parentId && {
                         epicContinuation: {

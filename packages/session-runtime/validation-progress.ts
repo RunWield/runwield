@@ -6,9 +6,12 @@
  * the UI never has to correlate two streams to know which cycle a line belongs to.
  */
 
+import { logValidationFailure } from "@runwield/workflow/validation-state-errors";
 import { emitSystemStatus } from "./event-publication.ts";
 import type { RuntimeSystemStatusEvent, RuntimeValidationProgress } from "./events.ts";
 import type { HostedSession } from "./hosted-session.ts";
+
+export const DELIVERY_REPORT_CUSTOM_TYPE = "runwield.delivery_report";
 
 /**
  * The last progress seen for a session, so a plain status line still carries it.
@@ -64,11 +67,35 @@ export function emitRunWieldSystemStatus(
     const snapshot = currentProgress ? structuredClone(currentProgress) : undefined;
     // A saved report is emitted once with explicit completion, not on unrelated later status lines.
     if (snapshot && !validationProgress) delete snapshot.deliveryReport;
+    const reportMessageId = snapshot?.deliveryReport ? crypto.randomUUID() : undefined;
     emitSystemStatus(hostedSession, text, {
+        messageId: reportMessageId,
         level: resolvedLevel,
         header: "RunWield",
         ...(snapshot ? { validationProgress: snapshot } : {}),
     });
+    if (reportMessageId && snapshot) {
+        try {
+            hostedSession?.getRootSessionManager()?.appendCustomEntry?.(DELIVERY_REPORT_CUSTOM_TYPE, {
+                messageId: reportMessageId,
+                message: text,
+                validationProgress: snapshot,
+            });
+        } catch (error) {
+            void logValidationFailure(
+                error instanceof Error ? error : new Error(String(error)),
+                "session_delivery_report",
+            );
+            emitSystemStatus(
+                hostedSession,
+                "Could not save the Delivery Report in this Session. Use wld plans report.",
+                {
+                    header: "RunWield",
+                    level: "warning",
+                },
+            );
+        }
+    }
     // The runtime event boundary validates the semantic consistency of the
     // snapshot. Commit it to session memory only after that boundary accepts it;
     // caching first leaves a rejected stage/check combination behind, so every

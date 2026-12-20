@@ -445,6 +445,7 @@ export type AttachedWorkflowClosure =
           reason: "delivered";
           completionMode?: import("@runwield/workflow/host-contract").HostDeliveryMode;
           workRecord?: WorkRecord;
+          warning?: string;
       };
 
 export interface ProjectMovedRecovery {

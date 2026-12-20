@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { approvalHash, openPlanStore, planRevision, type Plan } from "@runwield/plan-store";
 import { projectGit, projects } from "@runwield/projects";
 import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { parseDeliveryReport } from "./delivery-report.ts";
 import { workflowExecutionPreferences } from "./execution-preferences.ts";
 import {
     ValidationHostShutdown,
@@ -201,6 +202,148 @@ async function gitValidationFixture(t: TestContext) {
     };
     return { root, git, project, plans, plan, workspace, args };
 }
+
+test("confirmed delivery records failed and passing CI, the repair, and both review outcomes", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    setExactProjectCustomSetting("codereview", "ask", root);
+    await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
+    const repair = request(await runValidationAttempt(args), "repair");
+    await writeFile(join(workspace.path, "source.txt"), "fixed\n");
+    git(workspace.path, "commit", "-qam", "Fix implementation");
+    const reviewer = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: { kind: "task_completed", identity: repair.identity, report: "Fixed the implementation." },
+        }),
+        "reviewer",
+    );
+    const offer = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: true },
+                coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+            },
+        }),
+        "decision",
+    );
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: { kind: "decision", identity: offer.identity, answer: { outcome: "selected", value: "skip" } },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await plans.deliveryReport(plan.id);
+    assert.ok(json, "Confirmed delivery did not save a report.");
+    const report = parseDeliveryReport(json);
+    const row = (label: string) => report.rows.find((entry) => entry.label === label);
+    assert.equal(row("Mechanical tests / CI")?.outcome, "Passed");
+    assert.match(row("Mechanical tests / CI")?.detail ?? "", /2 \/ 1 recorded runs \/ repair cycles started\./);
+    assert.match(row("Mechanical tests / CI")?.detail ?? "", /validation-logs[/].+\.log/);
+    assert.equal(row("AI Code Review")?.outcome, "Passed");
+    assert.equal(row("Code Review")?.outcome, "Skipped");
+    assert.equal(report.deliveredCommit, git(root, "rev-parse", "main"));
+});
+
+test("resuming just after CI preserves the first run in the report", async (t) => {
+    const { project, store, plan, ref, writer } = await fixture(t, "true");
+    await workflowExecutionPreferences.update(project.root, "project", {
+        key: "autoGenerateWorkRecords",
+        enabled: false,
+    });
+    setExactProjectCustomSetting("codereview", "none", project.root);
+    const paused = await runValidationAttempt({ ...ref, writer, runtime: { kind: "host" }, singleStep: true });
+    assert.equal(paused.continueValidation, true);
+    await store.plans.unlock(writer);
+    const resumedStore = openPlanStore(project);
+    const nextWriter = await resumedStore.plans.lock(plan.id, "resumed");
+    const resume = (hostResume?: ValidationHostResume) =>
+        runValidationAttempt({ ...ref, writer: nextWriter, runtime: { kind: "host" }, hostResume });
+    const review = request(await resume(), "reviewer");
+    const result = await resume({
+        kind: "reviewer",
+        identity: review.identity,
+        outcome: { approved: true },
+        coverage: [],
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await resumedStore.plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const ci = parseDeliveryReport(json).rows.find(({ label }) => label === "Mechanical tests / CI");
+    assert.equal(ci?.outcome, "Passed");
+    assert.match(ci?.detail ?? "", /1 \/ 0 recorded runs \/ repair cycles started\./);
+});
+
+test("the report shows when Code Review takes over from AI review", async (t) => {
+    const { root, store, plan, advance } = await fixture(t, "true");
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    let next = await advance();
+    for (let round = 1; round <= 3; round++) {
+        const review = request(next, "reviewer");
+        const repair = request(
+            await advance({
+                kind: "reviewer",
+                identity: review.identity,
+                coverage: [],
+                outcome: {
+                    approved: false,
+                    findings: [
+                        {
+                            title: "The requested content is missing",
+                            ...(round > 1 && {
+                                id: "R1-1",
+                                status: "fix_rejected" as const,
+                                rejectionReason: "Content is still missing.",
+                            }),
+                        },
+                    ],
+                },
+            }),
+            "repair",
+        );
+        next = await advance({ kind: "task_completed", identity: repair.identity, report: "Updated the content." });
+    }
+    const limit = request(next, "decision");
+    assert.equal(limit.identity.key, "semantic_limit");
+    const human = request(
+        await advance({
+            kind: "decision",
+            identity: limit.identity,
+            answer: { outcome: "selected", value: "code_review" },
+        }),
+        "decision",
+    );
+    const result = await advance({ kind: "decision", identity: human.identity, answer: { outcome: "approved" } });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await store.plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const review = parseDeliveryReport(json).rows.find(({ label }) => label === "AI Code Review");
+    assert.equal(review?.outcome, "Handed to user");
+});
+
+test("a report storage failure leaves confirmed delivery verified", async (t) => {
+    const { root, project, plans, plan, args, git } = await gitValidationFixture(t);
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(root, "true");
+    const review = request(await runValidationAttempt(args), "reviewer");
+    await writeFile(join(project.path, "plans", plan.name, "attachments"), "Block report attachment storage.");
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: {
+            kind: "reviewer",
+            identity: review.identity,
+            outcome: { approved: true },
+            coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(review.fullDiff) }],
+        },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(result.reason, "Delivery Report unavailable.");
+    assert.equal((await plans.get(plan.id)).state.status, "verified");
+    assert.equal(await plans.deliveryReport(plan.id), undefined);
+    assert.equal(git(root, "show", "main:source.txt"), "after");
+});
 
 test("Git validation checks the execution worktree and rejects incomplete or stale reviews", async (t) => {
     const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);

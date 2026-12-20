@@ -380,7 +380,7 @@ export function createValidationSessionPort(
             pendingPublication,
             recordOnly,
         }) => {
-            await runFeaturePostVerificationHandoffs({
+            return await runFeaturePostVerificationHandoffs({
                 hostedSession,
                 planName,
                 planContent,

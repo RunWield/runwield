@@ -284,6 +284,27 @@ for (const backend of ["filesystem", "memory"]) {
     });
 
     test(
+        backend + " replaces delivery reports and keeps them with the Plan through rename, archive and restore",
+        async () => {
+            const { plans, reopen } = await open();
+            const plan = await plans.write({ name: "report", body: "Draft" });
+            expect(await plans.deliveryReport(plan.id)).toBeUndefined();
+            const writer = await plans.lock(plan.id, "validation");
+            await plans.saveDeliveryReport(writer, '{"rows":[]}');
+            expect(await plans.deliveryReport(plan.id)).toBe('{"rows":[]}');
+            const updated = '{"rows":[{"outcome":"Created"}]}';
+            await plans.saveDeliveryReport(writer, updated);
+            await plans.unlock(writer);
+            await plans.rename(plan.id, "renamed-report");
+            expect(await reopen().plans.deliveryReport("renamed-report")).toBe(updated);
+            await plans.archive(plan.id);
+            expect(await reopen().plans.deliveryReport(plan.id)).toBe(updated);
+            await plans.restore(plan.id);
+            expect(await reopen().plans.deliveryReport(plan.id)).toBe(updated);
+        },
+    );
+
+    test(
         backend + " writes both document kinds, retains stable links and keeps only the last review diff",
         async () => {
             const { plans, workRecords, reopen, adapter } = await open();

@@ -22,6 +22,12 @@ import {
     recordSegmentLineageEvidence,
 } from "@runwield/session-runtime/transcript";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { HostedSession } from "@runwield/session-runtime/host";
+import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
+import { createValidationProgress } from "@runwield/workflow/state";
+import { emitRunWieldSystemStatus } from "./validation-progress.ts";
+
 interface SavedSession {
     root: string;
     sessionDir: string;
@@ -59,6 +65,65 @@ async function withSavedSession(run: (fixture: SavedSession) => Promise<void>) {
         await rm(dir, { recursive: true });
     }
 }
+
+test("a completed delivery report replays from the saved Session once", async () => {
+    await withSavedSession(async ({ root, store, session, segment }) => {
+        const hosted = new HostedSession({ cwd: root, sessionManager: SessionManager.open(segment.transcriptPath) });
+        try {
+            const report = buildDeliveryReport({
+                planName: "Guide example",
+                attrs: { planId: "guide" },
+                guidedReview: "none",
+                codeReview: "none",
+                workRecordFailed: false,
+                semanticRequired: true,
+                publication: {
+                    landingBranch: "main",
+                    publishedCommit: "delivered",
+                    verifiedAt: "2026-01-01T00:00:00Z",
+                },
+                evidence: {
+                    entries: [],
+                    artifacts: [
+                        { title: "Delivery Report", kind: "report", path: "delivery/guide", artifactId: "reader" },
+                    ],
+                },
+            });
+            const progress = createValidationProgress({
+                kind: "workflow",
+                stage: "terminal",
+                outcome: "verified",
+                cycle: 1,
+                maxCycles: 3,
+                checks: { ci: "passed", semanticReview: "passed", humanReview: "skipped", merge: "passed" },
+                deliveryReport: report,
+            });
+            let liveMessageId: string | undefined;
+            hosted.setEventSink((event) => {
+                if (event.type === "system_status" && event.validationProgress?.deliveryReport)
+                    liveMessageId = event.messageId;
+            });
+            emitRunWieldSystemStatus(hosted, "Verified delivery.", "success", progress);
+            emitRunWieldSystemStatus(hosted, "Ready for input.");
+            const projected = await projectAggregateTranscript({
+                cwd: root,
+                runwieldSessionId: session.runwieldSessionId,
+                currentSegmentId: segment.segmentId,
+                segments: store.listSessionTranscriptSegments(session.runwieldSessionId),
+            });
+            assert(projected.ok);
+            const reports = projected.events.filter(
+                (event) => event.type === "system_status" && event.validationProgress?.deliveryReport,
+            );
+            assertEquals(reports.length, 1);
+            assertEquals(reports[0]?.validationProgress?.deliveryReport, JSON.parse(JSON.stringify(report)));
+            assert(liveMessageId);
+            assertEquals(reports[0]?.messageId, liveMessageId);
+        } finally {
+            await hosted.dispose();
+        }
+    });
+});
 
 test("a validated successor joins the saved transcript without a separate publication", async () => {
     await withSavedSession(async (fixture) => {

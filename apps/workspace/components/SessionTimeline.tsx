@@ -541,7 +541,7 @@ export function reduceSessionEvents(events: TimelineEvent[], options: TimelineRe
             if (event.validationProgress?.deliveryReport) {
                 ensure(`delivery:${id}`, {
                     kind: "delivery-report",
-                    key: event.eventId || `delivery:${id}`,
+                    key: `delivery:${id}`,
                     report: event.validationProgress.deliveryReport,
                     timestamp,
                     source,

@@ -289,6 +289,7 @@ export async function runFeaturePostVerificationHandoffs(options: RunFeaturePost
                 ),
         });
     }
+    return workRecordResult;
 }
 
 interface RunCompletionGatedRepairOptions {

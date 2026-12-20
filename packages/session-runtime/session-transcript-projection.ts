@@ -8,7 +8,8 @@ import { readPersistedWorkflowContext } from "./workflow-context-session.ts";
 import { readPersistedTutorialContext } from "./tutorial-context-session.ts";
 import { readPlanAssociations } from "./plan-association.ts";
 import { normalizeRuntimeUsage } from "./provider-usage.ts";
-import { RuntimeEventTypes } from "./events.ts";
+import { createSessionRuntimeEvent, RuntimeEventTypes } from "./events.ts";
+import { DELIVERY_REPORT_CUSTOM_TYPE } from "./validation-progress.ts";
 import { describeRuntimeTool } from "./tool-event-title.ts";
 import { normalizeToolResult, formatProviderError, type ToolResult } from "@runwield/pi-ai/turn";
 import { formatTaskCompletedMarkdown, readManualQaChecklistMessage } from "./workflow-messages.ts";
@@ -91,6 +92,8 @@ interface ReplayTranscriptData extends BackendStatus, Omit<Partial<BackendFact>,
     payload?: JsonRecord;
     agentName?: string;
     message?: string;
+    messageId?: string;
+    validationProgress?: RuntimeSystemStatusEvent["validationProgress"];
     reason?: string;
 }
 
@@ -653,6 +656,36 @@ export function createReplayEvents(
             agentProjectionState.displayName = displayName;
             agentProjectionState.hasBaseline = true;
             replayAgentName = displayName;
+            continue;
+        }
+        if (value.type === "custom" && value.customType === DELIVERY_REPORT_CUSTOM_TYPE) {
+            const eventId = makeEventId(value, DELIVERY_REPORT_CUSTOM_TYPE, 0, segmentId);
+            const messageId = value.data?.messageId || eventId;
+            const validationProgress = value.data?.validationProgress;
+            try {
+                if (!validationProgress?.deliveryReport) throw new Error("Missing Delivery Report.");
+                const event = createSessionRuntimeEvent(sessionId, {
+                    ...common,
+                    type: RuntimeEventTypes.SYSTEM_STATUS,
+                    eventId,
+                    messageId,
+                    message: value.data?.message || "Verified delivery.",
+                    level: "success",
+                    header: "RunWield",
+                    validationProgress,
+                });
+                if (event.type === RuntimeEventTypes.SYSTEM_STATUS) events.push({ ...event, ...common, eventId });
+            } catch {
+                events.push({
+                    ...common,
+                    type: RuntimeEventTypes.SYSTEM_STATUS,
+                    eventId,
+                    messageId,
+                    message: "Could not read the saved Delivery Report. Use wld plans report.",
+                    level: "warning",
+                    header: "RunWield",
+                });
+            }
             continue;
         }
         if (value.type === "custom" && value.customType === "runwield.backend_status") {

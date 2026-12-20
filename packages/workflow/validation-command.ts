@@ -97,7 +97,12 @@ async function runValidationCommand({
         const canceled = outcome.terminatedBy !== null;
         const output = `${canceled ? "Validation canceled.\n" : ""}${formatValidationOutput(captured, log)}`;
         if (canceled) return { kind: "canceled", output };
-        return { kind: "completed", exitCode: outcome.exitCode ?? 1, output };
+        return {
+            kind: "completed",
+            exitCode: outcome.exitCode ?? 1,
+            output,
+            logPath: log.failureReason ? undefined : log.path,
+        };
     } catch (error) {
         const canceled = signal?.aborted;
         const reason = error instanceof Error ? error.message : String(error);

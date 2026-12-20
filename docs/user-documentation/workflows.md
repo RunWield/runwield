@@ -116,6 +116,7 @@ checked it. User Verified Plans count as done for dependencies and Epic progress
 wld plans                          # list active Plans
 wld load-plan <name-or-id>         # review, run, continue, or recover a Plan
 wld plans read <name-or-id>        # open a read-only view in the browser
+wld plans report <name-or-id>      # print the saved Delivery Report
 wld plans ui                       # open the Plan Board
 wld plans archive <name-or-id>     # move a Plan and its children to the archive
 wld plans archive                  # list archived Plans
@@ -123,6 +124,10 @@ wld plans restore <name-or-id>     # return an archived Plan to the active list
 wld plans delete <name-or-id>      # permanently delete a Plan
 wld plans doctor                   # check Plans, dependencies, and worktrees
 ```
+
+After confirmed publication, the TUI and Workspace show the Delivery Report. Use `wld plans report <plan> --json`
+to print the saved JSON. The report stays with the Plan after RunWield removes the execution worktree and when you
+rename or archive the Plan. Older Plans can have no saved report.
 
 Edit `body.md` directly in your editor. Find the file under `~/.wld/projects/<projectId>/plans/<name>/`.
 RunWield manages the accompanying `<plan-id>.json`. Children live in the parent's `children/` folder. Use the

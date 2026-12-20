@@ -20,6 +20,7 @@ import type {
     ValidationRecoveryResult,
 } from "./validation-checkpoint.ts";
 import type { ReviewLedger } from "./review-ledger.ts";
+import type { WorkRecordResult } from "./work-record-recording.ts";
 
 import type { ExecutionSetupInteraction } from "./execution-setup.ts";
 import type {
@@ -148,6 +149,7 @@ export interface VerifiedHostValidationResult {
     planName: string;
     completionMode?: HostDeliveryMode;
     workRecord?: WorkRecord;
+    warning?: string;
 }
 
 /** Reports the next host request or the outcome of this validation turn. */
@@ -486,7 +488,7 @@ export type PostVerificationHandoffParams = {
 
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =
-    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean }
+    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean; logPath?: string }
     | { kind: "canceled"; output: string }
     | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
 
@@ -585,5 +587,5 @@ export type ValidationSessionPort<
     /** Terminal publication handoff back to the primary checkout. */
     handoffVerifiedPublication(projectRoot: string): Promise<void>;
     /** Carry out handoffs once verification reaches the delivery stage. */
-    runPostVerificationHandoffs(params: PostVerificationHandoffParams): Promise<void>;
+    runPostVerificationHandoffs(params: PostVerificationHandoffParams): Promise<WorkRecordResult | void>;
 };

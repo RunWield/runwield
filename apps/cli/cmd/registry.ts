@@ -498,6 +498,7 @@ export const commandRegistry: Record<string, CommandDefinition> = {
             `${bin("plans")}`,
             `${bin("plans list [--archived]")}`,
             `${bin("plans read <plan-name-or-id> [--stdout | --no-open]")}`,
+            `${bin("plans report <plan-name-or-id> [--json]")}`,
             `${bin("plans unlock <plan-name-or-id>")}`,
             `${bin("plans doctor [--check | --repair] [--help]")}`,
             `${bin("plans share <plan-name-or-id> [--plan-server <url>] [--help]")}`,

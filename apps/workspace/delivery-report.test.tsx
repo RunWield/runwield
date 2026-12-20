@@ -3,7 +3,7 @@ import { assertEquals, assertStringIncludes } from "../../test-support/assertion
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
-import { reduceSessionEvents, SessionTimeline } from "./components/SessionTimeline.tsx";
+import { mergeSessionTimelineItems, reduceSessionEvents, SessionTimeline } from "./components/SessionTimeline.tsx";
 
 test("Plan Branch completion card names the landing and the user's next merge", () => {
     const report = buildDeliveryReport({
@@ -62,4 +62,27 @@ test("delivery report survives replay as an inline Session card with safe artifa
     assertEquals(html.includes("in browser"), false);
     assertEquals(html.includes('aria-label="Delivery artifacts"'), false);
     assertEquals(html.includes("<script>fixture"), false);
+});
+
+test("Workspace shows one Delivery Report while the same event is live and saved", () => {
+    const report = buildDeliveryReport({
+        planName: "example",
+        attrs: { planId: "example" },
+        guidedReview: "auto",
+        codeReview: "none",
+        workRecordFailed: false,
+        semanticRequired: true,
+    });
+    const status = {
+        type: "system_status",
+        messageId: "delivery-message",
+        validationProgress: { deliveryReport: report },
+    };
+    const committed = reduceSessionEvents([{ ...status, eventId: "saved-delivery-cursor" }]);
+    const live = reduceSessionEvents([status], { source: "transient" });
+    const timeline = mergeSessionTimelineItems(committed, live);
+    assertEquals(
+        timeline.filter(({ kind }) => kind === "delivery-report").map(({ source }) => source),
+        ["committed"],
+    );
 });

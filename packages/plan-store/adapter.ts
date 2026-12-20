@@ -22,6 +22,7 @@ export interface Plan extends Entry {
     state: PlanState;
     validationCheckpoint?: string;
     manualQaAttachment?: string;
+    deliveryReportAttachment?: string;
     archivedAt?: string;
     sourceKey?: string;
 }

@@ -374,7 +374,7 @@ async function nextActionFor(record: AttachedWorkflowRecord): Promise<AttachedNe
                 record.closure.completionMode === "in_place"
                     ? "Consented in-place completion is proven; no Git publication is claimed."
                     : "Publication is proven."
-            } Work Record supersession proposals are deferred; use wld wr supersede. Suggest manual checks from the Plan in the host conversation; do not save those checks.`,
+            }${record.closure.warning ? ` ${record.closure.warning}` : ""} Work Record supersession proposals are deferred; use wld wr supersede. Suggest manual checks from the Plan in the host conversation; do not save those checks.`,
         };
     }
     return record.closure?.reason === "plan_advanced_in_core" || record.closure?.reason === "sequence_review_finished"
@@ -412,7 +412,7 @@ async function reconcilePlanPosition(record: AttachedWorkflowRecord): Promise<At
     if (record.state === "validating" || record.state === "reviewed") {
         const progress = await readAttachedAttemptProgress(record, { confirmDelivery: true });
         const delivery = progress?.confirmedDelivery;
-        if (delivery && progress.pendingAction?.kind !== "recorder") {
+        if (delivery && !progress.validation) {
             return {
                 ...record,
                 state: "closed",
@@ -3040,6 +3040,7 @@ export async function runValidationOperation(
                           reason: "delivered",
                           completionMode: result.completionMode,
                           workRecord: result.workRecord,
+                          ...(result.warning && { warning: result.warning }),
                       },
                   }
                 : result.kind === "host_request"

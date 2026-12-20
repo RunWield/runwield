@@ -843,6 +843,11 @@ report those tests as passing based on an earlier run. Interrupted validation sh
 completed checks remain available and validation continues at the next step if the files are unchanged. Code
 repairs rerun the checks. Progress and the final report reflect the current work.
 
+**Keep the Delivery Report with the Plan.** After RunWield confirms publication, the Session shows the Delivery Report.
+The report records the checked candidate, the delivered commit, the review decisions, the Verification Command runs
+and log paths, and the Work Record outcome. Use `wld plans report <plan>` to read the saved report after the execution
+worktree is removed. Add `--json` to print the saved JSON. A report failure does not stop confirmed delivery.
+
 **Acceptance scenarios**
 
 - With no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
