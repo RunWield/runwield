@@ -54,6 +54,7 @@ import { setActiveSessionModel } from "@runwield/session-runtime/model-selection
 import { remotePersonalResourcesActive } from "../cli/cmd/remote/personal-resources.ts";
 import { startMetricsExportScheduler } from "../cli/metrics-export/metrics-export-scheduler.ts";
 import { RuntimeEventTypes } from "@runwield/session-runtime/events";
+import { importNotice } from "../cli/cmd/import/notice.ts";
 import { renderBootBanner } from "./boot-banner.ts";
 import { getSelectedDefaultModelAvailability } from "@runwield/pi-ai/model-readiness";
 import { maybeShowModelWelcome } from "./model-welcome.ts";
@@ -171,7 +172,8 @@ export async function startInteractiveSession(
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
     const opensLocalProject = !options.remoteSessionControl && !suppressAutomaticProjectOffers;
-    if (opensLocalProject && !(await admitProjectWithIdentityChoice(startupCwd))) {
+    const startupProject = opensLocalProject ? await admitProjectWithIdentityChoice(startupCwd) : undefined;
+    if (startupProject === false) {
         throw new DirectoryStartupCanceled("Project startup canceled");
     }
     const continuation =
@@ -774,6 +776,10 @@ export async function startInteractiveSession(
                 headingColor: "success",
                 bodyColor: "accent",
             });
+        }
+        if (startupProject && !suppressStartupHeader && !explicitOnboardingStartup) {
+            const notice = await importNotice(startupProject);
+            if (notice) uiAPI.appendSystemMessage(notice, false, "RunWield 0.16", { headingColor: "mdHeading" });
         }
         if (shouldReplaySessionHistory(options.sessionStartMode)) {
             await sessionRuntime.replaySession(sessionId, { signal: historyReplay.signal });

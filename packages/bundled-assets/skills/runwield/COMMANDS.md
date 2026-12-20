@@ -10,9 +10,10 @@ Use this file for command orientation. Keep each answer brief; link to https://d
 - `wld login`: configure provider credentials and choose a usable default model, then exit.
 - `wld model`: set the default model from a `provider/model_id` value.
 - `wld load-plan`: load a saved Plan by name or path and continue its lifecycle.
+- `wld import`: copy Plans, Work Records and memories from 0.15 once per Project. Preview with `--dry-run`.
 - `wld plans`: list active Plans and open Plan management subcommands.
 - `wld workspace`: start the paired-device owner Workspace with `serve`, or approve a browser with `pair <code>`.
-- `wld wr`: list, search, read, backfill, or repair the Work Record index.
+- `wld wr`: list, search, read or import saved Work Records.
 - `wld sleep`: back up and consolidate Memory, then keep Engineer active for follow-up.
 - `wld help`: show global or command help.
 - `wld version`: print RunWield version and platform architecture.
@@ -31,6 +32,7 @@ Global flags:
 
 ## `wld plans` subcommands
 
+- `wld import`: copy Plans, Work Records and memories from 0.15 once per Project. Preview with `--dry-run`.
 - `wld plans`: list active saved Plans.
 - `wld plans read <plan>`: open active or archived Plan Markdown read-only in a browser.
 - `wld plans doctor`: fix all safe Plan and worktree problems.
@@ -47,10 +49,10 @@ Global flags:
 ## `wld wr` subcommands
 
 - `wld wr list`: list current usable Work Records; add `--all` for maintenance states.
-- `wld wr search <query>`: search the derived Work Record index; add `--all` for maintenance states.
+- `wld wr search <query>`: search saved Work Records; add `--all` for maintenance states.
 - `wld wr read <recordId>`: open one canonical Work Record read-only in a browser.
 - `wld wr backfill`: generate or link missing Work Records for completed Plans and Epics.
-- `wld wr index rebuild`: rebuild the derived Work Record search index from Markdown.
+- `wld wr import <file-or-folder>`: copy Work Records into the current Project.
 
 ## Slash commands
 
