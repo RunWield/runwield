@@ -186,19 +186,31 @@ Project stays archived. For archived Plans, the CLI prints a `wld plans read` co
 commit the Plan files you want to keep. If a Plan only exists on another branch, bring its Markdown into
 the checkout you intend to import. The new version reads files on disk and does not search Git history.
 
-After upgrading, run these commands at the root of each repository that has Plans in `docs/plans/`.
+RunWield 0.16 keeps Plans and Work Records in your personal Project folder and looks up memories by
+Project ID. After upgrading, run `wld import` once in each existing Project on the machine that holds
+your data. New Projects can skip this step. If the Project has no active or archived Plans, RunWield
+shows a reminder once at startup.
 
 ```sh
-wld plans import --include-archived
+wld import --dry-run
+wld import
 wld plans list
 wld plans list --archived
+wld wr list --all
 ```
 
-Omit `--include-archived` to skip `docs/plans/archived/`. For a custom folder or a single file, supply its
-path, for example `wld plans import proposals` or `wld plans import docs/plans/example.md`.
+Check the primary checkout and Mnemoteca collection in the preview before confirming. The old collection
+usually has the same name as the checkout folder. If you renamed the folder, use
+`wld import --memory-source old-folder-name`. If unrelated projects shared a folder name, check which
+memories belong here first or use `wld import --skip-memories`. For unattended use, `--yes` confirms the import.
 
-- RunWield copies Markdown into `~/.wld/projects/<projectId>/` and leaves the source files untouched.
-  Repeating the import from the same paths keeps the saved IDs and local edits.
+- RunWield copies regular and core memories, including tags, into the Project ID collection. It skips
+  matching entries and leaves the old collection and global memories alone.
+- RunWield copies Markdown files directly inside `docs/work-records/`. Approved records stay searchable.
+  Draft, pending and superseded records go into the archive. Use `wld wr search <query>` to check the
+  saved records. No index rebuild is needed.
+- RunWield reads `docs/plans/` including `archived/`, copies the Markdown into `~/.wld/projects/<projectId>/`
+  and leaves the source files untouched. Repeating the import from the same paths keeps saved Plan IDs and edits.
 - Each imported Plan starts as a **draft** with a new ID. Archived files stay archived. Old front matter
   remains readable as text. It does not restore approval, dependencies, validation or publication.
 - A folder import keeps a `classification: PROJECT` Plan such as `release.md` with the child Plans in
@@ -207,9 +219,8 @@ path, for example `wld plans import proposals` or `wld plans import docs/plans/e
 - The import does not read the old internal store or resume Sessions, worktrees or unfinished operations.
   Leave those files in place if you still need to finish work with 0.15.0.
 
-Use `wld plans read <id> --stdout` to check a saved Plan. To import Work Records from the repository, run
-`wld wr import docs/work-records`. This copies the Markdown files directly inside the folder and leaves the
-source files in place. To import one file, use `wld wr import <path-to-record.md>`.
+Use `wld plans read <id> --stdout` to check a saved Plan. To copy only active Plans, use `wld plans import`.
+For custom locations use `wld plans import proposals --include-archived` or `wld wr import <file-or-folder>`.
 
 Local `wld` and manual SSH use the account that runs the command. Managed `wld remote` keeps Plans and
 Work Records on the laptop and runs Git operations on the remote host.
