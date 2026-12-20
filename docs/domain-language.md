@@ -380,6 +380,12 @@ sample project, or a substitute for validation. _Avoid_: Onboarding workflow, tr
 **Plan** — A Markdown body with a stable ID and metadata in a saved Project. An Epic or Sequence can contain
 one level of child Plans. The filesystem adapter stores the body in `body.md`.
 
+**Scenario ID**: The stable identifier of one acceptance scenario. Use it in the names of tests that prove the
+scenario. _Avoid_: Requirement ID, test ID, scenario tag
+
+**Claimed scenario**: An acceptance scenario listed by ID in a Plan's `### Scenarios` subsection under
+`## Verification Plan`. _Avoid_: Covered scenario, test case
+
 **Plan Store** — The shared interface for reading and changing a Project’s Plans and Work Records.
 All clients use the same saved documents across branches and worktrees.
 

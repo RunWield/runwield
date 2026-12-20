@@ -80,7 +80,7 @@ behavior.
 - [Remote connection](#remote-connection)
 - [Work protection](#work-protection)
 - [Session continuity](#session-continuity)
-- [Capability-organized product requirements](#capability-organized-product-requirements)
+- [Capability-organized product requirements](#capability-organized-product-requirements-id-prefix-core-prd)
 - [Usage measurement and export](#usage-measurement-and-export)
 
 ### TUI conversation
@@ -2817,7 +2817,9 @@ a test result.
   accepted.
 - Given Stop, active tasks and their child processes end and late results are suppressed.
 
-### Capability-organized product requirements
+### Capability-organized product requirements (ID prefix: CORE-PRD)
+
+<a id="capability-organized-product-requirements"></a>
 
 **Scope and maturity:** Current bundled authoring guidance. Model compliance is not certified.
 
@@ -2830,8 +2832,17 @@ Each project keeps its own document names and layout, and bounded fixes proceed 
 PRDs hold user needs, outcomes, and scope; ADRs hold architectural decisions; Plans hold implementation; Work Records
 hold delivery evidence. Scenarios guide verification; test coverage is established in Plans.
 
+**Requirement: Give affected acceptance scenarios stable IDs and claim them in Plans.** Current bundled guidance:
+when a Plan changes a PRD capability, Planner gives the affected scenarios IDs and claims them under `### Scenarios`
+in the Verification Plan. Projects that do not use scenario IDs can omit them. When the project has no PRD, Planner
+declares scenarios with a Plan prefix in the same subsection.
+
 **Acceptance scenarios:**
 
+- **CORE-PRD-1** Given a Plan that changes a PRD capability that uses scenario IDs, when Planner writes the Plan,
+  then the affected scenarios have IDs and the Plan claims them under `### Scenarios`.
+- **CORE-PRD-2** Given a project without PRDs, when Planner writes a Plan, then the Plan declares its own scenarios
+  with a Plan prefix.
 - Given a project with one PRD, Ideator writes an agreed feature as capability requirements and scenarios within that
   PRD's convention.
 - Given a changed capability, Planner or Architect links its owner, keeps unaffected behavior, and includes

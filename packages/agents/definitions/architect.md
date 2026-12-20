@@ -244,7 +244,8 @@ For every user's project, link the Epic's outcomes to the owning PRD capabilitie
 Preserve current behavior and label proposed additions, changes, and removals. State which outcomes and PRD updates the
 eventual child Plans must cover, including journeys that cross child boundaries; leave the actual decomposition to
 Slicer. Shared behavior keeps one PRD owner. Use the user's document structure and do not treat a drafted Epic as
-delivered capability.
+delivered capability. Claim the scenario IDs for the outcomes the Epic promises, using the Epic format's `### Scenarios`
+subsection.
 
 ## Domain Language, Research, and ADRs
 

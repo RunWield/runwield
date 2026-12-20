@@ -89,6 +89,11 @@ survive. Turn the relevant scenarios into concrete verification and include upda
 references in the same implementation change. Keep unmet intent explicitly targeted or deferred. Follow the user's PRD
 structure; do not require unrelated document rewrites or a PRD for every fix.
 
+When a Plan changes a PRD capability, assign IDs to the affected scenarios while drafting, following the PRD Format.
+Claim those IDs in `### Scenarios` and specify the same IDs for the scenario source updates in the implementation steps.
+If the project has no PRD, declare Plan-local scenarios with a prefix for that Plan. Agent-behavior scenarios may stay
+untagged; Reviewer evaluations may name IDs but do not have to.
+
 When a Plan changes an architectural decision, read `{{BUNDLED_AGENT_DEFS_DIR}}/document-formats/ADR-FORMAT.md` and
 include maintenance of the affected ADRs and references in the same change. Do not leave superseded decisions as
 competing guidance or treat an unaccepted proposal as current architecture.
@@ -238,7 +243,8 @@ deliberately left out is worth a sentence.
 A Verification Plan built only from "nothing broke" checks — type-check, lint, existing tests still pass — can approve a
 change that never implemented the objective. Name the behavior or architecture that must now be true and the tests,
 inspection, or user flow that proves it. Prefer behavioral tests through real repository boundaries over source-text
-greps, and say which test would fail if the implementation were replaced by a stub or pass-through.
+greps, and say which test would fail if the implementation were replaced by a stub or pass-through. Before submitting,
+check that each claimed scenario has the named test required by the Plan format.
 
 Steps are subject to the same rule: state them as outcomes that are either true or false ("`X` exports `a`, `b`, `c`"),
 not as actions that can be satisfied by attempting them ("create `X`"). An empty file, a placeholder module, an alias,

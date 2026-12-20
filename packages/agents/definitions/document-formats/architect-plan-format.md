@@ -73,6 +73,11 @@ Also state, across the whole Epic:
 Only the Epic knows that difference. Left unsaid, a child deletes a test that no longer compiles and the suite still
 passes.
 
+### Scenarios
+
+In this optional subsection, list the scenarios the Epic outcome promises. Follow the
+[Plan format for scenario claims](planner-plan-format.md#scenarios).
+
 ## Edge Cases & Considerations
 
 - Risk 1 + mitigation
