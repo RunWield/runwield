@@ -33,8 +33,10 @@ times. Quick fixes have no Plan, no AI review, and no separate worktree.
 
 1. **Planner writes a Plan.** Plans have editable Markdown documents in your personal home Project store. Core keeps identity and workflow metadata separately.
 2. **You review it** in the browser. Chat with Planner: it can reply without editing, or revise when the Plan must
-   change. The same review stays open. Approve & Run starts work; Approve for Later saves it without starting. You can
-   choose who builds it (Engineer, or Frontend Engineer for browser UI work) and whether to work in **Pair** mode.
+   change. The same review stays open. Approve & Run starts work when its dependencies are complete. If a dependency
+   blocks execution, RunWield saves the approval and names the blocker. Approve for Later saves the approval without
+   starting work. You can choose who builds the Plan (Engineer, or Frontend Engineer for browser UI work) and whether
+   to work in **Pair** mode.
 3. **Engineer builds it** in a separate Git worktree, so your checkout stays untouched. In Pair mode (terminal only),
    Engineer stops at checkpoints so you can approve each step, ask for changes, switch to autonomous, or stop.
 4. **RunWield validates it:**

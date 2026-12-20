@@ -267,6 +267,7 @@ async function finishPlanning(
             reviewImages: outcome.images,
         });
     }
+    if (outcome.executionBlocker) uiAPI.appendSystemMessage(outcome.executionBlocker, false, "RunWield");
     if (outcome.outcome === "repair_required" && outcome.feedback) {
         uiAPI.appendSystemMessage(outcome.feedback, true, "RunWield");
     }

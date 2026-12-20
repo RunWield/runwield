@@ -1,5 +1,6 @@
 import { openPlanStore, planRevision, type Plan, type PlanStore } from "@runwield/plan-store";
 import { projects } from "@runwield/projects";
+import { incompleteDependenciesMessage } from "@runwield/plan-lifecycle";
 import type { TriageMeta } from "@runwield/workflow/state";
 import { workflowEvents, type PlanWrittenEventPayload } from "@runwield/workflow/events";
 import { loadPlanActionEvidence } from "@runwield/workflow/plan-actions";
@@ -38,6 +39,14 @@ export async function approvedPlanOutcome(
     if (answer.approvalAction !== "run") return { ...common, outcome: "saved" };
     const execution = plan.type === "sequence" ? nextSequenceChild(await sequenceChildren(plans, plan)) : plan;
     if (!execution) return { ...common, outcome: "saved" };
+    const blocker = incompleteDependenciesMessage(await plans.dependencyStates(execution));
+    if (blocker) {
+        return {
+            ...common,
+            outcome: "saved",
+            executionBlocker: `Plan "${plan.name}" approved and saved. Execution did not start. ${blocker}`,
+        };
+    }
     const evidence = await loadPlanActionEvidence(root, execution.id);
     if (evidence.kind !== "success") {
         return { ...common, outcome: "repair_required", feedback: evidence.message };

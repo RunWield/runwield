@@ -96,6 +96,57 @@ test("review lock takeover asks the user and displaces only the confirmed writer
     }
 });
 
+test("plan_written saves approval without dispatching a Plan with a draft dependency", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "review-blocked-"));
+    try {
+        const { plans } = openPlanStore(await projects.open(cwd));
+        const prerequisite = await plans.write({ name: "prerequisite", body: "First change" });
+        const draft = await plans.write({ name: "dependent", body: "Second change", dependencies: [prerequisite.id] });
+        const session = new HostedSession({
+            id: "review-blocked-test",
+            cwd,
+            interactionAdapter: {
+                requestInteraction(request) {
+                    equal(request.type, "plan_review");
+                    return {
+                        outcome: "accepted",
+                        _meta: {
+                            approved: true,
+                            approvalAction: "run",
+                            documentRevision: request._meta?.displayedVersion?.documentRevision,
+                        },
+                    };
+                },
+            },
+        });
+        try {
+            const result = await createPlanWrittenTool({ hostedSession: session }).execute(
+                "review-blocked",
+                { planName: draft.id },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            );
+            deepEqual(result.content, [
+                {
+                    type: "text",
+                    text: `Plan "dependent" approved and saved. Execution did not start. Plan dependencies are incomplete: prerequisite ${prerequisite.id} (draft).`,
+                },
+            ]);
+            equal(result.details?.outcome, "saved");
+            const events = workflowEvents(session).pending();
+            equal(events.length, 1);
+            equal((events[0].payload as PlanWrittenEventPayload).outcome, "saved");
+            equal((await plans.get(draft.id)).state.approvedHash, approvalHash(draft.body));
+            equal((await plans.get(draft.id)).state.status, "approved");
+        } finally {
+            await session.dispose();
+        }
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 test("plan_written reviews and saves a Sequence and dispatches its first approved child", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "review-sequence-"));
     try {

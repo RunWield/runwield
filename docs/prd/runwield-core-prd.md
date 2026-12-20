@@ -554,7 +554,8 @@ All interfaces offer the same actions for the same circumstances.
   Project without Git. A child can land on its Epic’s branch before the whole Epic ships.
 
 **Requirement: Preserve decisions across interruptions.** A user who returns after approval can continue
-without approving the same work again. Approve & Run starts the selected work at most once. Approve for
+without approving the same work again. Approve & Run starts the selected work at most once. If a dependency
+is incomplete, RunWield saves the approval, names the dependency and its state, and does not start execution. Approve for
 Later leaves the work waiting, even if the user previously chose to run it. A new request in another
 Session cannot start waiting work. See [Plan review](#plan-review).
 

@@ -48,6 +48,7 @@ export interface PlanWrittenEventPayload {
     planName?: string;
     approval?: PlanActionEvidence & { reviewOperationId?: string };
     decompositionApproval?: PlanDecompositionApproval;
+    executionBlocker?: string;
     triageMeta?: import("./state.ts").TriageMeta;
     feedback?: string;
     images?: { base64: string; mimeType: string }[];

@@ -399,7 +399,8 @@ export function createPlanWrittenTool({
                                               ? `Plan "${accepted.name}" approved for decomposition.`
                                               : outcome.outcome === "repair_required"
                                                 ? outcome.feedback || "Execution needs repair."
-                                                : `Plan "${accepted.name}" approved and saved.`;
+                                                : outcome.executionBlocker ||
+                                                  `Plan "${accepted.name}" approved and saved.`;
                                 } else if (
                                     approved === false &&
                                     snapshot.documents.some((document) => document.changed)

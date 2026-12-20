@@ -57,5 +57,12 @@ test("write_plan gives each draft an ID and protects both agent and external edi
     assert.equal(second.details!.name, "step-2");
     assert.equal((await plans.get(second.details!.id)).parentId, id);
     assert.deepEqual((await plans.get(second.details!.id)).dependencies, [child.details!.id]);
+    const savedChild = await run({ id: second.details!.id });
+    assert.deepEqual(savedChild.content, [
+        {
+            type: "text",
+            text: `step-2 (${second.details!.id})\nHash ${second.details!.hash}\nStatus: draft\nParent Plan ID: ${id}\nDependencies: step ${child.details!.id} (draft)\n\nsecond`,
+        },
+    ]);
     assert.deepEqual(links, [id, id, child.details!.id, second.details!.id]);
 });
