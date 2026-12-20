@@ -23,6 +23,14 @@ export const DEV_DELIVERY_REPORT = buildDeliveryReport({
     codeReview: "always",
     workRecordFailed: false,
     semanticRequired: true,
+    scenarioEvidence: {
+        resultsSource: "junit",
+        duplicateDeclarations: [],
+        rows: [
+            { id: "DEMO-1", result: "test passed", matches: ["DEMO-1: preserves the checked candidate after resume"] },
+            { id: "DEMO-2", result: "no tagged test", matches: [] },
+        ],
+    },
     evidence: {
         entries: [
             { version: 1, kind: "ci", outcome: "Exit 1", recordedAt: time, detail: "Illustrative failed check" },

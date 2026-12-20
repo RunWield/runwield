@@ -488,7 +488,14 @@ export type PostVerificationHandoffParams = {
 
 /** Local CI result shape the engine consumes. */
 export type ValidationLocalCIResult =
-    | { kind: "completed"; exitCode: number; output: string; timedOut?: boolean; logPath?: string }
+    | {
+          kind: "completed";
+          exitCode: number;
+          output: string;
+          timedOut?: boolean;
+          logPath?: string;
+          runStartedAt?: number;
+      }
     | { kind: "canceled"; output: string }
     | { kind: "operational_failure"; failure: ValidationOperationalFailure; output: string };
 

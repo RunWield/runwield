@@ -2362,6 +2362,25 @@ button.danger-action:disabled {
     margin: 2px 0 0;
     font-size: 12px;
 }
+.rw-delivery-scenarios {
+    width: 100%;
+    border-collapse: collapse;
+    overflow-wrap: anywhere;
+}
+.rw-delivery-scenarios caption,
+.rw-delivery-scenarios th {
+    text-align: left;
+    font-weight: 600;
+}
+.rw-delivery-scenarios th:first-child {
+    width: 26%;
+}
+.rw-delivery-scenarios th,
+.rw-delivery-scenarios td {
+    padding: 6px 8px 6px 0;
+    border-bottom: 1px solid var(--rw-border);
+    vertical-align: top;
+}
 .rw-delivery-report a {
     color: var(--rw-accent);
     text-decoration: underline;

@@ -142,6 +142,35 @@ delete them too. Check for unpublished changes before confirming. Work Records a
 
 To share a Plan with reviewers, see [Self-hosted collaboration](collaboration.md).
 
+## Scenario evidence
+
+To claim a scenario in a Plan, start a bullet with its bold ID under `### Scenarios` in `## Verification Plan`.
+Start the name of each test that exercises the scenario with the same ID, for example
+`test("EXPORT-1: a completed export includes every selected row", ...)`. An ID must be distinct: `EXPORT-1`
+does not match `XEXPORT-1`, `EXPORT-10`, or `EXPORT-1-2`.
+
+For Gherkin, start the `Scenario:` title with the ID. A tag such as `@EXPORT-1` alone is not enough: Cucumber's
+JUnit output includes the title, but not the tag.
+
+To show individual test results, make the Verification Command write JUnit XML. Set `test_results_path` in the
+execution checkout's `.wld/settings.json` to the XML file or to a directory of XML files. Use a relative path inside
+the checkout. For example, configure the command for your runner and set `test_results_path` to `scenario-results.xml`:
+
+| Runner                | Example command                                                     |
+| --------------------- | ------------------------------------------------------------------- |
+| Bun                   | `bun test --reporter=junit --reporter-outfile=scenario-results.xml` |
+| Vitest                | `vitest run --reporter=junit --outputFile=scenario-results.xml`     |
+| pytest                | `pytest --junitxml=scenario-results.xml`                            |
+| Cucumber (JavaScript) | `cucumber-js --format "junit":"scenario-results.xml"`               |
+
+The RunWield source repository uses its own test runner. The runner writes JUnit files to `.ci-cache/tests-report`.
+
+The Delivery Report shows one row per claim after the Verification Command passes. RunWield ignores reports from
+earlier runs. When no fresh JUnit results are available, an ID in a tracked non-Markdown file at the checked commit
+shows as `tagged; suite passed`. If fresh JUnit results are available but neither the test name nor the class name
+contains the ID, the tracked tag shows as `tagged; not in results`. A `no tagged test` result does not stop delivery.
+A test that carries the ID without exercising the scenario can block AI review.
+
 ## Plan recovery
 
 Run `wld load-plan <name-or-id>` to inspect an interrupted attempt or continue validation. You can work on

@@ -163,7 +163,7 @@ test("a replaced writer and an answer to changed Plan text leave publication pen
     assert.equal((await store.workRecords.list()).length, 0);
 });
 
-async function gitValidationFixture(t: TestContext) {
+async function gitValidationFixture(t: TestContext, body = "# Plan\n\nUpdate source.txt.", implementation = "after\n") {
     const root = await mkdtemp(join(tmpdir(), "runwield-validation-worktree-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const git = (cwd: string, ...args: string[]) =>
@@ -172,11 +172,12 @@ async function gitValidationFixture(t: TestContext) {
     git(root, "config", "user.email", "test@example.com");
     git(root, "config", "user.name", "Validation test");
     await writeFile(join(root, "source.txt"), "before\n");
-    git(root, "add", "source.txt");
+    await writeFile(join(root, ".gitignore"), ".ci-cache/\n.wld/\n");
+    git(root, "add", "source.txt", ".gitignore");
     git(root, "commit", "-qm", "Base");
     const project = await projects.open(root);
     const { plans } = openPlanStore(project);
-    const plan = await plans.write({ name: "changes", body: "# Plan\n\nUpdate source.txt." });
+    const plan = await plans.write({ name: "changes", body });
     const writer = await plans.lock(plan.id, "test");
     const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
     const workspace = await projectGit.prepareWorktree(project, plan.id, "main");
@@ -186,7 +187,7 @@ async function gitValidationFixture(t: TestContext) {
         baseCommit: git(root, "rev-parse", "HEAD"),
         baselineTree: git(root, "rev-parse", "HEAD^{tree}"),
     });
-    await writeFile(join(workspace.path, "source.txt"), "after\n");
+    await writeFile(join(workspace.path, "source.txt"), implementation);
     git(workspace.path, "commit", "-qam", "Implementation");
     const implemented = await plans.advance(writer, {
         type: "implement",
@@ -251,6 +252,115 @@ test("confirmed delivery records failed and passing CI, the repair, and both rev
     assert.equal(report.deliveredCommit, git(root, "rev-parse", "main"));
 });
 
+test("CORE-VAL-1 and CORE-VAL-3: publication reports a fresh passing test and a missing tag after resume", async (t) => {
+    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(
+        t,
+        `# Plan
+
+## Verification Plan
+### Scenarios
+- **CORE-VAL-1** Report a passing test.
+- **CORE-VAL-3** Report the missing tag.
+`,
+    );
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(
+        workspace.path,
+        `mkdir -p .ci-cache && printf '<testsuite><testcase name="CORE-VAL-1: %s" /></testsuite>\\n' "$(cat source.txt)" > .ci-cache/results.xml`,
+        "exact-project",
+    );
+    setExactProjectCustomSetting("test_results_path", ".ci-cache/results.xml", workspace.path);
+    setExactProjectCustomSetting("test_results_path", "missing.xml", root);
+    const paused = await runValidationAttempt({ ...args, singleStep: true });
+    assert.equal(paused.continueValidation, true);
+    await rm(join(workspace.path, ".ci-cache", "results.xml"));
+    const reviewer = request(await runValidationAttempt(args), "reviewer");
+    assert.match(reviewer.prompt, /^## Scenario evidence$/m);
+    assert.match(reviewer.prompt, /CORE-VAL-1: test passed.*CORE-VAL-1: after/);
+    assert.match(reviewer.prompt, /CORE-VAL-3: no tagged test/);
+    const repair = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: {
+                kind: "reviewer",
+                identity: reviewer.identity,
+                outcome: { approved: false, findings: [{ title: "Update the test name in the result." }] },
+                coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+            },
+        }),
+        "repair",
+    );
+    await writeFile(join(workspace.path, "source.txt"), "named test\n");
+    git(workspace.path, "commit", "-qam", "Repair scenario test name");
+    const recheck = request(
+        await runValidationAttempt({
+            ...args,
+            hostResume: { kind: "task_completed", identity: repair.identity, report: "Updated the test name." },
+        }),
+        "reviewer",
+    );
+    assert.match(recheck.prompt, /CORE-VAL-1: test passed.*CORE-VAL-1: named test/);
+    assert.doesNotMatch(recheck.prompt, /CORE-VAL-1: after/);
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: {
+            kind: "reviewer",
+            identity: recheck.identity,
+            outcome: {
+                approved: true,
+                findings: [{ id: "R1-1", title: "Update the test name in the result.", status: "fix_confirmed" }],
+            },
+            coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(recheck.fullDiff) }],
+        },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const saved = await plans.get(plan.id);
+    assert.equal(saved.state.publication.status, "published");
+    const json = await plans.deliveryReport(plan.id);
+    assert.ok(json);
+    const report = parseDeliveryReport(json);
+    assert.equal(
+        report.rows.find(({ label }) => label === "Scenarios")?.outcome,
+        "2 claimed: 1 test passed, 1 no tagged test",
+    );
+    assert.deepEqual(report.scenarios, [
+        { id: "CORE-VAL-1", result: "test passed", matches: ["CORE-VAL-1: named test"] },
+        { id: "CORE-VAL-3", result: "no tagged test", matches: [] },
+    ]);
+});
+
+test("CORE-VAL-2: without a results setting in the execution checkout, a tracked tag only proves suite pass", async (t) => {
+    const { root, plans, plan, workspace, args } = await gitValidationFixture(
+        t,
+        "# Plan\n\n## Verification Plan\n### Scenarios\n- **CORE-VAL-2** Report the suite pass.",
+        "test('CORE-VAL-2: tagged test');\n",
+    );
+    await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
+    await workflowValidationCommand.save(
+        workspace.path,
+        `mkdir -p .ci-cache && printf '%s\\n' \
+'<testsuite><testcase name="CORE-VAL-2: named test" /></testsuite>' > .ci-cache/results.xml`,
+        "exact-project",
+    );
+    setExactProjectCustomSetting("test_results_path", ".ci-cache/results.xml", root);
+    const reviewer = request(await runValidationAttempt(args), "reviewer");
+    const result = await runValidationAttempt({
+        ...args,
+        hostResume: {
+            kind: "reviewer",
+            identity: reviewer.identity,
+            outcome: { approved: true },
+            coverage: [{ scope: "full", path: "source.txt", start: 0, end: Buffer.byteLength(reviewer.fullDiff) }],
+        },
+    });
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    const json = await plans.deliveryReport(plan.id);
+    assert.ok(json);
+    assert.deepEqual(parseDeliveryReport(json).scenarios, [
+        { id: "CORE-VAL-2", result: "tagged; suite passed", matches: ["source.txt"] },
+    ]);
+});
+
 test("resuming just after CI preserves the first run in the report", async (t) => {
     const { project, store, plan, ref, writer } = await fixture(t, "test -f ci-input.txt");
     const ciInput = join(project.root, "ci-input.txt");
@@ -272,6 +382,7 @@ test("resuming just after CI preserves the first run in the report", async (t) =
     const resume = (hostResume?: ValidationHostResume) =>
         runValidationAttempt({ ...ref, writer: nextWriter, runtime: { kind: "host" }, hostResume });
     const review = request(await resume(), "reviewer");
+    assert.doesNotMatch(review.prompt, /^## Scenario evidence$/m);
     const result = await resume({
         kind: "reviewer",
         identity: review.identity,
@@ -281,7 +392,10 @@ test("resuming just after CI preserves the first run in the report", async (t) =
     assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
     const json = await resumedStore.plans.deliveryReport(plan.id);
     assert.ok(json);
-    const ci = parseDeliveryReport(json).rows.find(({ label }) => label === "Mechanical tests / CI");
+    const report = parseDeliveryReport(json);
+    assert.ok(!report.rows.some(({ label }) => label === "Scenarios"));
+    assert.equal(report.scenarios, undefined);
+    const ci = report.rows.find(({ label }) => label === "Mechanical tests / CI");
     assert.equal(ci?.outcome, "Passed");
     assert.match(ci?.detail ?? "", /1 \/ 0 recorded runs \/ repair cycles started\./);
     assert.ok(ci?.detail.includes(join(logDirectory, firstLog)));

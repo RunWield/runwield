@@ -815,7 +815,9 @@ children's deviations. Integration review sees the accepted change, and the Epic
 - If confirming a child deviation is interrupted, retry keeps one entry on the child and one in the Epic. A
   standalone Plan or a Sequence child keeps its own entry.
 
-#### Validation
+#### Validation (ID prefix: CORE-VAL)
+
+<a id="validation"></a>
 
 **Check the change against the approved Plan.** Workflow Validation runs the Project's configured checks, then
 reviews the change against the approved Plan. The Plan shows whether implementation finished and whether
@@ -849,6 +851,12 @@ report those tests as passing based on an earlier run. Interrupted validation sh
 completed checks remain available and validation continues at the next step if the files are unchanged. Code
 repairs rerun the checks. Progress and the final report reflect the current work.
 
+**Show evidence for claimed scenarios.** After the Verification Command passes, RunWield checks each claimed Scenario
+ID against the tests for the checked commit. AI review and the Delivery Report show matching test results when the run
+produces fresh JUnit results. Without fresh results, RunWield reports a tracked tag and the suite result separately.
+RunWield reports a missing tag, and delivery can continue. A test that carries the ID without exercising the scenario
+makes a false evidence claim that blocks AI review.
+
 **Keep the Delivery Report with the Plan.** After RunWield confirms publication, the Session shows the Delivery Report.
 The report records the checked candidate, the delivered commit, the review decisions, the Verification Command runs
 and log paths, and the Work Record outcome. Use `wld plans report <plan>` to read the saved report after the execution
@@ -856,6 +864,11 @@ worktree is removed. Add `--json` to print the saved JSON. A report failure does
 
 **Acceptance scenarios**
 
+- **CORE-VAL-1** Given a Plan that claims a scenario and a passing test named with its ID, and JUnit results at
+  `test_results_path`, when validation passes, then the Delivery Report shows `test passed` with the test name.
+- **CORE-VAL-2** Given no configured results, when validation passes, then a tagged scenario shows as `tagged; suite passed`.
+- **CORE-VAL-3** Given a claimed scenario without a tagged test, when validation passes, then the report shows
+  `no tagged test` and delivery continues.
 - With no configured Verification Command, validation asks once. Repairs and resumed validation reuse the choice,
   which remains in Project settings after worktree removal.
 - If an Agent finishes focused repair checks, RunWield runs the full Verification Command. If it fails, the
