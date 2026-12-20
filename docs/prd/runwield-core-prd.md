@@ -82,6 +82,7 @@ behavior.
 - [Session continuity](#session-continuity)
 - [Capability-organized product requirements](#capability-organized-product-requirements)
 - [Usage measurement and export](#usage-measurement-and-export)
+  - [Usage reports](#usage-reports)
 
 ### TUI conversation
 
@@ -2750,6 +2751,83 @@ calls keep known usage and show gaps.
   assistant replies is unavailable.
 - A user clears history while an external Guided Review command runs. Its result and usage stay out of the
   new history.
+- An Agent has access to tools but uses none. RunWield records zero calls. If the count is unknown, RunWield
+  marks it unavailable.
+- A user starts work from a template or Skill. The command and resulting work appear together. Closing the
+  picker without choosing anything counts as cancellation.
+
+#### Usage reports
+
+**Requirement: Show consistent results.** For the same Projects, dates, and recorded history, every
+RunWield usage report shows the same totals, daily values, and gaps. Reports include token usage,
+costs in USD, and response times, with breakdowns by Project, model, and backend.
+
+Reports stay responsive as history grows. Opening or refreshing a report uses recorded measurements
+without reading Plan or conversation content, changing saved work, or calling a model.
+
+**Requirement: Include only authorized Projects.** Users can see which Projects contributed and why
+others were excluded. When a Project and its worktree both appear, users can identify both entries.
+Selecting either shows the same usage, and the combined total counts it once.
+
+**Requirement: Count Active days from user activity.** A day counts as active only when a user starts work
+or runs a command. Automatic work and open windows alone do not count. Usage belongs to the day the work
+finishes in the host’s time zone, even if that day is inactive.
+
+**Requirement: Explain gaps.** Reports show when the latest measurement was recorded, how many days
+are partial, and how many measurements were excluded. A fully recorded day with no usage shows zero.
+Missing history breaks the trend. Partial totals include only known amounts. Pending work stays
+separate from final costs and durations.
+
+**Requirement: Distinguish delivery outcomes.** Reports count validation attempts, repair rounds, and
+confirmed publications separately. Each published change counts once, even if cleanup fails. Epic
+containers do not add a publication. Reports flag changes they cannot attribute to an executable Plan.
+A review finding alone cannot establish that a defect was prevented.
+
+Reports show ongoing work as of the last measurement. Interrupting an Agent leaves delivery ongoing.
+Only an explicit user decision counts as abandonment. A Session without a delivery workflow does not
+count as a failed delivery. See [Execution, validation, and recovery](#execution-validation-and-recovery).
+
+**Requirement: Attribute usage to the right Plan.** Usage belongs to the Plan the work concerned when it
+happened, even if RunWield receives the measurement later. General discussion and work without a known Plan
+stay unassigned. Measurements never replace the Session history or the Plan’s delivery evidence.
+
+**Acceptance scenarios:**
+
+- A user starts work just before midnight. An automatic repair finishes the next day. The report shows
+  the repair on the second day, which stays inactive unless the user starts work or runs a command.
+- Recording was off on Monday. On Tuesday it was on all day and no work ran. Monday shows a gap and
+  Tuesday shows zero.
+- A Plan fails validation, goes through repair, and reaches publication. Users see separate counts for each
+  stage. Reopening the Plan or retrying cleanup leaves the publication count unchanged.
+- A Session switches from one Plan to another. A delayed measurement from the first Plan stays with it.
+  Work done before either Plan remains unassigned.
+
+#### Measurement history
+
+**Requirement: Keep and clear measurement history without changing development artifacts.** Records have no age-based
+expiry and remain readable when collection is off or a Session is removed. Clear removes only selected Projects'
+measurement rows, including legacy rows. It preserves Sessions, Plans, worktrees, configuration, and collection state.
+Clear shares the writer lock, commits a fresh History epoch, and resets journal offsets and deduplication state. A
+durable clear intent prevents crash recovery from exposing old rows. Delayed observations captured in an older epoch are
+rejected across processes. Restart, cache rebuild, and legacy readers cannot restore deleted history. New activity
+records normally after clear. Export reads pending payloads only from the journal. Clear preserves content-free delivery
+fences and reports an already authorized delivery that cannot be recalled. Reporting marks a pending clear explicitly
+in Project coverage while hiding old rows, so Workspace can offer a readable retry rather than treat it as settled data.
+
+**Acceptance scenarios:**
+
+- Two Projects have similar paths. Each keeps its own reports, clear actions, and export permissions. Moving
+  older history does not authorize new exports or resend earlier activity. While history is unavailable, users
+  can still inspect settings.
+- Given selected Project history and a paused second writer, clear changes only that history. On resume the old writer
+  is rejected. Restart shows no old or legacy rows; new observations persist and report. Other Projects and development
+  artifacts remain unchanged.
+- A user turns recording off and on while work is running. The new recording period excludes work started
+  before the change and work started while recording was off. Explicit Project overrides still apply.
+- Some saved measurements are unreadable. Reports keep the available history and show the gap even after
+  recording resumes. Export authorization and clearing wait until history is available. Cleared data stays cleared.
+
+#### Langfuse export
 
 **Requirement: Langfuse export preserves Core evidence without content or duplicate totals.** The first-party package
 uses Langfuse Cloud v4 OTLP HTTP ingestion, not legacy ingestion. Each attempt sends one immutable observation. Model
@@ -2779,84 +2857,8 @@ Identical unmerged readback versions can confirm one immutable fact only when ev
 versions cannot. Vendor-added buckets, costs, or complete totals that contradict missing measurements remain mismatch
 evidence. Protocol fixtures do not replace owner-authorized checks of native metrics in a disposable project.
 
-**Requirement: Count workflow outcomes accurately.** RunWield counts each validation attempt, repair round,
-and confirmed publication once. A publication still counts when cleanup leaves files in place. Recording
-failures leave delivery unchanged and reports show gaps. A review finding alone cannot establish that a defect
-was prevented. Several tools can run during one model request.
-
-An interrupted Agent turn leaves work ongoing. Only the user’s explicit decision counts as abandonment.
-A Session without a delivery workflow does not count as a failed delivery. See
-[Execution, validation, and recovery](#execution-validation-and-recovery).
-
-**Requirement: Attribute usage to the right Plan.** Usage belongs to the Plan the work concerned when it
-happened, even if RunWield receives the measurement later. General discussion and work without a known Plan
-stay unassigned. Measurements never replace the Session history or the Plan’s delivery evidence.
-
-**Requirement: Report collected usage with one Core query.** The caller provides authorized Project roots, a half-open
-local-date period, and the host reporting time zone. Core reads only journals, including safe legacy fields. It returns
-settled token subtotals, reported and estimated USD cost separately, latency, daily buckets, Project/backend/model
-breakdowns, and stable local Session/segment/Plan identifiers. The recorded-through marker names the latest durable
-included record, not the current clock. Worktree aliases count once. Queries do not read Plan contents or Session
-Transcripts, construct writable Session managers, or contact models. A disposable cache reads new journal suffixes;
-rebuilding it changes no source records.
-
-**Requirement: Count Active days from user activity.** A day counts as active only when a user starts work
-or runs a command. Automatic Plan starts, repairs, background results, model calls, and open windows alone
-do not count. Usage belongs to the local day the work finishes, even if that day is inactive. Reports
-list incomplete work separately and leave missing costs and durations unknown.
-
-**Requirement: Preserve delivery meaning in reports.** Published changes count distinct confirmed delivery attempts with
-executable Plan identity. Epic containers and observations without known executable classification are excluded; the
-report discloses those exclusions. Validation attempts and repair rounds remain separate counts. Ongoing workflows are
-labeled as of their latest observation; only an explicit committed abandonment observation counts as abandoned. An
-interrupted Agent turn is not abandonment. Delivery conclusions remain owned by
-[Execution, validation, and recovery](#execution-validation-and-recovery).
-
-**Requirement: Usage gaps differ from covered zero.** Disabled, legacy, unavailable, incomplete, and not-yet-collected
-intervals are Usage gaps. They break a trend rather than draw zero. A complete enabled day bounded by recorded evidence
-can show known zero. Absence alone proves neither enablement nor a disabled duration. Partial numeric fields retain
-known subtotals with adjacent exclusion counts; missing cost is not zero. Alternative CLI representations do not add
-usage twice. Local calendar boundaries remain correct across daylight saving transitions.
-
-**Requirement: Keep and clear measurement history without changing development artifacts.** Records have no age-based
-expiry and remain readable when collection is off or a Session is removed. Clear removes only selected Projects'
-measurement rows, including legacy rows. It preserves Sessions, Plans, worktrees, configuration, and collection state.
-Clear shares the writer lock, commits a fresh History epoch, and resets journal offsets and deduplication state. A
-durable clear intent prevents crash recovery from exposing old rows. Delayed observations captured in an older epoch are
-rejected across processes. Restart, cache rebuild, and legacy readers cannot restore deleted history. New activity
-records normally after clear. Export reads pending payloads only from the journal. Clear preserves content-free delivery
-fences and reports an already authorized delivery that cannot be recalled. Reporting marks a pending clear explicitly
-in Project coverage while hiding old rows, so Workspace can offer a readable retry rather than treat it as settled data.
-
 **Acceptance scenarios:**
 
-- Two Projects have similar paths. Each keeps its own reports, clear actions, and export permissions. Moving
-  older history does not authorize new exports or resend earlier activity. While history is unavailable, users
-  can still inspect settings.
-- Given known token, cost, and latency observations, a query returns their exact settled values and backend/model
-  breakdowns. An incomplete execution is listed separately and contributes no spend or latency total.
-- Given model completion before midnight and cleanup afterward, usage belongs to the earlier completion day and period.
-- Given a failed model-usage append followed by a saved execution finish, the report discloses usage exclusions, not a
-  complete zero. A later successful retry cannot erase the degraded coverage.
-- Given a disabled day, a legacy-only day, and a complete enabled day with no usage, only the covered day draws zero.
-  Missing token categories or USD cost disclose exclusions beside their subtotals.
-- Given the repeated hour at a daylight saving transition, each completed observation belongs to one local day. An
-  observation at midnight belongs only to the next half-open day. Phone and desktop receive the same zone and marker.
-- Given human input, an explicit command, and an automatic repair, only human input and the command make Active days.
-- Given an observed delivery attempt that is interrupted, the report labels it ongoing as of its last observation, not
-  abandoned. Explicit abandonment and confirmed publication are separate conclusions.
-- Given selected Project history and a paused second writer, clear changes only that history. On resume the old writer
-  is rejected. Restart shows no old or legacy rows; new observations persist and report. Other Projects and development
-  artifacts remain unchanged.
-- Given repeated queries and a growing retained journal, refresh parses only appended bytes. Cache rebuild leaves
-  transcripts, models, Plans, and the journal unchanged.
-
-- A Plan fails validation, goes through repair, and reaches publication. Users see separate counts for each
-  stage. Reopening the Plan or retrying cleanup leaves the publication count unchanged.
-- A Session switches from one Plan to another. A delayed measurement from the first Plan stays with it.
-  Work done before either Plan remains unassigned.
-- An Agent has access to tools but uses none. RunWield records zero calls. If the count is unknown, RunWield
-  marks it unavailable.
 - Given a complete priced request, reported-zero request, unavailable-cost request, historical partial turn, and complete CLI
   aggregate, Langfuse receives one content-free observation per attempt with the corresponding native fields and flags.
   Partial buckets stay absent; the aggregate creates no child generations or second parent total.
@@ -2867,12 +2869,6 @@ in Project coverage while hiding old rows, so Workspace can offer a readable ret
   presence, including equivalent empty native representations and fully identical unmerged versions. This does not
   authorize a retry or claim exactly-once ingestion. Vendor-invented buckets, costs, complete values, or conflicting
   versions that contradict Core evidence do not confirm it.
-- A user starts work from a template or Skill. The command and resulting work appear together. Closing the
-  picker without choosing anything counts as cancellation.
-- A user turns recording off and on while work is running. The new recording period excludes work started
-  before the change and work started while recording was off. Explicit Project overrides still apply.
-- Some saved measurements are unreadable. Reports keep the available history and show the gap even after
-  recording resumes. Export authorization and clearing wait until history is available. Cleared data stays cleared.
 
 #### Export consent
 

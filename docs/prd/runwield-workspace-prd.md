@@ -403,36 +403,23 @@ Work appears as ready or finished only when RunWield can confirm that status.
 
 ### Personal usage and outcomes
 
-**Scope and maturity:** Current personal owner Workspace reporting and usage settings. Core owns the
-[measurement, consent, and delivery rules](runwield-core-prd.md#usage-measurement-and-export).
+**Scope and maturity:** Current. Workspace shows [Core’s usage report](runwield-core-prd.md#usage-reports)
+and lets the owner manage [recording and exports](runwield-core-prd.md#usage-measurement-and-export).
 
-**Requirement: Keep usage separate from attention and Sessions.** `/usage` is an owner-only sidebar destination. It does
-not replace the [Attention dashboard](#attention-dashboard) or Session navigation. The report shows active days,
-reported tokens, estimated USD cost, published changes, validation attempts, repair rounds, ongoing delivery, and
-abandoned delivery, with Project, model, and backend breakdowns.
+**Requirement: Open Usage from the sidebar.** Only the owner can open **Report** (`/usage`) and
+**Settings** (`/usage/settings`). Direct links and browser Back open the selected view. The report shows
+the current recording and export status. The [Attention dashboard](#attention-dashboard) and Sessions
+remain accessible.
 
-**Requirement: Report only authorized Project histories.** Each request resolves registered, enabled, available
-Projects, then uses one Core query over their roots. Disabled, removed, unavailable, and unregistered Projects cannot
-contribute totals or be queried by a crafted ID. Excluded registrations are named. Worktree aliases share one history
-and one set of totals, with both registration labels visible. Filtering either alias reads the same history under its
-canonical Project ID. A verified checkout move retains that history.
+**Requirement: Explore usage.** Users can choose an available Project or all available Projects and
+select 7, 30, or 90 days or a custom date range. Workspace shows the host time zone and makes clear
+that a custom range ends before the selected end date. Users can inspect the daily trend and table,
+see why a day is incomplete, and compare breakdowns on a phone or with a keyboard. See the
+[Usage report design](../design-system.md#usage-reports).
 
-**Requirement: Make data completeness visible beside measurements.** Period presets cover 7, 30, and 90 local days; a
-custom range has an inclusive start and exclusive end. The server supplies the host time zone and recorded-through
-marker. Summary figures show exclusion counts and partial-day counts. A gap breaks the daily token trend; a covered zero
-draws a baseline point. The readable daily table shows tokens, estimated USD cost, and **Data Complete** as **Complete**
-or **Partial**, with gap reasons. Partial costs show a known subtotal or a dash, not a fabricated zero. Reported cost
-stays separate from estimated cost, and neither claims to be a billing total. Pending measurements do not become final
-spend; ongoing delivery is labeled as of the latest observation.
-
-**Requirement: Link measurements only to verified destinations.** Project rows link to existing authorized Session and
-Plan surfaces using canonical Project IDs and durable Session/Plan IDs. Repeated event links share one readable
-destination. Missing or deleted targets leave totals readable without fabricated links. The page does not show a raw
-event list or raw event download.
-
-**Requirement: Keep Report and Settings as peer views.** `/usage` and `/usage/settings` share header underline tabs,
-active-page state, and the compact 64rem content layout. The Report has a recording and export status strip from the same
-server source as Settings. Direct links and browser Back preserve the selected route.
+**Requirement: Open related work.** The report links only to Sessions and Plans the owner can access.
+If the owner deletes a Plan or Session, its measurements remain readable. Workspace offers no raw event
+list or download.
 
 **Requirement: Show effective recording state and change only the global choice.** Settings lists each registered,
 enabled Project's effective recording state and whether it comes from global settings, Project settings, or the off
@@ -469,21 +456,12 @@ report never changes history.
 
 **Acceptance scenarios:**
 
-- Given an unpaired device, opening `/usage` leads to pairing and its API refuses the request.
-- Given two enabled Projects with known usage, a period or Project filter returns Core's exact totals and daily buckets;
-  the displayed zone and dates agree on desktop and phone.
-- Given primary and worktree registrations, the report names both and counts their shared history once.
-- Given disabled, removed, or unavailable Projects, their totals stay excluded; a crafted filter cannot read them.
-- Given a covered zero day and a gap day, the trend and daily table distinguish them. The gap row says Partial and its
-  cost is a known subtotal or a dash. Missing cost observations carry exclusion counts.
-- Given active operations, their count appears as pending measurement without settled spend. Missing history has a
-  readable empty state; loading is announced and request errors offer Retry.
-- Given valid Session and Plan attribution, the Project row opens the authorized surfaces. Deleted or foreign targets
-  have no link, and the measurements remain readable.
-- Given a phone or keyboard-only user, filters and table disclosures are operable, wide tables scroll within the page,
-  and home and Session navigation remain available.
-- Given Report or a direct Settings URL, the active header tab matches the route. The Report strip and Settings show
-  the same recording and export facts.
+- An unpaired device opens `/usage`. Workspace asks the user to pair before showing any measurements.
+- An owner filters by Project and date on a phone. The daily values match the same selection on desktop.
+  The owner can open a related Plan and return to the report.
+- A disabled or unavailable Project stays out of the report, even through a direct link.
+- Workspace announces loading, explains when there is no recorded history, and offers **Retry** if loading fails.
+- A user follows a link to Settings and goes back to Report. Both views show the same recording and export status.
 - Given an unapproved or absent exporter, Settings offers host instructions, not an install, approval, or destination
   creation control. An unknown or unapproved exporter key cannot create a grant.
 - Given an approved exporter, creating a destination grants only explicitly selected Projects. A later Project stays
