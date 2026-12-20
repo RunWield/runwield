@@ -528,6 +528,8 @@ Only `false` turns it off. The `wld wr` commands, including `wld wr backfill`, k
 
 ## Collaboration settings
 
+Use the headings below to find the settings for the feature you want to change.
+
 ### `planServerUrl`
 
 Type: string URL.
