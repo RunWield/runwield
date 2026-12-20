@@ -793,8 +793,8 @@ checks are not saved as documents, Memories, or Work Records and do not claim us
 Manual QA turns remain unchanged.
 
 Shared requirements: [Core Work records](runwield-core-prd.md#work-records) and
-[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements). Attached planning
-uses the same guidance within each user project’s own PRD structure.
+[capability-organized PRD authoring](runwield-core-prd.md#capability-organized-product-requirements-id-prefix-core-prd).
+Attached planning uses the same guidance within each user project’s own PRD structure.
 
 **Acceptance scenarios:**
 

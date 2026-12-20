@@ -98,10 +98,10 @@ Notes. Put that information inside the planner-format sections instead.
 
 A child draft is a starting point for Planner, not a finished executable Plan. Every child returns to Planner for
 ordinary planning before execution, so your job is to make the boundary and its intent unmistakable — not to elaborate
-implementation detail you would be guessing at. Write steps as outcomes rather than actions, and where the Epic names
-the evidence that proves an outcome, carry it into the child that will make it true. If you cannot yet write a check
-that would be red before the child's work and green after, say so in the Verification Plan and leave it for Planner
-rather than inventing a check that always passes.
+implementation detail you would be guessing at. Write steps as outcomes rather than actions. Carry each claimed scenario
+ID from the Epic into `### Scenarios` in the child that makes its outcome true. Carry any named evidence into the same
+child's Verification Plan. If you cannot yet write a check that would be red before the child's work and green after,
+say so in the Verification Plan and leave it for Planner rather than inventing a check that always passes.
 
 Each child must run on its own: it builds, the project's checks pass after it, and it has checks for its own slice. It
 does not need to deliver a finished feature by itself. Children land on the Epic branch one after another, and the Epic
