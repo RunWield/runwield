@@ -485,9 +485,12 @@ Users can also import a folder, optionally including archived Plans. Importing a
 together keeps them together. A previously imported Plan keeps its location. Selecting an archived file
 within the Project keeps it archived. After a single-file import, users can open the saved Plan directly.
 
-**Upgrading from 0.15.0.** Finish pending work before upgrading. Users can
-[import Plans from the repository](../user-documentation/workflows.md#upgrading-from-0150) as new drafts.
-Approval, execution progress and publication status do not transfer.
+**Upgrading from 0.15.0.** Finish pending work before upgrading. Users
+[run `wld import` once per Project](../user-documentation/workflows.md#upgrading-from-0150) to copy repository
+Plans and Work Records and bring folder-based memories into the Project ID collection. Users can preview
+the import and retry without duplicating unchanged data. The originals stay in place. Plans start as drafts.
+Approval, execution progress and publication status do not transfer. On interactive startup, a Project with
+no active or archived Plans shows the import reminder once. New Projects can skip the import.
 
 **Requirement: Browse Plans without changing them.** Users can list Plans, read a Plan, or check its progress
 without changing the Plan or Project, importing files, or starting work. A new Project shows an empty list.
