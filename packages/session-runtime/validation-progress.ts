@@ -61,13 +61,14 @@ export function emitRunWieldSystemStatus(
     text: string,
     level: RuntimeSystemStatusEvent["level"] | boolean = "info",
     validationProgress?: RuntimeValidationProgress,
+    messageId?: string,
 ): void {
     const resolvedLevel = level === true ? "error" : level === false ? "info" : level;
     const currentProgress = validationProgress || getCurrentValidationProgress(hostedSession);
     const snapshot = currentProgress ? structuredClone(currentProgress) : undefined;
-    // A saved report is emitted once with explicit completion, not on unrelated later status lines.
+    // Send report snapshots only with explicit completion updates.
     if (snapshot && !validationProgress) delete snapshot.deliveryReport;
-    const reportMessageId = snapshot?.deliveryReport ? crypto.randomUUID() : undefined;
+    const reportMessageId = snapshot?.deliveryReport ? (messageId ?? crypto.randomUUID()) : undefined;
     emitSystemStatus(hostedSession, text, {
         messageId: reportMessageId,
         level: resolvedLevel,

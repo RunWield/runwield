@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -204,7 +204,7 @@ async function gitValidationFixture(t: TestContext) {
 }
 
 test("confirmed delivery records failed and passing CI, the repair, and both review outcomes", async (t) => {
-    const { root, git, plans, plan, workspace, args } = await gitValidationFixture(t);
+    const { root, git, project, plans, plan, workspace, args } = await gitValidationFixture(t);
     await workflowExecutionPreferences.update(root, "project", { key: "autoGenerateWorkRecords", enabled: false });
     setExactProjectCustomSetting("codereview", "ask", root);
     await workflowValidationCommand.save(root, "grep -qx fixed source.txt");
@@ -241,14 +241,20 @@ test("confirmed delivery records failed and passing CI, the repair, and both rev
     const row = (label: string) => report.rows.find((entry) => entry.label === label);
     assert.equal(row("Mechanical tests / CI")?.outcome, "Passed");
     assert.match(row("Mechanical tests / CI")?.detail ?? "", /2 \/ 1 recorded runs \/ repair cycles started\./);
-    assert.match(row("Mechanical tests / CI")?.detail ?? "", /validation-logs[/].+\.log/);
+    const logDirectory = join(project.path, "validation-logs");
+    const logs = await readdir(logDirectory);
+    assert.equal(logs.length, 2);
+    for (const log of logs) assert.ok(row("Mechanical tests / CI")?.detail.includes(join(logDirectory, log)));
     assert.equal(row("AI Code Review")?.outcome, "Passed");
     assert.equal(row("Code Review")?.outcome, "Skipped");
+    assert.equal(row("Work Record")?.outcome, "Disabled");
     assert.equal(report.deliveredCommit, git(root, "rev-parse", "main"));
 });
 
 test("resuming just after CI preserves the first run in the report", async (t) => {
-    const { project, store, plan, ref, writer } = await fixture(t, "true");
+    const { project, store, plan, ref, writer } = await fixture(t, "test -f ci-input.txt");
+    const ciInput = join(project.root, "ci-input.txt");
+    await writeFile(ciInput, "Only available to the first run.\n");
     await workflowExecutionPreferences.update(project.root, "project", {
         key: "autoGenerateWorkRecords",
         enabled: false,
@@ -256,6 +262,10 @@ test("resuming just after CI preserves the first run in the report", async (t) =
     setExactProjectCustomSetting("codereview", "none", project.root);
     const paused = await runValidationAttempt({ ...ref, writer, runtime: { kind: "host" }, singleStep: true });
     assert.equal(paused.continueValidation, true);
+    const logDirectory = join(project.path, "validation-logs");
+    const [firstLog] = await readdir(logDirectory);
+    assert.ok(firstLog);
+    await rm(ciInput);
     await store.plans.unlock(writer);
     const resumedStore = openPlanStore(project);
     const nextWriter = await resumedStore.plans.lock(plan.id, "resumed");
@@ -274,6 +284,7 @@ test("resuming just after CI preserves the first run in the report", async (t) =
     const ci = parseDeliveryReport(json).rows.find(({ label }) => label === "Mechanical tests / CI");
     assert.equal(ci?.outcome, "Passed");
     assert.match(ci?.detail ?? "", /1 \/ 0 recorded runs \/ repair cycles started\./);
+    assert.ok(ci?.detail.includes(join(logDirectory, firstLog)));
 });
 
 test("the report shows when Code Review takes over from AI review", async (t) => {

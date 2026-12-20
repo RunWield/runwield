@@ -5,12 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { approvalHash, openPlanStore } from "@runwield/plan-store";
-import { projects } from "@runwield/projects";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { projectGit, projects } from "@runwield/projects";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { parseDeliveryReport } from "@runwield/workflow/delivery-report";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { workflowEvents } from "@runwield/workflow/events";
 import { HostedSession } from "./hosted-session.ts";
 import { createQaChecklistGeneratedTool } from "./qa-checklist-generated.ts";
 import { readProjectArtifact } from "./read-session-artifact.ts";
+import { sessionMechanicalValidation } from "./mechanical-validation.ts";
 import { createValidationSessionPort } from "./validation-session-adapter.ts";
 
 test("Epic checklist evidence leaves the approved child body intact and survives retry and archive", async (t) => {
@@ -77,25 +82,27 @@ test("the validation handoff generates an Epic child checklist and reuses the sa
         await rm(root, { recursive: true, force: true });
     });
     const project = await projects.open(root);
-    const { plans } = openPlanStore(project);
+    const { plans, workRecords } = openPlanStore(project);
     const epic = await plans.write({ name: "account", type: "epic", body: "# Account" });
     const child = await plans.write({ name: "login", parentId: epic.id, body: "Use the saved account." });
     const writer = await plans.lock(child.id, "Hosted Session");
-    await plans.approve(child.id, approvalHash(child.body), writer);
-    hostedSession.setActiveExecutionWorkflow({
-        project,
-        writer,
-        planName: child.name,
-        triageMeta: { planId: child.id },
-        executionAgent: "engineer",
-    });
+    const approved = await plans.approve(child.id, approvalHash(child.body), writer);
+    const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+    await plans.advance(writer, { type: "implement" }, planRevision(started));
+    setExactProjectCustomSetting("codereview", "none", root);
+    await workflowValidationCommand.save(root, "true", "exact-project");
+    const existing = await workRecords.write({ name: "Login", body: "Earlier delivery.", planIds: [child.id] });
 
     const checklistMarkdown = "Manual verification steps for login\n\n- [ ] Sign in with a saved account.";
     let agentTurns = 0;
+    let progressAtQa: ReturnType<ReturnType<typeof createValidationSessionPort>["getCurrentProgress"]>;
+    let reportAtQa: string | undefined;
     const port = createValidationSessionPort(hostedSession, {
         semanticReviewPort: {
             async runIsolatedAgentSession({ customTools, sessionManager, userRequest }) {
                 agentTurns++;
+                progressAtQa = port.getCurrentProgress();
+                reportAtQa = await plans.deliveryReport(child.id);
                 assert.ok(userRequest.includes(child.body));
                 const tool = customTools?.find(({ name }) => name === "qa_checklist_generated");
                 assert.ok(tool);
@@ -121,7 +128,45 @@ test("the validation handoff generates an Epic child checklist and reuses the sa
             projectRoot: root,
             pendingPublication: true,
         });
-    await handoff();
+    let planAtCompletion: ReturnType<typeof plans.get> | undefined;
+    const reportMessageIds: Array<string | undefined> = [];
+    hostedSession.setEventSink((event) => {
+        if (event.type === "system_status" && event.validationProgress?.deliveryReport) {
+            planAtCompletion ??= plans.get(child.id);
+            reportMessageIds.push(event.messageId);
+        }
+    });
+    const result = await runValidationAttempt({
+        projectRoot: root,
+        planName: child.name,
+        writer,
+        runtime: {
+            kind: "core",
+            session: port,
+            bindPorts: () => ({
+                session: port,
+                git: projectGit,
+                localCI: {
+                    run: (options) => sessionMechanicalValidation.run({ ...options, hostedSession: hostedSession }),
+                },
+            }),
+        },
+    });
+    assert.ok((await planAtCompletion)?.validationCheckpoint, "The first report must precede checkpoint removal.");
+    assert.equal((await plans.get(child.id)).validationCheckpoint, undefined);
+    assert.equal(progressAtQa?.outcome, "verified", "The Session must show completion before Manual QA starts.");
+    assert.ok(progressAtQa?.deliveryReport);
+    assert.ok(reportAtQa, "The first report must be on disk before Manual QA starts.");
+    assert.equal(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+    assert.equal(result.reason, undefined);
+    const finalJson = await plans.deliveryReport(child.id);
+    assert.ok(finalJson);
+    const report = parseDeliveryReport(finalJson);
+    assert.equal(report.rows.find(({ label }) => label === "Work Record")?.outcome, "Linked");
+    assert.deepEqual(port.getCurrentProgress()?.deliveryReport?.rows, report.rows);
+    assert.ok(reportMessageIds[0]);
+    assert.deepEqual(reportMessageIds, [reportMessageIds[0], reportMessageIds[0]]);
+    assert.equal(report.artifacts.find(({ kind }) => kind === "work-record")?.path, `work-records/${existing.id}`);
     assert.equal(
         (await readProjectArtifact(root, `qa/${child.id}`, "epic-artifact")).markdown,
         `## login\n\n${checklistMarkdown}`,

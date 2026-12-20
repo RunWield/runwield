@@ -58,7 +58,7 @@ interface DeliveryReportAttributes {
     humanReviewedAt?: string;
     userVerifiedAt?: string;
     userVerificationNote?: string;
-    workRecord?: { status: string; path?: string };
+    workRecord?: { status: DeliveryReportRecording["status"]; path?: string; detail?: string };
 }
 
 interface DeliveryReportPublication {
@@ -79,11 +79,16 @@ export interface DeliveryReportInput {
     semanticRequired: boolean;
     evidence?: DeliveryEvidenceSummary;
 }
+export type DeliveryReportRecording =
+    | { status: "generated" | "linked"; recordId: string }
+    | { status: "skipped"; reason: string }
+    | { status: "disabled" | "failed" };
+
 interface DeliveryReportFacts extends Pick<TriageMeta, "targetBranch" | "deliveryBranch"> {
     codeReview: ReturnType<typeof getCodeReviewMode>;
     guidedReview: GuidedReviewMode;
     workRecords: WorkRecord[];
-    workRecordFailed: boolean;
+    recording?: DeliveryReportRecording;
 }
 
 export function deliveryReportInput(
@@ -91,9 +96,15 @@ export function deliveryReportInput(
     checkpoint: ValidationAttemptCheckpoint,
     facts: DeliveryReportFacts,
 ): DeliveryReportInput {
-    const { targetBranch, deliveryBranch, codeReview, guidedReview, workRecords, workRecordFailed } = facts;
+    const { targetBranch, deliveryBranch, codeReview, guidedReview, workRecords, recording } = facts;
     const { publication, completion, execution } = plan.state;
-    const workRecord = workRecords.find(({ sourceKey }) => sourceKey === `plan:${plan.id}`);
+    const existing = workRecords.find(({ sourceKey }) => sourceKey === `plan:${plan.id}`);
+    const outcome = recording ?? (existing && { status: "generated" as const, recordId: existing.id });
+    const workRecord = outcome && {
+        status: outcome.status,
+        path: "recordId" in outcome ? `work-records/${outcome.recordId}` : undefined,
+        detail: outcome.status === "skipped" ? outcome.reason : undefined,
+    };
     return {
         planName: plan.name,
         planPath: `plans/${plan.id}`,
@@ -110,7 +121,7 @@ export function deliveryReportInput(
             humanReviewedAt: checkpoint.codeReview?.recordedAt,
             userVerifiedAt: completion?.kind === "user" ? completion.at : undefined,
             userVerificationNote: completion?.kind === "user" ? completion.note : undefined,
-            workRecord: workRecord && { status: "generated", path: `work-records/${workRecord.id}` },
+            workRecord,
         },
         publication:
             publication.status === "published" && completion?.kind === "runwield"
@@ -122,7 +133,7 @@ export function deliveryReportInput(
                 : undefined,
         codeReview,
         guidedReview,
-        workRecordFailed,
+        workRecordFailed: outcome?.status === "failed",
         semanticRequired: true,
         evidence: {
             entries: checkpoint.deliveryEvidence,
@@ -179,7 +190,31 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
     const mode = attrs.humanReviewMode || input.codeReview;
     const skipped = attrs.humanReviewDecision === "skipped" || attrs.humanReviewDecision === "not_required";
     const humanVerified = Boolean(attrs.userVerifiedAt && attrs.userVerificationNote);
-    const workRecordCreated = attrs.workRecord?.status === "generated" && Boolean(attrs.workRecord.path);
+    const { workRecord } = attrs;
+    const workRecordPath =
+        workRecord?.status === "generated" || workRecord?.status === "linked" ? workRecord.path : undefined;
+    const workRecordOutcome = input.workRecordFailed ? "failed" : (workRecord?.status ?? "unavailable");
+    const workRecordDetails: Record<typeof workRecordOutcome, Omit<DeliveryReportRow, "label">> = {
+        generated: { outcome: "Created", detail: "Generated Work Record attached.", tone: "success" },
+        linked: { outcome: "Linked", detail: "Existing Work Record attached.", tone: "success" },
+        disabled: { outcome: "Disabled", detail: "Automatic Work Record generation is disabled.", tone: "neutral" },
+        skipped: {
+            outcome: "Skipped",
+            detail: workRecord?.detail ?? "Work Record generation was skipped.",
+            tone: "neutral",
+        },
+        failed: {
+            outcome: "Failed",
+            detail: "Retry regenerates this record. wld wr backfill regenerates missing or failed records across completed Plans.",
+            tone: "warning",
+        },
+        unavailable: {
+            outcome: "Unavailable",
+            detail: "No generated Work Record backlink is available.",
+            tone: "neutral",
+        },
+    };
+    const missingRecordPath = (workRecordOutcome === "generated" || workRecordOutcome === "linked") && !workRecordPath;
     const counts = (
         kind: DeliveryEvidenceKind,
         repair: DeliveryEvidenceKind,
@@ -271,16 +306,7 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
                       : "")
                 : "A completed status alone is not proof of a merge.",
         },
-        {
-            label: "Work Record",
-            outcome: input.workRecordFailed ? "Failed" : workRecordCreated ? "Created" : "Unavailable",
-            tone: input.workRecordFailed ? "warning" : workRecordCreated ? "success" : "neutral",
-            detail: input.workRecordFailed
-                ? "Retry regenerates this record. wld wr backfill regenerates missing or failed records across completed Plans."
-                : workRecordCreated
-                  ? "Generated Work Record attached."
-                  : "No generated Work Record backlink is available.",
-        },
+        { label: "Work Record", ...workRecordDetails[missingRecordPath ? "unavailable" : workRecordOutcome] },
     ];
     return {
         version: 1,
@@ -294,10 +320,8 @@ export function buildDeliveryReport(input: DeliveryReportInput): DeliveryReport 
         artifacts: [
             ...(input.evidence?.artifacts || []),
             ...(input.planPath ? [{ title: "Plan", kind: "plan" as const, path: input.planPath }] : []),
-            ...(workRecordCreated &&
-            attrs.workRecord?.path &&
-            !input.evidence?.artifacts.some((artifact) => artifact.kind === "work-record")
-                ? [{ title: "Work Record", kind: "work-record" as const, path: attrs.workRecord.path }]
+            ...(workRecordPath && !input.evidence?.artifacts.some((artifact) => artifact.kind === "work-record")
+                ? [{ title: "Work Record", kind: "work-record" as const, path: workRecordPath }]
                 : []),
         ],
         settings: `codereview = ${

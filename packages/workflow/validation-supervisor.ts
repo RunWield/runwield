@@ -16,7 +16,13 @@ import {
     type WorkflowValidationResult,
 } from "./host-contract.ts";
 import { applyRoundFindings, claimReviewFixes, openItems, renderOpenItems } from "./review-ledger.ts";
-import { buildDeliveryReport, deliveryReportInput, type DeliveryEvidenceKind } from "./delivery-report.ts";
+import {
+    buildDeliveryReport,
+    deliveryReportInput,
+    type DeliveryEvidenceKind,
+    type DeliveryReport,
+    type DeliveryReportRecording,
+} from "./delivery-report.ts";
 import { logValidationFailure } from "./validation-state-errors.ts";
 import { getCodeReviewMode, getGuidedReviewMode } from "./review-settings.ts";
 import {
@@ -299,6 +305,58 @@ export async function runValidationAttempt(args: RunValidationAttemptArgs): Prom
     }
 }
 
+async function emitVerifiedReport(
+    session: ValidationSessionPort,
+    message: string,
+    reportMessageId: string,
+    deliveryReport?: DeliveryReport,
+    warning?: string,
+    failedRecordPlan?: string,
+): Promise<string | undefined> {
+    const progress =
+        session.getCurrentProgress() ??
+        createValidationProgress({
+            kind: "workflow",
+            cycle: 1,
+            maxCycles: SEMANTIC_REVIEW_CYCLES,
+        });
+    const emit = (text: string, report?: DeliveryReport) =>
+        session.emitStatus(
+            text,
+            "success",
+            {
+                ...completeValidationProgress(
+                    { ...progress, checks: { ...progress.checks, merge: "passed" } },
+                    true,
+                    text,
+                ),
+                deliveryReport: report,
+                workRecordFailed: Boolean(failedRecordPlan) || report?.workRecordFailed === true,
+                workRecordPlanName: failedRecordPlan ?? (report?.workRecordFailed ? report.planName : undefined),
+            },
+            report ? reportMessageId : undefined,
+        );
+    try {
+        emit(warning ? `${message} ${warning}` : message, deliveryReport);
+        return warning;
+    } catch (error) {
+        await logValidationFailure(
+            error instanceof Error ? error : new Error(String(error)),
+            "session_delivery_report",
+        );
+    }
+    const unavailable = "Could not show the Delivery Report in this Session. Use wld plans report.";
+    try {
+        emit(`${message} ${unavailable}`);
+    } catch (error) {
+        await logValidationFailure(
+            error instanceof Error ? error : new Error(String(error)),
+            "session_delivery_report",
+        );
+    }
+    return warning ?? unavailable;
+}
+
 async function runSteps(
     attempt: ValidationAttempt,
     args: RunValidationAttemptArgs,
@@ -476,17 +534,17 @@ async function runSteps(
         await markRepairFailed(reason);
     }
 
-    async function saveReport(workRecordFailed = false) {
-        await attempt.assertCurrent();
+    async function saveReport(recording?: DeliveryReportRecording) {
         try {
+            await attempt.assertCurrent();
             const { plans, workRecords } = openPlanStore(project);
             const deliveryReport = buildDeliveryReport(
                 deliveryReportInput(attempt.plan, checkpoint(), {
                     ...planTriage(attempt.plan),
                     codeReview: getCodeReviewMode(project.root),
                     guidedReview: getGuidedReviewMode(project.root),
-                    workRecords: await workRecords.list(true),
-                    workRecordFailed,
+                    workRecords: recording ? [] : await workRecords.list(true),
+                    recording,
                 }),
             );
             attempt.plan = await plans.saveDeliveryReport(writer, JSON.stringify(deliveryReport));
@@ -1445,7 +1503,7 @@ async function runSteps(
                     attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                     if (!alreadyVerified) await observePublication();
                 }
-                let record;
+                let hostRecording;
                 if (!session && autoRecord) {
                     if (!checkpoint().recordSections) {
                         const request = await awaitHost({
@@ -1466,7 +1524,7 @@ async function runSteps(
                     }
                     const sections = parseRecorderSections(checkpoint().recordSections ?? "");
                     try {
-                        record = await writeDeliveryRecord(project, attempt.plan, sections, () =>
+                        hostRecording = await writeDeliveryRecord(project, attempt.plan, sections, () =>
                             attempt.assertCurrent(),
                         );
                     } catch (error) {
@@ -1483,8 +1541,9 @@ async function runSteps(
                     attempt.plan = await publishValidatedPlan(project, writer, executionId, approval, { signal });
                     attempt.plan = await finishPlanPublication(project, writer, executionId, approval);
                 }
-                let deliveryReport = await saveReport();
-                await attempt.clearCheckpoint();
+                const initialReport = await saveReport(
+                    hostRecording?.outcome ?? (!autoRecord ? { status: "disabled" } : undefined),
+                );
                 const { publication, execution } = attempt.plan.state;
                 const message =
                     publication.status === "published" && execution?.mode === "worktree"
@@ -1492,43 +1551,63 @@ async function runSteps(
                             ? `Verified delivery on ${publication.landingBranch}.`
                             : `Verified delivery on ${publication.landingBranch}. Ready for your merge or PR to ${execution.baseBranch}.`
                         : "Verified delivery in place.";
-                report(message, "merge", "merge", "passed");
-                session?.clearPosition(attempt.plan.name);
-                let workRecordFailed = false;
+                const reportMessageId = `delivery-report:${executionId}`;
+                let reportWarning = initialReport ? undefined : "Delivery Report unavailable.";
                 if (session) {
-                    await session.handoffVerifiedPublication(project.root);
-                    const recording = await session.runPostVerificationHandoffs({
-                        planName: attempt.plan.name,
-                        planId: attempt.plan.id,
-                        planContent: attempt.plan.body,
-                        projectRoot: project.root,
-                    });
-                    workRecordFailed = recording?.status === "failed";
-                    deliveryReport = await saveReport(workRecordFailed);
+                    reportWarning = await emitVerifiedReport(
+                        session,
+                        message,
+                        reportMessageId,
+                        initialReport,
+                        reportWarning,
+                    );
                 }
-                const reportWarning = deliveryReport ? undefined : "Delivery Report unavailable.";
+                await attempt.clearCheckpoint();
+                session?.clearPosition(attempt.plan.name);
                 if (session) {
-                    const completionMessage = reportWarning ? `${message} ${reportWarning}` : message;
-                    const progress =
-                        session.getCurrentProgress() ??
-                        createValidationProgress({
-                            kind: "workflow",
-                            cycle: 1,
-                            maxCycles: SEMANTIC_REVIEW_CYCLES,
-                            checks: { merge: "passed" },
+                    let recording;
+                    try {
+                        await session.handoffVerifiedPublication(project.root);
+                        recording = await session.runPostVerificationHandoffs({
+                            planName: attempt.plan.name,
+                            planId: attempt.plan.id,
+                            planContent: attempt.plan.body,
+                            projectRoot: project.root,
                         });
-                    session.emitStatus(completionMessage, "success", {
-                        ...completeValidationProgress(progress, true, completionMessage),
-                        deliveryReport,
-                        workRecordFailed,
-                        workRecordPlanName: workRecordFailed ? attempt.plan.name : undefined,
-                    });
+                    } catch (error) {
+                        await logValidationFailure(
+                            error instanceof Error ? error : new Error(String(error)),
+                            "delivery_handoff",
+                        );
+                        reportWarning ??= "Could not finish the post-verification handoff.";
+                        await emitVerifiedReport(session, message, reportMessageId, undefined, reportWarning);
+                    }
+                    if (recording) {
+                        const updatedReport = await saveReport(recording);
+                        if (!updatedReport) {
+                            reportWarning = initialReport
+                                ? "Could not update the saved Delivery Report."
+                                : reportWarning;
+                        }
+                        if (updatedReport) {
+                            reportWarning = await emitVerifiedReport(session, message, reportMessageId, updatedReport);
+                        } else {
+                            reportWarning = await emitVerifiedReport(
+                                session,
+                                recording.status === "failed" ? recording.message : message,
+                                reportMessageId,
+                                undefined,
+                                reportWarning,
+                                recording.status === "failed" ? attempt.plan.name : undefined,
+                            );
+                        }
+                    }
                 }
                 return {
                     ...result,
                     kind: "verified",
                     reason: reportWarning,
-                    workRecord: record,
+                    workRecord: hostRecording?.record,
                     ...(attempt.plan.parentId && {
                         epicContinuation: {
                             completedPlanName: attempt.plan.name,

@@ -264,7 +264,7 @@ export function createValidationSessionPort(
         clearPosition: (planName) => clearValidationPosition(hostedSession, planName),
         getCurrentProgress: () => sessionValidationFeedback.getProgress(hostedSession),
         setCurrentProgress: (progress) => sessionValidationFeedback.setProgress(hostedSession, progress),
-        emitStatus: (message, level, progress) => {
+        emitStatus: (message, level, progress, messageId) => {
             const capability = hostedSession.getManagedOperationCapability?.();
             if (progress?.deliveryReport && capability) {
                 progress = {
@@ -286,7 +286,7 @@ export function createValidationSessionPort(
                 };
             }
             hostedSession.getManagedOperationCapability?.()?.assertLive();
-            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress);
+            sessionValidationFeedback.emitStatus(hostedSession, message, level, progress, messageId);
             // Footer persistence can catch a save error. Do not return control to phase writes after it.
             hostedSession.getManagedOperationCapability?.()?.assertLive();
         },

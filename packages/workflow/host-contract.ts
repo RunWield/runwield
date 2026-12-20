@@ -555,7 +555,12 @@ export type ValidationSessionPort<
     /** Progress panel + status lines. */
     getCurrentProgress(): ValidationProgressRecord | undefined;
     setCurrentProgress(progress: ValidationProgressRecord): void;
-    emitStatus(message: string, level: ValidationStatusLevel, progress?: ValidationProgressRecord): void;
+    emitStatus(
+        message: string,
+        level: ValidationStatusLevel,
+        progress?: ValidationProgressRecord,
+        messageId?: string,
+    ): void;
     emitAssistantMessage(
         agentName: string,
         text: string,

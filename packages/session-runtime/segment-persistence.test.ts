@@ -24,8 +24,17 @@ import {
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { HostedSession } from "@runwield/session-runtime/host";
+import { setExactProjectCustomSetting } from "@runwield/pi-ai/settings";
+import { approvalHash, openPlanStore, planRevision } from "@runwield/plan-store";
+import { projectGit, projects } from "@runwield/projects";
+import { workflowExecutionPreferences } from "@runwield/workflow/execution-preferences";
+import { runValidationAttempt } from "@runwield/workflow/validation-supervisor";
+import { workflowValidationCommand } from "@runwield/workflow/validation-command";
 import { buildDeliveryReport } from "@runwield/workflow/delivery-report";
 import { createValidationProgress } from "@runwield/workflow/state";
+import { ManagedOperationCapability } from "./runtime/managed-operation-capability.ts";
+import { sessionMechanicalValidation } from "./mechanical-validation.ts";
+import { createValidationSessionPort } from "./validation-session-adapter.ts";
 import { emitRunWieldSystemStatus } from "./validation-progress.ts";
 
 interface SavedSession {
@@ -66,7 +75,7 @@ async function withSavedSession(run: (fixture: SavedSession) => Promise<void>) {
     }
 }
 
-test("a completed delivery report replays from the saved Session once", async () => {
+test("delivery report updates replay under the original card identity", async () => {
     await withSavedSession(async ({ root, store, session, segment }) => {
         const hosted = new HostedSession({ cwd: root, sessionManager: SessionManager.open(segment.transcriptPath) });
         try {
@@ -98,12 +107,25 @@ test("a completed delivery report replays from the saved Session once", async ()
                 checks: { ci: "passed", semanticReview: "passed", humanReview: "skipped", merge: "passed" },
                 deliveryReport: report,
             });
-            let liveMessageId: string | undefined;
+            const updatedReport = {
+                ...report,
+                rows: report.rows.map((row) => (row.label === "Work Record" ? { ...row, outcome: "Created" } : row)),
+            };
+            const messageId = "delivery-report:guide-execution";
+            const liveMessageIds: Array<string | undefined> = [];
             hosted.setEventSink((event) => {
                 if (event.type === "system_status" && event.validationProgress?.deliveryReport)
-                    liveMessageId = event.messageId;
+                    liveMessageIds.push(event.messageId);
             });
-            emitRunWieldSystemStatus(hosted, "Verified delivery.", "success", progress);
+            emitRunWieldSystemStatus(hosted, "Verified delivery.", "success", progress, messageId);
+            emitRunWieldSystemStatus(hosted, "Work Record saved.");
+            emitRunWieldSystemStatus(
+                hosted,
+                "Verified delivery.",
+                "success",
+                { ...progress, deliveryReport: updatedReport },
+                messageId,
+            );
             emitRunWieldSystemStatus(hosted, "Ready for input.");
             const projected = await projectAggregateTranscript({
                 cwd: root,
@@ -115,10 +137,86 @@ test("a completed delivery report replays from the saved Session once", async ()
             const reports = projected.events.filter(
                 (event) => event.type === "system_status" && event.validationProgress?.deliveryReport,
             );
-            assertEquals(reports.length, 1);
-            assertEquals(reports[0]?.validationProgress?.deliveryReport, JSON.parse(JSON.stringify(report)));
-            assert(liveMessageId);
-            assertEquals(reports[0]?.messageId, liveMessageId);
+            assertEquals(liveMessageIds, [messageId, messageId]);
+            assertEquals(
+                reports.map((event) => event.messageId),
+                liveMessageIds,
+            );
+            assertEquals(
+                reports.map((event) => event.validationProgress?.deliveryReport),
+                JSON.parse(JSON.stringify([report, updatedReport])),
+            );
+            assert(reports[0]?.eventId !== reports[1]?.eventId, "The update must have its own replay cursor.");
+        } finally {
+            await hosted.dispose();
+        }
+    });
+});
+
+test("missing Session artifact storage warns without pausing confirmed delivery", async () => {
+    await withSavedSession(async ({ root, store, session, segment }) => {
+        const hosted = new HostedSession({
+            cwd: root,
+            sessionManager: SessionManager.open(segment.transcriptPath),
+            managed: {
+                runwieldSessionId: session.runwieldSessionId,
+                projectId: segment.projectId,
+                piSessionId: segment.piSessionId,
+                transcriptPath: segment.transcriptPath,
+                // The transcript can still accept progress, but the artifact store cannot locate this segment.
+                currentSegmentId: "missing",
+                name: null,
+                activeAgent: null,
+                workflowContext: null,
+            },
+        });
+        try {
+            hosted.setManagedOperationCapability(new ManagedOperationCapability(hosted, store, "validation"));
+            const project = await projects.open(root);
+            const { plans } = openPlanStore(project);
+            const epic = await plans.write({ name: "account", type: "epic", body: "# Account" });
+            const plan = await plans.write({ name: "login", parentId: epic.id, body: "Support saved accounts." });
+            const writer = await plans.lock(plan.id, "validation");
+            const approved = await plans.approve(plan.id, approvalHash(plan.body), writer);
+            const started = await plans.start(writer, planRevision(approved), { mode: "non_git_in_place" });
+            await plans.advance(writer, { type: "implement" }, planRevision(started));
+            await plans.saveManualQa(writer, "- [ ] Sign in with a saved account.");
+            await workflowExecutionPreferences.update(root, "project", {
+                key: "autoGenerateWorkRecords",
+                enabled: false,
+            });
+            setExactProjectCustomSetting("codereview", "none", root);
+            await workflowValidationCommand.save(root, "true", "exact-project");
+            const port = createValidationSessionPort(hosted);
+            let warning: string | undefined;
+            hosted.setEventSink((event) => {
+                if (
+                    event.type === "system_status" &&
+                    event.validationProgress?.outcome === "verified" &&
+                    event.message.includes("Delivery Report")
+                )
+                    warning = event.message;
+            });
+            const result = await runValidationAttempt({
+                projectRoot: root,
+                planName: plan.name,
+                writer,
+                runtime: {
+                    kind: "core",
+                    session: port,
+                    bindPorts: () => ({
+                        session: port,
+                        git: projectGit,
+                        localCI: {
+                            run: (options) => sessionMechanicalValidation.run({ ...options, hostedSession: hosted }),
+                        },
+                    }),
+                },
+            });
+            assertEquals(result.kind, "verified", result.reason ?? "Expected verified delivery.");
+            assert(result.reason?.includes("Could not show the Delivery Report in this Session"));
+            assert(warning?.includes("Use wld plans report."));
+            assert(await plans.deliveryReport(plan.id));
         } finally {
             await hosted.dispose();
         }

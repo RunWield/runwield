@@ -138,3 +138,18 @@ test("saved row labels still find the corresponding artifact links", () => {
     assertEquals(deliveryRowArtifacts(report, "Semantic AI review"), [findings]);
     assertEquals(deliveryRowArtifacts(report, "Human code review"), [decisions]);
 });
+
+test("a skipped Work Record shows why and does not link to a record", () => {
+    const report = buildDeliveryReport({
+        planName: "example",
+        attrs: { workRecord: { status: "skipped", detail: "The Plan changed during recording." } },
+        guidedReview: "none",
+        codeReview: "none",
+        workRecordFailed: false,
+        semanticRequired: true,
+    });
+    const row = report.rows.find(({ label }) => label === "Work Record");
+    assertEquals(row?.outcome, "Skipped");
+    assertEquals(row?.detail, "The Plan changed during recording.");
+    assertEquals(deliveryRowArtifacts(report, "Work Record"), []);
+});

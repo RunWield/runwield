@@ -78,11 +78,38 @@ test("Workspace shows one Delivery Report while the same event is live and saved
         messageId: "delivery-message",
         validationProgress: { deliveryReport: report },
     };
-    const committed = reduceSessionEvents([{ ...status, eventId: "saved-delivery-cursor" }]);
-    const live = reduceSessionEvents([status], { source: "transient" });
+    const first = { ...status, timestamp: "2026-12-19T00:00:00.000Z" };
+    const committed = reduceSessionEvents([{ ...first, eventId: "saved-delivery-cursor" }]);
+    const live = reduceSessionEvents([first], { source: "transient" });
     const timeline = mergeSessionTimelineItems(committed, live);
     assertEquals(
         timeline.filter(({ kind }) => kind === "delivery-report").map(({ source }) => source),
         ["committed"],
     );
+
+    const updatedReport = {
+        ...report,
+        rows: report.rows.map((row) => (row.label === "Work Record" ? { ...row, outcome: "Created" } : row)),
+    };
+    const update = {
+        ...status,
+        timestamp: "2026-12-19T00:00:01.000Z",
+        validationProgress: { deliveryReport: updatedReport },
+    };
+    const updatedLive = reduceSessionEvents([update], { source: "transient" });
+    const replayed = reduceSessionEvents([
+        { ...first, eventId: "saved-delivery-cursor" },
+        { ...update, eventId: "saved-update-cursor" },
+    ]);
+    for (const items of [
+        mergeSessionTimelineItems(committed, updatedLive),
+        mergeSessionTimelineItems(replayed, live),
+        replayed,
+    ]) {
+        const cards = items.filter(({ kind }) => kind === "delivery-report");
+        assertEquals(
+            cards.map(({ report }) => report?.rows),
+            [updatedReport.rows],
+        );
+    }
 });

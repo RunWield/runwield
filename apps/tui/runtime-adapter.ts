@@ -1,5 +1,4 @@
 import { createTuiDisplayConsumer } from "./runtime-display.ts";
-import { deliveryReportText } from "./delivery-report-text.ts";
 /**
  * @module apps/tui/runtime-adapter
  * Renders one SessionRuntime event stream into the terminal UI.
@@ -79,7 +78,7 @@ export function attachTuiRuntimeAdapter({
         throw new Error(`A TUI Runtime adapter is already attached to session ${sessionId}`);
     }
 
-    const display = createTuiDisplayConsumer(uiAPI);
+    const display = createTuiDisplayConsumer(uiAPI, sessionId);
     const interactionAdapter = createTuiInteractionAdapter(uiAPI, { browser });
     runtime.setInteractionAdapter(sessionId, interactionAdapter);
 
@@ -228,13 +227,7 @@ export function attachTuiRuntimeAdapter({
                         uiAPI.updateValidationProgress?.(event.validationProgress);
                     }
                 }
-                uiAPI.appendSystemMessage(
-                    event.validationProgress?.deliveryReport
-                        ? deliveryReportText(event.validationProgress.deliveryReport, sessionId)
-                        : event.message,
-                    event.level === "error",
-                    event.header,
-                );
+                display.consume(event);
                 break;
             case RuntimeEventTypes.TERMINAL_ERROR:
                 completionPending = false;
