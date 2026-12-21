@@ -178,7 +178,6 @@ export async function continueWorkflowValidation(
     const projectRoot = validationProjectRoot(args);
     const project = projects.inspect(projectRoot);
     if (!project) throw new Error("The validation Project is unavailable.");
-    const { plans } = openPlanStore(project);
     const plan = await validationPlan(args);
     const workflow = args.hostedSession.getActiveExecutionWorkflow();
     const active = workflow?.triageMeta.planId === plan.id ? workflow : undefined;
@@ -191,7 +190,7 @@ export async function continueWorkflowValidation(
             retainTaskCompletionClaim: true,
         };
     }
-    const run = (writer: Parameters<typeof plans.checkWriter>[0]) =>
+    const run = (writer: PlanWriter) =>
         runValidationAttempt({
             projectRoot,
             planName: args.planName,

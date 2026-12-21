@@ -1193,12 +1193,16 @@ async function runSteps(
             }
             case "repair": {
                 const execution = await getExecution();
-                const repair = saved.repair;
+                let repair = saved.repair;
                 if (!repair) return stop("The saved repair instructions are missing.");
-                if (session && repair.sessionId && repair.sessionId !== session.segmentSessionId)
-                    return pause("Resume this repair from its original Session.");
-                if (!repair.sessionId && session?.runSavedRepairTurn)
-                    await attempt.save({ repair: { ...repair, sessionId: session.segmentSessionId } });
+                if (session && repair.sessionId !== session.segmentSessionId) {
+                    if (repair.sessionId && repair.trigger === "review")
+                        return pause("Resume this repair from its original Session.");
+                    // A new conversation must not accept reports from the previous Session's segment.
+                    const generation = repair.sessionId ? randomUUID() : repair.generation;
+                    repair = { ...repair, sessionId: session.segmentSessionId, generation };
+                    await attempt.save({ repair, repairGeneration: generation });
+                }
                 await markRepairFailed(repair.reason);
                 const phase =
                     repair.trigger === "review" ? "semantic" : repair.trigger === "human" ? "delivery" : "mechanical";
@@ -1304,14 +1308,10 @@ async function runSteps(
                 break;
             }
             case "publication_repair": {
-                const repair = saved.publicationRepair;
+                let repair = saved.publicationRepair;
                 if (!repair || !saved.tree) return stop("The saved publication repair evidence is missing.");
                 const unresolved = repair.unresolvedCompletions ?? 0;
                 if (unresolved >= publicationRepairLimit) return pause(exhaustedRepairs);
-                if (session && repair.sessionId && repair.sessionId !== session.segmentSessionId)
-                    return pause("Resume this repair from its original Session.");
-                if (!repair.sessionId && session?.runSavedRepairTurn)
-                    await attempt.save({ publicationRepair: { ...repair, sessionId: session.segmentSessionId } });
                 const inputs = {
                     ...source(),
                     evidence: repair.evidence,
@@ -1319,6 +1319,11 @@ async function runSteps(
                     signal,
                 };
                 const stage = await inspectPlanPublicationRepair(inputs);
+                if (session && repair.sessionId !== session.segmentSessionId) {
+                    const generation = repair.sessionId ? randomUUID() : repair.generation;
+                    repair = { ...repair, sessionId: session.segmentSessionId, generation };
+                    await attempt.save({ publicationRepair: repair });
+                }
                 const execution = await getExecution();
                 const prompt = buildValidationRepairPrompt({
                     executionCwd: execution.executionCwd,
@@ -1413,7 +1418,6 @@ async function runSteps(
                             {
                                 publicationRepair: {
                                     ...repair,
-                                    sessionId: checkpoint().publicationRepair?.sessionId,
                                     unresolvedCompletions,
                                     generation: randomUUID(),
                                 },
@@ -1444,6 +1448,7 @@ async function runSteps(
                         ...active,
                         validationRepairGeneration: undefined,
                     });
+                await session?.restoreExecutionAgentAfterRepair?.();
                 break;
             }
             case "publish": {

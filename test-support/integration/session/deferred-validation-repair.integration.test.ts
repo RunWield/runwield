@@ -134,7 +134,7 @@ test("an interrupted semantic repair resumes its saved Plan and worktree in one 
     );
 });
 
-test("ordinary replies continue a saved failed-check repair and its completion restarts CI", async () => {
+test("ordinary replies continue a named Quick Fix Plan repair and its completion restarts CI", async () => {
     await withRuntimeCommandFixture(
         "deferred-mechanical-repair-",
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
@@ -148,7 +148,7 @@ test("ordinary replies continue a saved failed-check repair and its completion r
             const draft = await plans.write({
                 name: "failed-check-repair",
                 body: "# Failed check repair\n\nSet implementation.txt to the confirmed value.",
-                settings: { targetBranch: "main", humanReviewMode: "none" },
+                settings: { classification: "QUICK_FIX", targetBranch: "main", humanReviewMode: "none" },
             });
             await plans.approve(draft.id, approvalHash(draft.body));
             setExactProjectCustomSetting(
@@ -183,9 +183,11 @@ test("ordinary replies continue a saved failed-check repair and its completion r
                     () => fauxAssistantMessage(fauxToolCall("read", { path: "implementation.txt" })),
                     () => fauxAssistantMessage(fauxText(blocker)),
                 ]);
+                const triageMeta = planTriage(await plans.get(draft.id));
+                assert.equal(triageMeta.classification, "QUICK_FIX");
                 const paused = await handle.runtime.runValidation(sessionId, {
                     planName: draft.name,
-                    triageMeta: planTriage(await plans.get(draft.id)),
+                    triageMeta,
                     executionContext: execution,
                     trigger: "load_plan",
                 });
@@ -232,21 +234,6 @@ test("ordinary replies continue a saved failed-check repair and its completion r
                 );
 
                 handle = await fixture.restartRuntime(handle, "mechanical-after-restart");
-                const other = await handle.runtime.createSession({ cwd: projectRoot });
-                try {
-                    setModelResponseFactories([
-                        (context) => {
-                            throw new Error(
-                                `A different Session sent a repair prompt: ${JSON.stringify(context.messages)}`,
-                            );
-                        },
-                    ]);
-                    const result = await handle.runtime.runValidation(other.sessionId, { planName: draft.name });
-                    assert.match(result?.reason ?? "", /original Session/);
-                    assert.deepEqual(await checkpoint(), pending);
-                } finally {
-                    await handle.runtime.closeSession(other.sessionId);
-                }
                 const resumed = await handle.runtime.resumeSession({
                     cwd: projectRoot,
                     sessionId: fixture.session.runwieldSessionId,
@@ -300,7 +287,48 @@ test("ordinary replies continue a saved failed-check repair and its completion r
     );
 });
 
-test("a publication repair reply uses staging and cannot publish an unresolved merge", async () => {
+test("loading another Plan does not resume the Session's pending validation repair", async () => {
+    await withRuntimeCommandFixture(
+        "deferred-repair-plan-selection-",
+        async ({ homeDir, projectRoot, setModelResponseFactories }) => {
+            const { plans, planId, state, dispose } = await makePublicationOutcomeFixture(projectRoot);
+            const planA = await plans.get(planId);
+            const draft = await plans.write({ name: "other-plan", body: "# Other Plan\n\nMake a separate change." });
+            const planB = await plans.approve(draft.id, approvalHash(draft.body));
+            setExactProjectCustomSetting("verification_command", "false", projectRoot);
+            const fixture = await makeManagedSessionFixture({ home: homeDir, projectRoot });
+            const handle = fixture.openRuntime("test", "repair-plan-selection");
+            const sessionId = handle.adoptedSessionId;
+            try {
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxText("I need a decision before fixing the failed check.")),
+                ]);
+                const paused = await handle.runtime.runValidation(sessionId, {
+                    planName: planA.name,
+                    executionContext: state,
+                    trigger: "load_plan",
+                });
+                assert.equal(paused?.kind, "paused", paused?.reason ?? "Expected validation to pause");
+                const pending = readValidationCheckpoint(await plans.get(planA.id));
+                assert.equal(pending?.step, "repair");
+
+                const selected = await handle.runtime.runValidation(sessionId, {
+                    planName: planB.name,
+                    trigger: "load_plan",
+                });
+                assert.equal(selected?.planName, planB.name);
+                assert.equal(selected.reason, `Leave ${planA.name} before validating ${planB.name} in this Session.`);
+                assert.deepEqual(readValidationCheckpoint(await plans.get(planA.id)), pending);
+            } finally {
+                await handle.close();
+                await fixture.cleanup();
+                await dispose();
+            }
+        },
+    );
+});
+
+test("publication repair preserves staging through an unresolved report and recovery in a new Session", async () => {
     await withRuntimeCommandFixture(
         "deferred-publication-repair-",
         async ({ homeDir, projectRoot, setModelResponseFactories }) => {
@@ -369,6 +397,62 @@ test("a publication repair reply uses staging and cannot publish an unresolved m
                         .map(({ kind }) => kind),
                     ["planning", "validation_repair", "validation_repair"],
                 );
+
+                await handle.runtime.closeSession(sessionId);
+                const recovery = await handle.runtime.createSession({ cwd: projectRoot });
+                const recoveryId = recovery.sessionId;
+                let recoveryInput = "";
+                setModelResponseFactories([
+                    (context) => {
+                        recoveryInput = JSON.stringify(context.messages);
+                        return fauxAssistantMessage(fauxText("The saved merge is ready for a resolution."));
+                    },
+                ]);
+                const planName = (await plans.get(planId)).name;
+                const resumed = await handle.runtime.runValidation(recoveryId, { planName, trigger: "load_plan" });
+                assert.equal(resumed?.kind, "paused", JSON.stringify(resumed));
+                assert.match(recoveryInput, /Finish and stage the remaining resolutions/);
+                assert(!recoveryInput.includes("I need a decision about the merge conflict."));
+                const recovered = readValidationCheckpoint(await plans.get(planId));
+                assert.equal(recovered?.step, "publication_repair");
+                assert.notEqual(recovered.publicationRepair?.generation, saved.publicationRepair?.generation);
+                assert.equal(recovered.publicationRepair?.unresolvedCompletions, 1);
+                assert.match(await git(stage, ["ls-files", "-u"]), /feature.txt/);
+
+                await writeFile(join(stage, "feature.txt"), "resolved feature\n");
+                await git(stage, ["add", "feature.txt"]);
+                setModelResponseFactories([
+                    () => fauxAssistantMessage(fauxToolCall("task_completed", { message: "Staged the resolution." })),
+                ]);
+                assert.equal(
+                    (
+                        await handle.runtime.promptUserTurn(recoveryId, {
+                            initialRequest: "Publish the staged resolution.",
+                        })
+                    ).ok,
+                    true,
+                );
+                assert.equal((await plans.get(planId)).state.publication.status, "published");
+                assert.equal(handle.runtime.getRuntimeActiveExecutionWorkflow(recoveryId), null);
+                assert.notEqual(
+                    handle.runtime.getSessionSnapshot(recoveryId)?.activeAgent,
+                    "reviewer-feedback-engineer",
+                );
+                await handle.runtime.switchAgent(recoveryId, { agentName: "guide" });
+                const nextRequest = "Tell me where to find the help menu.";
+                let nextModelInput = "";
+                setModelResponseFactories([
+                    (context) => {
+                        nextModelInput = JSON.stringify(context.messages);
+                        return fauxAssistantMessage(fauxText("Open the Help menu from the toolbar."));
+                    },
+                ]);
+                assert.equal(
+                    (await handle.runtime.promptUserTurn(recoveryId, { initialRequest: nextRequest })).ok,
+                    true,
+                );
+                assert(nextModelInput.includes(nextRequest));
+                assert.equal(handle.runtime.getSessionSnapshot(recoveryId)?.activeAgent, "guide");
             } finally {
                 await handle.close();
                 await fixture.cleanup();

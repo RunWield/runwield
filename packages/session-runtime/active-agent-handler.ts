@@ -280,7 +280,10 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
             (resumeCommand || pausedReviewer || agentName === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER)
         ) {
             const workflow = hostedSession.getActiveExecutionWorkflow();
-            if (workflow?.planName && workflow.triageMeta.classification !== "QUICK_FIX") {
+            if (
+                workflow?.planName &&
+                (workflow.triageMeta.classification !== "QUICK_FIX" || workflow.validationRepairGeneration)
+            ) {
                 const plan = await readPlan(projectRoot, workflow.triageMeta.planId ?? workflow.planName);
                 const checkpoint = readValidationCheckpoint(plan);
                 const resumeReviewer =
@@ -699,8 +702,9 @@ export function createAgentHandler(agentName: string, options: AgentHandlerOptio
                 return { kind: "complete" };
             }
 
-            const quickFix = workflow?.triageMeta.classification === "QUICK_FIX";
-            if (workflow && !quickFix && !shouldRunWorkflowValidation(workflow.triageMeta)) {
+            const planRepair = planned && Boolean(workflow?.validationRepairGeneration);
+            const quickFix = workflow?.triageMeta.classification === "QUICK_FIX" && !planRepair;
+            if (workflow && !planRepair && !quickFix && !shouldRunWorkflowValidation(workflow.triageMeta)) {
                 if (planned) {
                     releaseTaskCompletion(hostedSession, acceptedCompletion);
                 } else {

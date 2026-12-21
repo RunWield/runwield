@@ -270,15 +270,16 @@ async function resolvePendingSegmentHandoff({
     const parsed = parseContinuation(marker.payload);
     if (parsed.kind === "ok" && parsed.continuation.session.runwieldSessionId !== runwieldSessionId)
         return { kind: "recovery_required", message: "Segment handoff belongs to a different Session." };
+    const differentPlan =
+        parsed.kind === "ok" && expectedPlanName && parsed.continuation.plan.planName !== expectedPlanName;
     if (segmentHandoffWasDispatched(marker)) {
-        const repair =
-            parsed.kind === "ok" && parsed.continuation.kind !== "execution" ? parsed.continuation : undefined;
-        return repair ? { kind: "consumed", repair } : { kind: "consumed" };
+        if (parsed.kind === "ok" && parsed.continuation.kind !== "execution" && !differentPlan)
+            return { kind: "consumed", repair: parsed.continuation };
+        return { kind: "consumed" };
     }
     if (parsed.kind !== "ok") return parsed;
+    if (differentPlan) return { kind: "recovery_required", message: "Segment handoff belongs to a different Plan." };
     const continuation = parsed.continuation;
-    if (expectedPlanName && continuation.plan.planName !== expectedPlanName)
-        return { kind: "recovery_required", message: "Segment handoff belongs to a different Plan." };
     const current = await loadPlanActionEvidence(projectRoot, continuation.plan.planId);
     if (current.kind === "invalid_action") return { kind: "refresh_required", message: current.message };
     if (current.kind === "recovery_required") return { kind: "recovery_required", message: current.message };

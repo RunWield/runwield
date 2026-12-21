@@ -202,28 +202,25 @@ test("a repair tool call made after a generation is superseded cannot advance va
     t.after(unsubscribe);
     faux.setResponses([
         async () => {
-            // A different Plan writer takes over while the model is answering the user.
-            const replacement = await plans.lock(plan.id, "Replacement attempt", async () => true);
-            try {
-                const current = await plans.checkWriter(replacement);
-                await plans.saveValidationCheckpoint(
-                    replacement,
-                    JSON.stringify({
-                        ...pending,
-                        repair: { ...pending.repair, generation },
-                        repairGeneration: generation,
-                    }),
-                    planRevision(current),
-                );
-            } finally {
-                await plans.unlock(replacement);
-            }
+            const currentWriter = runtime.getRuntimeActiveExecutionWorkflow(sessionId)?.writer;
+            assert(currentWriter);
+            const current = await plans.checkWriter(currentWriter);
+            await plans.saveValidationCheckpoint(
+                currentWriter,
+                JSON.stringify({
+                    ...pending,
+                    repair: { ...pending.repair, generation },
+                    repairGeneration: generation,
+                }),
+                planRevision(current),
+            );
+            await plans.checkWriter(currentWriter);
             return fauxAssistantMessage(fauxToolCall("task_completed", { message: "My old repair is complete." }));
         },
         () => fauxAssistantMessage("The repair no longer has permission to continue."),
     ]);
     assert.equal((await runtime.promptUserTurn(sessionId, { initialRequest: "Please finish the change." })).ok, true);
-    assert.match(toolResult, /task_completed rejected: .*Plan lock lost/);
+    assert.match(toolResult, /task_completed rejected: The saved repair no longer matches the Plan checkpoint/);
     const saved = readValidationCheckpoint(await plans.get(plan.id));
     assert.equal(saved?.step, "repair");
     assert.equal(saved.repair?.generation, generation);
@@ -235,4 +232,52 @@ test("a repair tool call made after a generation is superseded cannot advance va
         /no longer matches the Plan checkpoint/,
     );
     assert.equal(faux.state.callCount, 3);
+});
+
+test("a new Session can recover a failed check without the previous repair conversation", async (t) => {
+    const { project, plan, plans, writer } = await fixture(t);
+    await workflowValidationCommand.save(project.root, "false", "exact-project");
+    await plans.unlock(writer);
+
+    const faux = fauxProvider({ provider: "recover-failed-check", tokensPerSecond: 0 });
+    const models = await getModelRuntime();
+    models.registerNativeProvider(faux.provider);
+    await models.setRuntimeApiKey("recover-failed-check", "fixture-key");
+    const settings = getSettingsManager(project.root);
+    settings.setDefaultModelAndProvider("recover-failed-check", faux.getModel().id);
+    await settings.flush();
+    const store = openLocalFileSessionStore();
+    const runtime = createInteractiveSessionRuntime({ sessionStore: store });
+    t.after(async () => {
+        await runtime.closeAllSessions();
+        store.close();
+    });
+
+    const first = await runtime.createSession({ cwd: project.root });
+    const earlierReply = "Which behavior should I preserve?";
+    faux.setResponses([fauxAssistantMessage(earlierReply)]);
+    assert.equal((await runtime.runValidation(first.sessionId, { planName: plan.name }))?.kind, "paused");
+    const pending = readValidationCheckpoint(await plans.get(plan.id));
+    assert(pending?.repair?.sessionId);
+    await runtime.closeSession(first.sessionId);
+
+    const next = await runtime.createSession({ cwd: project.root });
+    let repairInput = "";
+    faux.setResponses([
+        (context) => {
+            repairInput = JSON.stringify(context.messages);
+            return fauxAssistantMessage("I need more information to fix the failed check.");
+        },
+    ]);
+    assert.equal(
+        (await runtime.runValidation(next.sessionId, { planName: plan.name, trigger: "load_plan" }))?.kind,
+        "paused",
+    );
+    assert.match(repairInput, /RunWield validation found a problem/);
+    assert(!repairInput.includes(earlierReply));
+    const recovered = readValidationCheckpoint(await plans.get(plan.id));
+    assert.equal(recovered?.step, "repair");
+    assert.equal(recovered.repair?.sessionId, runtime.getSessionSnapshot(next.sessionId)?.managed?.runwieldSessionId);
+    assert.notEqual(recovered.repair?.generation, pending.repair.generation);
+    assert.equal(recovered.repairs, pending.repairs);
 });

@@ -637,14 +637,15 @@ export class RuntimeAgentSettings {
         const workflow = hostedSession.getActiveExecutionWorkflow();
         const saved = readSavedRepairSegment(hostedSession)?.repair;
         const kind = hostedSession.getManagedOperationCapability()?.getCurrentSegmentKind?.();
+        const repairAgentActive = hostedSession.getRootAgentName() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER;
         if (
             !saved &&
             (kind === "semantic_repair" || kind === "validation_repair") &&
-            (workflow?.validationRepairGeneration ||
-                hostedSession.getRootAgentName() === primaryAgentIds.REVIEWER_FEEDBACK_ENGINEER)
+            (workflow?.validationRepairGeneration || repairAgentActive)
         )
             throw new Error("This Session's repair record is unavailable. Load the Plan to continue.");
-        if (saved && (workflow?.validationRepairGeneration || !workflow)) {
+        // A finished repair leaves its transcript marker behind after the Plan workflow is released.
+        if (saved && (workflow?.validationRepairGeneration || (!workflow && repairAgentActive))) {
             if (
                 !workflow ||
                 saved.repair.repairGeneration !== workflow.validationRepairGeneration ||
